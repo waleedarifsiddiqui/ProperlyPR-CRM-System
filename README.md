@@ -56,8 +56,13 @@ Admins manage people in **Settings > Users** (`/settings/users`). Reps who open 
 | `npm run typecheck` | TypeScript |
 | `npm test` | Vitest unit and integration tests (`tests/unit/`), each file on a fresh in-memory database |
 | `npm run test:e2e` | Playwright end-to-end tests (`tests/e2e/`) on a phone and a desktop viewport. Starts its own server on port 3100 with an in-memory database |
+| `npm run live:smoke` | With `DATABASE_URL` set to a Postgres database: checks that live updates cross server instances (two Postgres LISTEN connections, events within 2 seconds). Writes nothing. See `docs/deployment.md` |
 
 Before the first `npm run test:e2e`, install the browser once: `npx playwright install chromium`.
+
+### Live updates
+
+Changes show on everyone's open screens without a reload. With `DATABASE_URL` set, each server instance listens on Postgres (`LISTEN/NOTIFY`), so this works with several instances; without it (the embedded database) one process delivers them itself. Nothing to configure. `LIVE_TRANSPORT=inprocess` turns the Postgres part off for debugging a single instance. Details in `docs/architecture.md`, "Live updates".
 
 ## Database
 

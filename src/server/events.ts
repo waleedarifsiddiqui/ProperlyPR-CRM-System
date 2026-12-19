@@ -11,14 +11,13 @@ import { canViewLead, type Viewer } from "./lead-access";
  * and forwards each event to that browser only if `eventForViewer()` says the
  * person may see the lead.
  *
- * Transport: in-process. One Node.js process (`next dev`, or one `next start`)
- * delivers every event to every open stream. Production with several
- * instances needs a shared channel so that a change made on instance A
- * reaches browsers connected to instance B: implement `EventTransport` on
- * Postgres LISTEN/NOTIFY (one `LISTEN lead_events` connection per instance,
- * `NOTIFY lead_events, '<json>'` in `publish`, payloads under 8000 bytes, so
- * send the lead id and re-read the summary) or on Redis pub/sub, and install
- * it once at start-up with `setEventTransport()`. Nothing else changes.
+ * Transport: `InProcessTransport` below by default (one Node.js process
+ * delivers every event to every open stream: `next dev`, Vitest, the
+ * Playwright server). With Postgres (`DATABASE_URL`), src/instrumentation.ts
+ * installs `PostgresTransport` (src/server/events-postgres.ts, unit 1.10) at
+ * start-up with `setEventTransport()`, so a change made on one server instance
+ * reaches browsers streaming from another, over LISTEN/NOTIFY. Publishers and
+ * subscribers don't change either way.
  */
 
 /** A change to a lead, as published by the server functions. */
@@ -82,7 +81,7 @@ export interface ReassignedLead {
 export type WorkspaceEvent = LeadChangeEvent | UsersChangedEvent | LeadsImportedEvent;
 export type EventListener = (event: WorkspaceEvent) => void;
 
-/** The seam for a multi-instance transport (see the module comment). */
+/** The seam between publishers and the transport (see the module comment). */
 export interface EventTransport {
   publish(event: WorkspaceEvent): void;
   subscribe(listener: EventListener): () => void;

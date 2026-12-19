@@ -1,0 +1,174 @@
+import { and, eq, isNull } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import type { Database } from "@/db/client";
+import { importBatches, leadStatusHistory, leads, organizations, users } from "@/db/schema";
+import type { ChangeEntry, LeadSummary } from "@/lib/lead-types";
+
+/**
+ * Reading a lead's summary, one timeline entry and an import's reassignments,
+ * as they are stored now.
+ *
+ * Shared by src/server/leads.ts (lists, the board, Today, publishing a change)
+ * and by the live-updates transport (src/server/live-transport.ts), which
+ * rebuilds an event from the small envelope another server instance sent over
+ * Postgres NOTIFY. No session here: callers do their own checks (leads.ts
+ * starts every exported function with `requireUser()`; live events are
+ * filtered per person by `eventForViewer`). This module must not import
+ * src/server/auth.ts, so start-up code can load it.
+ */
+
+/** The name shown for a person: their name, or the part of the email before @. */
+export function displayName(user: { name: string | null; email: string } | null): string | null {
+  if (!user) return null;
+  return user.name?.trim() || user.email.split("@")[0];
+}
+
+export const summaryColumns = {
+  id: leads.id,
+  organizationId: leads.organizationId,
+  organizationName: organizations.name,
+  industry: organizations.industry,
+  mailingAddress: organizations.mailingAddress,
+  website: organizations.website,
+  personName: leads.personName,
+  contactRole: leads.contactRole,
+  phone: leads.phone,
+  workingEmail: leads.workingEmail,
+  publishedEmailCandidate: leads.publishedEmailCandidate,
+  emailAllowed: leads.emailAllowed,
+  workTab: leads.workTab,
+  status: leads.status,
+  nextStep: leads.nextStep,
+  dueDate: leads.dueDate,
+  agreedTime: leads.agreedTime,
+  doNotCall: leads.doNotCall,
+  assignedRepId: leads.assignedRepId,
+  repName: users.name,
+  repEmail: users.email,
+  importBatchId: organizations.importBatchId,
+  version: leads.version,
+  updatedAt: leads.updatedAt,
+};
+
+type SummaryRow = Awaited<ReturnType<typeof summaryQuery>>[number];
+
+export function toSummary(row: SummaryRow): LeadSummary {
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    organizationName: row.organizationName,
+    industry: row.industry ?? null,
+    mailingAddress: row.mailingAddress ?? null,
+    website: row.website ?? null,
+    personName: row.personName ?? null,
+    contactRole: row.contactRole ?? null,
+    phone: row.phone ?? null,
+    workingEmail: row.workingEmail ?? null,
+    publishedEmailCandidate: row.publishedEmailCandidate ?? null,
+    emailAllowed: row.emailAllowed ?? "unknown",
+    workTab: row.workTab ?? null,
+    status: row.status,
+    nextStep: row.nextStep ?? null,
+    dueDate: row.dueDate ?? null,
+    agreedTime: row.agreedTime ? row.agreedTime.toISOString() : null,
+    doNotCall: Boolean(row.doNotCall),
+    assignedRepId: row.assignedRepId ?? null,
+    assignedRepName: row.repEmail ? displayName({ name: row.repName ?? null, email: row.repEmail }) : null,
+    importBatchId: row.importBatchId ?? null,
+    version: row.version ?? 1,
+    updatedAt: (row.updatedAt ?? new Date(0)).toISOString(),
+  };
+}
+
+export function summaryQuery(db: Database) {
+  return db
+    .select(summaryColumns)
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .leftJoin(users, eq(leads.assignedRepId, users.id));
+}
+
+/**
+ * One lead's summary, as it is stored now. Deleted leads are left out unless
+ * `includeDeleted` (the "moved to Trash" event still needs the lead's rep).
+ */
+export async function loadSummary(
+  db: Database,
+  leadId: string,
+  { includeDeleted = false }: { includeDeleted?: boolean } = {},
+): Promise<LeadSummary | null> {
+  const [row] = await summaryQuery(db)
+    .where(
+      includeDeleted
+        ? eq(leads.id, leadId)
+        : and(eq(leads.id, leadId), isNull(leads.deletedAt), isNull(organizations.deletedAt)),
+    )
+    .limit(1);
+  return row ? toSummary(row) : null;
+}
+
+const actors = alias(users, "actors");
+
+/**
+ * One timeline entry of a lead as a live-update change (`ChangeEntry`), the
+ * same shape `publishAppliedChange` in leads.ts builds from the row it just
+ * wrote: the actor is the person who made the change (`changedById`), shown
+ * with `displayName`. Null when the entry doesn't exist or belongs to another
+ * lead.
+ */
+export async function loadChangeEntry(
+  db: Database,
+  changeId: string,
+  leadId: string,
+  organizationName: string,
+): Promise<ChangeEntry | null> {
+  const [row] = await db
+    .select({
+      id: leadStatusHistory.id,
+      leadId: leadStatusHistory.leadId,
+      kind: leadStatusHistory.kind,
+      fromStatus: leadStatusHistory.fromStatus,
+      toStatus: leadStatusHistory.toStatus,
+      note: leadStatusHistory.note,
+      createdAt: leadStatusHistory.createdAt,
+      actorName: actors.name,
+      actorEmail: actors.email,
+    })
+    .from(leadStatusHistory)
+    .leftJoin(actors, eq(leadStatusHistory.changedById, actors.id))
+    .where(and(eq(leadStatusHistory.id, changeId), eq(leadStatusHistory.leadId, leadId)))
+    .limit(1);
+  if (!row) return null;
+  return {
+    id: row.id,
+    leadId: row.leadId,
+    organizationName,
+    kind: row.kind,
+    fromStatus: row.fromStatus,
+    toStatus: row.toStatus,
+    note: row.note,
+    actorName: row.actorEmail ? displayName({ name: row.actorName, email: row.actorEmail }) : null,
+    at: row.createdAt.toISOString(),
+  };
+}
+
+/** An existing lead an import gave a rep (see `LeadsImportedEvent` in events.ts). */
+export interface ImportReassignment {
+  leadId: string;
+  assignedRepId: string | null;
+  previousAssignedRepId: string | null;
+}
+
+/**
+ * The existing leads an import gave a rep, as the import stored them on its
+ * batch row (`import_batches.reassigned`, unit 1.10). Null when the batch
+ * doesn't exist.
+ */
+export async function loadImportReassigned(db: Database, batchId: string): Promise<ImportReassignment[] | null> {
+  const [row] = await db
+    .select({ reassigned: importBatches.reassigned })
+    .from(importBatches)
+    .where(eq(importBatches.id, batchId))
+    .limit(1);
+  return row ? row.reassigned : null;
+}

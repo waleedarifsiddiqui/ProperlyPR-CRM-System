@@ -44,6 +44,7 @@ import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/ti
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange } from "./events";
+import { displayName, loadSummary, summaryColumns, summaryQuery, toSummary } from "./lead-summary";
 import { canAssignReps, canClaimLead, canEditLead, canEditLeadWork } from "./lead-access";
 
 /**
@@ -63,76 +64,7 @@ const NOTE_MAX = 2000;
 const BOARD_LIMIT = 500;
 const BULK_LIMIT = 200;
 
-/** The name shown for a person: their name, or the part of the email before @. */
-export function displayName(user: { name: string | null; email: string } | null): string | null {
-  if (!user) return null;
-  return user.name?.trim() || user.email.split("@")[0];
-}
-
-const summaryColumns = {
-  id: leads.id,
-  organizationId: leads.organizationId,
-  organizationName: organizations.name,
-  industry: organizations.industry,
-  mailingAddress: organizations.mailingAddress,
-  website: organizations.website,
-  personName: leads.personName,
-  contactRole: leads.contactRole,
-  phone: leads.phone,
-  workingEmail: leads.workingEmail,
-  publishedEmailCandidate: leads.publishedEmailCandidate,
-  emailAllowed: leads.emailAllowed,
-  workTab: leads.workTab,
-  status: leads.status,
-  nextStep: leads.nextStep,
-  dueDate: leads.dueDate,
-  agreedTime: leads.agreedTime,
-  doNotCall: leads.doNotCall,
-  assignedRepId: leads.assignedRepId,
-  repName: users.name,
-  repEmail: users.email,
-  importBatchId: organizations.importBatchId,
-  version: leads.version,
-  updatedAt: leads.updatedAt,
-};
-
-type SummaryRow = Awaited<ReturnType<typeof summaryQuery>>[number];
-
-function toSummary(row: SummaryRow): LeadSummary {
-  return {
-    id: row.id,
-    organizationId: row.organizationId,
-    organizationName: row.organizationName,
-    industry: row.industry ?? null,
-    mailingAddress: row.mailingAddress ?? null,
-    website: row.website ?? null,
-    personName: row.personName ?? null,
-    contactRole: row.contactRole ?? null,
-    phone: row.phone ?? null,
-    workingEmail: row.workingEmail ?? null,
-    publishedEmailCandidate: row.publishedEmailCandidate ?? null,
-    emailAllowed: row.emailAllowed ?? "unknown",
-    workTab: row.workTab ?? null,
-    status: row.status,
-    nextStep: row.nextStep ?? null,
-    dueDate: row.dueDate ?? null,
-    agreedTime: row.agreedTime ? row.agreedTime.toISOString() : null,
-    doNotCall: Boolean(row.doNotCall),
-    assignedRepId: row.assignedRepId ?? null,
-    assignedRepName: row.repEmail ? displayName({ name: row.repName ?? null, email: row.repEmail }) : null,
-    importBatchId: row.importBatchId ?? null,
-    version: row.version ?? 1,
-    updatedAt: (row.updatedAt ?? new Date(0)).toISOString(),
-  };
-}
-
-function summaryQuery(db: Database) {
-  return db
-    .select(summaryColumns)
-    .from(leads)
-    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-    .leftJoin(users, eq(leads.assignedRepId, users.id));
-}
+export { displayName } from "./lead-summary";
 
 /** Not deleted, and visible to this user. */
 function visibleTo(user: CurrentUser): SQL {
@@ -272,25 +204,6 @@ export async function listWorkTabs(): Promise<string[]> {
     .where(and(visibleTo(user), isNotNull(leads.workTab)))
     .orderBy(asc(leads.workTab));
   return rows.map((r) => r.workTab!).filter(Boolean);
-}
-
-/**
- * One lead's summary, as it is stored now. Deleted leads are left out unless
- * `includeDeleted` (the "moved to Trash" event still needs the lead's rep).
- */
-async function loadSummary(
-  db: Database,
-  leadId: string,
-  { includeDeleted = false }: { includeDeleted?: boolean } = {},
-): Promise<LeadSummary | null> {
-  const [row] = await summaryQuery(db)
-    .where(
-      includeDeleted
-        ? eq(leads.id, leadId)
-        : and(eq(leads.id, leadId), isNull(leads.deletedAt), isNull(organizations.deletedAt)),
-    )
-    .limit(1);
-  return row ? toSummary(row) : null;
 }
 
 const actors = alias(users, "actors");

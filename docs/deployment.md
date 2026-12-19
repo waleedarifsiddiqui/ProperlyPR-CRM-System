@@ -25,6 +25,8 @@ Railway project **ProperlyPR CRM database** (workspace "ProperlyPR's Projects", 
 
 Set per environment on `crm-app`: `DATABASE_URL` (reference to the Postgres service), `AUTH_SECRET`, `AUTH_URL`, `AUTH_TRUST_HOST=true`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `INITIAL_ADMIN_EMAILS`, `NODE_ENV=production`.
 
+Optional: `LIVE_TRANSPORT=inprocess` turns off live updates across instances (see "Live updates across instances"); leave it unset.
+
 `AUTH_URL` must be the public URL of that environment (production and staging differ). Without it, Auth.js builds its OAuth callback from the host Railway's proxy presents to the container (`localhost:8080`) and Google sign-in bounces to a dead address. When the custom domain goes live, change production's `AUTH_URL` to `https://crm.properlypr.com`.
 
 Values are copied from the developer's `.env` with the Railway CLI (`railway variables --set NAME=value`), never pasted into files in the repo. `.env*` is git-ignored.
@@ -83,6 +85,27 @@ Production holds mock data from the seed until the team starts with the real spr
 
 There is no undo, and the seed must not be run again on production afterwards. The same commands with `--environment staging` clear staging; `npm run db:seed` refills it with mock data.
 
+## Live updates across instances
+
+Since unit 1.10, every `crm-app` instance listens on Postgres (`LISTEN properlypr_live`) for changes made through the other instances, so open screens update without a reload whichever instance a browser is connected to: with more than one replica, and while old and new instances overlap during a deploy. Both sides must run 1.10 or later: during the deploy that first brings 1.10, the old instance doesn't send notifications, so changes made through it don't reach screens on the new one until it is gone. Nothing to configure: it turns itself on when `DATABASE_URL` is set. How it works is in `docs/architecture.md`, Live updates, "Across server instances".
+
+- **Connections.** Each instance holds one extra Postgres connection for this (`application_name` `properlypr-crm-live`), besides its pool. It is closed on SIGTERM, so a deploy doesn't leave it behind. While old and new instances both run, each gets the other's changes; once the old one has had SIGTERM, browsers still connected to it stop getting changes made through the new one until it exits and they reconnect.
+- **Logs.** At start-up an instance logs `Live updates: listening on Postgres channel properlypr_live (instance …)`. If Postgres restarts, it logs `Live updates: lost the Postgres listening connection …` once, keeps retrying (up to every 30 s), and logs `Live updates: listening again …` once it is back. While it is reconnecting, that instance's screens still get changes made through it, but not those made through other instances.
+- **Turning it off.** `LIVE_TRANSPORT=inprocess` on `crm-app` makes each instance deliver only its own changes (as before 1.10). Only for debugging with a single instance.
+- **Migration.** 1.10 adds `drizzle/0006_live_transport.sql`: one column, `import_batches.reassigned jsonb NOT NULL DEFAULT '[]'`, applied by the pre-deploy command. Adding a column with a constant default doesn't rewrite the table, and the previous release ignores the column, so a rollback of the app needs nothing.
+
+### Checking it against a hosted database (`live:smoke`)
+
+`npm run live:smoke` opens two independent Postgres connections in one process, as two instances would, on a private channel of its own (running app instances never see its events), publishes through one and requires the other to receive each event within 2 seconds, rebuilt from the database and delivered once on each side: a user-management event both ways, a lead change (for the latest timeline entry) and an import (the latest batch) when there are any. It only reads; it writes nothing. Exit code 0 when every check passed, 1 otherwise. Run it after the deploy that applies migration `0006` (the import check reads the new column).
+
+Against staging, from the repo with the Railway CLI logged in and linked, typed in cmd.exe. Not in Git Bash: inside double quotes it replaces `$env` with an empty value, so `DATABASE_URL` is never set. Not in PowerShell either, which replaces `$env:…` before the inner PowerShell runs; from PowerShell, put the text after `-Command` in single quotes instead.
+
+```
+railway run --environment staging --service Postgres -- powershell -NoProfile -Command "$env:DATABASE_URL=$env:DATABASE_PUBLIC_URL; npm run live:smoke"
+```
+
+It prints the database first (`Postgres (<host>:<port>/railway)`), then one `PASS` or `FAIL` line per check and `All N checks passed.`
+
 ## Known limits
 
-- Live updates use an in-process event bus. With a single Railway instance per environment that is fine; before running more than one instance, roadmap unit 1.10 (Postgres LISTEN/NOTIFY transport) must be done.
+- Live updates sent by other instances while an instance is reconnecting to Postgres are missed by that instance's open screens; they catch up on their next change or refresh.

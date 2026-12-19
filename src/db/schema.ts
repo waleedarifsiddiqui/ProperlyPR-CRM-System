@@ -177,6 +177,17 @@ export const importBatches = pgTable("import_batches", {
   rowCount: integer("row_count").notNull().default(0),
   importedCount: integer("imported_count").notNull().default(0),
   reviewCount: integer("review_count").notNull().default(0),
+  /**
+   * Existing leads this import gave a rep (it only ever assigns leads nobody
+   * had), stored so another server instance can rebuild the `leads.imported`
+   * live event from the batch id alone: a Postgres NOTIFY payload is capped at
+   * 8000 bytes, too small for a large import's list (unit 1.10, migration
+   * `0006`). Empty for imports made before it existed.
+   */
+  reassigned: jsonb("reassigned")
+    .$type<{ leadId: string; assignedRepId: string | null; previousAssignedRepId: string | null }[]>()
+    .notNull()
+    .default([]),
   ...timestamps,
 });
 

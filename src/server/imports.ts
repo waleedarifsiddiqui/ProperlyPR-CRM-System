@@ -922,6 +922,11 @@ async function writePlan(
   for (const part of chunks(newLeads, CHUNK)) await tx.insert(leads).values(part);
   for (const part of chunks(history, CHUNK)) await tx.insert(leadStatusHistory).values(part);
   for (const part of chunks(items, CHUNK)) await tx.insert(reviewItems).values(part);
+  // Kept on the batch so another server instance can rebuild the live event
+  // from the batch id alone (NOTIFY payloads are capped at 8000 bytes; unit 1.10).
+  if (reassigned.length) {
+    await tx.update(importBatches).set({ reassigned }).where(eq(importBatches.id, batchId));
+  }
 
   return { batchId, fileName, counts: { ...plan.counts, reviewItems: items.length }, reasons: plan.reasons, reassigned };
 }
