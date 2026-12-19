@@ -19,6 +19,7 @@ import {
   sentenceCase,
   titleCase,
 } from "./lead-record-parts";
+import { JustCallValue } from "./justcall-export";
 import { LeadWork } from "./lead-work";
 import { OutreachBanner } from "./outreach-banner";
 
@@ -227,6 +228,10 @@ function LeadRecord({
             </Row>
           ) : null}
           <Row term="Email allowed">{{ yes: "Yes", no: "No", unknown: "Not known yet" }[lead.emailAllowed]}</Row>
+          {/* Unit 2.4: no Export button for do-not-call or paused leads; the server refuses them anyway. */}
+          <Row term="JustCall">
+            <JustCallValue lead={lead} onExported={onChanged} />
+          </Row>
         </dl>
       </section>
 

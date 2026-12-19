@@ -14,7 +14,9 @@ import { useTrashActions } from "@/components/trash/use-trash-actions";
 import { useFlashKey, useLiveLeads, useLocalChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
+import { describeJustCallExport, type JustCallExportResult } from "@/lib/justcall-export";
 import { FilterBar, useQueryNavigation } from "./filter-bar";
+import { JustCallExportPanel, JustCallMark, useJustCallExport } from "./justcall-export";
 import { SavedViews } from "./saved-views";
 import { DoNotCallMark, StatusTag } from "./status";
 
@@ -93,6 +95,8 @@ export function SmartTable({
   const include = useCallback((lead: LeadSummary) => matchesQuery(lead, effectiveQuery, today), [effectiveQuery, today]);
   const rows = useLiveLeads(page.rows, include, { addNew: false });
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // What the last Export to JustCall from the bulk bar did (unit 2.4).
+  const [exportResult, setExportResult] = useState<JustCallExportResult | null>(null);
   const visibleSelected = rows.filter((r) => selected.has(r.id));
   const allSelected = rows.length > 0 && visibleSelected.length === rows.length;
   const params = leadQueryToParams(query).toString();
@@ -137,6 +141,8 @@ export function SmartTable({
           ? ` One download holds ${EXPORT_LIMIT.toLocaleString("en-US")} rows, so it will have the first ${EXPORT_LIMIT.toLocaleString("en-US")} of ${page.downloadable.toLocaleString("en-US")}; filter further to get the rest.`
           : ""}
       </p>
+
+      {exportResult ? <JustCallExportPanel result={exportResult} onClose={() => setExportResult(null)} /> : null}
 
       <div className={`mt-3 transition-opacity ${isPending ? "opacity-60" : ""}`} aria-busy={isPending}>
         {rows.length === 0 ? (
@@ -244,6 +250,7 @@ export function SmartTable({
           canTrash={canBulkTrash}
           statusOptions={PIPELINE_ORDER}
           onDone={() => setSelected(new Set())}
+          onExported={setExportResult}
         />
       ) : null}
     </div>
@@ -343,6 +350,11 @@ function LeadRow({
               <DoNotCallMark />
             </span>
           ) : null}
+          {lead.justcallExportedAt ? (
+            <span className="ml-2 align-middle">
+              <JustCallMark exportedAt={lead.justcallExportedAt} />
+            </span>
+          ) : null}
         </p>
         <Link
           href={`/organizations/${lead.organizationId}`}
@@ -435,6 +447,7 @@ function BulkBar({
   canTrash,
   statusOptions,
   onDone,
+  onExported,
 }: {
   leads: LeadSummary[];
   team: TeamMember[];
@@ -442,14 +455,18 @@ function BulkBar({
   canTrash: boolean;
   statusOptions: readonly LeadStatus[];
   onDone: () => void;
+  /** Shows what an Export to JustCall did (unit 2.4). */
+  onExported: (result: JustCallExportResult) => void;
 }) {
   const toast = useToast();
   const local = useLocalChanges();
   const { trashMany } = useTrashActions();
+  const exportLeads = useJustCallExport();
   const [status, setStatus] = useState<LeadStatus | "">("");
   const [rep, setRep] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [confirmTrash, setConfirmTrash] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const applyTrash = () => {
     setBusy(true);
@@ -479,6 +496,25 @@ function BulkBar({
       toast({
         message: `Moved ${result.data.changed.length} of ${count} to ${statusLabel(status)}.${refused ? ` ${refused} couldn't be changed: they belong to another rep or no longer exist.` : ""}`,
         tone: refused ? "error" : "done",
+      });
+      onDone();
+    });
+  };
+
+  // Every approved user may export what they can see; the server leaves out
+  // do-not-call and paused leads (done rules 2 and 5) and lists them as skipped.
+  const applyExport = () => {
+    setBusy(true);
+    setExporting(true);
+    startTransition(async () => {
+      const result = await exportLeads(ids);
+      setBusy(false);
+      setExporting(false);
+      if (!result.ok) return;
+      onExported(result.data);
+      toast({
+        message: describeJustCallExport(result.data),
+        tone: result.data.skipped ? "error" : "done",
       });
       onDone();
     });
@@ -572,6 +608,19 @@ function BulkBar({
             Assign rep
           </button>
         </div>
+      ) : null}
+      <button
+        type="button"
+        disabled={busy}
+        onClick={applyExport}
+        className="min-h-10 shrink-0 rounded-chip border border-sheet/40 px-3 text-sm font-semibold disabled:opacity-50"
+      >
+        {exporting ? `Sending ${count} to JustCall` : "Export to JustCall"}
+      </button>
+      {exporting ? (
+        <p className="text-sm" role="status">
+          This can take a minute for many leads: JustCall limits how fast contacts can be sent.
+        </p>
       ) : null}
       {canTrash ? (
         confirmTrash ? (

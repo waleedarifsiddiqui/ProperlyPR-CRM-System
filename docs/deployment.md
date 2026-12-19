@@ -25,7 +25,7 @@ Railway project **ProperlyPR CRM database** (workspace "ProperlyPR's Projects", 
 
 Set per environment on `crm-app`: `DATABASE_URL` (reference to the Postgres service), `AUTH_SECRET`, `AUTH_URL`, `AUTH_TRUST_HOST=true`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `INITIAL_ADMIN_EMAILS`, `NODE_ENV=production`.
 
-JustCall (unit 2.1, see "JustCall webhook"): `JUSTCALL_WEBHOOK_SECRET` (the JustCall API Secret; without it the webhook answers 503) and `JUSTCALL_WEBHOOK_URL` (that environment's webhook URL, exactly as registered in JustCall). `JUSTCALL_API_KEY` and `JUSTCALL_API_SECRET` are optional and unused so far (unit 2.3 needs nothing from JustCall's API).
+JustCall (unit 2.1, see "JustCall webhook"): `JUSTCALL_WEBHOOK_SECRET` (the JustCall API Secret; without it the webhook answers 503) and `JUSTCALL_WEBHOOK_URL` (that environment's webhook URL, exactly as registered in JustCall). Export to JustCall (unit 2.4, see "Export to JustCall"): `JUSTCALL_API_KEY` and `JUSTCALL_API_SECRET` (the team's JustCall API key and its secret; without them the export says "JustCall export is not set up on this server" and sends nothing). Set on staging already; production gets them at release. `JUSTCALL_API_BASE_URL` is for the end-to-end tests only and is ignored by a production build; never set it on Railway.
 
 Optional: `LIVE_TRANSPORT=inprocess` turns off live updates across instances (see "Live updates across instances"); leave it unset.
 
@@ -147,9 +147,29 @@ Use one URL per environment; staging and production are separate JustCall regist
 
 **Migration.** 2.1 adds `drizzle/0007_calls.sql`: two new tables, `calls` and `justcall_webhook_events`, and nothing else. The previous release ignores them, so a rollback of the app needs nothing. 2.3 adds `drizzle/0009_call_reports.sql`: six nullable columns on `calls` (`ai_summary`, `ai_transcript`, `ai_sentiment`, `ai_score`, `ai_insights`, `ai_report_at`) with no default, so no table rewrite; the previous release ignores them. AI reports that arrive before that deploy are answered 200 and logged as ignored by the old release, and JustCall doesn't send them again. 2.3b adds `drizzle/0011_missed_calls.sql`: three columns on `calls` (`call_type` and `missed_reason`, nullable text; `missed`, boolean, not null, default false; a constant default, so no table rewrite on Postgres 11+) and a partial index on `started_at` where `missed`; the previous release ignores them. The `wrong_number` Review reason was already in the enum (since `0001`), so no enum change.
 
-**API key (`JUSTCALL_API_KEY`, `JUSTCALL_API_SECRET`).** Optional, and not used by anything yet: calls, recording links and AI reports all arrive through the webhook, so nothing in Calls or the lead's Calls panel is missing without them. (The webhook's own secret, `JUSTCALL_WEBHOOK_SECRET`, is the same API Secret and is required.) A later unit that calls JustCall's API, such as exporting leads to JustCall, will need them.
+**API key (`JUSTCALL_API_KEY`, `JUSTCALL_API_SECRET`).** Used only by Export to JustCall (unit 2.4, below): calls, recording links and AI reports all arrive through the webhook, so nothing in Calls or the lead's Calls panel needs them. (The webhook's own secret, `JUSTCALL_WEBHOOK_SECRET`, is the same API Secret and is required.)
 
 **Body size.** AI reports carry the whole transcript, so the webhook accepts bodies up to 4 MB (call events are a few KB).
+
+## Export to JustCall
+
+Since unit 2.4, people can send leads to JustCall as contacts (bulk bar on Organizations and Interested; the JustCall row on the record and the slide-over). Do-not-call leads, and leads paused by an open "Phone matches a do-not-call lead" Review item, are never sent; the server refuses them. What is sent and how it works: `docs/architecture.md`, "Export to JustCall".
+
+**1. Variables on `crm-app`** (per environment; values from the developer's `.env` with `railway variables --set`, never in the repo): `JUSTCALL_API_KEY` and `JUSTCALL_API_SECRET`, the team's JustCall API key and its secret (JustCall: profile icon → **APIs and Webhooks**). Staging has them already; set them on production at release. Also check that `AUTH_URL` is the environment's public URL: the note written on each JustCall contact links to `<AUTH_URL>/organizations/<id>` (without `AUTH_URL`, a deployed build writes the note with no link; it never takes the address from the request's headers). Without the key and secret the export answers "JustCall export is not set up on this server", and nothing is sent.
+
+**2. Migration.** `drizzle/0012_justcall_export.sql`: a new `history_kind` value `justcall_export` (`ALTER TYPE … ADD VALUE`, not used in the same migration) and three nullable columns on `leads` (`justcall_contact_id` text, `justcall_exported_at` timestamptz, `justcall_exported_by_id` uuid with a foreign key to `users`, `ON DELETE SET NULL`). No default, no table rewrite; the previous release ignores them, so a rollback of the app needs nothing (a rolled-back app would show a `justcall_export` timeline row as a plain status line).
+
+**3. Check it on staging.** Staging's JustCall key is the team's real account, so an export there creates or updates **real JustCall contacts** that every agent sees. Use a test organization with a number you own:
+
+1. Add an organization by hand on staging with a person name, a phone you own and an email; open its record. The **JustCall** row says "Not in JustCall yet".
+2. **Export to JustCall**. The row says "In JustCall since …", the timeline says "Exported to JustCall by <you>", and an open Organizations table shows "In JustCall" on the row. In JustCall → Contacts the contact has the person's name, the organization as company, the number and the note "ProperlyPR CRM · New · Unassigned · <record link>".
+3. Edit the person's name in the CRM and choose **Update in JustCall**: the same contact changes (no second contact). Check whether JustCall kept the earlier note too (notes on an update appear to be added, not replaced; not verified).
+4. Select it with a do-not-call lead on Organizations and **Export to JustCall**: the result lists the do-not-call lead as "Do not call: never sent to JustCall", and JustCall has no contact for that number from this export.
+5. Delete the test contact in JustCall afterwards (the CRM never deletes JustCall contacts).
+
+**Rate limits.** JustCall allows a number of API requests per hour and per minute (by plan; the team's key reported 3,600 an hour and 60 a minute on 2026-12-20). A new contact takes two requests (look up the number, create), an update one or two. The export waits when the per-minute allowance is used up, stops when the hourly one is (saying when it resets), and stops after 2 minutes in any case; the leads not reached are listed as "Not sent", to export again. So 200 new leads at once may take two or three goes.
+
+**What the errors mean.** "JustCall refused the CRM's API key (HTTP 401)": the key or secret on `crm-app` is wrong or was revoked; the export stops at the first lead. "JustCall's API rate limit was reached" / "hourly API limit … used up": wait and export the rest. "JustCall had a problem (HTTP 5xx)" or "didn't answer within 15 seconds": JustCall's side; that lead is skipped and the rest go on. "JustCall refused it (HTTP 400): …": JustCall's own reason for that contact. The app never logs or shows the key or the secret.
 
 ## Known limits
 
@@ -160,3 +180,5 @@ Use one URL per environment; staging and production are separate JustCall regist
 - `justcall_webhook_events` keeps one row per delivery and nothing deletes them yet; a clean-up of old rows can come later.
 - The **Recording** link on Calls is JustCall's own recording URL from the call event, opened in a new tab. Whether it plays for anyone with the link or asks for a JustCall login, and how long it stays valid, isn't documented; check one on staging. The CRM never downloads or stores recordings.
 - AI-report transcripts are kept on the call with no clean-up yet (about 100 KB for an hour's call).
+- Export to JustCall only adds and updates contacts. Moving a lead to Trash or marking it do not call does **not** remove or tag its contact in JustCall (a later unit may); remove it in JustCall by hand if needed. The record says so on a do-not-call lead that was exported earlier.
+- What JustCall does with an update's empty `last_name` or `email`, whether an update adds a note or replaces the notes, and whether a contact created "for all agents" is one contact or one per agent, are not documented and were not tried against the real account (only read-only requests were); check them with the staging steps above.

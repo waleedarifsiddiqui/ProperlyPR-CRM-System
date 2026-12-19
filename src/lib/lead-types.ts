@@ -40,6 +40,11 @@ export interface LeadSummary {
    * outreach on its own (src/server/outreach.ts).
    */
   outreachBlock: OutreachBlock | null;
+  /**
+   * When the lead was last sent to JustCall as a contact (unit 2.4), ISO
+   * instant, or null if never. Screens show "In JustCall since …".
+   */
+  justcallExportedAt: string | null;
   assignedRepId: string | null;
   assignedRepName: string | null;
   /** The CSV import that created the organization, if any (the batch filter). */
@@ -53,8 +58,17 @@ export interface LeadSummary {
  * "edit": someone changed the organization's or contact's details (unit 1.5).
  * "trashed" / "restored": moved to Trash and back; "dnc_cleared": an admin
  * cleared the do-not-call flag, with their reason as the note (unit 1.7).
+ * "justcall_export": someone sent the lead to JustCall as a contact (unit 2.4).
  */
-export type TimelineKind = "status_change" | "note" | "assignment" | "edit" | "trashed" | "restored" | "dnc_cleared";
+export type TimelineKind =
+  | "status_change"
+  | "note"
+  | "assignment"
+  | "edit"
+  | "trashed"
+  | "restored"
+  | "dnc_cleared"
+  | "justcall_export";
 
 export interface TimelineEntry {
   id: string;

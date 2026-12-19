@@ -1,0 +1,140 @@
+import { connection } from "next/server";
+import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
+
+/**
+ * A fake JustCall contacts API for the end-to-end tests only (unit 2.4; see
+ * src/server/test-routes.ts: a production build compiles this to "not found").
+ * The Playwright server points `JUSTCALL_API_BASE_URL` here, so Export to
+ * JustCall runs end to end without ever calling the real api.justcall.io.
+ *
+ * - GET  /api/test/justcall/v2.1/contacts?contact_number=…  list by number
+ * - POST /api/test/justcall/v2.1/contacts                    create
+ * - PUT  /api/test/justcall/v2.1/contacts                    update by id
+ * - GET  /api/test/justcall/requests                         what the CRM sent (for assertions)
+ *
+ * It answers like the real API was seen to (401 `{"status":"failed","message":"Unauthorized"}`
+ * without the right key, 400 "Contact not found" for an unknown id) and keeps
+ * everything in memory for the life of the dev server.
+ */
+
+interface FakeContact {
+  id: number;
+  first_name: string;
+  last_name: string;
+  name: string;
+  contact_number: string;
+  email: string;
+  company: string;
+  notes: { id: number; description: string }[];
+  parent_contact_id: number | null;
+  agent_id: number;
+}
+
+interface FakeState {
+  nextId: number;
+  contacts: FakeContact[];
+  requests: { method: string; path: string; query: Record<string, string>; body: unknown }[];
+}
+
+const store = globalThis as unknown as { __fakeJustCall?: FakeState };
+function state(): FakeState {
+  store.__fakeJustCall ??= { nextId: 5000, contacts: [], requests: [] };
+  return store.__fakeJustCall;
+}
+
+const digits = (value: unknown) => (typeof value === "string" ? value.replace(/\D/g, "").slice(-10) : "");
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+function authorized(request: Request): boolean {
+  const expected = `${process.env.JUSTCALL_API_KEY ?? ""}:${process.env.JUSTCALL_API_SECRET ?? ""}`;
+  return expected !== ":" && request.headers.get("authorization") === expected;
+}
+
+function rateHeaders(): HeadersInit {
+  return {
+    "x-rate-limit-burst-limit": "60",
+    "x-rate-limit-burst-remaining": "59",
+    "x-rate-limit-burst-reset": "60",
+    "x-rate-limit-limit": "3600",
+    "x-rate-limit-remaining": "3599",
+    "x-rate-limit-reset": "3600",
+  };
+}
+
+async function handle(request: Request, path: string[]): Promise<Response> {
+  await connection();
+  if (!areTestRoutesEnabled()) return testRouteNotFound();
+  const route = path.join("/");
+  const url = new URL(request.url);
+  const s = state();
+
+  if (route === "requests" && request.method === "GET") {
+    return Response.json({ requests: s.requests, contacts: s.contacts }, { headers: { "Cache-Control": "no-store" } });
+  }
+  if (route !== "v2.1/contacts") return Response.json({ status: "failed", message: "Not found" }, { status: 404 });
+  if (!authorized(request)) return Response.json({ status: "failed", message: "Unauthorized" }, { status: 401 });
+
+  const body = request.method === "GET" ? null : ((await request.json().catch(() => null)) as Record<string, unknown> | null);
+  s.requests.push({ method: request.method, path: route, query: Object.fromEntries(url.searchParams), body });
+
+  if (request.method === "GET") {
+    const number = digits(url.searchParams.get("contact_number"));
+    const data = number ? s.contacts.filter((c) => digits(c.contact_number) === number) : s.contacts.slice(0, 50);
+    return Response.json(
+      { status: "success", count: data.length, current_page: 0, per_page: 50, next_page_link: "", prev_page_link: "", data },
+      { headers: rateHeaders() },
+    );
+  }
+  if (!body) return Response.json({ status: "failed", message: "Invalid JSON" }, { status: 400 });
+
+  if (request.method === "POST") {
+    if (!text(body.first_name) || !text(body.contact_number)) {
+      return Response.json({ status: "failed", message: "first_name and contact_number are required" }, { status: 400 });
+    }
+    const contact: FakeContact = {
+      id: s.nextId++,
+      first_name: text(body.first_name),
+      last_name: text(body.last_name),
+      name: `${text(body.first_name)} ${text(body.last_name)}`.trim(),
+      contact_number: text(body.contact_number),
+      email: text(body.email),
+      company: text(body.company),
+      notes: text(body.notes) ? [{ id: s.nextId++, description: text(body.notes) }] : [],
+      parent_contact_id: null,
+      agent_id: 1,
+    };
+    s.contacts.push(contact);
+    return Response.json({ status: "success", data: [contact] }, { headers: rateHeaders() });
+  }
+
+  if (request.method === "PUT") {
+    const contact = s.contacts.find((c) => c.id === Number(body.id));
+    if (!contact) return Response.json({ status: "failed", message: "Contact not found" }, { status: 400 });
+    for (const key of ["first_name", "last_name", "email", "company", "contact_number"] as const) {
+      if (typeof body[key] === "string") contact[key] = body[key] as string;
+    }
+    contact.name = `${contact.first_name} ${contact.last_name}`.trim();
+    if (Array.isArray(body.notes)) {
+      for (const n of body.notes) {
+        const note = text((n as { note?: unknown })?.note);
+        if (note) contact.notes.push({ id: s.nextId++, description: note });
+      }
+    }
+    return Response.json({ status: "success", data: [contact] }, { headers: rateHeaders() });
+  }
+  return Response.json({ status: "failed", message: "Method not allowed" }, { status: 405 });
+}
+
+type Context = RouteContext<"/api/test/justcall/[...path]">;
+
+export async function GET(request: Request, { params }: Context) {
+  return handle(request, (await params).path);
+}
+
+export async function POST(request: Request, { params }: Context) {
+  return handle(request, (await params).path);
+}
+
+export async function PUT(request: Request, { params }: Context) {
+  return handle(request, (await params).path);
+}

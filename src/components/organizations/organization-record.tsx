@@ -17,6 +17,7 @@ import {
   sentenceCase,
   titleCase,
 } from "@/components/leads/lead-record-parts";
+import { JustCallValue } from "@/components/leads/justcall-export";
 import { LeadWork } from "@/components/leads/lead-work";
 import { OutreachBanner } from "@/components/leads/outreach-banner";
 import { LeadCallsPanel } from "@/components/calls/lead-calls-panel";
@@ -300,6 +301,10 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
             </Row>
             <Row term="Email allowed">{{ yes: "Yes", no: "No", unknown: "Not known yet" }[lead.emailAllowed]}</Row>
             <Row term="Permission evidence">{lead.permissionEvidence ?? none}</Row>
+            {/* Unit 2.4: no Export button for do-not-call or paused leads; the server refuses them anyway. */}
+            <Row term="JustCall">
+              <JustCallValue lead={lead} />
+            </Row>
           </dl>
         </section>
       ) : null}

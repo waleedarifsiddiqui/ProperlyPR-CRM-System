@@ -75,9 +75,15 @@ Two environment variables:
 - `JUSTCALL_WEBHOOK_SECRET`: the **API Secret** of the team's JustCall API key (JustCall: profile icon → APIs and Webhooks). JustCall signs every delivery with it. Without it the webhook answers 503 to everything.
 - `JUSTCALL_WEBHOOK_URL`: the exact URL registered in JustCall, e.g. `https://crm.properlypr.com/api/justcall/webhook`. It is part of what JustCall signs. If unset, the URL in the delivery is used.
 
-`JUSTCALL_API_KEY` and `JUSTCALL_API_SECRET` are not used yet: the calls, recordings links and AI notes all arrive through the webhook, so nothing is missing without them.
-
 How to register the webhook in JustCall, and which events to subscribe to: `docs/deployment.md`, "JustCall webhook". How it works: `docs/architecture.md`, "JustCall". Locally there is nothing to set up; the tests sign deliveries themselves.
+
+### Export to JustCall
+
+**Export to JustCall** sends leads to JustCall as contacts, so a rep calling from JustCall's apps sees the organization and the person instead of a stale name from an older import. It is in the bulk bar of **Organizations** and **Interested leads** (select rows), and in the **JustCall** row of a lead's record and slide-over, which then says "In JustCall since Dec 20, 2026, 3:10 PM ET" (and offers **Update in JustCall**). Everyone exports the leads they can see. **Do-not-call leads, and leads paused because their phone matches a do-not-call lead, are never sent**: the server refuses them even when selected, and the result lists them as skipped with the reason, together with leads without a phone and any JustCall error. Exporting again updates the same JustCall contact rather than adding another. What is sent: the person's name (or the organization's), the organization as company, the phone with +1, the working email when email is allowed, and a note "ProperlyPR CRM · status · rep" with the record's link; nothing else. Details in `docs/architecture.md`, "Export to JustCall".
+
+Two more environment variables, needed only for this:
+
+- `JUSTCALL_API_KEY` and `JUSTCALL_API_SECRET`: the team's JustCall API key and secret (the same API Secret as `JUSTCALL_WEBHOOK_SECRET`). Without them, Export to JustCall says "JustCall export is not set up on this server". With them in your `.env`, `npm run dev` exports to the **real** JustCall account; the tests never do (Vitest replaces `fetch`, and the Playwright server uses a fake JustCall at `/api/test/justcall`).
 
 ## Database
 
@@ -115,7 +121,7 @@ npm run db:wipe -- --yes-delete-all-records      # deletes it
 ## Using the workspace
 
 - **Today** is the day in Eastern time: who to call next, agreed call-back times on a day rail, what is due, overdue follow-ups and what changed today.
-- **Organizations** has a table (sort, filter, search, saved views, bulk status and rep changes, Download CSV of the current filter) and a board (`?view=board`): drag a card to another column on a computer, or use **Move to** on a phone. **Interested leads** is the same table limited to the warm statuses: Interested, Requested more info, Email requested and Meeting booked.
+- **Organizations** has a table (sort, filter, search, saved views, bulk status and rep changes, **Export to JustCall**, Download CSV of the current filter) and a board (`?view=board`): drag a card to another column on a computer, or use **Move to** on a phone. **Interested leads** is the same table limited to the warm statuses: Interested, Requested more info, Email requested and Meeting booked.
 - **Add organization** (on Organizations) adds one by hand: the same fields as editing an organization, plus phone and emails. It starts as New, assigned to you (admins and people with "Can assign reps" can pick anyone, or nobody). If the CRM already has an organization with the same EIN, the same name and domain, or the same phone, you are warned, with a link to it when it is yours to see, and can still choose **Add anyway**.
 - Click any lead to open it in a slide-over: change its status (with a note if you like), add a note, edit its next step, due date, agreed time (Eastern) and work tab, mark it do not call, and see its timeline. **Open full record** shows the same controls with every field of the organization. Do-not-call leads show a banner and have no call or email links, and are left out of CSV downloads.
 - **Trash.** **Move to Trash** is at the bottom of an organization's record and in the lead's slide-over (also from a board card); admins can also select several rows in the table and move them at once. Nothing is ever deleted for good: **Trash** (`/trash`) lists what was moved there, by whom and when, with **Restore**. A restored organization comes back with its status, do-not-call flag and timeline as they were. While in Trash it is left out of every list, Today, Review and downloads.

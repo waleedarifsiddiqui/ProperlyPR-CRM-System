@@ -374,6 +374,7 @@ function ChangeLine({ change, fresh }: { change: ChangeEntry; fresh: boolean }) 
   else if (change.kind === "trashed") what = <>moved to Trash:</>;
   else if (change.kind === "restored") what = <>restored from Trash:</>;
   else if (change.kind === "dnc_cleared") what = <>cleared do not call on</>;
+  else if (change.kind === "justcall_export") what = <>exported to JustCall:</>;
   else if (change.fromStatus === null) what = <>added</>;
   else what = <>moved</>;
   return (

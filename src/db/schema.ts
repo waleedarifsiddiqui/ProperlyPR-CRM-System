@@ -151,6 +151,8 @@ export const historyKind = pgEnum("history_kind", [
   "trashed",
   "restored",
   "dnc_cleared",
+  // Unit 2.4 (migration `0012`): someone sent the lead to JustCall as a contact.
+  "justcall_export",
 ]);
 /**
  * Why a record is on Review. Unit 2.3c (migration `0010`) adds
@@ -275,6 +277,17 @@ export const leads = pgTable(
     assignedRepId: uuid("assigned_rep_id").references(() => users.id, { onDelete: "set null" }),
     /** Goes up by one on every change; live updates use it to ignore stale events. */
     version: integer("version").notNull().default(1),
+    /**
+     * Export to JustCall (unit 2.4, migration `0012`): the id of the JustCall
+     * contact this lead was last sent to (JustCall's number, as text), when and
+     * by whom. A re-export updates that contact instead of adding another.
+     * Null until the lead is first exported.
+     */
+    justcallContactId: text("justcall_contact_id"),
+    justcallExportedAt: timestamp("justcall_exported_at", { withTimezone: true }),
+    justcallExportedById: uuid("justcall_exported_by_id").references((): AnyPgColumn => users.id, {
+      onDelete: "set null",
+    }),
     ...timestamps,
     ...softDelete,
   },

@@ -1,5 +1,12 @@
 import { defineConfig, devices } from "@playwright/test";
-import { E2E_ADMIN_EMAIL, E2E_JUSTCALL_SECRET, E2E_JUSTCALL_WEBHOOK_URL } from "./tests/e2e/helpers/accounts";
+import {
+  E2E_ADMIN_EMAIL,
+  E2E_JUSTCALL_API_BASE_URL,
+  E2E_JUSTCALL_API_KEY,
+  E2E_JUSTCALL_API_SECRET,
+  E2E_JUSTCALL_SECRET,
+  E2E_JUSTCALL_WEBHOOK_URL,
+} from "./tests/e2e/helpers/accounts";
 
 /** Signs the test server's session cookies. Test-only; not a real secret. */
 const E2E_AUTH_SECRET = "e2e-only-secret-not-used-anywhere-else-0123456789";
@@ -72,6 +79,13 @@ export default defineConfig({
       // The JustCall webhook (unit 2.1): tests sign deliveries with these.
       JUSTCALL_WEBHOOK_SECRET: E2E_JUSTCALL_SECRET,
       JUSTCALL_WEBHOOK_URL: E2E_JUSTCALL_WEBHOOK_URL,
+      // Export to JustCall (unit 2.4): test-only credentials, and JustCall's
+      // API replaced by the fake at /api/test/justcall (src/server/justcall-api.ts
+      // honours the base URL only where the test routes are on). These win
+      // over the developer's .env, so the e2e run never calls the real API.
+      JUSTCALL_API_KEY: E2E_JUSTCALL_API_KEY,
+      JUSTCALL_API_SECRET: E2E_JUSTCALL_API_SECRET,
+      JUSTCALL_API_BASE_URL: E2E_JUSTCALL_API_BASE_URL,
     },
   },
 });

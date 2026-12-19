@@ -11,6 +11,15 @@ export const E2E_JUSTCALL_SECRET = "e2e-justcall-secret-not-used-anywhere-else";
 export const E2E_JUSTCALL_WEBHOOK_URL = "http://localhost:3100/api/justcall/webhook";
 
 /**
+ * Export to JustCall (unit 2.4) on the e2e server: a test-only key and secret,
+ * and JustCall's API replaced by the fake at /api/test/justcall (never the
+ * real api.justcall.io, whatever the developer's .env holds).
+ */
+export const E2E_JUSTCALL_API_KEY = "e2e-justcall-api-key";
+export const E2E_JUSTCALL_API_SECRET = "e2e-justcall-api-secret";
+export const E2E_JUSTCALL_API_BASE_URL = "http://localhost:3100/api/test/justcall";
+
+/**
  * A properlypr.com address that is not an initial admin, so it signs up as a
  * pending rep. Unique per test project and run so parallel tests don't share it.
  */

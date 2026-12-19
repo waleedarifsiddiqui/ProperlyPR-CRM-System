@@ -50,6 +50,8 @@ export const summaryColumns = {
   dncPhoneReviewOpen: sql<boolean>`exists (select 1 from ${reviewItems} where ${reviewItems.leadId} = ${leads.id} and ${reviewItems.reason} = 'dnc_phone' and ${reviewItems.resolvedAt} is null)`.mapWith(
     Boolean,
   ),
+  /** When the lead was last exported to JustCall (unit 2.4). */
+  justcallExportedAt: leads.justcallExportedAt,
   assignedRepId: leads.assignedRepId,
   repName: users.name,
   repEmail: users.email,
@@ -81,6 +83,7 @@ export function toSummary(row: SummaryRow): LeadSummary {
     agreedTime: row.agreedTime ? row.agreedTime.toISOString() : null,
     doNotCall: Boolean(row.doNotCall),
     outreachBlock: outreachBlock({ doNotCall: Boolean(row.doNotCall), dncPhoneReviewOpen: Boolean(row.dncPhoneReviewOpen) }),
+    justcallExportedAt: row.justcallExportedAt ? row.justcallExportedAt.toISOString() : null,
     assignedRepId: row.assignedRepId ?? null,
     assignedRepName: row.repEmail ? displayName({ name: row.repName ?? null, email: row.repEmail }) : null,
     importBatchId: row.importBatchId ?? null,

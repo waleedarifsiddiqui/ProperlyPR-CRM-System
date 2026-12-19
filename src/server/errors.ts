@@ -64,6 +64,18 @@ export class OutreachPausedError extends DoNotCallError {
   }
 }
 
+/**
+ * An integration this server would need isn't set up (unit 2.4: Export to
+ * JustCall without `JUSTCALL_API_KEY` / `JUSTCALL_API_SECRET`). The message
+ * names what is missing, never a value.
+ */
+export class NotConfiguredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NotConfiguredError";
+  }
+}
+
 /** Errors whose message is safe and useful to show to the person. */
 export function isExpectedError(error: unknown): error is Error {
   return (
@@ -71,6 +83,7 @@ export function isExpectedError(error: unknown): error is Error {
     error instanceof NotFoundError ||
     error instanceof InvalidInputError ||
     error instanceof ConflictError ||
-    error instanceof DoNotCallError
+    error instanceof DoNotCallError ||
+    error instanceof NotConfiguredError
   );
 }
