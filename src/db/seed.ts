@@ -22,7 +22,7 @@ async function main() {
     await handle.migrate();
     const summary = await seedDatabase(handle.db);
     console.log(
-      `Seeded: ${summary.organizations} organizations, ${summary.leads} leads, ` +
+      `Seeded: ${summary.organizations} organizations (${summary.inTrash} in Trash), ${summary.leads} leads, ` +
         `${summary.history} timeline entries, ${summary.users} approved users.`,
     );
   } finally {

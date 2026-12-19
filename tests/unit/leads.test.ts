@@ -61,6 +61,8 @@ async function leadOf(repId: string | null) {
       and(
         repId === null ? sql`${leads.assignedRepId} is null` : eq(leads.assignedRepId, repId),
         eq(leads.doNotCall, false),
+        // The seed keeps two organizations in Trash; tests work on live leads.
+        isNull(leads.deletedAt),
       ),
     )
     .limit(1);
@@ -422,6 +424,25 @@ describe("filters, search and sort", () => {
     expect(byPerson.rows.map((r) => r.organizationName)).toEqual(["16 CRESCENT AVENUE INC"]);
     const wildcard = await listLeads(q({ q: "%" }), { now: NOW });
     expect(wildcard.total).toBe(0);
+  });
+
+  it("the palette finds an organization whose name has digits, not every lead with those digits in its phone (unit 1.8)", async () => {
+    // "E2E" + "00900" used to become the phone search "200900", which is in
+    // 101 INC's (609) 520-0900; 101 INC sorts first, so Enter opened it.
+    const name = "E2E Palette 00900 phone";
+    const [org] = await db().insert(organizations).values({ name }).returning();
+    await db().insert(leads).values({ organizationId: org.id, phone: "6095550100" });
+    try {
+      const found = await searchWorkspace(name);
+      expect(found.leads.map((l) => l.organizationName)).toEqual([name]);
+      expect((await listLeads(q({ q: name }), { now: NOW })).rows.map((r) => r.organizationName)).toEqual([name]);
+      // Written like a phone number, digits still search phones.
+      expect((await searchWorkspace("520-0900")).leads.map((l) => l.organizationName)).toEqual(["101 INC"]);
+    } finally {
+      // Other tests count the seed's 60 leads.
+      await db().delete(leads).where(eq(leads.organizationId, org.id));
+      await db().delete(organizations).where(eq(organizations.id, org.id));
+    }
   });
 
   it("sorts by organization in either direction and pages", async () => {

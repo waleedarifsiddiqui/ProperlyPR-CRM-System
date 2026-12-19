@@ -10,8 +10,8 @@ import { expectNoHorizontalOverflow, signInAs, signInAsAdmin } from "./helpers/a
  * to someone else (bulk assign and CSV import).
  *
  * Each test makes its own organizations (test-only fixtures route or the
- * import endpoint). Names end in letters only: the list search treats any
- * three digits as a phone number.
+ * import endpoint). Names end in letters only (until unit 1.8 the list
+ * search treated any three digits as a phone number).
  */
 
 type Fixture = { leadId: string; organizationId: string; name: string };

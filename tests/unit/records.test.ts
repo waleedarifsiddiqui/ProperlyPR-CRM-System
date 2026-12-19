@@ -63,7 +63,7 @@ let n = 0;
 
 const q = (overrides: Partial<LeadQuery> = {}): LeadQuery => ({ ...EMPTY_QUERY, ...overrides });
 
-/** Letters only: the list search reads three digits as a phone. */
+/** Letters only (until unit 1.8 the list search read any three digits as a phone). */
 function tag(): string {
   n++;
   return `Recordsunit ${String.fromCharCode(97 + (n % 26))}${String.fromCharCode(97 + Math.floor(n / 26) % 26)}x`;

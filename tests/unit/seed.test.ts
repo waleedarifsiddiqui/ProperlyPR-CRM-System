@@ -1,13 +1,32 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { asc, eq, sql } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { describe, expect, it, vi } from "vitest";
 import { leadStatusHistory, leads, organizations, users } from "@/db/schema";
 import { seedDatabase, seedId, WORK_TABS } from "@/db/seed-data";
 import { parseCsv } from "@/lib/csv";
+import { EMPTY_QUERY } from "@/lib/lead-query";
 import { LEAD_STATUSES } from "@/lib/status-values";
 import { easternDate } from "@/lib/time";
+import { listDoNotCall } from "@/server/do-not-call";
+import { getToday, listLeads } from "@/server/leads";
+import { listTrash } from "@/server/trash";
 import { setupTestDb } from "../helpers/db";
+import { userByEmail, type TestSession } from "../helpers/session";
+
+// The Trash and Do Not Call pages read the seed through the server functions,
+// with requireUser() mocked as in records.test.ts.
+const session = vi.hoisted(() => ({ user: null, db: null }) as TestSession);
+vi.mock("@/server/auth", () => ({
+  requireUser: vi.fn(async () => {
+    if (!session.user) throw new Error("NEXT_REDIRECT /sign-in");
+    return session.user;
+  }),
+}));
+vi.mock("@/db/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/db/client")>()),
+  getDb: async () => session.db,
+}));
 
 const db = setupTestDb();
 const NOW = new Date("2026-12-19T15:00:00Z");
@@ -33,11 +52,15 @@ describe("seedDatabase", () => {
     expect((await counts()).organizations).toBe(0);
   });
 
-  it("creates the team, ~60 organizations with one lead each, and their history", async () => {
-    await seedDatabase(db(), { now: NOW, env: { NODE_ENV: "test" } });
+  it("creates the team, 60 organizations with one lead each (and two more in Trash), and their history", async () => {
+    const summary = await seedDatabase(db(), { now: NOW, env: { NODE_ENV: "test" } });
     const c = await counts();
-    expect(c.organizations).toBe(60);
-    expect(c.leads).toBe(60);
+    expect(c.organizations).toBe(62);
+    expect(c.leads).toBe(62);
+    expect(summary).toMatchObject({ organizations: 62, leads: 62, inTrash: 2, users: 5 });
+    // Outside Trash: the 60 every list and test counts on.
+    const live = await db().select({ id: leads.id }).from(leads).where(isNull(leads.deletedAt));
+    expect(live).toHaveLength(60);
     expect(c.history).toBeGreaterThanOrEqual(60);
     expect(c.review).toBeGreaterThan(0);
 
@@ -113,5 +136,90 @@ describe("seedDatabase", () => {
       expect(history.at(-1)!.toStatus).toBe(lead.status);
       for (const h of history) expect(h.createdAt.getTime()).toBeLessThanOrEqual(NOW.getTime());
     }
+  });
+
+  it("gives every do-not-call lead the entry that marked it: who, when and why", async () => {
+    const flagged = await db().select().from(leads).where(eq(leads.doNotCall, true));
+    expect(flagged.length).toBeGreaterThan(1);
+    const reasons = new Set<string>();
+    for (const lead of flagged) {
+      const marks = await db()
+        .select()
+        .from(leadStatusHistory)
+        .where(and(eq(leadStatusHistory.leadId, lead.id), eq(leadStatusHistory.marksDoNotCall, true)));
+      expect(marks).toHaveLength(1);
+      expect(marks[0]).toMatchObject({ kind: "status_change", toStatus: "do_not_call" });
+      expect(marks[0].changedById).not.toBeNull();
+      expect(marks[0].note?.trim()).toBeTruthy();
+      reasons.add(marks[0].note!);
+    }
+    expect(reasons.size).toBeGreaterThan(1);
+  });
+
+  it("puts two organizations in Trash, with who moved them, a Trash entry on the timeline, and keeps them off every list", async () => {
+    const trashed = await db().select().from(organizations).where(isNotNull(organizations.deletedAt)).orderBy(asc(organizations.name));
+    expect(trashed.map((o) => o.name)).toEqual(["Bayonne Chess Club", "Union City Auto Detailing"]);
+    const sehar = await userByEmail(db(), "sehar@properlypr.com");
+    const waleed = await userByEmail(db(), "waleed@properlypr.com");
+    expect(trashed.map((o) => [o.assignedRepId, o.deletedById])).toEqual([
+      [sehar.id, sehar.id],
+      [null, waleed.id],
+    ]);
+    for (const org of trashed) {
+      const [lead] = await db().select().from(leads).where(eq(leads.organizationId, org.id));
+      // Restore brings back the leads that went to Trash at the same moment.
+      expect(lead.deletedAt?.getTime()).toBe(org.deletedAt!.getTime());
+      expect(lead.deletedById).toBe(org.deletedById);
+      expect(lead.doNotCall).toBe(false);
+      expect(org.deletedAt!.getTime()).toBeLessThan(NOW.getTime());
+      const [last] = await db()
+        .select()
+        .from(leadStatusHistory)
+        .where(eq(leadStatusHistory.leadId, lead.id))
+        .orderBy(sql`${leadStatusHistory.createdAt} desc`)
+        .limit(1);
+      expect(last).toMatchObject({ kind: "trashed", fromStatus: lead.status, toStatus: lead.status, changedById: org.deletedById });
+      expect(last.createdAt.getTime()).toBe(org.deletedAt!.getTime());
+    }
+
+    session.db = db();
+    session.user = waleed;
+    const all = await listLeads({ ...EMPTY_QUERY }, { now: NOW });
+    expect(all.total).toBe(60);
+    const today = await getToday({ now: NOW });
+    const onToday = [...today.agreed, ...today.dueToday, ...today.overdue].map((l) => l.organizationName);
+    for (const org of trashed) {
+      expect(all.rows.map((r) => r.organizationName)).not.toContain(org.name);
+      expect(onToday).not.toContain(org.name);
+      expect(today.changes.map((c) => c.organizationName)).not.toContain(org.name);
+    }
+  });
+
+  it("fills the Trash and Do Not Call pages on a fresh seed, by the pages' own rules", async () => {
+    session.db = db();
+    const waleed = await userByEmail(db(), "waleed@properlypr.com");
+    const sehar = await userByEmail(db(), "sehar@properlypr.com");
+
+    session.user = waleed;
+    const adminTrash = await listTrash();
+    expect(adminTrash.items.map((i) => [i.name, i.deletedByName, i.canRestore])).toEqual([
+      ["Union City Auto Detailing", "Waleed", true],
+      ["Bayonne Chess Club", "Sehar", true],
+    ]);
+    const adminDnc = await listDoNotCall();
+    expect(adminDnc.items.length).toBeGreaterThan(1);
+    for (const item of adminDnc.items) {
+      expect(item.markedAt).not.toBeNull();
+      expect(item.markedBy).toBeTruthy();
+      expect(item.reason).toBeTruthy();
+    }
+
+    // Sehar restores what she moved herself; an admin's move only an admin can undo.
+    session.user = sehar;
+    const repTrash = await listTrash();
+    expect(repTrash.items.map((i) => [i.name, i.deletedByYou, i.canRestore])).toEqual([
+      ["Union City Auto Detailing", false, false],
+      ["Bayonne Chess Club", true, true],
+    ]);
   });
 });

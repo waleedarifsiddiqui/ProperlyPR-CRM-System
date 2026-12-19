@@ -7,26 +7,14 @@
  * running this against the embedded database. (`npm run dev` also applies
  * pending migrations to PGlite by itself when it first uses the database.)
  */
-import { createDatabase, resolveDriverConfig, type DriverConfig } from "./client";
+import { createDatabase, describeDatabase, resolveDriverConfig } from "./client";
 import { loadScriptEnv } from "./load-env";
-
-function describeTarget(config: DriverConfig): string {
-  if (config.driver === "pglite") {
-    return `PGlite (${config.dataDir ?? "in memory"})`;
-  }
-  try {
-    const url = new URL(config.connectionString);
-    return `Postgres (${url.host}${url.pathname})`;
-  } catch {
-    return "Postgres";
-  }
-}
 
 async function main() {
   loadScriptEnv();
   const config = resolveDriverConfig();
   const handle = createDatabase(config);
-  console.log(`Applying migrations to ${describeTarget(config)} ...`);
+  console.log(`Applying migrations to ${describeDatabase(config)} ...`);
   try {
     await handle.migrate();
     console.log("Migrations are up to date.");

@@ -65,16 +65,36 @@ export function LiveSignal() {
   );
 }
 
+const noSubscribe = () => () => {};
+
+/**
+ * False in the server HTML and while React hydrates it, true after. Until the
+ * shell is hydrated, Search has no click handler and Ctrl/âŒ˜ K no listener: a
+ * tap in that window would be lost without a word. So the Search buttons are
+ * unavailable until then (as the board's column select is, unit 1.6), and
+ * once they are available the shortcuts work too: both come with the same
+ * hydration of the workspace shell.
+ */
+function useHydrated(): boolean {
+  return useSyncExternalStore(
+    noSubscribe,
+    () => true,
+    () => false,
+  );
+}
+
 /** Opens the command palette. Wide: a search field look-alike; phone: an icon button. */
 export function SearchButton({ compact = false }: { compact?: boolean }) {
   const { openPalette } = useWorkspace();
+  const hydrated = useHydrated();
   if (compact) {
     return (
       <button
         type="button"
         onClick={openPalette}
+        disabled={!hydrated}
         aria-label="Search"
-        className="inline-flex size-11 items-center justify-center rounded-chip border border-ruling bg-sheet hover:bg-wash"
+        className="inline-flex size-11 items-center justify-center rounded-chip border border-ruling bg-sheet hover:bg-wash disabled:opacity-60"
       >
         <SearchIcon />
       </button>
@@ -84,8 +104,9 @@ export function SearchButton({ compact = false }: { compact?: boolean }) {
     <button
       type="button"
       onClick={openPalette}
+      disabled={!hydrated}
       aria-keyshortcuts="Control+K Meta+K /"
-      className="flex min-h-10 w-full max-w-sm items-center gap-2 rounded-chip border border-ruling bg-sheet px-3 text-left text-sm text-copy hover:border-copy"
+      className="flex min-h-10 w-full max-w-sm items-center gap-2 rounded-chip border border-ruling bg-sheet px-3 text-left text-sm text-copy hover:border-copy disabled:opacity-60"
     >
       <SearchIcon />
       <span className="flex-1">Search or jump to</span>

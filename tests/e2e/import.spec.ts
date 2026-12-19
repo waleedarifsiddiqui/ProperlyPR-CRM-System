@@ -17,8 +17,9 @@ import { expectNoHorizontalOverflow, signInAs, signInAsAdmin } from "./helpers/a
 const SAMPLE_PATH = path.join(process.cwd(), "docs", "samples", "organizations.csv");
 
 /**
- * Letters only: the list search also matches phone numbers on any three digits
- * in the search text, so a suffix with digits could match unrelated leads.
+ * Letters only. (Until unit 1.8 the list search also matched phone numbers on
+ * any three digits in the search text, so a suffix with digits could match
+ * unrelated leads; now only a term written like a phone number does.)
  */
 function uniqueSuffix(testInfo: TestInfo): string {
   const letters = Array.from({ length: 10 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");

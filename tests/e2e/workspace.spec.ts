@@ -16,9 +16,11 @@ import { expectNoHorizontalOverflow, signInAs, signInAsAdmin } from "./helpers/a
 type Fixture = { leadId: string; organizationId: string; name: string };
 
 /**
- * Letters only after "E2E": the search also matches phone numbers on any three
- * digits in the text, so a suffix with digits (with the 2 of "E2E", "00" makes
- * "200") could match a seeded lead's phone and put it first in the palette.
+ * A random suffix of letters, so names don't collide. (Until unit 1.8 the
+ * search read any three digits in a term as a phone number, so digits here,
+ * with the 2 of "E2E", could match a seeded lead's phone and put it first in
+ * the palette. A term with letters now searches names only; the palette test
+ * uses digits on purpose.)
  */
 function uniqueName(testInfo: TestInfo, label: string): string {
   const suffix = Array.from({ length: 10 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
@@ -251,15 +253,14 @@ test("Undo in the toast puts the status back", async ({ page }, testInfo) => {
 });
 
 test("the command palette finds an organization and opens it", async ({ page, isMobile }, testInfo) => {
-  const lead = await createLead(page, { name: uniqueName(testInfo, "Palette"), status: "new" });
+  // Digits in the name on purpose: with the 2 of "E2E", "00900" used to be
+  // searched as the phone "200900", which is in the seeded 101 INC's
+  // (609) 520-0900; 101 INC sorts first, so Enter opened it instead (unit 1.8).
+  const lead = await createLead(page, { name: uniqueName(testInfo, "Palette 00900"), status: "new" });
   await page.goto("/today");
-  // The shortcut needs the page to be hydrated; the live signal shows it is.
-  await waitForLive(page);
-  if (isMobile) {
-    await page.getByRole("button", { name: "Search", exact: true }).click();
-  } else {
-    await page.keyboard.press("Control+k");
-  }
+  // No waiting for hydration: Search stays unavailable until the workspace is
+  // hydrated, and click() waits for it to be enabled.
+  await page.getByRole("button", { name: isMobile ? "Search" : "Search or jump to", exact: isMobile }).click();
   const palette = page.getByRole("dialog", { name: "Search" });
   await expect(palette).toBeVisible();
   await expectNoHorizontalOverflow(page);
@@ -289,7 +290,16 @@ test("keyboard shortcuts move between sections and list themselves", async ({ pa
   await expect(sheet).toBeHidden();
 
   await page.keyboard.press("/");
-  await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible();
+  const palette = page.getByRole("dialog", { name: "Search" });
+  await expect(palette).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(palette).toBeHidden();
+
+  // Ctrl/⌘ K opens the palette, and closes it again.
+  await page.keyboard.press("Control+k");
+  await expect(palette).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await expect(palette).toBeHidden();
 });
 
 test("dark mode stays on after a reload", async ({ page, isMobile }) => {

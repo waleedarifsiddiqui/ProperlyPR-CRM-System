@@ -21,7 +21,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { leadStatusHistory, leads, organizations, users } from "@/db/schema";
 import { ORGANIZATION_CSV_COLUMNS, toCsv } from "@/lib/csv";
-import { EXPORT_LIMIT, isUuid, PAGE_SIZE, type LeadQuery } from "@/lib/lead-query";
+import { EXPORT_LIMIT, isUuid, PAGE_SIZE, phoneSearchDigits, type LeadQuery } from "@/lib/lead-query";
 import type {
   ChangeEntry,
   LeadDetail,
@@ -153,14 +153,14 @@ function filtersFor(query: LeadQuery, today: string): SQL | undefined {
 
   if (query.q) {
     const pattern = `%${escapeLike(query.q)}%`;
-    const digits = query.q.replace(/\D/g, "");
+    const digits = phoneSearchDigits(query.q);
     conditions.push(
       or(
         ilike(organizations.name, pattern),
         ilike(leads.personName, pattern),
         ilike(leads.workingEmail, pattern),
         ilike(leads.workTab, pattern),
-        digits.length >= 3 ? like(leads.phone, `%${digits}%`) : undefined,
+        digits !== null ? like(leads.phone, `%${digits}%`) : undefined,
       ),
     );
   }

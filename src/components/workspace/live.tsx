@@ -35,7 +35,7 @@ const SEEN_LIMIT = 500;
 type ChangeListener = (event: Extract<ClientEvent, { type: "lead.changed" }>) => void;
 type UsersListener = (event: Extract<ClientEvent, { type: "users.changed" }>) => void;
 
-class LeadStore {
+export class LeadStore {
   private patches = new Map<string, LeadSummary>();
   private hidden = new Set<string>();
   /** Of `hidden`, the leads that were moved to Trash (unit 1.7), not given to another rep. */
@@ -217,6 +217,15 @@ function useStore(): LeadStore {
   return value.store;
 }
 
+/**
+ * Makes `store` the live store for the hooks below, without the stream.
+ * LiveProvider uses it; tests use it to render against a store they filled.
+ */
+export function LeadStoreProvider({ store, children }: { store: LeadStore; children: React.ReactNode }) {
+  const value = useMemo(() => ({ store }), [store]);
+  return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;
+}
+
 const REFRESH_AFTER_MS = 700;
 
 export function LiveProvider({ children }: { children: React.ReactNode }) {
@@ -298,11 +307,33 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     };
   }, [store, router]);
 
-  return <LiveContext.Provider value={{ store }}>{children}</LiveContext.Provider>;
+  return <LeadStoreProvider store={store}>{children}</LeadStoreProvider>;
 }
 
-function useStoreVersion(store: LeadStore) {
-  return useSyncExternalStore(store.subscribe, store.getSnapshot, () => 0);
+/** Never changed: what a render sees of the live store while it hydrates. */
+const HYDRATING_VIEW = new LeadStore();
+
+/**
+ * The live store as this render may read it, and its version.
+ *
+ * Hydration must reproduce the server's HTML exactly, and the server knew
+ * nothing of this tab's live changes. But a page's content streams in its own
+ * Suspense boundary and can hydrate seconds after the shell, whose
+ * LiveProvider has already opened the stream: a teammate's change (or this
+ * tab's own) can be in the store by then. Reading it during hydration laid a
+ * newer copy of a lead over the server's (another status, a hidden row, a
+ * flash), and React threw the server HTML away with a hydration error.
+ *
+ * So the hooks read the store only through this. While React hydrates,
+ * useSyncExternalStore returns the server snapshot (version 0) and the render
+ * sees an empty store, exactly as the server did; right after, React re-renders
+ * with the real version and the live changes appear. A store whose version is
+ * still 0 has never changed, so outside hydration this reads the same thing.
+ */
+function useStoreView(): { view: LeadStore; version: number } {
+  const store = useStore();
+  const version = useSyncExternalStore(store.subscribe, store.getSnapshot, () => 0);
+  return { view: version === 0 ? HYDRATING_VIEW : store, version };
 }
 
 /**
@@ -316,29 +347,26 @@ export function useLiveLeads(
   include?: (lead: LeadSummary) => boolean,
   { addNew = true }: { addNew?: boolean } = {},
 ): LeadSummary[] {
-  const store = useStore();
-  const version = useStoreVersion(store);
+  const { view, version } = useStoreView();
   return useMemo(() => {
     void version;
     const ids = new Set(serverLeads.map((l) => l.id));
     const merged = serverLeads
-      .filter((l) => !store.isHidden(l.id))
-      .map((l) => store.latest(l))
+      .filter((l) => !view.isHidden(l.id))
+      .map((l) => view.latest(l))
       .filter((l) => !include || include(l));
     if (include && addNew) {
-      for (const lead of store.patched()) {
+      for (const lead of view.patched()) {
         if (!ids.has(lead.id) && include(lead)) merged.push(lead);
       }
     }
     return merged;
-  }, [serverLeads, include, addNew, store, version]);
+  }, [serverLeads, include, addNew, view, version]);
 }
 
 /** Bumps whenever a teammate changes this lead; use as a React key to replay the flash. */
 export function useFlashKey(leadId: string): string | undefined {
-  const store = useStore();
-  useStoreVersion(store);
-  return store.flashKey(leadId);
+  return useStoreView().view.flashKey(leadId);
 }
 
 /**
@@ -346,16 +374,12 @@ export function useFlashKey(leadId: string): string | undefined {
  * was reassigned to another rep), until a later change shows it again.
  */
 export function useLeadHidden(leadId: string): boolean {
-  const store = useStore();
-  useStoreVersion(store);
-  return store.isHidden(leadId);
+  return useStoreView().view.isHidden(leadId);
 }
 
 /** True once the lead was moved to Trash (unit 1.7), until it is restored. */
 export function useLeadTrashed(leadId: string): boolean {
-  const store = useStore();
-  useStoreVersion(store);
-  return store.isTrashed(leadId);
+  return useStoreView().view.isTrashed(leadId);
 }
 
 /**
@@ -436,7 +460,6 @@ export function usePendingUsers(initial: number | null = null): number | null {
 }
 
 export function useConnection(): { state: ConnectionState; lastRemoteAt: number | null } {
-  const store = useStore();
-  useStoreVersion(store);
-  return { state: store.connection, lastRemoteAt: store.lastRemoteAt };
+  const { view } = useStoreView();
+  return { state: view.connection, lastRemoteAt: view.lastRemoteAt };
 }

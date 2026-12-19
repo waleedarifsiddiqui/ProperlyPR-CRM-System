@@ -75,6 +75,22 @@ export function resolveDriverConfig(env: Env = process.env): DriverConfig {
   return { driver: "pglite", dataDir: DEV_DATA_DIR };
 }
 
+/**
+ * Which database a script is about to work on, for its first line of output:
+ * "PGlite (.data/dev)" or "Postgres (host:port/name)". Never the password.
+ */
+export function describeDatabase(config: DriverConfig): string {
+  if (config.driver === "pglite") {
+    return `PGlite (${config.dataDir ?? "in memory"})`;
+  }
+  try {
+    const url = new URL(config.connectionString);
+    return `Postgres (${url.host}${url.pathname})`;
+  } catch {
+    return "Postgres";
+  }
+}
+
 export interface DatabaseHandle {
   db: Database;
   driver: DriverConfig["driver"];

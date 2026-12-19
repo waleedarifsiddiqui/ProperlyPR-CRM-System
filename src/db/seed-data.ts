@@ -19,12 +19,17 @@ import {
 } from "./schema";
 
 /**
- * Mock data for development and the end-to-end tests: the team, ~60
+ * Mock data for development and the end-to-end tests: the team, 60
  * organizations with one lead each spread over every status, work tab and
  * rep, due dates and agreed times around today in US Eastern, and a status
  * history for each lead.
  *
  * - The first six organizations are the rows of docs/samples/organizations.csv.
+ * - Every do-not-call lead has the timeline entry that marked it
+ *   (`marksDoNotCall`), with who marked it and why, so /do-not-call shows them.
+ * - Two more organizations are in Trash (unit 1.7): one a rep moved there
+ *   herself (she can restore it), one an admin moved (only admins can). They
+ *   are on /trash and nowhere else, so every list still holds the 60 above.
  * - Idempotent: every row has a fixed id derived from its name, and inserts
  *   skip rows that already exist, so running it again adds nothing and never
  *   overwrites changes made since.
@@ -42,9 +47,12 @@ export interface SeedOptions {
 
 export interface SeedSummary {
   users: number;
+  /** Every organization, including the ones in Trash. */
   organizations: number;
   leads: number;
   history: number;
+  /** Organizations in Trash. */
+  inTrash: number;
 }
 
 /** A stable uuid for a seed record, so reruns find the same row. */
@@ -144,6 +152,43 @@ const NEXT_STEPS: Record<LeadStatus, string[]> = {
   do_not_call: ["None: do not contact"],
 };
 
+/** Why a lead was marked do not call (the note on the entry that marked it). */
+const DO_NOT_CALL_REASONS = [
+  "Asked not to be called again.",
+  "Said they are on the national do-not-call list; take them off ours.",
+  "Director asked us to remove the number from our list.",
+  "Asked to be contacted by mail only, never by phone.",
+];
+
+/**
+ * Organizations in Trash. Not in the lists, so they don't change any count
+ * the screens and tests rely on; never do not call, so downloads don't either.
+ */
+const TRASHED = [
+  {
+    name: "Bayonne Chess Club",
+    industry: "Nonprofit",
+    town: "BAYONNE, NJ 07002",
+    phone: "2015550177",
+    status: "no_answer" as LeadStatus,
+    path: ["new"] as LeadStatus[],
+    /** A rep moved her own organization there: she can restore it. */
+    rep: "sehar@properlypr.com",
+    by: "sehar@properlypr.com",
+  },
+  {
+    name: "Union City Auto Detailing",
+    industry: "Auto detailing",
+    town: "UNION CITY, NJ 07087",
+    phone: "9085550163",
+    status: "new" as LeadStatus,
+    path: [] as LeadStatus[],
+    /** Unassigned, moved there by an admin: reps see it but only admins restore it. */
+    rep: null,
+    by: "waleed@properlypr.com",
+  },
+] as const;
+
 const SAMPLE_CSV = path.join(/*turbopackIgnore: true*/ process.cwd(), "docs", "samples", "organizations.csv");
 
 interface PlannedLead {
@@ -155,6 +200,8 @@ interface PlannedLead {
   importedDaysAgo: number;
   /** Whether its latest change happened earlier today. */
   changedToday: boolean;
+  /** In Trash: who moved it there, and when (the same instant on the organization and the lead). */
+  trashed?: { byId: string; at: Date };
 }
 
 export async function seedDatabase(db: Database, options: SeedOptions = {}): Promise<SeedSummary> {
@@ -317,12 +364,51 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
   sticky.path = ["new", "do_not_call"];
   sticky.lead.doNotCall = true;
 
+  // --- Organizations in Trash (unit 1.7) -----------------------------------------------
+  // Added after everything else and without the random generator, so the 60
+  // organizations above stay exactly as they were.
+  const todayStart = easternInstant(today);
+  TRASHED.forEach((t, i) => {
+    const orgId = seedId(`org:${t.name}`);
+    const repId = t.rep ? team.find((u) => u.email === t.rep)!.id : null;
+    const byId = team.find((u) => u.email === t.by)!.id;
+    // Last night, after every seeded status change (those end by 8 PM ET).
+    const at = new Date(todayStart.getTime() - (3 - i) * 3_600_000);
+    planned.push({
+      org: {
+        id: orgId,
+        name: t.name,
+        industry: t.industry,
+        mailingAddress: `${120 + i * 37} AVENUE C, ${t.town}`,
+        researchNotes: "Added by mistake: a duplicate of a record kept elsewhere.",
+        assignedRepId: repId,
+        deletedAt: at,
+        deletedById: byId,
+      },
+      lead: {
+        id: seedId(`lead:${t.name}`),
+        organizationId: orgId,
+        phone: t.phone,
+        emailAllowed: "unknown",
+        workTab: "Available",
+        status: t.status,
+        nextStep: NEXT_STEPS[t.status][0],
+        assignedRepId: repId,
+        deletedAt: at,
+        deletedById: byId,
+      },
+      path: [...t.path],
+      importedDaysAgo: 9 + i * 3,
+      changedToday: false,
+      trashed: { byId, at },
+    });
+  });
+
   // --- Insert ------------------------------------------------------------------------
   await db.insert(organizations).values(planned.map((p) => p.org)).onConflictDoNothing();
   await db.insert(leads).values(planned.map((p) => p.lead)).onConflictDoNothing();
 
   const history: (typeof leadStatusHistory.$inferInsert)[] = [];
-  const todayStart = easternInstant(today);
   planned.forEach((p, index) => {
     const steps: LeadStatus[] = [...(p.path.length ? p.path : ["new" as LeadStatus]), p.lead.status];
     // De-duplicate a "new" → "new" path for leads that never moved.
@@ -349,16 +435,32 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
         source: step === 0 ? "import" : "manual",
         note:
           status === "do_not_call"
-            ? "Asked not to be called again."
+            ? DO_NOT_CALL_REASONS[index % DO_NOT_CALL_REASONS.length]
             : status === "meeting_booked"
               ? "Agreed to a 30-minute discovery meeting."
               : null,
-        // The entry that turned the flag on (the Do Not Call section reads it).
+        // The entry that turned the flag on: the Do Not Call section shows its
+        // time, its author (who marked it) and its note (why).
         marksDoNotCall: status === "do_not_call" && statuses.indexOf("do_not_call") === step,
         createdAt: at,
         updatedAt: at,
       });
     });
+    if (p.trashed) {
+      // As "Move to Trash" writes it (src/server/trash.ts): status unchanged.
+      history.push({
+        id: seedId(`history:${p.org.name}:trashed`),
+        leadId: p.lead.id,
+        kind: "trashed",
+        fromStatus: p.lead.status,
+        toStatus: p.lead.status,
+        changedById: p.trashed.byId,
+        source: "manual",
+        note: null,
+        createdAt: p.trashed.at,
+        updatedAt: p.trashed.at,
+      });
+    }
   });
   await db.insert(leadStatusHistory).values(history).onConflictDoNothing();
 
@@ -391,6 +493,9 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
   const [{ n: historyCount }] = (
     await db.execute<{ n: number }>(sql`select count(*)::int as n from lead_status_history`)
   ).rows;
+  const [{ n: inTrash }] = (
+    await db.execute<{ n: number }>(sql`select count(*)::int as n from organizations where deleted_at is not null`)
+  ).rows;
   const userCount = (await db.select({ id: users.id }).from(users).where(eq(users.status, "approved"))).length;
-  return { users: userCount, organizations: orgCount, leads: leadCount, history: historyCount };
+  return { users: userCount, organizations: orgCount, leads: leadCount, history: historyCount, inTrash };
 }

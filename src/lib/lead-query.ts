@@ -113,6 +113,24 @@ export function leadQueryToParams(query: Partial<LeadQuery>): URLSearchParams {
 }
 
 /**
+ * The digits to look for in phone numbers when someone searches, or null when
+ * the search isn't a phone number. Only a term written like a phone number
+ * counts: digits with the usual punctuation ("609 520", "(609) 520-0900",
+ * "609.520.0900"), at least three digits. The digits are matched as typed
+ * against the stored 10 digits, so a leading country code ("+1 609…") finds
+ * nothing, as before unit 1.8. A term with letters in it is a
+ * name, so "Route 66 Diner 2" searches names only. (Pulling the digits out of
+ * any term used to turn it into "662" and list every lead with 662 in its
+ * phone, ahead of the organization being looked for; unit 1.8.) The table,
+ * the board, Download CSV and the command palette all search this way.
+ */
+export function phoneSearchDigits(q: string): string | null {
+  if (!/^[\d\s()+.\-/]+$/.test(q)) return null;
+  const digits = q.replace(/\D/g, "");
+  return digits.length >= 3 ? digits : null;
+}
+
+/**
  * Whether a lead matches a query's filters, in the browser. Mirrors the
  * server's filter (src/server/leads.ts) so a lead changed live can join or
  * leave a filtered list before the server's own re-render arrives.
@@ -136,12 +154,12 @@ export function matchesQuery(
 ): boolean {
   if (query.q) {
     const needle = query.q.toLowerCase();
-    const digits = query.q.replace(/\D/g, "");
+    const digits = phoneSearchDigits(query.q);
     const hay = [lead.organizationName, lead.personName, lead.workingEmail, lead.workTab]
       .filter(Boolean)
       .map((s) => s!.toLowerCase());
     const textHit = hay.some((s) => s.includes(needle));
-    const phoneHit = digits.length >= 3 && (lead.phone ?? "").includes(digits);
+    const phoneHit = digits !== null && (lead.phone ?? "").includes(digits);
     if (!textHit && !phoneHit) return false;
   }
   if (query.statuses.length && !query.statuses.includes(lead.status)) return false;

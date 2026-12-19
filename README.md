@@ -66,14 +66,31 @@ Before the first `npm run test:e2e`, install the browser once: `npx playwright i
 | `npm run db:generate` | Generate a migration in `drizzle/` after changing `src/db/schema.ts` |
 | `npm run db:migrate` | Apply migrations to Postgres (`DATABASE_URL`) or the embedded database |
 | `npm run db:seed` | Load mock data for development (see below) |
+| `npm run db:wipe` | Delete every organization, lead, timeline entry, import batch and review item, keeping the users (see below). Refuses without `-- --yes-delete-all-records` |
 
 Commit the generated files in `drizzle/`. Never commit `.env` or `.data/`.
 
 ### Mock data
 
-`npm run db:seed` (with `npm run dev` stopped) migrates the database and loads about 60 organizations, each with one lead: the six rows of the sample CSV in `docs/samples/` plus generated New Jersey nonprofits and small businesses. They cover every status and work tab, every rep and some unassigned leads, with due dates and agreed call-back times around today (US Eastern), a status history for each lead, a do-not-call lead that has since moved to another status, two organizations sharing a phone number, and two Review items. The team is the three first admins (`waleed@`, `hunza@`, `social@properlypr.com`), and two approved reps, Sehar and Eman.
+`npm run db:seed` (with `npm run dev` stopped) migrates the database and loads 60 organizations, each with one lead: the six rows of the sample CSV in `docs/samples/` plus generated New Jersey nonprofits and small businesses. They cover every status and work tab, every rep and some unassigned leads, with due dates and agreed call-back times around today (US Eastern), a status history for each lead, a do-not-call lead that has since moved to another status, two organizations sharing a phone number, and two Review items. Every do-not-call lead has the timeline entry that marked it (who, when and why), so **Do Not Call** is filled in. Two more organizations are in **Trash**: Bayonne Chess Club, which Sehar moved there herself (she can restore it), and Union City Auto Detailing, unassigned and moved there by Waleed (only admins can restore it). The team is the three first admins (`waleed@`, `hunza@`, `social@properlypr.com`), and two approved reps, Sehar and Eman.
 
 Running it again changes nothing (every row has a fixed id). It refuses to run when `NODE_ENV=production`. The seeded users can't sign in with Google until they really have properlypr.com accounts; sign in as one of the first admins to see everything.
+
+### Clearing the records before real data (`db:wipe`)
+
+`npm run db:wipe` empties the CRM's records so the real spreadsheet can be imported into a clean database. It deletes every organization (Trash included), lead, timeline entry, import batch and review item. It keeps the users exactly as they are: accounts, roles, approvals, the "Can assign reps" permission and the user-management history, so nobody has to be approved again.
+
+```bash
+npm run db:wipe                                  # deletes nothing: prints what it would delete, exits with code 1
+npm run db:wipe -- --yes-delete-all-records      # deletes it
+```
+
+- It deletes only when given exactly `--yes-delete-all-records` (after npm's `--`) and nothing else. Without it, or with anything else, it prints the number of rows per table it would delete and deletes nothing.
+- With the flag it prints the database it is working on and the counts per table, then deletes them all in one transaction: everything goes, or nothing does. Writes from the app wait until it has finished.
+- It works on whichever database is configured, like `db:migrate`: Postgres when `DATABASE_URL` is set, otherwise the embedded database in `.data/dev/` (stop `npm run dev` first).
+- It is a command-line script only. Nothing in the app can run it.
+- There is no undo. For a hosted database (staging or production on Railway), see `docs/deployment.md`, "Running migrations or the seed against a hosted database".
+- Screens that are open while it runs still show the old rows until they are reloaded.
 
 ## Using the workspace
 

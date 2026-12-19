@@ -19,8 +19,8 @@ import { expectNoHorizontalOverflow, signInAs, signInAsAdmin } from "./helpers/a
  *   name, and an item on an organization moved to Trash leaves the list.
  *
  * Each test makes its own reps (POST /api/test/users) and leads (POST
- * /api/test/fixtures). Names end in letters only: the list search treats
- * three digits as a phone number.
+ * /api/test/fixtures). Names end in letters only (until unit 1.8 the list
+ * search treated any three digits as a phone number).
  */
 
 type Fixture = { leadId: string; organizationId: string; name: string };

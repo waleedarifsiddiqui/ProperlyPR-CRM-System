@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { csvCell, parseCsv, toCsv } from "@/lib/csv";
-import { downloadLabel, EMPTY_QUERY, EXPORT_LIMIT, leadQueryToParams, matchesQuery, parseLeadQuery } from "@/lib/lead-query";
+import {
+  downloadLabel,
+  EMPTY_QUERY,
+  EXPORT_LIMIT,
+  leadQueryToParams,
+  matchesQuery,
+  parseLeadQuery,
+  phoneSearchDigits,
+} from "@/lib/lead-query";
 import type { LeadSummary } from "@/lib/lead-types";
 import { PIPELINE_ORDER, parseStatus, STATUS_META } from "@/lib/statuses";
 import { LEAD_STATUSES } from "@/lib/status-values";
@@ -135,6 +143,29 @@ describe("list filters in the URL", () => {
       page: 2,
     };
     expect(parseLeadQuery(leadQueryToParams(query))).toEqual(query);
+  });
+
+  it("searches phone numbers only for a term written like one, never for digits inside a name (unit 1.8)", () => {
+    expect(phoneSearchDigits("609")).toBe("609");
+    expect(phoneSearchDigits("(609) 520-0900")).toBe("6095200900");
+    expect(phoneSearchDigits("+1 609.520.0900")).toBe("16095200900");
+    expect(phoneSearchDigits("609/520")).toBe("609520");
+    expect(phoneSearchDigits("60")).toBeNull();
+    expect(phoneSearchDigits("Route 66 Diner 2")).toBeNull();
+    expect(phoneSearchDigits("E2E Palette 00900 phone")).toBeNull();
+    expect(phoneSearchDigits("101 INC")).toBeNull();
+
+    const lead = { personName: null, workingEmail: null, workTab: null, status: "new" as const, assignedRepId: null, dueDate: null, doNotCall: false, importBatchId: null };
+    const sample = { ...lead, organizationName: "101 INC", phone: "6095200900" };
+    const named = { ...lead, organizationName: "E2E Palette 00900 phone", phone: "6095550100" };
+    // A name with digits finds that name, not every lead whose phone has the digits.
+    const byName = { ...EMPTY_QUERY, q: "E2E Palette 00900 phone" };
+    expect(matchesQuery(named, byName, "2026-12-19")).toBe(true);
+    expect(matchesQuery(sample, byName, "2026-12-19")).toBe(false);
+    // A phone number still finds its lead, however it is written.
+    expect(matchesQuery(sample, { ...EMPTY_QUERY, q: "(609) 520-0900" }, "2026-12-19")).toBe(true);
+    expect(matchesQuery(sample, { ...EMPTY_QUERY, q: "520 0900" }, "2026-12-19")).toBe(true);
+    expect(matchesQuery(named, { ...EMPTY_QUERY, q: "520 0900" }, "2026-12-19")).toBe(false);
   });
 
   it("keeps an import batch id, and drops a batch that isn't one", () => {

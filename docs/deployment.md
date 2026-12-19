@@ -58,6 +58,31 @@ railway run --environment staging --service Postgres -- powershell -NoProfile -C
 
 The seed refuses to run with `NODE_ENV=production` and is for staging only. Production is migrated by the pre-deploy command; it is never seeded with mock data once real data is in.
 
+### Clearing the mock data before the real CSV (`db:wipe`)
+
+Production holds mock data from the seed until the team starts with the real spreadsheet. To switch over, an admin clears the records and then imports the CSV in the app. `npm run db:wipe` deletes every organization (Trash included), lead, timeline entry, import batch and review item, in one transaction, and keeps the users as they are (accounts, roles, approvals, permissions and the user-management history), so nobody needs approving again. It is a command-line script only; nothing in the app runs it.
+
+1. Make sure nobody is working in the CRM (open screens keep showing the old rows until they reload).
+
+   The commands below use the same form as the migrate and seed command above. Type them in cmd.exe or Git Bash: the text after `-Command` is in double quotes, and an outer PowerShell would replace `$env:…` in it before the inner one runs (in an outer PowerShell, put that text in single quotes instead). These exact commands haven't been run against Railway yet. Whatever the shell, read the first line the script prints (the database) before using the flag.
+2. Look first. Without the flag it deletes nothing; it prints the database and how many rows per table it would delete, and exits with code 1:
+
+   ```
+   railway run --environment production --service Postgres -- powershell -NoProfile -Command "$env:DATABASE_URL=$env:DATABASE_PUBLIC_URL; npm run db:wipe"
+   ```
+
+   Check that the first line names the database you mean (`Postgres (<host>:<port>/railway)`), and that the counts look like mock data (the seed's 62 organizations, or a few more if people added some while testing).
+3. Wipe, with the flag exactly as written and nothing else after npm's `--`:
+
+   ```
+   railway run --environment production --service Postgres -- powershell -NoProfile -Command "$env:DATABASE_URL=$env:DATABASE_PUBLIC_URL; npm run db:wipe -- --yes-delete-all-records"
+   ```
+
+   It prints the counts again, then `Deleted … Kept N users.` Writes from the running app wait until it has finished. If anything fails, nothing is deleted.
+4. Sign in to the production URL as an admin and import the real file at **Organizations > Import CSV**. Every imported lead starts as New.
+
+There is no undo, and the seed must not be run again on production afterwards. The same commands with `--environment staging` clear staging; `npm run db:seed` refills it with mock data.
+
 ## Known limits
 
 - Live updates use an in-process event bus. With a single Railway instance per environment that is fine; before running more than one instance, roadmap unit 1.10 (Postgres LISTEN/NOTIFY transport) must be done.

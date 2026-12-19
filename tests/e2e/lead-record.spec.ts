@@ -14,7 +14,8 @@ import { expectNoHorizontalOverflow, signInAs, signInAsAdmin } from "./helpers/a
  * - the Interested leads list's columns, slide-over, record and download.
  *
  * Each test makes its own leads through the test-only fixtures route. Names
- * end in letters only: the list search treats any three digits as a phone.
+ * end in letters only (until unit 1.8 the list search treated any three
+ * digits as a phone).
  */
 
 type Fixture = { leadId: string; organizationId: string; name: string };
