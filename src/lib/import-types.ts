@@ -14,7 +14,11 @@ export type ReviewReason =
   | "csv_row_invalid"
   | "wrong_number"
   | "unmatched_call"
-  | "multi_match_call";
+  | "multi_match_call"
+  /** Unit 2.3c: added by hand with the same EIN, or the same name and domain, as an organization in the CRM. */
+  | "possible_duplicate"
+  /** Unit 2.3c: the lead's phone is also a do-not-call lead's number; outreach is paused while it is open. */
+  | "dnc_phone";
 
 /** What happens to one row of the file. */
 export type ImportRowAction =
@@ -165,6 +169,31 @@ export interface ReviewItemView {
    * from `calls` (src/server/call-review.ts). Null when the call row is gone.
    */
   call?: CallReviewView | null;
+  /**
+   * Unit 2.3c. For `dnc_phone`: the do-not-call leads that have the number
+   * now (outside Trash), read when the list is loaded. For
+   * `possible_duplicate`: the organizations it matched when it was added.
+   * Another rep's organization is listed with `visible: false` and no name or
+   * id, for a rep.
+   */
+  matches?: ReviewMatchView[];
+  /**
+   * Unit 2.3c, `dnc_phone`: whether this person may mark the item's own lead
+   * do not call from Review (admins, and reps on their own and unassigned
+   * leads), which also resolves the item.
+   */
+  canMarkDoNotCall?: boolean;
+}
+
+/** An organization a Review item points at (unit 2.3c). */
+export interface ReviewMatchView {
+  /** False for another rep's organization, for a rep: then every other field is null. */
+  visible: boolean;
+  organizationId: string | null;
+  leadId: string | null;
+  name: string | null;
+  /** For `possible_duplicate`: why it matched. */
+  reasons: ("ein" | "name_domain")[];
 }
 
 /** A call that matched no lead or several, as Review shows it (unit 2.2). Built by src/server/call-review.ts. */
@@ -224,7 +253,10 @@ export function batchLabel(batch: Pick<ImportBatchOption, "createdAt"> | undefin
   return `Imported ${batchFormatter.format(new Date(batch.createdAt))} ET`;
 }
 
+/** In the order Review lists them: the one that stops outreach first. */
 export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
+  dnc_phone: "Phone matches a do-not-call lead",
+  possible_duplicate: "Possible duplicate organization",
   rep_not_matched: "Rep not matched",
   duplicate_phone: "Phone shared with another organization",
   missing_phone: "No usable phone number",
@@ -236,6 +268,10 @@ export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
 
 /** What the person should do about each kind of item. */
 export const REVIEW_REASON_HINTS: Record<ReviewReason, string> = {
+  dnc_phone:
+    "Their phone is also the number of a lead marked do not call. The CRM won't call, text, email or export them to JustCall until someone checks who the number belongs to and marks the item resolved, or marks the lead do not call too.",
+  possible_duplicate:
+    "Added by hand with the same EIN, or the same name and domain, as an organization already in the CRM. Check whether they are the same; the CRM never merges them by itself.",
   rep_not_matched: "The file named a rep that isn't exactly one approved user. Assign a rep, then mark it resolved.",
   duplicate_phone: "The same number belongs to more than one organization. Check who answers before calling.",
   missing_phone: "There is no 10-digit US number for these. Find one before calling.",

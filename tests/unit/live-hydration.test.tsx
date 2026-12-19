@@ -43,6 +43,7 @@ function lead(overrides: Partial<LeadSummary> = {}): LeadSummary {
     dueDate: null,
     agreedTime: null,
     doNotCall: false,
+    outreachBlock: null,
     assignedRepId: null,
     assignedRepName: null,
     importBatchId: null,

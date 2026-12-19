@@ -40,13 +40,27 @@ export class ConflictError extends Error {
 
 /**
  * Refused because the lead is do-not-call. Thrown by anything that would call,
- * text, email or export a lead to JustCall (done rules 2 and 5). Nothing in
- * phase 1 contacts leads; the class is here so later units use the same one.
+ * text, email or export a lead to JustCall (done rules 2 and 5), through
+ * `assertOutreachAllowed` (src/server/outreach.ts, unit 2.3c).
  */
 export class DoNotCallError extends Error {
   constructor(message = "This lead is do-not-call. The CRM won't call, text, email or export it.") {
     super(message);
     this.name = "DoNotCallError";
+  }
+}
+
+/**
+ * Refused because outreach to the lead is paused (unit 2.3c): its phone is
+ * also a do-not-call lead's number and the Review item about it is still
+ * open. A kind of DoNotCallError, so code that catches that catches this too.
+ */
+export class OutreachPausedError extends DoNotCallError {
+  constructor(
+    message = "Outreach to this lead is paused: its phone matches a do-not-call lead. Resolve the item on Review first.",
+  ) {
+    super(message);
+    this.name = "OutreachPausedError";
   }
 }
 

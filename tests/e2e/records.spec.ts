@@ -311,7 +311,9 @@ test("Do Not Call lists who marked each lead and why with plain-text contacts; o
   }
 });
 
-test("a rep adds an organization for themselves and is warned about a duplicate without being told another rep's organization", async ({
+// Unit 2.3c: unassigned by default (1.7 gave it to the rep adding it), and
+// "Add anyway" puts the shared phone on Review.
+test("a rep adds an organization, unassigned by default, and is warned about a duplicate without being told another rep's organization", async ({
   page,
 }, testInfo) => {
   test.setTimeout(120_000);
@@ -327,8 +329,10 @@ test("a rep adds an organization for themselves and is warned about a duplicate 
   await page.getByRole("link", { name: "Add organization" }).click();
   await expect(page).toHaveURL(/\/organizations\/new$/);
   const form = page.getByRole("form", { name: "Add organization" });
-  await expect(form).toContainText("Assigned to you");
-  await expect(form.getByLabel("Assigned rep")).toHaveCount(0);
+  const repSelect = form.getByLabel("Assigned rep");
+  await expect(repSelect).toHaveValue("unassigned");
+  // A rep without "Can assign reps" may pick nobody or themselves, no one else.
+  await expect(repSelect.locator("option")).toHaveText(["Nobody (unassigned)", /\(you\)$/]);
   await expectNoHorizontalOverflow(page);
 
   // The name is required.
@@ -351,13 +355,21 @@ test("a rep adds an organization for themselves and is warned about a duplicate 
   await form.getByRole("button", { name: "Add anyway" }).click();
   await expect(page).toHaveURL(/\/organizations\/[0-9a-f-]{36}$/);
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+  await expect(toasts(page)).toContainText(`Added ${name}. It is on Review: phone shared with another organization.`);
   await expect(page.locator('[data-contact="phone"]')).toHaveText(formatted(phone));
   await expect(page.getByRole("combobox", { name: "Status" })).toHaveValue("new");
+  await expect(page.getByRole("region", { name: "Status and work" })).toContainText("Unassigned");
+  await expect(page.getByRole("button", { name: "Assign to me" })).toBeVisible();
   const timeline = page.getByRole("list", { name: "Timeline" });
   await expect(timeline).toContainText("Added by");
+  // The shared phone is on Review, from the record too, without the other rep's name.
+  await expect(page.getByRole("heading", { name: "Needs review" })).toBeVisible();
+  await expect(page.getByText(`${formatted(phone)} is also the number for another organization.`)).toBeVisible();
+  await expect(page.getByText(/^Added by hand by/)).toBeVisible();
+  await expect(page.getByText(theirs.name)).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
 
-  // It is on the rep's list.
+  // It is on the rep's list (unassigned leads are).
   await page.goto(`/organizations?q=${encodeURIComponent(name)}`);
   await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
 });

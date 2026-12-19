@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import type { ChangeEntry, LeadSummary, TodayData } from "@/lib/lead-types";
+import { DNC_PHONE_REVIEW_HREF } from "@/lib/outreach";
 import { formatPhone } from "@/lib/phone";
 import { CLOSED_STATUSES, statusLabel } from "@/lib/statuses";
 import { describeDue, easternDate, easternInstant, easternParts, formatEasternDay, formatEasternTime } from "@/lib/time";
@@ -301,15 +302,24 @@ function NextUp({ lead, now }: { lead: LeadSummary; now: number | null }) {
           {lead.nextStep ? `. ${lead.nextStep}` : ""}
         </p>
       </div>
-      <div className="flex shrink-0 gap-2">
-        {/* Today never lists do-not-call leads; the check stays here as well. */}
-        {lead.phone && !lead.doNotCall ? (
+      <div className="flex shrink-0 flex-wrap gap-2">
+        {/* Today never lists do-not-call leads; the check stays here as well.
+            Outreach paused (phone matches a do-not-call lead, unit 2.3c): no Call link, and why. */}
+        {lead.phone && !lead.outreachBlock ? (
           <a
             href={`tel:+1${lead.phone}`}
             className="inline-flex min-h-11 items-center rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet"
           >
             Call {formatPhone(lead.phone)}
           </a>
+        ) : lead.outreachBlock === "dnc_phone_review" ? (
+          <Link
+            href={DNC_PHONE_REVIEW_HREF}
+            data-outreach-block={lead.outreachBlock}
+            className="inline-flex min-h-11 items-center rounded-chip border border-stop px-4 text-sm font-semibold text-stop"
+          >
+            Outreach paused: see Review
+          </Link>
         ) : null}
         <button
           type="button"

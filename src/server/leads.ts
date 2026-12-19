@@ -19,7 +19,7 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
-import { leadStatusHistory, leads, organizations, users } from "@/db/schema";
+import { leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
 import { ORGANIZATION_CSV_COLUMNS, toCsv } from "@/lib/csv";
 import { EXPORT_LIMIT, isUuid, PAGE_SIZE, phoneSearchDigits, type LeadQuery } from "@/lib/lead-query";
 import type {
@@ -497,6 +497,16 @@ export async function applyLeadChangeInTx(
       marksDoNotCall: !lead.doNotCall && doNotCall,
     })
     .returning();
+  if (!lead.doNotCall && doNotCall) {
+    // Unit 2.3c: a lead paused because its phone is a do-not-call lead's
+    // number is now do not call itself, which settles that question; the flag
+    // keeps it from being contacted from here on (src/server/outreach.ts).
+    const now = new Date();
+    await tx
+      .update(reviewItems)
+      .set({ resolvedAt: now, resolvedById: system ? null : user.id, updatedAt: now })
+      .where(and(eq(reviewItems.leadId, leadId), eq(reviewItems.reason, "dnc_phone"), isNull(reviewItems.resolvedAt)));
+  }
   return { previousAssignedRepId: lead.assignedRepId, row };
 }
 

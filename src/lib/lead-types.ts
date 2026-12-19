@@ -1,3 +1,4 @@
+import type { OutreachBlock } from "./outreach";
 import type { LeadStatus } from "./status-values";
 
 /**
@@ -32,6 +33,13 @@ export interface LeadSummary {
   /** ISO instant. */
   agreedTime: string | null;
   doNotCall: boolean;
+  /**
+   * Why the CRM won't contact this lead, or null (unit 2.3c): do not call, or
+   * an open Review item saying its phone is a do-not-call lead's number.
+   * Screens show no Call or Email links when it is set; the server refuses
+   * outreach on its own (src/server/outreach.ts).
+   */
+  outreachBlock: OutreachBlock | null;
   assignedRepId: string | null;
   assignedRepName: string | null;
   /** The CSV import that created the organization, if any (the batch filter). */

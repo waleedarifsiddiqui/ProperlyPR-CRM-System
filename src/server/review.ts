@@ -1,12 +1,20 @@
-import { and, count, desc, eq, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
 import { leads, organizations, reviewItems, users } from "@/db/schema";
-import { REVIEW_REASON_LABELS, type ReviewGroup, type ReviewItemView, type ReviewReason } from "@/lib/import-types";
+import {
+  REVIEW_REASON_LABELS,
+  type ReviewGroup,
+  type ReviewItemView,
+  type ReviewMatchView,
+  type ReviewReason,
+} from "@/lib/import-types";
 import { isUuid } from "@/lib/lead-query";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { CALL_REVIEW_REASONS, isCallAgentItem, isCallReviewReason, loadCallViews } from "./call-review";
 import { ForbiddenError, NotFoundError } from "./errors";
-import { displayName } from "./leads";
+import { canEditLeadWork, canViewLead } from "./lead-access";
+import { applyLeadChangeInTx, displayName, publishAppliedChange } from "./leads";
+import { DNC_PHONE_REASON, hasOpenDncPhoneItem } from "./outreach";
 
 /**
  * Review (unit 1.4, extended in 1.7): unresolved review items grouped by
@@ -85,11 +93,123 @@ function detailsFor(user: CurrentUser, reason: string, details: Record<string, u
     void _hidden;
     return { ...rest, candidateLeadIds: [], candidateCount: Number(details.candidateCount ?? ids.length) };
   }
-  if (reason !== "duplicate_phone") return details;
+  if (reason === "possible_duplicate") {
+    // The matches go out as `ReviewItemView.matches`, redacted per person.
+    const { matches: _hidden, ...rest } = details;
+    void _hidden;
+    return rest;
+  }
+  if (reason !== "duplicate_phone" && reason !== "dnc_phone") return details;
   const names = Array.isArray(details.organizations) ? details.organizations : [];
   const { organizations: _hidden, ...rest } = details;
   void _hidden;
   return { ...rest, organizations: [], otherCount: Number(details.otherCount ?? names.length) };
+}
+
+type ItemRow = {
+  id: string;
+  reason: ReviewItemView["reason"];
+  leadId: string | null;
+  organizationId: string | null;
+  organizationName: string | null;
+  assignedRepId: string | null;
+  repName: string | null;
+  repEmail: string | null;
+  leadDoNotCall: boolean | null;
+  details: Record<string, unknown> | null;
+  createdAt: Date;
+};
+
+/**
+ * Unit 2.3c: the organizations a `dnc_phone` or `possible_duplicate` item
+ * points at, as this person may see them.
+ *
+ * - `dnc_phone`: the do-not-call leads (outside Trash) that have the item's
+ *   number now, so an admin sees which one it is, and a lead cleared or moved
+ *   to Trash since drops out (the item still pauses outreach until resolved).
+ * - `possible_duplicate`: the organizations stored when it was added.
+ *
+ * For a rep, another rep's organization is `visible: false` with no name or
+ * id (the 1.7 rule: "a do-not-call lead assigned to another rep").
+ */
+async function loadMatchViews(db: Database, user: CurrentUser, rows: ItemRow[]): Promise<Map<string, ReviewMatchView[]>> {
+  const out = new Map<string, ReviewMatchView[]>();
+  const hidden: ReviewMatchView = { visible: false, organizationId: null, leadId: null, name: null, reasons: [] };
+
+  const dncRows = rows.filter((r) => r.reason === "dnc_phone" && typeof r.details?.phone === "string");
+  const phones = [...new Set(dncRows.map((r) => String(r.details!.phone)))];
+  if (phones.length) {
+    const found = await db
+      .select({
+        phone: leads.phone,
+        leadId: leads.id,
+        organizationId: organizations.id,
+        name: organizations.name,
+        assignedRepId: leads.assignedRepId,
+      })
+      .from(leads)
+      .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+      .where(
+        and(
+          inArray(leads.phone, phones),
+          eq(leads.doNotCall, true),
+          isNull(leads.deletedAt),
+          isNull(organizations.deletedAt),
+        ),
+      )
+      .orderBy(asc(organizations.createdAt), asc(leads.id));
+    for (const r of dncRows) {
+      const matches = found
+        .filter((f) => f.phone === r.details!.phone && f.leadId !== r.leadId)
+        .slice(0, 10)
+        .map((f): ReviewMatchView =>
+          canViewLead(user, f.assignedRepId)
+            ? { visible: true, organizationId: f.organizationId, leadId: f.leadId, name: f.name, reasons: [] }
+            : hidden,
+        );
+      out.set(r.id, matches);
+    }
+  }
+
+  const dupRows = rows.filter((r) => r.reason === "possible_duplicate" && Array.isArray(r.details?.matches));
+  const stored = (r: ItemRow) =>
+    (r.details!.matches as unknown[]).filter(
+      (m): m is { organizationId: string; name: string; reasons: unknown } =>
+        Boolean(m) && typeof (m as { organizationId?: unknown }).organizationId === "string" && isUuid((m as { organizationId: string }).organizationId),
+    );
+  const orgIds = [...new Set(dupRows.flatMap((r) => stored(r).map((m) => m.organizationId)))];
+  if (orgIds.length) {
+    const orgRows = await db
+      .select({ id: organizations.id, name: organizations.name, assignedRepId: organizations.assignedRepId })
+      .from(organizations)
+      .where(inArray(organizations.id, orgIds));
+    const leadRows = await db
+      .select({ id: leads.id, organizationId: leads.organizationId, assignedRepId: leads.assignedRepId })
+      .from(leads)
+      .where(and(inArray(leads.organizationId, orgIds), isNull(leads.deletedAt)))
+      .orderBy(asc(leads.createdAt), asc(leads.id));
+    const orgById = new Map(orgRows.map((o) => [o.id, o]));
+    for (const r of dupRows) {
+      const views: ReviewMatchView[] = [];
+      for (const m of stored(r)) {
+        const org = orgById.get(m.organizationId);
+        if (!org) continue;
+        const orgLeads = leadRows.filter((l) => l.organizationId === org.id);
+        // The leads' rule: a rep never learns another rep's organization.
+        const visible = canViewLead(user, org.assignedRepId) && orgLeads.every((l) => canViewLead(user, l.assignedRepId));
+        const reasons = (Array.isArray(m.reasons) ? m.reasons : []).filter(
+          (x): x is "ein" | "name_domain" => x === "ein" || x === "name_domain",
+        );
+        views.push(
+          visible
+            ? { visible: true, organizationId: org.id, leadId: orgLeads[0]?.id ?? null, name: org.name, reasons }
+            : { ...hidden, reasons },
+        );
+      }
+      out.set(r.id, views);
+    }
+  }
+  return out;
 }
 
 /** The organization of an item: its own, or its lead's. */
@@ -137,18 +257,7 @@ export async function listReviewItems(filter: { reason?: ReviewReason | null } =
       .filter((t) => t.n > 0 && (!chosen || t.reason === chosen))
       .map(async (t): Promise<ReviewGroup> => {
         const rows = await db
-          .select({
-            id: reviewItems.id,
-            reason: reviewItems.reason,
-            leadId: reviewItems.leadId,
-            organizationId: organizations.id,
-            organizationName: organizations.name,
-            assignedRepId: leads.assignedRepId,
-            repName: users.name,
-            repEmail: users.email,
-            details: reviewItems.details,
-            createdAt: reviewItems.createdAt,
-          })
+          .select(itemColumns)
           .from(reviewItems)
           .leftJoin(leads, eq(reviewItems.leadId, leads.id))
           .leftJoin(organizations, eq(organizations.id, itemOrganizationId))
@@ -157,13 +266,13 @@ export async function listReviewItems(filter: { reason?: ReviewReason | null } =
           .orderBy(desc(reviewItems.createdAt), sql`${organizations.name} asc nulls last`, desc(reviewItems.id))
           .limit(PER_REASON);
         // Calls with no single lead show the call itself (unit 2.2).
-        const callViews = await loadCallViews(db, user, rows);
+        const [callViews, matchViews] = await Promise.all([loadCallViews(db, user, rows), loadMatchViews(db, user, rows)]);
         return {
           reason: t.reason,
           label: REVIEW_REASON_LABELS[t.reason],
           total: t.n,
           items: rows.map((r) => {
-            const view = toView(user, r);
+            const view = toView(user, r, matchViews.get(r.id));
             return isCallReviewReason(r.reason) ? { ...view, call: callViews.get(r.id) ?? null } : view;
           }),
         };
@@ -173,22 +282,22 @@ export async function listReviewItems(filter: { reason?: ReviewReason | null } =
   return { groups, total: groups.reduce((n, g) => n + g.total, 0), counts, reason: chosen || null };
 }
 
-function toView(
-  user: CurrentUser,
-  r: {
-    id: string;
-    reason: ReviewItemView["reason"];
-    leadId: string | null;
-    organizationId: string | null;
-    organizationName: string | null;
-    assignedRepId: string | null;
-    repName: string | null;
-    repEmail: string | null;
-    details: Record<string, unknown> | null;
-    createdAt: Date;
-  },
-): ReviewItemView {
-  return {
+const itemColumns = {
+  id: reviewItems.id,
+  reason: reviewItems.reason,
+  leadId: reviewItems.leadId,
+  organizationId: organizations.id,
+  organizationName: organizations.name,
+  assignedRepId: leads.assignedRepId,
+  repName: users.name,
+  repEmail: users.email,
+  leadDoNotCall: leads.doNotCall,
+  details: reviewItems.details,
+  createdAt: reviewItems.createdAt,
+};
+
+function toView(user: CurrentUser, r: ItemRow, matches?: ReviewMatchView[]): ReviewItemView {
+  const view: ReviewItemView = {
     id: r.id,
     reason: r.reason,
     leadId: r.leadId,
@@ -199,6 +308,12 @@ function toView(
     createdAt: r.createdAt.toISOString(),
     canResolve: canResolve(user, r.assignedRepId, r),
   };
+  if (matches) view.matches = matches;
+  if (r.reason === "dnc_phone" && r.leadId) {
+    // "Mark do not call" from the item: the record's own rule (unit 1.6).
+    view.canMarkDoNotCall = !r.leadDoNotCall && canEditLeadWork(user, r.assignedRepId);
+  }
+  return view;
 }
 
 /**
@@ -212,18 +327,7 @@ export async function reviewItemsForOrganization(
   organizationId: string,
 ): Promise<ReviewItemView[]> {
   const rows = await db
-    .select({
-      id: reviewItems.id,
-      reason: reviewItems.reason,
-      leadId: reviewItems.leadId,
-      organizationId: organizations.id,
-      organizationName: organizations.name,
-      assignedRepId: leads.assignedRepId,
-      repName: users.name,
-      repEmail: users.email,
-      details: reviewItems.details,
-      createdAt: reviewItems.createdAt,
-    })
+    .select(itemColumns)
     .from(reviewItems)
     .leftJoin(leads, eq(reviewItems.leadId, leads.id))
     .leftJoin(organizations, eq(organizations.id, itemOrganizationId))
@@ -231,16 +335,35 @@ export async function reviewItemsForOrganization(
     .where(and(visibleTo(user), eq(organizations.id, organizationId)))
     .orderBy(desc(reviewItems.createdAt), desc(reviewItems.id))
     .limit(50);
-  return rows.map((r) => toView(user, r));
+  const matchViews = await loadMatchViews(db, user, rows);
+  return rows.map((r) => toView(user, r, matchViews.get(r.id)));
 }
 
-/** Marks one item resolved. Admins, or the rep the item's lead is assigned to. */
+/**
+ * Marks one item resolved. Admins, or the rep the item's lead is assigned to.
+ *
+ * Unit 2.3c: resolving a `dnc_phone` item is what lifts the outreach pause on
+ * its lead (src/server/outreach.ts), so it also writes a timeline note saying
+ * who lifted it, bumps the lead's version and publishes `lead.changed`, and
+ * open screens show the Call and Email links again.
+ */
 export async function resolveReviewItem(itemId: string): Promise<{ id: string }> {
   const user = await requireUser();
   const db = await getDb();
   const gone = "That item was already resolved or no longer exists.";
   if (!isUuid(itemId)) throw new NotFoundError(gone);
-  return db.transaction(async (tx) => {
+  const outcome = await db.transaction(async (tx) => {
+    // A `dnc_phone` item changes its lead: lock the lead before the item, the
+    // order every lead writer uses (applyLeadChangeInTx resolves these items
+    // under the lead's lock when the lead is marked do not call).
+    const [peek] = await tx
+      .select({ leadId: reviewItems.leadId, reason: reviewItems.reason })
+      .from(reviewItems)
+      .where(eq(reviewItems.id, itemId))
+      .limit(1);
+    if (peek?.reason === DNC_PHONE_REASON && peek.leadId) {
+      await tx.select({ id: leads.id }).from(leads).where(eq(leads.id, peek.leadId)).for("update");
+    }
     const [item] = await tx
       .select({
         id: reviewItems.id,
@@ -271,6 +394,26 @@ export async function resolveReviewItem(itemId: string): Promise<{ id: string }>
       .update(reviewItems)
       .set({ resolvedAt: new Date(), resolvedById: user.id, updatedAt: new Date() })
       .where(eq(reviewItems.id, itemId));
-    return { id: itemId };
+    if (item.reason !== DNC_PHONE_REASON || !item.leadId) return { leadId: null, applied: null };
+
+    const stillOpen = await hasOpenDncPhoneItem(tx, item.leadId);
+    const name = displayName(user);
+    const applied = await applyLeadChangeInTx(tx, user, item.leadId, (lead) => ({
+      set: {},
+      history: {
+        kind: "note",
+        fromStatus: lead.status,
+        toStatus: lead.status,
+        source: "manual",
+        note: lead.doNotCall
+          ? `${name} resolved the Review item "Phone matches a do-not-call lead". The lead is do not call itself, so it still can't be contacted.`
+          : stillOpen
+            ? `${name} resolved a Review item "Phone matches a do-not-call lead". Another one is still open, so outreach stays paused.`
+            : `${name} resolved the Review item "Phone matches a do-not-call lead". Outreach is no longer paused.`,
+      },
+    }));
+    return { leadId: item.leadId, applied };
   });
+  if (outcome.leadId && outcome.applied) await publishAppliedChange(db, user, outcome.leadId, outcome.applied);
+  return { id: itemId };
 }

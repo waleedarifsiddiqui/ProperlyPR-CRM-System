@@ -39,6 +39,7 @@ import { InvalidInputError } from "./errors";
 import { publishLeadsImported, type ReassignedLead } from "./events";
 import { canEditLead, type Viewer } from "./lead-access";
 import { applyLeadChangeInTx, displayName, type Tx } from "./leads";
+import { missingPhoneReview, sharedPhoneReview, type PhoneSharer, type ReviewPlan } from "./record-checks";
 
 /**
  * CSV import of organizations (unit 1.4). Every approved user may import
@@ -88,7 +89,6 @@ import { applyLeadChangeInTx, displayName, type Tx } from "./leads";
 
 const CHUNK = 500;
 const LOOKUP_CHUNK = 1000;
-const DUPLICATE_NAMES_SHOWN = 10;
 /** Serialises imports, so two at once can't both create the same organization. */
 const IMPORT_LOCK = sql`select pg_advisory_xact_lock(hashtext('properlypr:organization-import'))`;
 
@@ -97,13 +97,6 @@ type Reader = Database | Tx;
 export interface ImportInput {
   fileName: string;
   text: string;
-}
-
-interface ReviewPlan {
-  reason: ReviewReason;
-  details: Record<string, unknown>;
-  /** Shown in the preview. */
-  label: string;
 }
 
 interface ExistingOrg {
@@ -418,49 +411,47 @@ async function planImport(
     if (phone) inFile.set(phone, [...(inFile.get(phone) ?? []), t]);
   }
   const newPhones = [...new Set(targets.filter(phoneIsNew).map((t) => t.lead.phone!))];
-  const inCrm = new Map<string, { leadId: string; organizationId: string; name: string }[]>();
+  const inCrm = new Map<string, { leadId: string; organizationId: string; name: string; doNotCall: boolean }[]>();
   for (const part of chunks(newPhones, LOOKUP_CHUNK)) {
     const rows = await db
-      .select({ phone: leads.phone, leadId: leads.id, organizationId: organizations.id, name: organizations.name })
+      .select({
+        phone: leads.phone,
+        leadId: leads.id,
+        organizationId: organizations.id,
+        name: organizations.name,
+        doNotCall: leads.doNotCall,
+      })
       .from(leads)
       .innerJoin(organizations, eq(leads.organizationId, organizations.id))
       .where(and(inArray(leads.phone, part), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
       .orderBy(asc(organizations.name));
     for (const r of rows) inCrm.set(r.phone!, [...(inCrm.get(r.phone!) ?? []), r]);
   }
+  // Do not call as it will be once this file is in: the CRM's flag, the
+  // file's (it can set the flag, never clear it), and skipped rows' (3b).
+  const markedByFile = new Set(dncOnly.map((d) => d.existing.lead!.id));
+  const willBeDoNotCall = (t: Target) => Boolean(t.existing?.lead?.doNotCall) || t.lead.doNotCall;
   for (const target of targets) {
     if (target.otherRep) continue;
     const phone = finalPhone(target);
     if (!phone) {
-      if (!alreadyOpen(target, "missing_phone")) {
-        target.reviews.push(
-          target.invalidPhone
-            ? {
-                reason: "missing_phone",
-                details: { phone: target.invalidPhone, problem: "not_us_number" },
-                label: "Phone isn't a 10-digit US number",
-              }
-            : { reason: "missing_phone", details: { problem: "blank" }, label: "No phone number" },
-        );
-      }
+      if (!alreadyOpen(target, "missing_phone")) target.reviews.push(missingPhoneReview(target.invalidPhone));
       continue;
     }
     if (!phoneIsNew(target)) continue;
-    const others = new Map<string, string>();
+    // A phone that is also a do-not-call lead's number becomes `dnc_phone`
+    // instead (unit 2.3c), which pauses outreach until someone resolves it.
+    const others = new Map<string, PhoneSharer>();
+    const add = (key: string, name: string, doNotCall: boolean) =>
+      others.set(key, { name: others.get(key)?.name ?? name, doNotCall: Boolean(others.get(key)?.doNotCall) || doNotCall });
     for (const t of inFile.get(phone) ?? []) {
-      if (t !== target) others.set(t.existing?.id ?? `line:${t.line}`, t.existing?.name ?? t.org.name);
+      if (t !== target) add(t.existing?.id ?? `line:${t.line}`, t.existing?.name ?? t.org.name, willBeDoNotCall(t));
     }
     for (const r of inCrm.get(phone) ?? []) {
-      if (r.organizationId !== target.existing?.id) others.set(r.organizationId, r.name);
+      if (r.organizationId !== target.existing?.id) add(r.organizationId, r.name, r.doNotCall || markedByFile.has(r.leadId));
     }
-    if (others.size) {
-      const names = [...others.values()];
-      target.reviews.push({
-        reason: "duplicate_phone",
-        details: { phone, organizations: names.slice(0, DUPLICATE_NAMES_SHOWN), otherCount: names.length },
-        label: "Phone shared with another organization",
-      });
-    }
+    const shared = sharedPhoneReview(phone, [...others.values()], { selfDoNotCall: willBeDoNotCall(target) });
+    if (shared && !alreadyOpen(target, shared.reason)) target.reviews.push(shared);
   }
 
   // Counts and reasons.
@@ -637,7 +628,16 @@ function previewRow(row: ParsedRow, plan: Plan, team: TeamCandidate[], viewer: V
     nextStep: row.lead.nextStep,
     dueDate: row.lead.dueDate,
     agreedTime: row.lead.agreedTime ? row.lead.agreedTime.toISOString() : null,
-    reviews: own && t ? t.reviews.map((r) => (r.reason === "duplicate_phone" ? `${formatPhone(String(r.details.phone))} is also on ${sharedWith(r.details)}` : r.label)) : [],
+    reviews:
+      own && t
+        ? t.reviews.map((r) =>
+            r.reason === "duplicate_phone"
+              ? `${formatPhone(String(r.details.phone))} is also on ${sharedWith(r.details)}`
+              : r.reason === "dnc_phone"
+                ? `${formatPhone(String(r.details.phone))} is also on ${sharedWith(r.details)}, including a do-not-call lead: outreach is paused until someone resolves it on Review`
+                : r.label,
+          )
+        : [],
     errors: row.errors.map((e) => e.message),
   };
 }

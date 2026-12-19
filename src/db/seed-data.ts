@@ -477,7 +477,26 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
     });
   }
   const shared = planned.filter((p) => p.lead.phone === sharedPhone);
-  if (shared.length > 1) {
+  // Unit 2.3c: when one of them is do not call, the other is on Review as
+  // `dnc_phone` (outreach to it is paused until someone resolves it), as the
+  // import and Add organization record it; otherwise a plain shared phone.
+  const dncSharer = shared.find((s) => s.lead.doNotCall);
+  const paused = dncSharer ? shared.find((s) => !s.lead.doNotCall) : undefined;
+  if (dncSharer && paused) {
+    const others = shared.filter((s) => s !== paused);
+    reviewRows.push({
+      id: seedId("review:dnc_phone:shared"),
+      leadId: paused.lead.id,
+      organizationId: paused.org.id,
+      reason: "dnc_phone",
+      details: {
+        phone: sharedPhone,
+        organizations: others.map((s) => s.org.name),
+        otherCount: others.length,
+        doNotCallCount: others.filter((s) => s.lead.doNotCall).length,
+      },
+    });
+  } else if (shared.length > 1) {
     reviewRows.push({
       id: seedId("review:duplicate_phone:shared"),
       leadId: shared[0].lead.id,

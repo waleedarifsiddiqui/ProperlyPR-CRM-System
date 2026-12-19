@@ -20,6 +20,7 @@ import {
   titleCase,
 } from "./lead-record-parts";
 import { LeadWork } from "./lead-work";
+import { OutreachBanner } from "./outreach-banner";
 
 /**
  * The lead record as a sheet over the current page: organization, contact,
@@ -28,7 +29,9 @@ import { LeadWork } from "./lead-work";
  * goes to the organization page (/organizations/[id]).
  *
  * Do-not-call leads get a hatched banner and no call or email links at all
- * (done rules 2 and 5): there is nothing here that could contact them.
+ * (done rules 2 and 5): there is nothing here that could contact them. So do
+ * leads whose outreach is paused because their phone matches a do-not-call
+ * lead (`outreachBlock`, unit 2.3c), with a link to Review.
  */
 
 type Load =
@@ -175,15 +178,7 @@ function LeadRecord({
         </p>
       </header>
 
-      {lead.doNotCall ? (
-        <div role="note" aria-label="Do not call" className="hatch mx-4 mb-4 rounded-panel border border-stop px-4 py-3 sm:mx-5">
-          <p className="font-bold text-stop">Do not call</p>
-          <p className="mt-1 text-sm leading-relaxed">
-            This lead asked not to be contacted. The CRM won&apos;t call, text, email or export it, whatever its
-            status.
-          </p>
-        </div>
-      ) : null}
+      <OutreachBanner block={lead.outreachBlock} className="mx-4 mb-4 sm:mx-5" />
 
       <section aria-label="Status" className="mx-4 rounded-panel bg-pad p-4 sm:mx-5">
         <LeadStatusControl lead={lead} onChanged={onChanged} />
@@ -196,7 +191,7 @@ function LeadRecord({
             {lead.phone ? (
               <span className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-lg font-semibold tracking-wide">{formatPhone(lead.phone)}</span>
-                {lead.doNotCall ? null : (
+                {lead.outreachBlock ? null : (
                   <a
                     href={`tel:+1${lead.phone}`}
                     className="inline-flex min-h-10 items-center rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet"
@@ -213,7 +208,7 @@ function LeadRecord({
             {lead.workingEmail ? (
               <span className="flex flex-wrap items-center justify-between gap-2">
                 <span className="break-all">{lead.workingEmail}</span>
-                {lead.doNotCall || lead.emailAllowed === "no" ? null : (
+                {lead.outreachBlock || lead.emailAllowed === "no" ? null : (
                   <a
                     href={`mailto:${lead.workingEmail}`}
                     className="inline-flex min-h-10 items-center rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash"

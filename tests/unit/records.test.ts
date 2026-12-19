@@ -500,11 +500,14 @@ describe("Clear do not call", () => {
     expect((await exportLeadsCsv(q({ q: name }))).csv).toContain(name);
   });
 
-  it("keeps an open status, and moves Not interested to New", async () => {
+  // Unit 2.3c changed this (user decision 2026-12-19: "retain the lead's
+  // previous status rather than resetting it to New"); 1.7 moved Not
+  // interested to New. tests/unit/outreach.test.ts covers the rule in full.
+  it("keeps a status that isn't Do not call, open or closed", async () => {
     const open = await makeOrg({ status: "voicemail", doNotCall: true });
     const closed = await makeOrg({ status: "not_interested", doNotCall: true });
     expect(await clearDoNotCall(open.lead.id, "Called us back")).toMatchObject({ status: "voicemail", doNotCall: false });
-    expect(await clearDoNotCall(closed.lead.id, "Called us back")).toMatchObject({ status: "new", doNotCall: false });
+    expect(await clearDoNotCall(closed.lead.id, "Called us back")).toMatchObject({ status: "not_interested", doNotCall: false });
   });
 
   it("can be marked again afterwards, and the list shows the newest marking", async () => {
@@ -521,7 +524,9 @@ describe("Clear do not call", () => {
 });
 
 describe("Add organization", () => {
-  it("lets a rep add one for themselves: New, the phone normalised, an 'Added by' entry and a live event", async () => {
+  // Unit 2.3c: unassigned by default (user decision 2026-12-19); 1.7 gave it
+  // to the rep adding it.
+  it("lets a rep add one, unassigned by default: New, the phone normalised, an 'Added by' entry and a live event", async () => {
     session.user = sehar;
     const name = tag();
     const { result, events } = await capture(() =>
@@ -539,7 +544,7 @@ describe("Add organization", () => {
     expect(result.state).toBe("created");
     if (result.state !== "created") return;
     const org = await storedOrg(result.organizationId);
-    expect(org).toMatchObject({ name, industry: "Plumbing", assignedRepId: sehar.id, deletedAt: null });
+    expect(org).toMatchObject({ name, industry: "Plumbing", assignedRepId: null, deletedAt: null });
     const [lead] = await db().select().from(leads).where(eq(leads.organizationId, org.id));
     expect(lead).toMatchObject({
       status: "new",
@@ -548,21 +553,25 @@ describe("Add organization", () => {
       workingEmail: "jo@example.org",
       emailAllowed: "yes",
       personName: "Jo Smith",
-      assignedRepId: sehar.id,
+      assignedRepId: null,
     });
     const history = await historyOf(lead.id);
     expect(history).toHaveLength(1);
     expect(history[0]).toMatchObject({ kind: "status_change", fromStatus: null, toStatus: "new", note: "Added by Sehar.", changedById: sehar.id });
     expect(events).toHaveLength(1);
     expect(eventForViewer(events[0], sehar)).toMatchObject({ type: "lead.changed", lead: { id: lead.id } });
-    expect(eventForViewer(events[0], eman)).toBeNull();
+    // Unassigned, so every rep's open lists gain it.
+    expect(eventForViewer(events[0], eman)).toMatchObject({ type: "lead.changed", lead: { id: lead.id } });
     expect((await listLeads(q({ q: name }))).total).toBe(1);
   });
 
-  it("lets a rep without the permission add for themselves only", async () => {
+  it("lets a rep without the permission add it unassigned or for themselves, not for someone else", async () => {
     session.user = sehar;
     await expect(createOrganization({ values: { name: tag() }, assignedRepId: eman.id })).rejects.toBeInstanceOf(ForbiddenError);
-    await expect(createOrganization({ values: { name: tag() }, assignedRepId: null })).rejects.toBeInstanceOf(ForbiddenError);
+    const nobody = await createOrganization({ values: { name: tag() }, assignedRepId: null });
+    expect(nobody.state === "created" && (await storedOrg(nobody.organizationId)).assignedRepId).toBeNull();
+    const mine = await createOrganization({ values: { name: tag() }, assignedRepId: sehar.id });
+    expect(mine.state === "created" && (await storedOrg(mine.organizationId)).assignedRepId).toBe(sehar.id);
     session.user = { ...sehar, canAssignReps: true };
     const result = await createOrganization({ values: { name: tag() }, assignedRepId: eman.id });
     expect(result.state === "created" && (await storedOrg(result.organizationId)).assignedRepId).toBe(eman.id);
@@ -595,7 +604,7 @@ describe("Add organization", () => {
     const byEin = await createOrganization({ values: { name: tag(), ein: "23-4567891" } });
     expect(byEin).toEqual({
       state: "duplicates",
-      duplicates: [{ organizationId: existing.org.id, name: existing.name, reasons: ["ein"] }],
+      duplicates: [{ organizationId: existing.org.id, name: existing.name, reasons: ["ein"], doNotCall: false }],
     });
     const byNameDomain = await createOrganization({
       values: { name: existing.name.toUpperCase(), domain: "https://www.matchme.org/about" },
@@ -615,7 +624,10 @@ describe("Add organization", () => {
     const theirs = await makeOrg({ repId: eman.id, phone: "6095550122" });
     session.user = sehar;
     const result = await createOrganization({ values: { name: tag(), phone: "6095550122" } });
-    expect(result).toEqual({ state: "duplicates", duplicates: [{ organizationId: null, name: null, reasons: ["phone"] }] });
+    expect(result).toEqual({
+      state: "duplicates",
+      duplicates: [{ organizationId: null, name: null, reasons: ["phone"], doNotCall: false }],
+    });
     expect(JSON.stringify(result)).not.toContain(theirs.name);
     expect(JSON.stringify(result)).not.toContain(theirs.org.id);
 

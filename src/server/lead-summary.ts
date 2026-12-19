@@ -1,8 +1,9 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "@/db/client";
-import { importBatches, leadStatusHistory, leads, organizations, users } from "@/db/schema";
+import { importBatches, leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
 import type { ChangeEntry, LeadSummary } from "@/lib/lead-types";
+import { outreachBlock } from "@/lib/outreach";
 
 /**
  * Reading a lead's summary, one timeline entry and an import's reassignments,
@@ -42,6 +43,13 @@ export const summaryColumns = {
   dueDate: leads.dueDate,
   agreedTime: leads.agreedTime,
   doNotCall: leads.doNotCall,
+  /**
+   * An open `dnc_phone` Review item on the lead (unit 2.3c): its phone is a
+   * do-not-call lead's number, so outreach is paused (src/server/outreach.ts).
+   */
+  dncPhoneReviewOpen: sql<boolean>`exists (select 1 from ${reviewItems} where ${reviewItems.leadId} = ${leads.id} and ${reviewItems.reason} = 'dnc_phone' and ${reviewItems.resolvedAt} is null)`.mapWith(
+    Boolean,
+  ),
   assignedRepId: leads.assignedRepId,
   repName: users.name,
   repEmail: users.email,
@@ -72,6 +80,7 @@ export function toSummary(row: SummaryRow): LeadSummary {
     dueDate: row.dueDate ?? null,
     agreedTime: row.agreedTime ? row.agreedTime.toISOString() : null,
     doNotCall: Boolean(row.doNotCall),
+    outreachBlock: outreachBlock({ doNotCall: Boolean(row.doNotCall), dncPhoneReviewOpen: Boolean(row.dncPhoneReviewOpen) }),
     assignedRepId: row.assignedRepId ?? null,
     assignedRepName: row.repEmail ? displayName({ name: row.repName ?? null, email: row.repEmail }) : null,
     importBatchId: row.importBatchId ?? null,

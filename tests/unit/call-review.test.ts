@@ -567,10 +567,11 @@ describe("Add organization from this call", () => {
     const { result, events } = await capture(() =>
       createOrganization({ values: { name: "Callreview Added From Call", phone: number }, fromCallId: call.id }),
     );
-    expect(result).toMatchObject({ state: "created", attachedCall: true, lead: { status: "meeting_booked", assignedRepId: sehar.id } });
+    // Unassigned by default since unit 2.3c (1.7 gave it to the person adding it).
+    expect(result).toMatchObject({ state: "created", attachedCall: true, lead: { status: "meeting_booked", assignedRepId: null } });
     if (result.state !== "created") throw new Error("not created");
     const leadId = result.lead.id;
-    expect(await storedLead(leadId)).toMatchObject({ phone: number, status: "meeting_booked", assignedRepId: sehar.id });
+    expect(await storedLead(leadId)).toMatchObject({ phone: number, status: "meeting_booked", assignedRepId: null });
     const history = await historyOf(leadId);
     expect(history.map((r) => r.note)).toEqual([
       "JustCall disposition 'Meeting booked' set by Sehar, attached by Sehar.\nCall notes: Thursday 2pm.",
@@ -597,6 +598,37 @@ describe("Add organization from this call", () => {
     });
     expect(second).toMatchObject({ state: "created", attachedCall: true, lead: { status: "interested" } });
     expect(await storedLead(existing.lead.id)).toMatchObject({ status: "new" });
+  });
+
+  // Unit 2.3c: the same checks and Review items as any organization added by hand.
+  it("puts the new organization on Review like any hand-added one: a do-not-call number pauses outreach", async () => {
+    const number = phone();
+    const { item, call } = await callIn({ number, disposition: "Interested" });
+    // Someone marked do not call with this number after the call came in.
+    await makeLead({ phone: number, repId: eman.id, status: "do_not_call" });
+    as(sehar);
+    const first = await createOrganization({ values: { name: "Callreview Dnc Number", phone: number }, fromCallId: call.id });
+    expect(first).toMatchObject({ state: "duplicates", duplicates: [{ organizationId: null, reasons: ["phone"], doNotCall: true }] });
+    const added = await createOrganization({
+      values: { name: "Callreview Dnc Number", phone: number },
+      fromCallId: call.id,
+      acknowledgeDuplicates: true,
+    });
+    expect(added).toMatchObject({
+      state: "created",
+      attachedCall: true,
+      reviewReasons: ["dnc_phone"],
+      lead: { status: "interested", assignedRepId: null, outreachBlock: "dnc_phone_review" },
+    });
+    if (added.state !== "created") throw new Error("not created");
+    const [dncItem] = await db()
+      .select()
+      .from(reviewItems)
+      .where(and(eq(reviewItems.leadId, added.lead.id), eq(reviewItems.reason, "dnc_phone")));
+    expect(dncItem.details).toMatchObject({ phone: number, addedBy: "hand", addedById: sehar.id, fromCallId: call.id });
+    expect(dncItem.resolvedAt).toBeNull();
+    // The call's own item is sorted out as before.
+    expect(await storedItem(item.id)).toMatchObject({ resolvedById: sehar.id });
   });
 
   it("creates nothing when the person may not sort the call out or it was already sorted out", async () => {

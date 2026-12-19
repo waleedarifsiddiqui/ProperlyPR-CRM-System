@@ -152,6 +152,13 @@ export const historyKind = pgEnum("history_kind", [
   "restored",
   "dnc_cleared",
 ]);
+/**
+ * Why a record is on Review. Unit 2.3c (migration `0010`) adds
+ * `possible_duplicate` (an organization added by hand with the same EIN, or
+ * the same name and domain, as one already in the CRM) and `dnc_phone` (a
+ * lead whose phone is also the number of a do-not-call lead: while that item
+ * is open, outreach to the lead is refused, src/server/outreach.ts).
+ */
 export const reviewReason = pgEnum("review_reason", [
   "rep_not_matched",
   "duplicate_phone",
@@ -160,6 +167,8 @@ export const reviewReason = pgEnum("review_reason", [
   "wrong_number",
   "unmatched_call",
   "multi_match_call",
+  "possible_duplicate",
+  "dnc_phone",
 ]);
 
 /**

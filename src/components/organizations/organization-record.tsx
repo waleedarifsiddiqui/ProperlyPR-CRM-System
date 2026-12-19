@@ -18,6 +18,7 @@ import {
   titleCase,
 } from "@/components/leads/lead-record-parts";
 import { LeadWork } from "@/components/leads/lead-work";
+import { OutreachBanner } from "@/components/leads/outreach-banner";
 import { LeadCallsPanel } from "@/components/calls/lead-calls-panel";
 import { OrganizationReviewItems } from "@/components/review/review-list";
 import { MoveToTrash } from "@/components/trash/move-to-trash";
@@ -46,7 +47,9 @@ import { OrganizationEditForm } from "./organization-edit-form";
  * stale, editable copy.
  *
  * Do-not-call (done rules 2 and 5): a hatched banner, and the phone and email
- * are plain text, with no tel: or mailto: links.
+ * are plain text, with no tel: or mailto: links. The same while outreach is
+ * paused because the phone matches a do-not-call lead (unit 2.3c), with a link
+ * to Review.
  */
 export function OrganizationRecordView({ record, calls = null }: { record: OrganizationRecord; calls?: LeadCalls | null }) {
   if (record.state === "trash") {
@@ -136,14 +139,7 @@ function ReadyRecord({
         ) : null}
       </header>
 
-      {lead?.doNotCall ? (
-        <div role="note" aria-label="Do not call" className="hatch mt-4 rounded-panel border border-stop px-4 py-3">
-          <p className="font-bold text-stop">Do not call</p>
-          <p className="mt-1 text-sm leading-relaxed">
-            This lead asked not to be contacted. The CRM won&apos;t call, text, email or export it, whatever its status.
-          </p>
-        </div>
-      ) : null}
+      <OutreachBanner block={lead?.outreachBlock ?? null} className="mt-4" />
 
       <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] lg:gap-8">
         <div className="min-w-0 space-y-6">
@@ -267,7 +263,7 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
                   <span className="text-lg font-semibold tracking-wide" data-contact="phone">
                     {formatPhone(lead.phone)}
                   </span>
-                  {lead.doNotCall ? null : (
+                  {lead.outreachBlock ? null : (
                     <a
                       href={`tel:+1${lead.phone}`}
                       className="inline-flex min-h-10 items-center rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet"
@@ -286,7 +282,7 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
                   <span className="break-all" data-contact="email">
                     {lead.workingEmail}
                   </span>
-                  {lead.doNotCall || lead.emailAllowed === "no" ? null : (
+                  {lead.outreachBlock || lead.emailAllowed === "no" ? null : (
                     <a
                       href={`mailto:${lead.workingEmail}`}
                       className="inline-flex min-h-10 items-center rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash"

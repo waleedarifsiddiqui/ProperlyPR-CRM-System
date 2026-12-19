@@ -1,3 +1,4 @@
+import type { ReviewReason } from "./import-types";
 import type { LeadSummary } from "./lead-types";
 import type { LeadStatus } from "./status-values";
 
@@ -92,6 +93,11 @@ export interface DuplicateMatch {
   organizationId: string | null;
   name: string | null;
   reasons: DuplicateReason[];
+  /**
+   * The match is by phone and its lead is do not call (unit 2.3c): adding it
+   * anyway puts the new lead on Review and pauses outreach to it.
+   */
+  doNotCall: boolean;
 }
 
 export type CreateOrganizationResult =
@@ -102,6 +108,8 @@ export type CreateOrganizationResult =
       lead: LeadSummary;
       /** Added from a call on Review (unit 2.2): the call was attached to the new lead and its item resolved. */
       attachedCall?: boolean;
+      /** The Review items the import's checks gave it (unit 2.3c), by reason; empty when there was nothing to review. */
+      reviewReasons: ReviewReason[];
     }
   /** Not created yet: these look the same; send again with `acknowledgeDuplicates` to add it anyway. */
   | { state: "duplicates"; duplicates: DuplicateMatch[] };

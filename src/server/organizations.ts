@@ -1,6 +1,6 @@
 import { and, asc, count, eq, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { importBatches, leadStatusHistory, leads, organizations, users } from "@/db/schema";
+import { importBatches, leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
 import { isUuid, PAGE_SIZE } from "@/lib/lead-query";
 import type { LeadSummary } from "@/lib/lead-types";
 import { domainKey, nameKey } from "@/lib/org-import";
@@ -19,7 +19,14 @@ import { requireUser, type CurrentUser } from "@/server/auth";
 import { assertCallCanBeSortedOut, attachCallToNewLeadInTx, publishAttachedCall } from "./call-review";
 import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { canAssignReps, canEditOrganization, canViewLead } from "./lead-access";
-import { applyLeadChangeInTx, displayName, loadLeadDetail, publishAppliedChange } from "./leads";
+import { applyLeadChangeInTx, displayName, loadLeadDetail, publishAppliedChange, type Tx } from "./leads";
+import { doNotCallLeadsWithPhone, hasOpenDncPhoneItem } from "./outreach";
+import {
+  missingPhoneReview,
+  possibleDuplicateReview,
+  sharedPhoneReview,
+  type ReviewPlan,
+} from "./record-checks";
 import { reviewItemsForOrganization } from "./review";
 import { canRestoreOrganization } from "./trash";
 
@@ -237,7 +244,9 @@ export async function getOrganizationRecord(organizationId: string): Promise<Org
  * lead's version and adds an "edit" entry to the timeline naming the fields;
  * after the commit the change is published, so open screens update live.
  * Editing contact details never contacts anyone, so it is allowed on a
- * do-not-call lead, and it can't clear the do-not-call flag.
+ * do-not-call lead, and it can't clear the do-not-call flag. A new phone that
+ * is a do-not-call lead's number adds a `dnc_phone` Review item (unit 2.3c),
+ * which pauses outreach to this lead until it is resolved.
  */
 export async function updateOrganizationDetails(
   organizationId: string,
@@ -300,6 +309,11 @@ export async function updateOrganizationDetails(
         note: `Edited ${describeFields(changed)}.`,
       },
     }));
+    // Unit 2.3c: a new phone that is a do-not-call lead's number puts the lead
+    // on Review, and outreach to it is refused until that is resolved.
+    if (typeof leadSet.phone === "string" && !lead.doNotCall) {
+      await reviewDoNotCallPhone(tx, user, organizationId, lead.id, leadSet.phone);
+    }
     return { changed, leadId: lead.id, applied };
   });
 
@@ -310,31 +324,69 @@ export async function updateOrganizationDetails(
   return { changed: outcome.changed, lead: result.lead };
 }
 
+/**
+ * After someone sets a lead's phone on the record: if do-not-call leads (not
+ * in Trash) have that number, a `dnc_phone` Review item on this lead, unless
+ * one is open already. Its details say who changed the phone and when.
+ */
+async function reviewDoNotCallPhone(tx: Tx, user: CurrentUser, organizationId: string, leadId: string, phone: string) {
+  const dnc = await doNotCallLeadsWithPhone(tx, phone, { exceptLeadId: leadId });
+  if (!dnc.length || (await hasOpenDncPhoneItem(tx, leadId))) return;
+  const plan = sharedPhoneReview(
+    phone,
+    dnc.map((d) => ({ name: d.name, doNotCall: true })),
+    { selfDoNotCall: false },
+  );
+  if (!plan) return;
+  await tx.insert(reviewItems).values({
+    organizationId,
+    leadId,
+    reason: plan.reason,
+    details: {
+      ...plan.details,
+      editedById: user.id,
+      editedByName: displayName(user),
+      editedAt: new Date().toISOString(),
+    },
+  });
+}
+
 // --- Add organization by hand (unit 1.7) -----------------------------------------------
 
 const normalisedName = sql<string>`lower(regexp_replace(btrim(${organizations.name}), '\\s+', ' ', 'g'))`;
 const DUPLICATE_LIMIT = 10;
 
+type Reader = Database | Tx;
+
+/** An organization in the CRM that looks like the one being added (unit 2.3c keeps all of it for Review). */
+interface OrganizationMatch {
+  id: string;
+  name: string;
+  repId: string | null;
+  reasons: Set<DuplicateReason>;
+  /** Its lead with the same phone is do not call. */
+  doNotCall: boolean;
+}
+
 /**
  * Organizations in the CRM (not in Trash) that look like this one, by the
  * CSV import's rules (src/server/imports.ts): the same EIN; or the same name
  * (ignoring case and spacing) and the same domain, unless both have different
- * EINs; and, separately, the same phone number. A person may only learn the
- * name and id of matches they could open; another rep's organization is
- * reported without either ("assigned to another rep").
+ * EINs; and, separately, the same phone number. Everything found, oldest
+ * first; `toDuplicateMatches` decides what a person may see of it.
  */
-export async function findDuplicateOrganizations(
-  db: Database,
-  user: CurrentUser,
+async function findOrganizationMatches(
+  db: Reader,
   candidate: { name: string; ein: string | null; domain: string | null; phone: string | null },
-): Promise<DuplicateMatch[]> {
+): Promise<OrganizationMatch[]> {
   const ein = candidate.ein && /^\d{9}$/.test(candidate.ein) ? candidate.ein : null;
   const domain = domainKey(candidate.domain);
   const key = nameKey(candidate.name);
-  const found = new Map<string, { id: string; name: string; repId: string | null; reasons: Set<DuplicateReason> }>();
-  const note = (id: string, name: string, repId: string | null, reason: DuplicateReason) => {
-    const entry = found.get(id) ?? { id, name, repId, reasons: new Set<DuplicateReason>() };
+  const found = new Map<string, OrganizationMatch>();
+  const note = (id: string, name: string, repId: string | null, reason: DuplicateReason, doNotCall = false) => {
+    const entry = found.get(id) ?? { id, name, repId, reasons: new Set<DuplicateReason>(), doNotCall: false };
     entry.reasons.add(reason);
+    entry.doNotCall ||= doNotCall;
     found.set(id, entry);
   };
 
@@ -366,30 +418,74 @@ export async function findDuplicateOrganizations(
   }
   if (candidate.phone) {
     const rows = await db
-      .select({ id: organizations.id, name: organizations.name, repId: leads.assignedRepId })
+      .select({ id: organizations.id, name: organizations.name, repId: leads.assignedRepId, doNotCall: leads.doNotCall })
       .from(leads)
       .innerJoin(organizations, eq(leads.organizationId, organizations.id))
       .where(and(eq(leads.phone, candidate.phone), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
       .orderBy(asc(organizations.createdAt), asc(organizations.id))
       .limit(100);
-    for (const r of rows) note(r.id, r.name, r.repId, "phone");
+    for (const r of rows) note(r.id, r.name, r.repId, "phone", r.doNotCall);
   }
+  // Do-not-call numbers first: they are the ones that stop outreach.
+  return [...found.values()].sort((a, b) => Number(b.doNotCall) - Number(a.doNotCall));
+}
 
-  const order: DuplicateReason[] = ["ein", "name_domain", "phone"];
-  return [...found.values()].slice(0, DUPLICATE_LIMIT).map((m) => {
+const REASON_ORDER: DuplicateReason[] = ["ein", "name_domain", "phone"];
+
+/**
+ * What the "This may already be in the CRM" warning shows a person. They may
+ * only learn the name and id of matches they could open; another rep's
+ * organization is reported without either ("assigned to another rep"). A
+ * phone match with a do-not-call lead says so (unit 2.3c): adding it anyway
+ * pauses outreach to the new lead until the Review item is resolved.
+ */
+function toDuplicateMatches(user: CurrentUser, matches: OrganizationMatch[]): DuplicateMatch[] {
+  return matches.slice(0, DUPLICATE_LIMIT).map((m) => {
     const visible = canViewLead(user, m.repId);
     return {
       organizationId: visible ? m.id : null,
       name: visible ? m.name : null,
-      reasons: order.filter((r) => m.reasons.has(r)),
+      reasons: REASON_ORDER.filter((r) => m.reasons.has(r)),
+      doNotCall: m.doNotCall,
     };
   });
+}
+
+/**
+ * The Review items a new organization's lead gets from the import's checks
+ * (src/server/record-checks.ts, unit 2.3c): no phone (`missing_phone`); the
+ * same phone as other organizations (`duplicate_phone`, or `dnc_phone` when
+ * one of them is a do-not-call lead, which pauses outreach); the same EIN, or
+ * the same name and domain (`possible_duplicate`: never merged, unlike an
+ * import, user decision 2026-12-19). The form refuses values it can't read,
+ * so the import's "not a US number" and skipped-row items don't arise here,
+ * and the rep comes from a list, so there is no "rep not matched".
+ */
+function handAddReviews(phone: string | null, matches: OrganizationMatch[]): ReviewPlan[] {
+  const plans: ReviewPlan[] = [];
+  if (!phone) plans.push(missingPhoneReview(null));
+  else {
+    const sharers = matches.filter((m) => m.reasons.has("phone")).map((m) => ({ name: m.name, doNotCall: m.doNotCall }));
+    const shared = sharedPhoneReview(phone, sharers, { selfDoNotCall: false });
+    if (shared) plans.push(shared);
+  }
+  const same = possibleDuplicateReview(
+    matches
+      .filter((m) => m.reasons.has("ein") || m.reasons.has("name_domain"))
+      .map((m) => ({
+        organizationId: m.id,
+        name: m.name,
+        reasons: (["ein", "name_domain"] as const).filter((r) => m.reasons.has(r)),
+      })),
+  );
+  if (same) plans.push(same);
+  return plans;
 }
 
 export interface NewOrganizationInput {
   /** Field → text, as the form has it (the same fields as editing). */
   values: Partial<Record<OrganizationField, string>>;
-  /** The rep: a user id, null for nobody, or left out for the person adding it. */
+  /** The rep: a user id, or null (or left out) for nobody, the default (unit 2.3c). */
   assignedRepId?: string | null;
   /** True once the person has seen the possible duplicates and still wants to add it. */
   acknowledgeDuplicates?: boolean;
@@ -404,10 +500,12 @@ export interface NewOrganizationInput {
  * "Add organization" (unit 1.7): every approved user adds an organization by
  * hand, with its lead at status New and a timeline entry "Added by X".
  *
- * Rep: the person adding it unless they choose otherwise. Choosing someone
- * else, or nobody, is assigning, so it needs `canAssignReps` (admins, and
- * reps an admin has allowed to); a plain rep adds organizations for
- * themselves only. The rep must be an approved user.
+ * Rep (unit 2.3c, user decision 2026-12-19: "Organizations manually created
+ * by sales representatives should remain unassigned by default"): nobody,
+ * unless the person picks someone. Anyone may pick themselves (as "Assign to
+ * me" would); picking someone else is assigning, so it needs `canAssignReps`
+ * (admins, and reps an admin has allowed to). The rep must be an approved
+ * user.
  *
  * Fields are read with the record's edit rules (`parseNewOrganization`: name
  * required, the phone normalised as on import, emails and EIN checked). If it
@@ -415,6 +513,13 @@ export interface NewOrganizationInput {
  * domain, or same phone), nothing is created and the matches come back so the
  * form can warn; sending it again with `acknowledgeDuplicates` adds it anyway.
  * A warning, never a block: two organizations may share a phone.
+ *
+ * Review (unit 2.3c): the new lead then goes through the import's checks
+ * (`handAddReviews`), in the same transaction, and each issue becomes a
+ * Review item whose details say it was added by hand, by whom and when. A
+ * phone that is a do-not-call lead's number gives a `dnc_phone` item, and
+ * outreach to the new lead is refused until it is resolved
+ * (src/server/outreach.ts). Nothing is ever merged.
  *
  * From a call (`fromCallId`, unit 2.2): only an admin or the rep who made or
  * took the call (src/server/call-review.ts checks, before the duplicate check
@@ -435,10 +540,10 @@ export async function createOrganization(input: NewOrganizationInput): Promise<C
     await assertCallCanBeSortedOut(db, user, fromCallId);
   }
 
-  const repId = input.assignedRepId === undefined ? user.id : input.assignedRepId;
-  if (repId !== user.id && !canAssignReps(user)) {
+  const repId = input.assignedRepId ?? null;
+  if (repId !== null && repId !== user.id && !canAssignReps(user)) {
     throw new ForbiddenError(
-      "You can add organizations for yourself only. An admin, or someone allowed to assign reps, can give them to someone else.",
+      "You can add organizations unassigned or for yourself only. An admin, or someone allowed to assign reps, can give them to someone else.",
     );
   }
   if (repId !== null) {
@@ -460,17 +565,22 @@ export async function createOrganization(input: NewOrganizationInput): Promise<C
   const org = parsed.organization as Partial<Record<OrganizationField, ParsedValue>>;
   const lead = parsed.lead as Partial<Record<OrganizationField, ParsedValue>>;
   const name = String(org.name);
+  const candidate = {
+    name,
+    ein: (org.ein as string | null | undefined) ?? null,
+    domain: (org.domain as string | null | undefined) ?? null,
+    phone: (lead.phone as string | null | undefined) ?? null,
+  };
   if (!input.acknowledgeDuplicates) {
-    const duplicates = await findDuplicateOrganizations(db, user, {
-      name,
-      ein: (org.ein as string | null | undefined) ?? null,
-      domain: (org.domain as string | null | undefined) ?? null,
-      phone: (lead.phone as string | null | undefined) ?? null,
-    });
+    const duplicates = toDuplicateMatches(user, await findOrganizationMatches(db, candidate));
     if (duplicates.length) return { state: "duplicates", duplicates };
   }
 
   const created = await db.transaction(async (tx) => {
+    // Read again inside the transaction: what the Review items record is what
+    // was in the CRM when this was added (someone may have added a match since
+    // the warning).
+    const matches = await findOrganizationMatches(tx, candidate);
     const [row] = await tx
       .insert(organizations)
       .values({ ...(org as Partial<typeof organizations.$inferInsert>), name, assignedRepId: repId })
@@ -500,25 +610,52 @@ export async function createOrganization(input: NewOrganizationInput): Promise<C
         ...(fromCallId ? { createdAt: sql<Date>`now() - interval '1 millisecond'` } : {}),
       })
       .returning();
+    // The import's checks; the items say it was added by hand, by whom and when.
+    const reviews = handAddReviews(candidate.phone, matches);
+    if (reviews.length) {
+      const addedAt = new Date().toISOString();
+      await tx.insert(reviewItems).values(
+        reviews.map((r) => ({
+          organizationId: row.id,
+          leadId: newLead.id,
+          reason: r.reason,
+          details: {
+            ...r.details,
+            addedBy: "hand",
+            addedById: user.id,
+            addedByName: displayName(user),
+            addedAt,
+            ...(fromCallId ? { fromCallId } : {}),
+          },
+        })),
+      );
+    }
     const callChanges = fromCallId ? await attachCallToNewLeadInTx(tx, user, fromCallId, newLead.id) : [];
-    return { organizationId: row.id, leadId: newLead.id, history, callChanges };
+    return {
+      organizationId: row.id,
+      leadId: newLead.id,
+      history,
+      callChanges,
+      reviewReasons: reviews.map((r) => r.reason),
+    };
   });
 
   // Open screens of whoever may see it pick it up (the rep didn't change, so
-  // nobody is told to hide it).
+  // nobody is told to hide it). The summary carries `outreachBlock` when its
+  // phone is a do-not-call lead's number.
   const result = await publishAppliedChange(db, user, created.leadId, {
     previousAssignedRepId: repId,
     row: created.history,
   });
-  if (!fromCallId) return { state: "created", organizationId: created.organizationId, name, lead: result.lead };
-  const afterCall = await publishAttachedCall(db, user, created.callChanges);
-  return {
-    state: "created",
+  const base = {
+    state: "created" as const,
     organizationId: created.organizationId,
     name,
-    lead: afterCall ?? result.lead,
-    attachedCall: true,
+    reviewReasons: created.reviewReasons,
   };
+  if (!fromCallId) return { ...base, lead: result.lead };
+  const afterCall = await publishAttachedCall(db, user, created.callChanges);
+  return { ...base, lead: afterCall ?? result.lead, attachedCall: true };
 }
 
 /** One organization with the ids of its leads. */

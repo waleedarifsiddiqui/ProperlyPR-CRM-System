@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { startTransition, useOptimistic, useState } from "react";
+import { markDoNotCallAction } from "@/app/actions/leads";
 import { resolveReviewItemAction } from "@/app/actions/review";
 import { REVIEW_REASON_HINTS, REVIEW_REASON_LABELS, type ReviewGroup, type ReviewItemView } from "@/lib/import-types";
 import { formatPhone } from "@/lib/phone";
 import { formatEasternMoment } from "@/lib/time";
+import { useLocalChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { CallReviewItem, type RunReviewAction } from "./call-review-item";
@@ -21,6 +23,7 @@ export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: nu
   const [resolved, markResolved] = useOptimistic<Set<string>, string>(new Set(), (current, id) => new Set([...current, id]));
   const [busy, setBusy] = useState<string | null>(null);
   const toast = useToast();
+  const local = useLocalChanges();
 
   // Every action on a row: the row leaves at once (the counts follow) and the
   // server's refresh confirms it; if the server refuses, it comes back with
@@ -42,6 +45,18 @@ export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: nu
 
   const resolve = (item: ReviewItemView) =>
     run(item, () => resolveReviewItemAction(item.id), () => `Marked ${item.organizationName ?? "the item"} resolved.`);
+
+  // Unit 2.3c: a lead whose phone is a do-not-call lead's number can be
+  // marked do not call itself, which also resolves its item (on the server).
+  const markDoNotCall = (item: ReviewItemView) =>
+    run(
+      item,
+      () => markDoNotCallAction(item.leadId!, "Its phone is also the number of a do-not-call lead (marked from Review)."),
+      (lead) => {
+        local.apply(lead);
+        return `Marked ${item.organizationName ?? "the lead"} do not call. The item is resolved.`;
+      },
+    );
 
   const left = total - resolved.size;
   if (left <= 0) {
@@ -80,7 +95,13 @@ export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: nu
                     onResolve={() => resolve(item)}
                   />
                 ) : (
-                  <ReviewRow key={item.id} item={item} busy={busy === item.id} onResolve={() => resolve(item)} />
+                  <ReviewRow
+                    key={item.id}
+                    item={item}
+                    busy={busy === item.id}
+                    onResolve={() => resolve(item)}
+                    onMarkDoNotCall={item.canMarkDoNotCall ? () => markDoNotCall(item) : undefined}
+                  />
                 ),
               )}
             </ul>
@@ -143,7 +164,20 @@ function describe(item: ReviewItemView): string {
     case "missing_phone":
       return d.problem === "not_us_number"
         ? `The phone "${String(d.phone ?? "")}" isn't a 10-digit US number.`
-        : "The file had no phone number.";
+        : d.addedBy === "hand"
+          ? "It was added without a phone number."
+          : "The file had no phone number.";
+    case "dnc_phone":
+      return describeDncPhone(item);
+    case "possible_duplicate": {
+      const matches = item.matches ?? [];
+      if (!matches.length) return "The organization it matched is no longer in the CRM.";
+      const parts = matches.map((m) => {
+        const why = m.reasons.map((r) => (r === "ein" ? "same EIN" : "same name and domain")).join(" and ");
+        return `${m.visible ? m.name : "an organization assigned to another rep"}${why ? ` (${why})` : ""}`;
+      });
+      return `Looks like ${parts.join(", ")}, already in the CRM. Nothing was merged.`;
+    }
     case "duplicate_phone": {
       // Never list the item's own organization among "the others".
       const listed = (d.organizations as string[] | undefined) ?? [];
@@ -175,24 +209,57 @@ function describe(item: ReviewItemView): string {
   }
 }
 
+/**
+ * A `dnc_phone` item (unit 2.3c): which do-not-call lead has the number now.
+ * Another rep's lead is never named to a rep ("a do-not-call lead assigned to
+ * another rep"); the server sends no name or id for it.
+ */
+function describeDncPhone(item: ReviewItemView): string {
+  const phone = formatPhone(String(item.details.phone ?? ""));
+  const matches = item.matches ?? [];
+  const paused = "Outreach to this lead is paused until this is resolved.";
+  if (!matches.length) {
+    return `${phone} was the number of a do-not-call lead, but none has it now (cleared or moved to Trash). ${paused}`;
+  }
+  const named = matches.filter((m) => m.visible).map((m) => m.name);
+  const hiddenCount = matches.length - named.length;
+  const hidden = hiddenCount
+    ? hiddenCount === 1
+      ? "a do-not-call lead assigned to another rep"
+      : `${hiddenCount} do-not-call leads assigned to other reps`
+    : null;
+  const who = [named.length ? `${named.join(", ")} (do not call)` : null, hidden].filter(Boolean).join(" and ");
+  return `${phone} is also the number of ${who}. ${paused}`;
+}
+
+/** Where an item came from: the import's file and row, or who added or edited it by hand (unit 2.3c). */
+function sourceOf(d: Record<string, unknown>): string | null {
+  if (typeof d.fileName === "string") return `From ${d.fileName}${typeof d.line === "number" ? `, row ${d.line}` : ""}, `;
+  if (d.addedBy === "hand") {
+    return `Added by hand${typeof d.addedByName === "string" ? ` by ${d.addedByName}` : ""}${d.fromCallId ? " from a call" : ""}, `;
+  }
+  if (typeof d.editedByName === "string") return `Phone changed by ${d.editedByName}, `;
+  return null;
+}
+
 function ReviewRow({
   item,
   busy,
   onResolve,
+  onMarkDoNotCall,
   onRecord = false,
 }: {
   item: ReviewItemView;
   busy: boolean;
   onResolve: () => void;
+  /** `dnc_phone` on Review (unit 2.3c): mark this lead do not call too, which resolves the item. */
+  onMarkDoNotCall?: () => void;
   /** On the organization's own page: titled by reason, no links to the organization. */
   onRecord?: boolean;
 }) {
   const { openLead } = useWorkspace();
   const d = item.details;
-  const source =
-    typeof d.fileName === "string"
-      ? `${d.fileName}${typeof d.line === "number" ? `, row ${d.line}` : ""}`
-      : null;
+  const source = sourceOf(d);
   const title = onRecord
     ? REVIEW_REASON_LABELS[item.reason]
     : item.organizationName ??
@@ -217,9 +284,14 @@ function ReviewRow({
         ) : (
           <p className="font-semibold break-words">{title}</p>
         )}
+        {item.reason === "dnc_phone" ? (
+          <p className="mt-1 inline-block rounded-chip border border-stop px-2 py-0.5 text-xs font-bold text-stop">
+            Outreach paused
+          </p>
+        ) : null}
         <p className="mt-0.5 text-[0.9375rem] break-words">{describe(item)}</p>
         <p className="mt-0.5 text-xs text-copy">
-          {source ? `From ${source}, ` : ""}
+          {source ?? ""}
           {formatEasternMoment(item.createdAt)}
           {item.leadId ? `. ${item.assignedRepName ? `Assigned to ${item.assignedRepName}` : "Unassigned"}` : ""}
         </p>
@@ -232,6 +304,17 @@ function ReviewRow({
           >
             Find in Organizations
           </Link>
+        ) : null}
+        {onMarkDoNotCall ? (
+          <button
+            type="button"
+            onClick={onMarkDoNotCall}
+            disabled={busy}
+            aria-label={`Mark do not call: ${title}`}
+            className="min-h-10 rounded-chip border border-stop bg-sheet px-3 text-sm font-semibold text-stop hover:bg-wash disabled:opacity-50"
+          >
+            Mark do not call
+          </button>
         ) : null}
         {item.canResolve ? (
           <button

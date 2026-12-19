@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useId, useState, useTransition } from "react";
 import { createOrganizationAction } from "@/app/actions/organizations";
 import { callReviewTitle } from "@/lib/call-review";
-import type { CallReviewView } from "@/lib/import-types";
+import { REVIEW_REASON_LABELS, type CallReviewView } from "@/lib/import-types";
 import type { TeamMember } from "@/lib/lead-types";
 import { formatPhone } from "@/lib/phone";
 import {
@@ -23,13 +23,16 @@ import { ORGANIZATION_FORM_GROUPS, OrganizationFormField } from "./organization-
 /**
  * "Add organization" (unit 1.7): the record's edit fields (organization,
  * contact with phone and emails, nonprofit details, research) plus the rep.
- * The rep is the person adding it; admins and people allowed to assign reps
- * can pick anyone approved, or nobody. The lead starts as New.
+ * The rep is nobody by default (unit 2.3c); anyone may pick themselves, and
+ * admins and people allowed to assign reps can pick anyone approved. The lead
+ * starts as New.
  *
  * If it looks like an organization already in the CRM (same EIN, same name
  * and domain, or same phone), the server adds nothing and says which; the
  * form lists them (with a link when the person may open it) and offers "Add
- * anyway". Changing a field clears the warning.
+ * anyway", which adds it and puts it on Review (unit 2.3c). A phone that is a
+ * do-not-call lead's number says so: outreach to the new lead is paused until
+ * the Review item is resolved. Changing a field clears the warning.
  */
 export function AddOrganizationForm({
   userId,
@@ -56,7 +59,8 @@ export function AddOrganizationForm({
     const phone = fromCall?.call.phone;
     return phone && /^\d{10}$/.test(phone) ? { ...empty, phone: formatPhone(phone) } : empty;
   });
-  const [rep, setRep] = useState<string>(userId);
+  // Unassigned by default (user decision 2026-12-19, unit 2.3c).
+  const [rep, setRep] = useState<string>("unassigned");
   const [error, setError] = useState<{ message: string; field: OrganizationField | null } | null>(null);
   const [duplicates, setDuplicates] = useState<DuplicateMatch[] | null>(null);
   const [saving, startSaving] = useTransition();
@@ -90,10 +94,14 @@ export function AddOrganizationForm({
         return;
       }
       local.apply(result.data.lead);
+      const added = result.data.attachedCall
+        ? `Added ${result.data.name} and attached the call.`
+        : `Added ${result.data.name}.`;
+      const reasons = result.data.reviewReasons;
       toast({
-        message: result.data.attachedCall
-          ? `Added ${result.data.name} and attached the call.`
-          : `Added ${result.data.name}.`,
+        message: reasons.length
+          ? `${added} It is on Review: ${reasons.map((r) => REVIEW_REASON_LABELS[r].toLowerCase()).join("; ")}.`
+          : added,
         tone: "done",
       });
       router.push(`/organizations/${result.data.organizationId}`);
@@ -152,34 +160,34 @@ export function AddOrganizationForm({
 
       <fieldset className="min-w-0">
         <legend className="text-base font-bold">Rep</legend>
-        {canAssign ? (
-          <div className="mt-3 sm:max-w-sm">
-            <label htmlFor={`${formId}-rep`} className="text-sm font-semibold">
-              Assigned rep
-            </label>
-            <select
-              id={`${formId}-rep`}
-              value={rep}
-              onChange={(event) => setRep(event.target.value)}
-              className="mt-1 block min-h-11 w-full min-w-0 rounded-chip border border-ruling bg-sheet px-3 text-base"
-            >
-              <option value={userId}>{me ? `${me.name} (you)` : "You"}</option>
-              <option value="unassigned">Nobody (unassigned)</option>
-              {team
-                .filter((t) => t.status === "approved" && t.id !== userId)
-                .map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-            </select>
-          </div>
-        ) : (
-          <p className="mt-1 text-[0.9375rem]">
-            Assigned to you. An admin, or someone allowed to assign reps, can give it to someone else later.
-          </p>
-        )}
-        <p className="mt-2 text-sm text-copy">The lead starts as New, like every new organization.</p>
+        <div className="mt-3 sm:max-w-sm">
+          <label htmlFor={`${formId}-rep`} className="text-sm font-semibold">
+            Assigned rep
+          </label>
+          <select
+            id={`${formId}-rep`}
+            value={rep}
+            onChange={(event) => setRep(event.target.value)}
+            className="mt-1 block min-h-11 w-full min-w-0 rounded-chip border border-ruling bg-sheet px-3 text-base"
+          >
+            <option value="unassigned">Nobody (unassigned)</option>
+            <option value={userId}>{me ? `${me.name} (you)` : "You"}</option>
+            {canAssign
+              ? team
+                  .filter((t) => t.status === "approved" && t.id !== userId)
+                  .map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))
+              : null}
+          </select>
+        </div>
+        <p className="mt-2 text-sm text-copy">
+          {canAssign
+            ? "Unassigned unless you pick someone. The lead starts as New, like every new organization."
+            : "Unassigned unless you pick yourself; an admin, or someone allowed to assign reps, can give it to someone else later. The lead starts as New, like every new organization."}
+        </p>
       </fieldset>
 
       {duplicates ? <DuplicateWarning duplicates={duplicates} /> : null}
@@ -226,12 +234,13 @@ export function AddOrganizationForm({
 
 function DuplicateWarning({ duplicates }: { duplicates: DuplicateMatch[] }) {
   const id = useId();
+  const doNotCall = duplicates.some((d) => d.doNotCall);
   return (
     <section
       role="alert"
       aria-labelledby={`${id}-title`}
       data-duplicate-warning
-      className="rounded-panel border border-ruling bg-pad p-4"
+      className="min-w-0 rounded-panel border border-ruling bg-pad p-4"
     >
       <h2 id={`${id}-title`} className="font-bold">
         This may already be in the CRM
@@ -239,8 +248,15 @@ function DuplicateWarning({ duplicates }: { duplicates: DuplicateMatch[] }) {
       <p className="mt-1 text-sm leading-relaxed">
         {duplicates.length === 1 ? "An organization" : `${duplicates.length} organizations`} already in the CRM{" "}
         {duplicates.length === 1 ? "matches" : "match"} what you entered. Open {duplicates.length === 1 ? "it" : "them"} to
-        check, or add this one anyway: two organizations can share a phone number.
+        check, or add this one anyway: two organizations can share a phone number. Adding it anyway puts it on Review for
+        someone to check; nothing is merged.
       </p>
+      {doNotCall ? (
+        <p data-dnc-phone-warning className="hatch mt-3 rounded-panel border border-stop px-3 py-2 text-sm leading-relaxed">
+          <span className="font-bold text-stop">This phone is a do-not-call lead&apos;s number.</span> If you add it, the
+          CRM won&apos;t call, text, email or export the new lead until someone checks it on Review and marks it resolved.
+        </p>
+      ) : null}
       <ul className="mt-3 space-y-2">
         {duplicates.map((d, i) => (
           <li key={d.organizationId ?? `hidden-${i}`} className="text-[0.9375rem] break-words">
@@ -251,7 +267,10 @@ function DuplicateWarning({ duplicates }: { duplicates: DuplicateMatch[] }) {
             ) : (
               <span className="font-semibold">An organization assigned to another rep</span>
             )}
-            <span className="text-copy">: {d.reasons.map((r) => DUPLICATE_REASON_LABELS[r]).join(", ")}</span>
+            <span className="text-copy">
+              : {d.reasons.map((r) => DUPLICATE_REASON_LABELS[r]).join(", ")}
+              {d.doNotCall ? ", do not call" : ""}
+            </span>
           </li>
         ))}
       </ul>

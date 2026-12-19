@@ -257,7 +257,8 @@ function ClearConfirm({
         className="mt-1 block w-full rounded-chip border border-ruling bg-sheet px-3 py-2 text-base placeholder:text-copy"
       />
       <p className="mt-1 text-xs text-copy">
-        The status becomes New unless the lead is already in an open status; the reason goes on its timeline.
+        The lead goes back to the status it had before it was marked do not call (New if it had none), or keeps its
+        status if that isn&apos;t Do not call; the reason goes on its timeline.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button
