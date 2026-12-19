@@ -14,7 +14,7 @@ What gets built, in what order. Phases come from `decisions.md`. Each unit is bu
 | 1.5 | Organizations list: search, filter by work tab and rep, bulk select, assign rep, Download CSV, organization detail. Also carries the 1.4 decision: a row with an unreadable Revenue is imported with revenue blank | done (FAIL then PASS WITH NOTES, 2026-12-19) |
 | 1.6 | Lead record: edit next step / due date / agreed time / work tab, status change with a note, "Mark do not call" from the record, Interested list; rep permissions decided 2026-12-19 (CSV import for reps, edit own + unassigned, "Assign to me"); root-cause fix for the flaky phone board test | done (PASS WITH NOTES, 2026-12-19) |
 | 1.7 | Review, Do Not Call and Trash sections (soft delete and restore), plus "Add organization" by hand. Permissions (decisions.md, 2026-12-19): reps delete single records they can edit and restore their own deletions; admins bulk delete and restore anything; clearing do-not-call is admin-only | done (PASS WITH NOTES, 2026-12-19) |
-| 1.8 | Today and pipeline view; mock data seed | todo |
+| 1.8 | Today and pipeline close-out (the views themselves were built in 1.2b): root-cause fix for the `/today` hydration mismatch, root-cause fix for the flaky command-palette e2e test, mock seed covers the 1.7 states (a trashed organization, do-not-call leads with a recorded reason), a CLI-only `db:wipe` script for the Monday cut-over from mock data to the real CSV (keeps users, refuses without an explicit flag), optional "Add a note" after drag-and-drop | doing |
 | 1.9 | Push to GitHub (only when the user asks) | todo |
 | 1.10 | Live updates across server instances: Postgres LISTEN/NOTIFY transport for the event bus (needed on Vercel before real use; `docs/architecture.md`, Live updates) | todo |
 
@@ -82,6 +82,8 @@ Ordering note: phases 3–6 are the orchestrator's suggested order (2026-12-19).
 - File storage provider for attachments (3.6).
 - Whether to pull 3.1 Tasks/reminders and 3.2 Notifications forward, ahead of phase 2 JustCall.
 - CSV import (1.4): re-importing a Download CSV into the same CRM adds a second copy of any organization that has neither EIN nor domain, because the dedupe rule is "same EIN, or same name and domain". Acceptable, or should name alone match when both EIN and domain are empty?
+- Add organization (1.7, reviewer note left unfixed): a hand-added lead whose phone matches a do-not-call lead gets a plain duplicate warning and "Add anyway" goes ahead; no Review item is created and the warning does not say the match is do-not-call (the CSV import does create a `duplicate_phone` Review item). Must be settled before click-to-call (2.6) or Export to JustCall (2.4). Options: (a) the new lead inherits do-not-call; (b) it gets a `duplicate_phone` Review item like the import (orchestrator's recommendation); (c) the warning says the match is do-not-call, which reveals a little about another rep's record.
+- Worker's judgement calls in 1.7, to confirm or change: clearing do-not-call on a Not interested lead sets it to New, like the other closed statuses; a rep without "Can assign reps" cannot add an organization as unassigned (it is always theirs); bulk restore from Trash is admin-only; hand-added organizations create no Review items (tied to the item above).
 
 Answered: unreadable Revenue → import the row with revenue blank (2026-12-19, see `decisions.md`; implemented in 1.5).
 
