@@ -3,7 +3,8 @@
 import { refresh } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import type { ActionResult } from "@/lib/lead-types";
-import { isExpectedError } from "@/server/errors";
+import { attachCallToLead, markCallWrongNumber, type AttachCallResult } from "@/server/call-review";
+import { ConflictError, isExpectedError, NotFoundError } from "@/server/errors";
 import { resolveReviewItem } from "@/server/review";
 
 /**
@@ -17,8 +18,39 @@ export async function resolveReviewItemAction(itemId: string): Promise<ActionRes
     return { ok: true, data };
   } catch (error) {
     unstable_rethrow(error);
+    // Already resolved (by someone else, say) or gone: refresh so the row leaves the list.
+    if (error instanceof NotFoundError) refresh();
     if (isExpectedError(error)) return { ok: false, error: error.message };
     console.error("Resolving a review item failed", error);
+    return { ok: false, error: "That wasn't saved. Check your connection and try again." };
+  }
+}
+
+/**
+ * Sorting out a call on Review (unit 2.2). Thin wrappers: the server
+ * functions in src/server/call-review.ts run `requireUser()` and check that
+ * the person is an admin or the rep who made or took the call, so calling
+ * these directly can't get round the rule. When someone else sorted the call
+ * out first, the page is refreshed as well, so the item leaves the list.
+ */
+export async function attachCallAction(itemId: string, leadId: string): Promise<ActionResult<AttachCallResult>> {
+  return run("Attaching a call", () => attachCallToLead(itemId, leadId));
+}
+
+export async function wrongNumberCallAction(itemId: string): Promise<ActionResult<{ itemId: string }>> {
+  return run("Marking a call as a wrong number", () => markCallWrongNumber(itemId));
+}
+
+async function run<T>(what: string, work: () => Promise<T>): Promise<ActionResult<T>> {
+  try {
+    const data = await work();
+    refresh();
+    return { ok: true, data };
+  } catch (error) {
+    unstable_rethrow(error);
+    if (error instanceof ConflictError) refresh();
+    if (isExpectedError(error)) return { ok: false, error: error.message };
+    console.error(`${what} failed`, error);
     return { ok: false, error: "That wasn't saved. Check your connection and try again." };
   }
 }

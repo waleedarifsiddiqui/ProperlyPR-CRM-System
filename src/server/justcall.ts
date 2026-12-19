@@ -8,7 +8,7 @@ import { statusLabel } from "@/lib/statuses";
 import { formatEasternMoment } from "@/lib/time";
 import { NotFoundError } from "./errors";
 import { displayName } from "./lead-summary";
-import { applyLeadChangeInTx, JUSTCALL_ACTOR, publishAppliedChange, type LeadChange, type Tx } from "./leads";
+import { applyLeadChangeInTx, JUSTCALL_ACTOR, publishAppliedChange, type Actor, type LeadChange, type Tx } from "./leads";
 
 /**
  * JustCall webhook (unit 2.1; docs/architecture.md, "JustCall").
@@ -46,7 +46,9 @@ import { applyLeadChangeInTx, JUSTCALL_ACTOR, publishAppliedChange, type LeadCha
  *    no author), so the change is published live exactly like a manual one.
  *    Do-not-call stays sticky: nothing here can clear it. A call to a lead
  *    that is already do-not-call is recorded with a timeline note. The lead's
- *    rep is never changed here.
+ *    rep is never changed here. `applyCallToLead` is that step on its own, so
+ *    a person attaching a call from Review (src/server/call-review.ts, unit
+ *    2.2) goes through exactly the same code.
  *
  * Nothing here calls, texts, emails or exports anyone.
  */
@@ -404,8 +406,10 @@ async function applyCallEvent(
     .values({ source: spec.family, justcallCallId: facts.callId! })
     .onConflictDoNothing({ target: [calls.source, calls.justcallCallId] });
   // The call is locked first, then (through applyLeadChangeInTx) its lead:
-  // two events for one call wait for each other, and no other writer locks a
-  // call, so the usual lead-before-organization order is kept.
+  // two events for one call wait for each other. The only other writer that
+  // locks a call is Review (src/server/call-review.ts: its item, then the
+  // call, then the lead), so the order call before lead, and the usual
+  // lead-before-organization order, are kept everywhere.
   const [stored] = await tx.select().from(calls).where(callKey).for("update").limit(1);
 
   const set: Partial<typeof calls.$inferInsert> = {
@@ -463,28 +467,7 @@ async function applyCallEvent(
 
   if (call.matchStatus === "matched" && call.leadId) {
     try {
-      const agent = await agentLabel(tx, call);
-      if (newlyMatched) {
-        const outcome = await applyLeadChangeInTx(tx, JUSTCALL_ACTOR, call.leadId, (lead) =>
-          lead.doNotCall
-            ? {
-                set: {},
-                history: {
-                  kind: "note",
-                  fromStatus: lead.status,
-                  toStatus: lead.status,
-                  source: "justcall",
-                  note: clip(`Call received for a do-not-call lead.${agent ? ` JustCall call by ${agent}.` : ""}`),
-                },
-              }
-            : { set: {}, history: null },
-        );
-        if (outcome.row) {
-          applied.push({ leadId: call.leadId, outcome });
-          notes.push("do-not-call lead noted");
-        }
-      }
-      const leadWork = await applyToLead(tx, call, agent);
+      const leadWork = await applyCallToLead(tx, JUSTCALL_ACTOR, call, { newlyMatched });
       Object.assign(set, leadWork.set);
       applied.push(...leadWork.applied);
       notes.push(...leadWork.notes);
@@ -546,7 +529,7 @@ async function reviewDetails(tx: Tx, call: Call, match: { ids: string[]; total: 
 }
 
 /** Who made or took the call: the CRM user's name, else JustCall's agent name or email. */
-async function agentLabel(tx: Tx, call: Call): Promise<string | null> {
+export async function agentLabel(tx: Tx, call: Call): Promise<string | null> {
   if (call.agentUserId) {
     const [user] = await tx.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, call.agentUserId)).limit(1);
     if (user) return displayName(user);
@@ -554,21 +537,93 @@ async function agentLabel(tx: Tx, call: Call): Promise<string | null> {
   return call.agentName ?? call.agentEmail ?? null;
 }
 
+/** What applying a call to its lead did: columns to set on the call, changes to publish after the commit, log notes. */
+export interface CallLeadWork {
+  set: Partial<typeof calls.$inferInsert>;
+  applied: AppliedCallChange[];
+  notes: string[];
+}
+
+/** One lead change to publish after the commit (`publishAppliedChange`). */
+export type AppliedCallChange = Applied;
+
 /**
- * The call's disposition and notes on its lead, each at most once:
+ * A call that now has exactly one lead (`call.leadId`), applied to that lead.
+ * The one code path for both ways a call gets its lead:
+ *
+ * - the webhook matching the number by itself (`actor` = `JUSTCALL_ACTOR`);
+ * - a person attaching it from Review (src/server/call-review.ts: `actor` =
+ *   that person, `attachedBy` = their name), so the status change, the
+ *   timeline row and the live `lead.changed` are exactly a live match's.
+ *
+ * When the call has only just got its lead (`newlyMatched`) and the lead is
+ * do-not-call, a note says a call was received; the flag stays (nothing here
+ * can clear it). Then the disposition and notes, each at most once
+ * (`handledDisposition`, `timelineNotes`):
  * - a new disposition that maps to a status other than the lead's: a
  *   `status_change` with the call's notes (do not call sets the sticky flag);
  * - one that maps to the status the lead already has: the notes as a `note`,
  *   if there are new ones;
  * - one that isn't mapped: a `note` saying so (plus new notes);
  * - new notes with no new disposition: a `note` with them.
+ *
+ * Every row has `source: justcall`. The lead's rep is never changed. Throws
+ * `NotFoundError` if the lead is in Trash. The caller saves `set` on the call
+ * and publishes `applied` after its commit.
  */
-async function applyToLead(
+export async function applyCallToLead(
   tx: Tx,
+  actor: Actor,
+  call: Call,
+  { newlyMatched, attachedBy = null }: { newlyMatched: boolean; attachedBy?: string | null },
+): Promise<CallLeadWork> {
+  const leadId = call.leadId;
+  if (!leadId) throw new Error("applyCallToLead needs a call with a lead.");
+  const agent = await agentLabel(tx, call);
+  const attached = attachedBy ? `, attached by ${attachedBy}` : "";
+  const work: CallLeadWork = { set: {}, applied: [], notes: [] };
+
+  if (newlyMatched) {
+    const outcome = await applyLeadChangeInTx(tx, actor, leadId, (lead) =>
+      lead.doNotCall
+        ? {
+            set: {},
+            history: {
+              kind: "note",
+              fromStatus: lead.status,
+              toStatus: lead.status,
+              source: "justcall",
+              note: clip(
+                `Call received for a do-not-call lead.${
+                  agent ? ` JustCall call by ${agent}${attached}.` : attachedBy ? ` Attached by ${attachedBy}.` : ""
+                }`,
+              ),
+            },
+          }
+        : { set: {}, history: null },
+    );
+    if (outcome.row) {
+      work.applied.push({ leadId, outcome });
+      work.notes.push("do-not-call lead noted");
+    }
+  }
+  const dispositionWork = await applyDisposition(tx, actor, call, agent, attachedBy);
+  Object.assign(work.set, dispositionWork.set);
+  work.applied.push(...dispositionWork.applied);
+  work.notes.push(...dispositionWork.notes);
+  return work;
+}
+
+/** The disposition and notes part of `applyCallToLead`. */
+async function applyDisposition(
+  tx: Tx,
+  actor: Actor,
   call: Call,
   agent: string | null,
-): Promise<{ set: Partial<typeof calls.$inferInsert>; applied: Applied[]; notes: string[] }> {
+  attachedBy: string | null,
+): Promise<CallLeadWork> {
   const leadId = call.leadId!;
+  const attached = attachedBy ? `, attached by ${attachedBy}` : "";
   const set: Partial<typeof calls.$inferInsert> = {};
   const applied: Applied[] = [];
   const notes: string[] = [];
@@ -579,7 +634,7 @@ async function applyToLead(
   let change: LeadChange | null = null;
   if (newDisposition && disposition) {
     const status = statusForDisposition(disposition);
-    const by = agent ? ` by ${agent}` : "";
+    const by = `${agent ? ` by ${agent}` : ""}${attached}`;
     const withNotes = (head: string) => clip(freshNotes ? `${head}\nCall notes: ${freshNotes}` : head);
     change = (lead) => {
       if (!status) {
@@ -591,7 +646,11 @@ async function applyToLead(
             fromStatus: lead.status,
             toStatus: lead.status,
             source: "justcall",
-            note: withNotes(`JustCall disposition '${disposition}' is not mapped to a status.`),
+            note: withNotes(
+              `JustCall disposition '${disposition}' is not mapped to a status.${
+                attachedBy ? ` Call${agent ? ` by ${agent},` : ""} attached by ${attachedBy}.` : ""
+              }`,
+            ),
           },
         };
       }
@@ -635,7 +694,9 @@ async function applyToLead(
           fromStatus: lead.status,
           toStatus: lead.status,
           source: "justcall",
-          note: clip(`JustCall call notes${agent ? ` (${agent})` : ""}: ${freshNotes}`),
+          note: clip(
+            `JustCall call notes${agent || attachedBy ? ` (${[agent, attachedBy && `attached by ${attachedBy}`].filter(Boolean).join(", ")})` : ""}: ${freshNotes}`,
+          ),
         },
       };
     };
@@ -643,7 +704,7 @@ async function applyToLead(
   }
 
   if (change) {
-    const outcome = await applyLeadChangeInTx(tx, JUSTCALL_ACTOR, leadId, change);
+    const outcome = await applyLeadChangeInTx(tx, actor, leadId, change);
     if (outcome.row) applied.push({ leadId, outcome });
   }
   return { set, applied, notes };

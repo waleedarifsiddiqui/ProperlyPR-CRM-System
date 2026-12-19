@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { AddOrganizationForm } from "@/components/organizations/add-organization-form";
 import { PageBody, PageHeader } from "@/components/shell/page";
 import { requireUser } from "@/server/auth";
+import { getCallForNewOrganization } from "@/server/call-review";
 import { canAssignReps } from "@/server/lead-access";
 import { listTeam } from "@/server/team";
 
@@ -19,29 +20,47 @@ const DESCRIPTION =
  * Add organization (unit 1.7): every approved user. `requireUser()` here, and
  * `createOrganization` (src/server/organizations.ts) checks again, including
  * who may pick a rep other than themselves.
+ *
+ * From a call on Review (unit 2.2): `?fromCall=<call id>` shows the call and
+ * fills in its number; saving attaches the call to the new lead. Only for an
+ * admin or the rep who made or took the call (src/server/call-review.ts);
+ * otherwise the page says the call isn't available and the form is a plain
+ * one.
  */
-export default function AddOrganizationPage() {
+export default function AddOrganizationPage({ searchParams }: PageProps<"/organizations/new">) {
   return (
     <PageBody>
       <Suspense fallback={<AddSkeleton />}>
-        <AddContent />
+        <AddContent searchParams={searchParams} />
       </Suspense>
     </PageBody>
   );
 }
 
-async function AddContent() {
+async function AddContent({ searchParams }: Pick<PageProps<"/organizations/new">, "searchParams">) {
   const user = await requireUser();
-  const team = await listTeam();
+  const params = await searchParams;
+  const fromCall = Array.isArray(params.fromCall) ? params.fromCall[0] : params.fromCall;
+  const [team, call] = await Promise.all([listTeam(), fromCall ? getCallForNewOrganization(fromCall) : null]);
   return (
     <>
       <nav aria-label="Breadcrumb" className="mb-2 text-sm text-copy">
-        <Link href="/organizations" className="underline-offset-2 hover:text-carbon hover:underline">
-          Organizations
+        <Link href={fromCall ? "/review" : "/organizations"} className="underline-offset-2 hover:text-carbon hover:underline">
+          {fromCall ? "Review" : "Organizations"}
         </Link>
       </nav>
       <PageHeader title="Add organization" description={DESCRIPTION} />
-      <AddOrganizationForm userId={user.id} canAssign={canAssignReps(user)} team={team} />
+      {call?.state === "unavailable" ? (
+        <p role="status" className="mt-4 rounded-panel border border-ruling bg-sheet px-4 py-3 text-[0.9375rem]">
+          {call.message}
+        </p>
+      ) : null}
+      <AddOrganizationForm
+        userId={user.id}
+        canAssign={canAssignReps(user)}
+        team={team}
+        fromCall={call?.state === "ready" ? { reason: call.reason, call: call.call } : null}
+      />
     </>
   );
 }

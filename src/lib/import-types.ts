@@ -1,4 +1,5 @@
 import type { OrganizationCsvColumn } from "./csv";
+import type { LeadStatus } from "./status-values";
 import { EASTERN } from "./time";
 
 /**
@@ -159,6 +160,45 @@ export interface ReviewItemView {
   /** ISO instant. */
   createdAt: string;
   canResolve: boolean;
+  /**
+   * For `unmatched_call` and `multi_match_call` (unit 2.2): the call, read
+   * from `calls` (src/server/call-review.ts). Null when the call row is gone.
+   */
+  call?: CallReviewView | null;
+}
+
+/** A call that matched no lead or several, as Review shows it (unit 2.2). Built by src/server/call-review.ts. */
+export interface CallReviewView {
+  callId: string;
+  /** Ten digits when it is a US number, otherwise the number as JustCall sent it; null when unknown. */
+  phone: string | null;
+  direction: "incoming" | "outgoing" | null;
+  /** The CRM user who made or took it, or JustCall's agent email (or name) when no user matched. */
+  agent: string | null;
+  /** True when `agent` is a CRM user's name. */
+  agentIsUser: boolean;
+  /** ISO instant. */
+  startedAt: string | null;
+  durationSeconds: number | null;
+  disposition: string | null;
+  notes: string | null;
+  /** JustCall's recording URL (http or https only), opened as it is; the CRM doesn't proxy it. */
+  recordingUrl: string | null;
+  /** Several matches: how many leads had the number when the call came in. 0 for no match. */
+  candidateCount: number;
+  /** Several matches: the leads still outside Trash. Another rep's are listed without a name. */
+  candidates: CallCandidateView[];
+}
+
+export interface CallCandidateView {
+  /** False for a lead the person may not see (another rep's): every other field is null. */
+  visible: boolean;
+  leadId: string | null;
+  organizationId: string | null;
+  organizationName: string | null;
+  status: LeadStatus | null;
+  assignedRepName: string | null;
+  doNotCall: boolean | null;
 }
 
 export interface ReviewGroup {
@@ -201,6 +241,7 @@ export const REVIEW_REASON_HINTS: Record<ReviewReason, string> = {
   missing_phone: "There is no 10-digit US number for these. Find one before calling.",
   csv_row_invalid: "These rows were skipped. Fix them in the file and import it again.",
   wrong_number: "Calls reached the wrong person.",
-  unmatched_call: "Calls whose number isn't on any lead.",
-  multi_match_call: "Calls whose number is on several leads.",
+  unmatched_call:
+    "Calls whose number isn't on any lead. Attach each to its organization, add the organization, or mark it a wrong number.",
+  multi_match_call: "Calls whose number is on several leads. Pick the organization the call was with, or mark it a wrong number.",
 };

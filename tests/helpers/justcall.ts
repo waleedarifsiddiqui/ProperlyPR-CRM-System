@@ -55,6 +55,8 @@ export function callCompletedBody(
     duration?: number;
     disposition?: string;
     notes?: string;
+    /** JustCall's recording URL; "" for a call with no recording. */
+    recording?: string;
     requestId?: string;
   },
 ) {
@@ -89,7 +91,7 @@ export function callCompletedBody(
         disposition: call.disposition ?? "",
         notes: call.notes ?? "",
         rating: "0",
-        recording: "https://callingservice.justcall.io/api/create_s3presigned_url.php?recsid=RE0001",
+        recording: call.recording ?? "https://callingservice.justcall.io/api/create_s3presigned_url.php?recsid=RE0001",
         recording_child: "",
         voicemail_transcription: "",
         call_traits: [],

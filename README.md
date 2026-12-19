@@ -66,7 +66,7 @@ Changes show on everyone's open screens without a reload. With `DATABASE_URL` se
 
 ### JustCall webhook
 
-When a rep sets a disposition on a call in JustCall, JustCall posts it to `POST /api/justcall/webhook`, and the lead with that phone number moves to the matching status on every open screen, with no reload. Calls whose number is on no lead, or on several, are listed in **Review** for admins and for the rep who made the call. Which disposition sets which status is in `src/lib/justcall-dispositions.ts` (edit that list to match the team's dispositions in JustCall).
+When a rep sets a disposition on a call in JustCall, JustCall posts it to `POST /api/justcall/webhook`, and the lead with that phone number moves to the matching status on every open screen, with no reload. Calls whose number is on no lead, or on several, are listed in **Review** for admins and for the rep who made the call, with the number, direction, agent, time, duration, disposition, notes and a link to JustCall's recording. There they sort each call out: **Attach to lead** (pick one of the organizations with that number, or search; the call's disposition then applies exactly as if JustCall had matched it, and the lead's timeline says who attached it), **Add organization from this call** (the Add organization form with the number filled in; saving attaches the call to the new organization), **Wrong number** (nothing on any organization changes) or **Mark resolved**. If two people act on the same call, the second is told it was already sorted out. Which disposition sets which status is in `src/lib/justcall-dispositions.ts` (edit that list to match the team's dispositions in JustCall).
 
 Two environment variables:
 
@@ -151,5 +151,5 @@ What to expect:
 - **When a rep imports**, the file still assigns each row to whichever rep it names. Rows given to another rep go to them and leave the importer's lists; the preview and the result say how many. Organizations that already belong to another rep are left exactly as they are, except that a "do not call" in the file still marks them. The "Imported …" chip lists a rep's own imports (admins see every import).
 - Importing never contacts anyone.
 
-**Review** (`/review`) lists what needs a person, grouped by reason. Click an organization to open its lead, fix it, then **Mark resolved** (admins, or the rep the lead is assigned to).
+**Review** (`/review`) lists what needs a person, grouped by reason. Click an organization to open its lead, fix it, then **Mark resolved** (admins, or the rep the lead is assigned to). JustCall calls that matched no organization or several are sorted out there too (see "JustCall webhook" above).
 

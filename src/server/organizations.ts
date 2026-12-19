@@ -16,6 +16,7 @@ import {
 import type { CreateOrganizationResult, DuplicateMatch, DuplicateReason } from "@/lib/record-sections";
 import type { LeadStatus } from "@/lib/status-values";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { assertCallCanBeSortedOut, attachCallToNewLeadInTx, publishAttachedCall } from "./call-review";
 import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { canAssignReps, canEditOrganization, canViewLead } from "./lead-access";
 import { applyLeadChangeInTx, displayName, loadLeadDetail, publishAppliedChange } from "./leads";
@@ -392,6 +393,11 @@ export interface NewOrganizationInput {
   assignedRepId?: string | null;
   /** True once the person has seen the possible duplicates and still wants to add it. */
   acknowledgeDuplicates?: boolean;
+  /**
+   * "Add organization from this call" on Review (unit 2.2): the call (its id
+   * in `calls`) to attach to the new lead, which resolves its Review item.
+   */
+  fromCallId?: string | null;
 }
 
 /**
@@ -409,6 +415,13 @@ export interface NewOrganizationInput {
  * domain, or same phone), nothing is created and the matches come back so the
  * form can warn; sending it again with `acknowledgeDuplicates` adds it anyway.
  * A warning, never a block: two organizations may share a phone.
+ *
+ * From a call (`fromCallId`, unit 2.2): only an admin or the rep who made or
+ * took the call (src/server/call-review.ts checks, before the duplicate check
+ * and again under its locks). The call is attached to the new lead in the
+ * same transaction, exactly as "Attach to lead" does (its disposition
+ * applies), and its Review item is resolved; if someone sorted the call out
+ * meanwhile, nothing is created.
  */
 export async function createOrganization(input: NewOrganizationInput): Promise<CreateOrganizationResult> {
   const user = await requireUser();
@@ -416,6 +429,11 @@ export async function createOrganization(input: NewOrganizationInput): Promise<C
   if (!input || typeof input !== "object") throw new InvalidInputError("Fill in the organization's name first.");
   const parsed = parseNewOrganization(input.values);
   if (!parsed.ok) throw new InvalidInputError(parsed.error);
+  const fromCallId = input.fromCallId ?? null;
+  if (fromCallId !== null) {
+    if (typeof fromCallId !== "string") throw new InvalidInputError("That call isn't one on Review.");
+    await assertCallCanBeSortedOut(db, user, fromCallId);
+  }
 
   const repId = input.assignedRepId === undefined ? user.id : input.assignedRepId;
   if (repId !== user.id && !canAssignReps(user)) {
@@ -431,6 +449,12 @@ export async function createOrganization(input: NewOrganizationInput): Promise<C
       .where(and(eq(users.id, repId), eq(users.status, "approved")))
       .limit(1);
     if (!rep) throw new InvalidInputError("Only approved team members can be assigned organizations.");
+  }
+  // The call is attached as its person attaches it: only to a lead they may see.
+  if (fromCallId !== null && !canViewLead(user, repId)) {
+    throw new InvalidInputError(
+      "To attach the call, add the organization for yourself or leave it unassigned. It can be given to another rep afterwards.",
+    );
   }
 
   const org = parsed.organization as Partial<Record<OrganizationField, ParsedValue>>;
@@ -470,9 +494,14 @@ export async function createOrganization(input: NewOrganizationInput): Promise<C
         source: "manual",
         changedById: user.id,
         note: `Added by ${displayName(user)}.`,
+        // Rows written in one transaction share its start time (`now()`); with
+        // a call attached in this transaction, "Added by" must still come first
+        // on the timeline, so it is dated just before.
+        ...(fromCallId ? { createdAt: sql<Date>`now() - interval '1 millisecond'` } : {}),
       })
       .returning();
-    return { organizationId: row.id, leadId: newLead.id, history };
+    const callChanges = fromCallId ? await attachCallToNewLeadInTx(tx, user, fromCallId, newLead.id) : [];
+    return { organizationId: row.id, leadId: newLead.id, history, callChanges };
   });
 
   // Open screens of whoever may see it pick it up (the rep didn't change, so
@@ -481,7 +510,15 @@ export async function createOrganization(input: NewOrganizationInput): Promise<C
     previousAssignedRepId: repId,
     row: created.history,
   });
-  return { state: "created", organizationId: created.organizationId, name, lead: result.lead };
+  if (!fromCallId) return { state: "created", organizationId: created.organizationId, name, lead: result.lead };
+  const afterCall = await publishAttachedCall(db, user, created.callChanges);
+  return {
+    state: "created",
+    organizationId: created.organizationId,
+    name,
+    lead: afterCall ?? result.lead,
+    attachedCall: true,
+  };
 }
 
 /** One organization with the ids of its leads. */

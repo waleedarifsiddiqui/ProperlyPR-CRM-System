@@ -95,6 +95,13 @@ export interface DuplicateMatch {
 }
 
 export type CreateOrganizationResult =
-  | { state: "created"; organizationId: string; name: string; lead: LeadSummary }
+  | {
+      state: "created";
+      organizationId: string;
+      name: string;
+      lead: LeadSummary;
+      /** Added from a call on Review (unit 2.2): the call was attached to the new lead and its item resolved. */
+      attachedCall?: boolean;
+    }
   /** Not created yet: these look the same; send again with `acknowledgeDuplicates` to add it anyway. */
   | { state: "duplicates"; duplicates: DuplicateMatch[] };

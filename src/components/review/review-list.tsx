@@ -8,37 +8,47 @@ import { formatPhone } from "@/lib/phone";
 import { formatEasternMoment } from "@/lib/time";
 import { useToast } from "@/components/workspace/toasts";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
+import { CallReviewItem, type RunReviewAction } from "./call-review-item";
 
 /**
  * Review's list: unresolved items grouped by reason. The organization's name
  * opens its lead in the slide-over; "Mark resolved" (admins, and the rep the
  * lead is assigned to) hides the item at once and rolls back if refused.
+ * Calls that matched no lead or several show the call and the ways to sort
+ * it out (`CallReviewItem`, unit 2.2).
  */
 export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: number }) {
   const [resolved, markResolved] = useOptimistic<Set<string>, string>(new Set(), (current, id) => new Set([...current, id]));
   const [busy, setBusy] = useState<string | null>(null);
   const toast = useToast();
 
-  const resolve = (item: ReviewItemView) => {
+  // Every action on a row: the row leaves at once (the counts follow) and the
+  // server's refresh confirms it; if the server refuses, it comes back with
+  // the reason (an item someone else already sorted out stays gone, because
+  // that answer refreshes the page too).
+  const run: RunReviewAction = (item, perform, done) => {
     setBusy(item.id);
     startTransition(async () => {
       markResolved(item.id);
-      const result = await resolveReviewItemAction(item.id);
+      const result = await perform();
       setBusy(null);
       if (!result.ok) {
         toast({ message: result.error, tone: "error" });
         return;
       }
-      toast({ message: `Marked ${item.organizationName ?? "the item"} resolved.`, tone: "done" });
+      toast({ message: done(result.data), tone: "done" });
     });
   };
+
+  const resolve = (item: ReviewItemView) =>
+    run(item, () => resolveReviewItemAction(item.id), () => `Marked ${item.organizationName ?? "the item"} resolved.`);
 
   const left = total - resolved.size;
   if (left <= 0) {
     return (
       <div className="mt-6 rounded-panel border border-dashed border-ruling bg-sheet px-5 py-10 text-center">
         <p className="text-base font-semibold">Nothing to review</p>
-        <p className="mt-1 text-sm text-copy">Imports and, later, calls add items here when a record needs a person to look at it.</p>
+        <p className="mt-1 text-sm text-copy">Imports and calls add items here when a record needs a person to look at it.</p>
       </div>
     );
   }
@@ -59,9 +69,20 @@ export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: nu
             </h2>
             <p className="mt-0.5 max-w-[65ch] text-sm text-copy">{REVIEW_REASON_HINTS[group.reason]}</p>
             <ul className="mt-3 divide-y divide-ruling overflow-hidden rounded-panel bg-sheet">
-              {items.map((item) => (
-                <ReviewRow key={item.id} item={item} busy={busy === item.id} onResolve={() => resolve(item)} />
-              ))}
+              {items.map((item) =>
+                item.call ? (
+                  <CallReviewItem
+                    key={item.id}
+                    item={item}
+                    call={item.call}
+                    busy={busy === item.id}
+                    run={run}
+                    onResolve={() => resolve(item)}
+                  />
+                ) : (
+                  <ReviewRow key={item.id} item={item} busy={busy === item.id} onResolve={() => resolve(item)} />
+                ),
+              )}
             </ul>
             {group.total > group.items.length ? (
               <p className="mt-2 text-sm text-copy">
@@ -174,7 +195,12 @@ function ReviewRow({
       : null;
   const title = onRecord
     ? REVIEW_REASON_LABELS[item.reason]
-    : item.organizationName ?? (typeof d.organization === "string" && d.organization ? d.organization : "Row without an organization name");
+    : item.organizationName ??
+      (typeof d.organization === "string" && d.organization
+        ? d.organization
+        : item.reason === "unmatched_call" || item.reason === "multi_match_call"
+          ? "A JustCall call"
+          : "Row without an organization name");
   return (
     <li data-review-item={item.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0">

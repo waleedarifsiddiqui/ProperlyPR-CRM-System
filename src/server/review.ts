@@ -4,6 +4,7 @@ import { leads, organizations, reviewItems, users } from "@/db/schema";
 import { REVIEW_REASON_LABELS, type ReviewGroup, type ReviewItemView, type ReviewReason } from "@/lib/import-types";
 import { isUuid } from "@/lib/lead-query";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { CALL_REVIEW_REASONS, isCallAgentItem, isCallReviewReason, loadCallViews } from "./call-review";
 import { ForbiddenError, NotFoundError } from "./errors";
 import { displayName } from "./leads";
 
@@ -25,12 +26,16 @@ import { displayName } from "./leads";
  *
  * Who resolves: an admin, or the rep the lead is assigned to; for those call
  * items, an admin or that rep.
+ *
+ * Unit 2.2: call items carry the call itself (`ReviewItemView.call`, read by
+ * `loadCallViews` in src/server/call-review.ts), and that module has the
+ * actions that sort them out (attach to a lead, add an organization, wrong
+ * number). "Mark resolved" here stays available for every item.
  */
 
 const PER_REASON = 100;
 
-/** Review reasons for a call with no single lead (unit 2.1). */
-export const CALL_REVIEW_REASONS = ["unmatched_call", "multi_match_call"] as const;
+export { CALL_REVIEW_REASONS };
 
 const callReasonList = sql.raw(CALL_REVIEW_REASONS.map((r) => `'${r}'`).join(", "));
 
@@ -55,15 +60,6 @@ function visibleTo(user: CurrentUser): SQL {
       ),
     ),
   )!;
-}
-
-function isCallAgentItem(user: CurrentUser, item: { leadId: string | null; reason: string; details: Record<string, unknown> | null }): boolean {
-  return (
-    item.leadId === null &&
-    (CALL_REVIEW_REASONS as readonly string[]).includes(item.reason) &&
-    typeof item.details?.agentUserId === "string" &&
-    item.details.agentUserId === user.id
-  );
 }
 
 function canResolve(
@@ -160,11 +156,16 @@ export async function listReviewItems(filter: { reason?: ReviewReason | null } =
           .where(and(where, eq(reviewItems.reason, t.reason)))
           .orderBy(desc(reviewItems.createdAt), sql`${organizations.name} asc nulls last`, desc(reviewItems.id))
           .limit(PER_REASON);
+        // Calls with no single lead show the call itself (unit 2.2).
+        const callViews = await loadCallViews(db, user, rows);
         return {
           reason: t.reason,
           label: REVIEW_REASON_LABELS[t.reason],
           total: t.n,
-          items: rows.map((r) => toView(user, r)),
+          items: rows.map((r) => {
+            const view = toView(user, r);
+            return isCallReviewReason(r.reason) ? { ...view, call: callViews.get(r.id) ?? null } : view;
+          }),
         };
       }),
   );

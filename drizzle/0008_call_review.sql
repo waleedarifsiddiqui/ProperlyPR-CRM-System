@@ -1,0 +1,2 @@
+ALTER TABLE "calls" ADD COLUMN "resolution" text;--> statement-breakpoint
+ALTER TABLE "calls" ADD CONSTRAINT "calls_resolution_known" CHECK ("calls"."resolution" IS NULL OR "calls"."resolution" IN ('attached', 'new_organization', 'wrong_number'));

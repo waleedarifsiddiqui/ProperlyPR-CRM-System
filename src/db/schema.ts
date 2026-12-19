@@ -385,6 +385,15 @@ export const calls = pgTable(
     handledDisposition: text("handled_disposition"),
     /** The notes already written to the lead's timeline. */
     timelineNotes: text("timeline_notes"),
+    /**
+     * How a person sorted out a call that matched no lead or several, from
+     * Review (unit 2.2): `attached` (Attach to lead), `new_organization` (Add
+     * organization from this call; the call is attached to the new lead) or
+     * `wrong_number` (no lead touched; `matchStatus` stays as it was). Null for
+     * calls the webhook matched by itself and calls nobody has sorted out. Who
+     * and when are on the call's Review item (`resolvedById`, `resolvedAt`).
+     */
+    resolution: text("resolution"),
     /** The `data` object of each event type, latest per type, for debugging and the Calls tab. */
     rawPayload: jsonb("raw_payload").$type<Record<string, unknown>>().notNull().default({}),
     ...timestamps,
@@ -397,6 +406,10 @@ export const calls = pgTable(
     check("calls_source_known", sql`${table.source} IN ('justcall', 'sales_dialer')`),
     check("calls_match_status_known", sql`${table.matchStatus} IN ('pending', 'matched', 'unmatched', 'multiple')`),
     check("calls_contact_phone_ten_digits", sql`${table.contactPhone} IS NULL OR ${table.contactPhone} ~ '^[0-9]{10}$'`),
+    check(
+      "calls_resolution_known",
+      sql`${table.resolution} IS NULL OR ${table.resolution} IN ('attached', 'new_organization', 'wrong_number')`,
+    ),
   ],
 );
 

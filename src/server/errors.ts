@@ -28,6 +28,17 @@ export class InvalidInputError extends Error {
 }
 
 /**
+ * Someone else got there first: the thing was already done (unit 2.2: a call
+ * Review item that was already sorted out). Nothing was changed.
+ */
+export class ConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConflictError";
+  }
+}
+
+/**
  * Refused because the lead is do-not-call. Thrown by anything that would call,
  * text, email or export a lead to JustCall (done rules 2 and 5). Nothing in
  * phase 1 contacts leads; the class is here so later units use the same one.
@@ -45,6 +56,7 @@ export function isExpectedError(error: unknown): error is Error {
     error instanceof ForbiddenError ||
     error instanceof NotFoundError ||
     error instanceof InvalidInputError ||
+    error instanceof ConflictError ||
     error instanceof DoNotCallError
   );
 }

@@ -4,7 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState, useTransition } from "react";
 import { createOrganizationAction } from "@/app/actions/organizations";
+import { callReviewTitle } from "@/lib/call-review";
+import type { CallReviewView } from "@/lib/import-types";
 import type { TeamMember } from "@/lib/lead-types";
+import { formatPhone } from "@/lib/phone";
 import {
   emptyOrganizationForm,
   parseNewOrganization,
@@ -14,6 +17,7 @@ import {
 import { DUPLICATE_REASON_LABELS, type DuplicateMatch } from "@/lib/record-sections";
 import { useLocalChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
+import { CallDetails } from "@/components/review/call-details";
 import { ORGANIZATION_FORM_GROUPS, OrganizationFormField } from "./organization-edit-form";
 
 /**
@@ -31,16 +35,27 @@ export function AddOrganizationForm({
   userId,
   canAssign,
   team,
+  fromCall = null,
 }: {
   userId: string;
   canAssign: boolean;
   team: TeamMember[];
+  /**
+   * "Add organization from this call" on Review (unit 2.2): the call is shown
+   * above the form, its number fills in the phone, and saving attaches the
+   * call to the new lead (the server checks the person may sort it out).
+   */
+  fromCall?: { reason: "unmatched_call" | "multi_match_call"; call: CallReviewView } | null;
 }) {
   const router = useRouter();
   const toast = useToast();
   const local = useLocalChanges();
   const formId = useId();
-  const [values, setValues] = useState<OrganizationFormValues>(emptyOrganizationForm);
+  const [values, setValues] = useState<OrganizationFormValues>(() => {
+    const empty = emptyOrganizationForm();
+    const phone = fromCall?.call.phone;
+    return phone && /^\d{10}$/.test(phone) ? { ...empty, phone: formatPhone(phone) } : empty;
+  });
   const [rep, setRep] = useState<string>(userId);
   const [error, setError] = useState<{ message: string; field: OrganizationField | null } | null>(null);
   const [duplicates, setDuplicates] = useState<DuplicateMatch[] | null>(null);
@@ -64,6 +79,7 @@ export function AddOrganizationForm({
         values,
         assignedRepId: rep === "unassigned" ? null : rep,
         acknowledgeDuplicates,
+        fromCallId: fromCall?.call.callId ?? null,
       });
       if (!result.ok) {
         setError({ message: result.error, field: null });
@@ -74,7 +90,12 @@ export function AddOrganizationForm({
         return;
       }
       local.apply(result.data.lead);
-      toast({ message: `Added ${result.data.name}.`, tone: "done" });
+      toast({
+        message: result.data.attachedCall
+          ? `Added ${result.data.name} and attached the call.`
+          : `Added ${result.data.name}.`,
+        tone: "done",
+      });
       router.push(`/organizations/${result.data.organizationId}`);
     });
   }
@@ -91,6 +112,19 @@ export function AddOrganizationForm({
       className="mt-6 space-y-6 rounded-panel bg-sheet p-4 sm:p-5"
       noValidate
     >
+      {fromCall ? (
+        <section aria-labelledby={`${formId}-call`} data-from-call={fromCall.call.callId} className="min-w-0 rounded-panel border border-ruling bg-pad p-4">
+          <h2 id={`${formId}-call`} className="font-bold break-words">
+            From a call: {callReviewTitle(fromCall.reason, fromCall.call)}
+          </h2>
+          <p className="mt-1 text-sm leading-relaxed">
+            Saving adds the organization and attaches this call to it: the call&apos;s disposition sets the status, as when
+            JustCall matches a call by itself, and the call leaves Review.
+          </p>
+          <CallDetails call={fromCall.call} />
+        </section>
+      ) : null}
+
       {error ? (
         <p role="alert" className="rounded-panel border border-stop px-4 py-3 text-[0.9375rem] font-semibold text-stop">
           {error.message}
@@ -176,11 +210,11 @@ export function AddOrganizationForm({
             disabled={saving}
             className="min-h-11 rounded-chip bg-carbon px-5 text-sm font-semibold text-sheet disabled:opacity-60"
           >
-            {saving ? "Adding" : "Add organization"}
+            {saving ? "Adding" : fromCall ? "Add organization and attach the call" : "Add organization"}
           </button>
         )}
         <Link
-          href="/organizations"
+          href={fromCall ? "/review" : "/organizations"}
           className="inline-flex min-h-11 items-center rounded-chip px-3 text-sm font-semibold text-copy underline-offset-2 hover:text-carbon hover:underline"
         >
           Cancel
