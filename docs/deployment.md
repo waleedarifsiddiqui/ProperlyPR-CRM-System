@@ -25,7 +25,7 @@ Railway project **ProperlyPR CRM database** (workspace "ProperlyPR's Projects", 
 
 Set per environment on `crm-app`: `DATABASE_URL` (reference to the Postgres service), `AUTH_SECRET`, `AUTH_URL`, `AUTH_TRUST_HOST=true`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `INITIAL_ADMIN_EMAILS`, `NODE_ENV=production`.
 
-JustCall (unit 2.1, see "JustCall webhook"): `JUSTCALL_WEBHOOK_SECRET` (the JustCall API Secret; without it the webhook answers 503) and `JUSTCALL_WEBHOOK_URL` (that environment's webhook URL, exactly as registered in JustCall).
+JustCall (unit 2.1, see "JustCall webhook"): `JUSTCALL_WEBHOOK_SECRET` (the JustCall API Secret; without it the webhook answers 503) and `JUSTCALL_WEBHOOK_URL` (that environment's webhook URL, exactly as registered in JustCall). `JUSTCALL_API_KEY` and `JUSTCALL_API_SECRET` are optional and unused so far (unit 2.3 needs nothing from JustCall's API).
 
 Optional: `LIVE_TRANSPORT=inprocess` turns off live updates across instances (see "Live updates across instances"); leave it unset.
 
@@ -130,6 +130,10 @@ Set the variables and let the deploy finish **before** saving the URL in JustCal
 - **Call completed in JustCall** (`call.completed`): stores the call and matches its number to a lead.
 - **Call updated in JustCall** (`call.updated`): carries the disposition and notes the rep sets after the call. This is the one that changes the status.
 - If the team uses Sales Dialer: **Call completed in Sales Dialer** (`sd.call_completed`) and **Call updated in Sales Dialer** (`sd.call_updated`).
+- Since unit 2.3: **Call AI report generated in JustCall** (`jc.call_ai_generated`): JustCall's AI notes, sentiment and transcript for a call, shown on **Calls** and on the lead's Calls panel. JustCall sends it only for calls its AI has written up (an AI feature of the JustCall plan); without it calls still show, with no AI notes.
+- If the team uses Sales Dialer: **Call AI report generated in Sales Dialer** (`sd.call_ai_generated`) too.
+
+Subscribe an AI-report event only together with its call-completed event. An AI report has no number or rep the CRM uses, so a call that only ever gets its AI report stays "Waiting for JustCall's call details". Only admins see such a call, on Calls, and it gets no Review item.
 
 Use one URL per environment; staging and production are separate JustCall registrations, so a call reaches only the environments registered for it. Any other event sent to the URL is answered 200 and ignored.
 
@@ -137,7 +141,11 @@ Use one URL per environment; staging and production are separate JustCall regist
 
 **What the answers mean.** 200: done, or a repeat of a delivery already handled (nothing done twice), or JustCall's URL validation. 401: signature missing or wrong, or its timestamp more than 5 minutes from the server's clock (check the secret and `JUSTCALL_WEBHOOK_URL`; the log line says which). 503: `JUSTCALL_WEBHOOK_SECRET` not set. 500: processing failed and nothing was saved; JustCall retries 500/502/503/504 up to 5 times, 30–90 s apart, and the retry is processed normally. JustCall warns by email and then blacklists a URL that fails too often, so fix 401s promptly.
 
-**Migration.** 2.1 adds `drizzle/0007_calls.sql`: two new tables, `calls` and `justcall_webhook_events`, and nothing else. The previous release ignores them, so a rollback of the app needs nothing.
+**Migration.** 2.1 adds `drizzle/0007_calls.sql`: two new tables, `calls` and `justcall_webhook_events`, and nothing else. The previous release ignores them, so a rollback of the app needs nothing. 2.3 adds `drizzle/0009_call_reports.sql`: six nullable columns on `calls` (`ai_summary`, `ai_transcript`, `ai_sentiment`, `ai_score`, `ai_insights`, `ai_report_at`) with no default, so no table rewrite; the previous release ignores them. AI reports that arrive before that deploy are answered 200 and logged as ignored by the old release, and JustCall doesn't send them again.
+
+**API key (`JUSTCALL_API_KEY`, `JUSTCALL_API_SECRET`).** Optional, and not used by anything yet: calls, recording links and AI reports all arrive through the webhook, so nothing in Calls or the lead's Calls panel is missing without them. (The webhook's own secret, `JUSTCALL_WEBHOOK_SECRET`, is the same API Secret and is required.) A later unit that calls JustCall's API, such as exporting leads to JustCall, will need them.
+
+**Body size.** AI reports carry the whole transcript, so the webhook accepts bodies up to 4 MB (call events are a few KB).
 
 ## Known limits
 
@@ -146,3 +154,5 @@ Use one URL per environment; staging and production are separate JustCall regist
 - The timestamp JustCall signs (`2024-03-21 17:08:22` in its docs) has no time zone; it is read as UTC. If real deliveries are all refused as stale, the log line shows by how many seconds, which reveals the zone; verify on staging with the first real delivery.
 - JustCall's docs don't say whether a retried delivery gets a new timestamp. If it keeps the first one, retries later than 5 minutes after the first attempt (JustCall retries up to 5 times, 30–90 s apart) are refused as stale. Worth checking with one retry on staging (e.g. briefly unset `JUSTCALL_WEBHOOK_SECRET` so the first attempt gets 503).
 - `justcall_webhook_events` keeps one row per delivery and nothing deletes them yet; a clean-up of old rows can come later.
+- The **Recording** link on Calls is JustCall's own recording URL from the call event, opened in a new tab. Whether it plays for anyone with the link or asks for a JustCall login, and how long it stays valid, isn't documented; check one on staging. The CRM never downloads or stores recordings.
+- AI-report transcripts are kept on the call with no clean-up yet (about 100 KB for an hour's call).

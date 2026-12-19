@@ -2,12 +2,13 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { OrganizationRecordView, RecordNotFound } from "@/components/organizations/organization-record";
 import { PageBody } from "@/components/shell/page";
+import { listLeadCalls } from "@/server/calls";
 import { NotFoundError } from "@/server/errors";
 import { getOrganizationRecord } from "@/server/organizations";
 
 export const metadata: Metadata = {
   title: "Organization",
-  description: "One organization's full record: details, contact, status, review items and timeline.",
+  description: "One organization's full record: details, contact, status, calls, review items and timeline.",
 };
 
 /**
@@ -30,8 +31,12 @@ export default function OrganizationPage({ params }: PageProps<"/organizations/[
 async function RecordContent({ params }: Pick<PageProps<"/organizations/[id]">, "params">) {
   const { id } = await params;
   let record;
+  let calls = null;
   try {
     record = await getOrganizationRecord(id);
+    // The lead's Calls panel (unit 2.3): `listLeadCalls` runs `requireUser()`
+    // and the lead's own visibility rule again.
+    if (record.state === "ready" && record.lead) calls = await listLeadCalls(record.lead.id);
   } catch (error) {
     if (error instanceof NotFoundError) {
       // A client component: if this tab just saw the record given to another
@@ -40,7 +45,7 @@ async function RecordContent({ params }: Pick<PageProps<"/organizations/[id]">, 
     }
     throw error;
   }
-  return <OrganizationRecordView record={record} />;
+  return <OrganizationRecordView record={record} calls={calls} />;
 }
 
 function RecordSkeleton() {

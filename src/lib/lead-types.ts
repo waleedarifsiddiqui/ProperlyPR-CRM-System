@@ -178,4 +178,15 @@ export type ClientEvent =
       subjectId: string | null;
       you: boolean;
       snapshot?: boolean;
+    }
+  | {
+      /**
+       * JustCall stored a call or its AI report without changing a lead
+       * (unit 2.3). Open Calls lists and the lead's Calls panel re-read it.
+       * `leadId` only when this person may see the lead.
+       */
+      type: "call.changed";
+      id: string;
+      callId: string;
+      leadId: string | null;
     };

@@ -1,12 +1,24 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { and, asc, count, eq, isNull } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { calls, justcallWebhookEvents, leads, organizations, reviewItems, users, type Call } from "@/db/schema";
+import {
+  calls,
+  justcallWebhookEvents,
+  leads,
+  organizations,
+  reviewItems,
+  users,
+  type Call,
+  type CallAiInsights,
+  type CallTranscriptLine,
+} from "@/db/schema";
 import { normalizeDisposition, statusForDisposition } from "@/lib/justcall-dispositions";
 import { formatPhone, normalizePhone } from "@/lib/phone";
 import { statusLabel } from "@/lib/statuses";
 import { formatEasternMoment } from "@/lib/time";
+import { loadCallChange } from "./call-audience";
 import { NotFoundError } from "./errors";
+import { publishCallChanged } from "./events";
 import { displayName } from "./lead-summary";
 import { applyLeadChangeInTx, JUSTCALL_ACTOR, publishAppliedChange, type Actor, type LeadChange, type Tx } from "./leads";
 
@@ -49,6 +61,13 @@ import { applyLeadChangeInTx, JUSTCALL_ACTOR, publishAppliedChange, type Actor, 
  *    rep is never changed here. `applyCallToLead` is that step on its own, so
  *    a person attaching a call from Review (src/server/call-review.ts, unit
  *    2.2) goes through exactly the same code.
+ * 6. AI reports (unit 2.3): "Call AI report generated" (`jc.call_ai_generated`,
+ *    `sd.call_ai_generated`) stores JustCall's AI notes, transcript, sentiment,
+ *    score and moments on the call (`readAiReport`), the newest report by its
+ *    signed time. It never matches a number or changes a lead; a report that
+ *    arrives before "call completed" waits on the call like an early update.
+ *    After the commit, an event that changed nothing on a lead publishes
+ *    `call.changed`, so open Calls lists and lead records show it.
  *
  * Nothing here calls, texts, emails or exports anyone.
  */
@@ -60,13 +79,24 @@ export const SIGNATURE_VERSION_HEADER = "x-justcall-signature-version";
 export const TIMESTAMP_HEADER = "x-justcall-request-timestamp";
 /** A delivery whose timestamp is further than this from now is refused. */
 export const MAX_SIGNATURE_AGE_SECONDS = 5 * 60;
-/** Call payloads are a few KB; AI-report events with transcripts are larger but not subscribed to. */
-export const WEBHOOK_MAX_BYTES = 1_000_000;
+/**
+ * Call payloads are a few KB. An AI report carries the whole transcript (one
+ * entry per utterance with its timings, about 100 KB for an hour's call), so
+ * the cap leaves room for very long calls (unit 2.3).
+ */
+export const WEBHOOK_MAX_BYTES = 4_000_000;
 const NOTE_MAX = 2000;
 const CANDIDATE_IDS_MAX = 50;
+/** Limits on what an AI report may store (unit 2.3); JustCall's own reports are far smaller. */
+const AI_SUMMARY_MAX = 20_000;
+const AI_TRANSCRIPT_LINES_MAX = 5_000;
+const AI_SENTENCE_MAX = 4_000;
+const AI_LIST_MAX = 50;
+const AI_ITEM_MAX = 300;
+const AI_SENTIMENT_MAX = 60;
 
 export type CallFamily = "justcall" | "sales_dialer";
-type EventKind = "completed" | "updated";
+type EventKind = "completed" | "updated" | "ai_report";
 
 /** The events this webhook acts on. Anything else is answered 200 and recorded as ignored. */
 export const HANDLED_EVENTS: Readonly<Record<string, { family: CallFamily; kind: EventKind }>> = {
@@ -74,6 +104,10 @@ export const HANDLED_EVENTS: Readonly<Record<string, { family: CallFamily; kind:
   "call.updated": { family: "justcall", kind: "updated" },
   "sd.call_completed": { family: "sales_dialer", kind: "completed" },
   "sd.call_updated": { family: "sales_dialer", kind: "updated" },
+  // "Call AI report generated" (unit 2.3): the AI notes, transcript and
+  // sentiment JustCall makes after the call (https://developer.justcall.io/docs/call-events).
+  "jc.call_ai_generated": { family: "justcall", kind: "ai_report" },
+  "sd.call_ai_generated": { family: "sales_dialer", kind: "ai_report" },
 };
 
 // --- Signature ------------------------------------------------------------------
@@ -184,6 +218,89 @@ export interface CallFacts {
   recordingUrl?: string;
   disposition?: string | null;
   notes?: string | null;
+  /** An AI-report event's `justcall_ai`, read (`readAiReport`); null when it carries nothing. */
+  aiReport?: AiReportFacts | null;
+}
+
+/** What a "Call AI report generated" event says (`data.justcall_ai`), trimmed and capped. */
+export interface AiReportFacts {
+  summary: string | null;
+  transcript: CallTranscriptLine[] | null;
+  sentiment: string | null;
+  score: number | null;
+  insights: CallAiInsights;
+}
+
+function clipText(value: string, max: number): string {
+  return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
+}
+
+/** A number of zero or more (JSON number or numeric text), or null. */
+function nonNegative(value: unknown): number | null {
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function textList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => text(item))
+    .filter((item): item is string => item !== null)
+    .slice(0, AI_LIST_MAX)
+    .map((item) => clipText(item, AI_ITEM_MAX));
+}
+
+/**
+ * JustCall's AI report (`justcall_ai` in the "Call AI report generated"
+ * events): `call_summary` (the AI notes, with action items), `call_transcription`
+ * (`{ speaker_id, sentence, timestamp: { starttime, endtime } }[]`),
+ * `customer_sentiment`, `call_score`, `call_moments`, `tags` and
+ * `action_items` when present (not in JustCall's AI-report samples). Null when the event has no `justcall_ai` or it is
+ * empty (JustCall's call-completed sample has the same block, empty).
+ */
+export function readAiReport(value: unknown): AiReportFacts | null {
+  if (!isRecord(value)) return null;
+  const summaryText = typeof value.call_summary === "string" ? value.call_summary.trim() : "";
+  const lines: CallTranscriptLine[] = [];
+  if (Array.isArray(value.call_transcription)) {
+    for (const entry of value.call_transcription) {
+      if (lines.length >= AI_TRANSCRIPT_LINES_MAX) break;
+      if (!isRecord(entry)) continue;
+      const sentence = text(entry.sentence);
+      if (!sentence) continue;
+      const timing = isRecord(entry.timestamp) ? entry.timestamp : {};
+      const speaker = nonNegative(entry.speaker_id);
+      lines.push({
+        speaker: speaker === null ? null : Math.round(speaker),
+        text: clipText(sentence, AI_SENTENCE_MAX),
+        start: nonNegative(timing.starttime),
+        end: nonNegative(timing.endtime),
+      });
+    }
+  }
+  const sentiment = text(value.customer_sentiment);
+  const rawScore = typeof value.call_score === "number" ? value.call_score : Number.NaN;
+  const insights: CallAiInsights = {
+    moments: textList(value.call_moments),
+    tags: textList(value.tags),
+    actionItems: textList(value.action_items),
+  };
+  const report: AiReportFacts = {
+    summary: summaryText ? clipText(summaryText, AI_SUMMARY_MAX) : null,
+    transcript: lines.length ? lines : null,
+    sentiment: sentiment ? clipText(sentiment, AI_SENTIMENT_MAX) : null,
+    score: Number.isFinite(rawScore) ? Math.round(rawScore) : null,
+    insights,
+  };
+  const empty =
+    !report.summary &&
+    !report.transcript &&
+    !report.sentiment &&
+    !insights.moments.length &&
+    !insights.tags.length &&
+    !insights.actionItems.length;
+  // An empty block (as in JustCall's call-completed sample, with a score of 0) says nothing.
+  return empty ? null : report;
 }
 
 /**
@@ -217,9 +334,14 @@ export function readCallFacts(family: CallFamily, kind: EventKind, data: Json): 
     if (disposition) facts.disposition = disposition;
     const notes = text(info.notes);
     if (notes) facts.notes = notes;
-  } else {
+  } else if (kind === "updated") {
     if ("disposition" in info) facts.disposition = text(info.disposition);
     if ("notes" in info) facts.notes = text(info.notes);
+  } else {
+    // An AI report also repeats the call object, but disposition and notes
+    // stay with "call updated" and the number with "call completed": the
+    // report only adds the AI notes, so it can't change a lead (unit 2.3).
+    facts.aiReport = readAiReport(data.justcall_ai);
   }
   return facts;
 }
@@ -365,14 +487,20 @@ export async function processJustCallEvent(
       .onConflictDoNothing({ target: justcallWebhookEvents.requestId })
       .returning({ id: justcallWebhookEvents.id });
     if (!event) {
-      return { duplicate: true, outcome: "duplicate" as const, detail: "Already handled.", applied: [] as Applied[] };
+      return {
+        duplicate: true,
+        outcome: "duplicate" as const,
+        detail: "Already handled.",
+        callId: null as string | null,
+        applied: [] as Applied[],
+      };
     }
     const finish = async (outcome: "processed" | "ignored", detail: string, callId: string | null, applied: Applied[]) => {
       await tx
         .update(justcallWebhookEvents)
         .set({ outcome, detail, callId, updatedAt: new Date() })
         .where(eq(justcallWebhookEvents.id, event.id));
-      return { duplicate: false, outcome, detail, applied };
+      return { duplicate: false, outcome, detail, callId, applied };
     };
     if (!spec || !facts) return finish("ignored", `The ${type} event isn't one this webhook acts on.`, null, []);
     if (!facts.callId) return finish("ignored", "The event has no call id.", null, []);
@@ -387,6 +515,17 @@ export async function processJustCallEvent(
     } catch (error) {
       // Saved; only the live update failed. Screens catch up on their next refresh.
       log.error(`JustCall webhook: the change to lead ${leadId} was saved but couldn't be published live.`, error);
+    }
+  }
+  // Nothing on the lead changed (a call just stored, an AI report): tell open
+  // Calls lists and records about the call itself (unit 2.3). A lead change
+  // above already makes those screens refresh, so it isn't sent twice.
+  if (done.outcome === "processed" && done.callId && done.applied.length === 0) {
+    try {
+      const change = await loadCallChange(db, done.callId);
+      if (change) publishCallChanged(change);
+    } catch (error) {
+      log.error(`JustCall webhook: call ${done.callId} was saved but couldn't be published live.`, error);
     }
   }
   return { duplicate: done.duplicate, outcome: done.outcome, detail: done.detail };
@@ -413,10 +552,36 @@ async function applyCallEvent(
   const [stored] = await tx.select().from(calls).where(callKey).for("update").limit(1);
 
   const set: Partial<typeof calls.$inferInsert> = {
-    rawPayload: { ...stored.rawPayload, [type]: data },
+    rawPayload: { ...stored.rawPayload, [type]: spec.kind === "ai_report" ? withoutTranscript(data) : data },
   };
   if (facts.callSid) set.callSid = facts.callSid;
   if (facts.recordingUrl) set.recordingUrl = facts.recordingUrl;
+  const aiNotes: string[] = [];
+  if (spec.kind === "ai_report") {
+    if (!facts.aiReport) {
+      aiNotes.push("the AI report was empty; nothing stored");
+    } else if (stored.aiReportAt && eventAt < stored.aiReportAt) {
+      // JustCall doesn't promise order: a newer report already arrived.
+      aiNotes.push("an older AI report than the one stored; ignored");
+    } else {
+      const report = facts.aiReport;
+      set.aiSummary = report.summary;
+      set.aiTranscript = report.transcript;
+      set.aiSentiment = report.sentiment;
+      set.aiScore = report.score;
+      set.aiInsights = report.insights;
+      set.aiReportAt = eventAt;
+      aiNotes.push(
+        `AI report stored (${[
+          report.summary ? "notes" : null,
+          report.transcript ? `transcript of ${report.transcript.length} lines` : null,
+          report.sentiment ? "sentiment" : null,
+        ]
+          .filter(Boolean)
+          .join(", ") || "insights only"})`,
+      );
+    }
+  }
   if (spec.kind === "completed") {
     set.contactNumberRaw = facts.contactNumber ?? null;
     set.contactPhone = normalizePhone(facts.contactNumber);
@@ -443,7 +608,7 @@ async function applyCallEvent(
   }
 
   const call: Call = { ...stored, ...set } as Call;
-  const notes: string[] = [];
+  const notes: string[] = [...aiNotes];
   const applied: Applied[] = [];
 
   // Matching: once, when the number first arrives.
@@ -485,6 +650,19 @@ async function applyCallEvent(
     .set({ ...set, updatedAt: new Date() })
     .where(eq(calls.id, stored.id));
   return { callId: stored.id, detail: `${type} for call ${facts.callId}: ${notes.join("; ") || "stored"}.`, applied };
+}
+
+/**
+ * An AI report's `data` for `rawPayload`, without the transcript (stored once,
+ * in `aiTranscript`; the raw copy keeps how many lines it had).
+ */
+function withoutTranscript(data: Json): Json {
+  if (!isRecord(data.justcall_ai)) return data;
+  const { call_transcription: transcript, ...ai } = data.justcall_ai;
+  return {
+    ...data,
+    justcall_ai: { ...ai, call_transcription_lines: Array.isArray(transcript) ? transcript.length : 0 },
+  };
 }
 
 /** Leads (not in Trash) with this ten-digit number. */

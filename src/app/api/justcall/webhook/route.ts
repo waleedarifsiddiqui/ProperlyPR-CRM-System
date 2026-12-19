@@ -5,12 +5,13 @@ import { handleJustCallWebhook, WEBHOOK_MAX_BYTES } from "@/server/justcall";
  * POST /api/justcall/webhook: JustCall's call events (unit 2.1). Machine to
  * machine, so there is no session: a delivery is accepted only with a valid
  * JustCall signature (`JUSTCALL_WEBHOOK_SECRET`), and everything else is in
- * src/server/justcall.ts. The body is read raw (and refused past 1 MB) because
- * the signature check needs the exact delivery.
+ * src/server/justcall.ts. The body is read raw (and refused past
+ * WEBHOOK_MAX_BYTES, 4 MB, room for an AI report's transcript) because the
+ * signature check needs the exact delivery.
  *
  * Register it in JustCall (APIs and Webhooks → Webhook Settings) for "Call
- * completed" and "Call updated" (and the Sales Dialer ones); see
- * docs/deployment.md, "JustCall webhook".
+ * completed", "Call updated" and "Call AI report generated" (and the Sales
+ * Dialer ones); see docs/deployment.md, "JustCall webhook".
  */
 
 async function readLimited(request: Request): Promise<string | null> {
@@ -38,7 +39,7 @@ export async function POST(request: Request) {
   await connection();
   const body = await readLimited(request);
   if (body === null) {
-    return Response.json({ error: "The body is larger than 1 MB." }, { status: 413 });
+    return Response.json({ error: `The body is larger than ${WEBHOOK_MAX_BYTES / 1_000_000} MB.` }, { status: 413 });
   }
   const result = await handleJustCallWebhook({ body, headers: request.headers });
   return Response.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });

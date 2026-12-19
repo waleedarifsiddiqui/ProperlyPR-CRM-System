@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useId } from "react";
 import { usePendingUsers } from "@/components/workspace/live";
-import { isInSection, SECTIONS } from "./sections";
+import { isBuilt, isInSection, SECTIONS } from "./sections";
 
 interface NavListProps {
   /** Current pathname, or null while it is not known yet. */
@@ -37,7 +37,7 @@ function NavList({ pathname, onNavigate }: NavListProps) {
                 badge ? "pr-12" : "",
                 active
                   ? "bg-carbon font-semibold text-sheet"
-                  : section.phase === 1 || section.slug === "today"
+                  : isBuilt(section)
                     ? "text-carbon hover:bg-wash"
                     : "text-copy hover:bg-wash hover:text-carbon",
               ].join(" ")}

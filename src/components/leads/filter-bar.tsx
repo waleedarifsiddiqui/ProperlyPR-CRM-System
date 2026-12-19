@@ -158,7 +158,17 @@ function summarise(labels: string[]): string | null {
   return `${labels[0]} and ${labels.length - 1} more`;
 }
 
-function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) => void }) {
+export function SearchBox({
+  value,
+  onSearch,
+  label = "Search organizations",
+  placeholder = "Search name, person, phone",
+}: {
+  value: string;
+  onSearch: (q: string) => void;
+  label?: string;
+  placeholder?: string;
+}) {
   const [text, setText] = useState(value);
   const [synced, setSynced] = useState(value);
   // The URL changed from elsewhere (Clear filters, a saved view): follow it.
@@ -178,7 +188,7 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) =
 
   return (
     <label className="relative block sm:w-72">
-      <span className="sr-only">Search organizations</span>
+      <span className="sr-only">{label}</span>
       <svg aria-hidden="true" viewBox="0 0 20 20" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-copy" fill="none" stroke="currentColor" strokeWidth="1.8">
         <circle cx="8.5" cy="8.5" r="5.5" />
         <path d="M13 13l4 4" />
@@ -187,7 +197,7 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) =
         type="search"
         value={text}
         onChange={(event) => setText(event.target.value)}
-        placeholder="Search name, person, phone"
+        placeholder={placeholder}
         className="min-h-11 w-full rounded-chip border border-ruling bg-sheet pr-3 pl-9 text-base placeholder:text-copy"
       />
     </label>

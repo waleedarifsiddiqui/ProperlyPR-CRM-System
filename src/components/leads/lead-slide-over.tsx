@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { LeadDetail } from "@/lib/lead-types";
 import { webLink } from "@/lib/organization-record";
 import { formatPhone } from "@/lib/phone";
+import { LeadCallsLoader } from "@/components/calls/lead-calls-panel";
 import { MoveToTrash } from "@/components/trash/move-to-trash";
 import { useFlashKey, useLeadChanges, useLeadHidden } from "@/components/workspace/live";
 import { Modal } from "@/components/workspace/modal";
@@ -250,6 +251,11 @@ function LeadRecord({
       <section aria-label="Notes" className="mt-5 px-4 sm:px-5">
         <LeadNoteForm lead={lead} onAdded={onChanged} />
       </section>
+
+      {/* Unit 2.3: JustCall's calls with this lead, AI notes and transcripts; live. */}
+      <div className="mt-6 px-4 sm:px-5">
+        <LeadCallsLoader leadId={lead.id} />
+      </div>
 
       <section aria-labelledby="timeline-title" className="mt-6 px-4 sm:px-5">
         <LeadTimeline entries={lead.timeline} headingId="timeline-title" />

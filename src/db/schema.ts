@@ -335,6 +335,23 @@ export const reviewItems = pgTable(
 
 // --- JustCall (phase 2, unit 2.1; docs/architecture.md, "JustCall") ---------
 
+/** One utterance of JustCall's transcript (`justcall_ai.call_transcription[]`). */
+export interface CallTranscriptLine {
+  /** JustCall's `speaker_id` (0, 1, ...); which one is the agent isn't documented. */
+  speaker: number | null;
+  text: string;
+  /** Seconds from the start of the call. */
+  start: number | null;
+  end: number | null;
+}
+
+/** The small lists in JustCall's AI report. */
+export interface CallAiInsights {
+  moments: string[];
+  tags: string[];
+  actionItems: string[];
+}
+
 /**
  * One call JustCall told us about (webhook, src/server/justcall.ts), keyed by
  * JustCall's own call id within its product: JustCall calls (`call.*` events)
@@ -394,6 +411,24 @@ export const calls = pgTable(
      * and when are on the call's Review item (`resolvedById`, `resolvedAt`).
      */
     resolution: text("resolution"),
+    /**
+     * JustCall's AI report for the call (unit 2.3, migration `0009`), from the
+     * "Call AI report generated" event (`jc.call_ai_generated` /
+     * `sd.call_ai_generated`, `data.justcall_ai`). All null until a report
+     * arrives; a newer report replaces an older one whole.
+     * - `aiSummary`: `call_summary`, the AI notes (summary and action items) as text.
+     * - `aiTranscript`: `call_transcription`, one entry per utterance.
+     * - `aiSentiment`: `customer_sentiment` ("Positive", ...).
+     * - `aiScore`: `call_score`.
+     * - `aiInsights`: `call_moments`, `tags` and `action_items`.
+     * - `aiReportAt`: the signed request time of the report stored.
+     */
+    aiSummary: text("ai_summary"),
+    aiTranscript: jsonb("ai_transcript").$type<CallTranscriptLine[]>(),
+    aiSentiment: text("ai_sentiment"),
+    aiScore: integer("ai_score"),
+    aiInsights: jsonb("ai_insights").$type<CallAiInsights>(),
+    aiReportAt: timestamp("ai_report_at", { withTimezone: true }),
     /** The `data` object of each event type, latest per type, for debugging and the Calls tab. */
     rawPayload: jsonb("raw_payload").$type<Record<string, unknown>>().notNull().default({}),
     ...timestamps,

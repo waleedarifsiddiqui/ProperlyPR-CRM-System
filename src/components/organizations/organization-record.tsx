@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import type { LeadCalls } from "@/lib/calls";
 import { batchLabel } from "@/lib/import-types";
 import type { LeadDetail } from "@/lib/lead-types";
 import { webLink, type OrganizationRecord } from "@/lib/organization-record";
@@ -17,6 +18,7 @@ import {
   titleCase,
 } from "@/components/leads/lead-record-parts";
 import { LeadWork } from "@/components/leads/lead-work";
+import { LeadCallsPanel } from "@/components/calls/lead-calls-panel";
 import { OrganizationReviewItems } from "@/components/review/review-list";
 import { MoveToTrash } from "@/components/trash/move-to-trash";
 import { useTrashActions } from "@/components/trash/use-trash-actions";
@@ -46,7 +48,7 @@ import { OrganizationEditForm } from "./organization-edit-form";
  * Do-not-call (done rules 2 and 5): a hatched banner, and the phone and email
  * are plain text, with no tel: or mailto: links.
  */
-export function OrganizationRecordView({ record }: { record: OrganizationRecord }) {
+export function OrganizationRecordView({ record, calls = null }: { record: OrganizationRecord; calls?: LeadCalls | null }) {
   if (record.state === "trash") {
     return (
       <InTrash
@@ -58,10 +60,16 @@ export function OrganizationRecordView({ record }: { record: OrganizationRecord 
       />
     );
   }
-  return <ReadyRecord record={record} />;
+  return <ReadyRecord record={record} calls={calls} />;
 }
 
-function ReadyRecord({ record }: { record: Extract<OrganizationRecord, { state: "ready" }> }) {
+function ReadyRecord({
+  record,
+  calls,
+}: {
+  record: Extract<OrganizationRecord, { state: "ready" }>;
+  calls: LeadCalls | null;
+}) {
   const serverLeads = useMemo(() => (record.lead ? [record.lead] : []), [record.lead]);
   const [liveSummary] = useLiveLeads(serverLeads);
   const hidden = useLeadHidden(record.lead?.id ?? "");
@@ -216,6 +224,11 @@ function ReadyRecord({ record }: { record: Extract<OrganizationRecord, { state: 
                 <span className="text-copy">, {record.importBatch.fileName}</span>
               </p>
             </section>
+          ) : null}
+
+          {lead && calls ? (
+            // Unit 2.3: JustCall's calls with this lead, refreshed with the page on live events.
+            <LeadCallsPanel data={{ ...calls, doNotCall: lead.doNotCall }} />
           ) : null}
 
           {lead ? (

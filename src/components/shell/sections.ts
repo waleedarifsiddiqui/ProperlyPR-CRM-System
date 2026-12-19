@@ -62,7 +62,7 @@ const list = [
   {
     slug: "calls",
     label: "Calls",
-    description: "Calls logged by JustCall, with transcripts, AI notes and recordings on each lead.",
+    description: "Calls logged by JustCall, with recordings, AI notes and transcripts on each lead.",
     phase: 2,
   },
   {
@@ -145,6 +145,11 @@ export function getSection(slug: SectionSlug): Section {
   const section = SECTIONS.find((s) => s.slug === slug);
   if (!section) throw new Error(`Unknown section: ${slug}`);
   return section;
+}
+
+/** Sections built so far (phase 1, plus Calls from unit 2.3); the rest are placeholders. */
+export function isBuilt(section: Section): boolean {
+  return section.phase === 1 || section.slug === "today" || section.slug === "calls";
 }
 
 /** Whether a pathname is inside a section, e.g. /organizations/123 is in Organizations. */

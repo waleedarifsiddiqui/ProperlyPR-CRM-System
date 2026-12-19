@@ -34,6 +34,8 @@ import {
  *                   (the lead summary and the change are re-read)
  *   users.changed   pending count, subject id (small; sent as they are)
  *   leads.imported  batch id (`reassigned` is re-read from import_batches)
+ *   call.changed    call id (its lead, the lead's rep and its agent are
+ *                   re-read, unit 2.3)
  *
  * Envelopes from other instances are handled one at a time, in the order they
  * arrive, so a slow re-read can't reorder two changes to the same lead.
@@ -80,6 +82,14 @@ export type Envelope =
       id: string;
       origin: string;
       batchId: string;
+    }
+  | {
+      v: 1;
+      type: "call.changed";
+      id: string;
+      origin: string;
+      /** The call (unit 2.3); its lead, the lead's rep and its agent are re-read. */
+      callId: string;
     };
 
 export class EnvelopeTooLargeError extends Error {
@@ -114,6 +124,8 @@ export function toEnvelope(event: WorkspaceEvent, origin: string): Envelope {
       };
     case "leads.imported":
       return { v: 1, type: "leads.imported", id: event.id, origin, batchId: event.batchId };
+    case "call.changed":
+      return { v: 1, type: "call.changed", id: event.id, origin, callId: event.callId };
   }
 }
 
@@ -167,6 +179,9 @@ export function decodeEnvelope(payload: string | undefined): Envelope | null {
     case "leads.imported":
       if (!isUuid(e.batchId)) return null;
       return { ...base, type: "leads.imported", batchId: e.batchId };
+    case "call.changed":
+      if (!isUuid(e.callId)) return null;
+      return { ...base, type: "call.changed", callId: e.callId };
     default:
       return null;
   }

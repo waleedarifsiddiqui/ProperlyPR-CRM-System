@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { Client } from "pg";
 import { getDb, type Database } from "@/db/client";
+import { loadCallChange } from "./call-audience";
 import { setEventTransport, type WorkspaceEvent } from "./events";
 import { PostgresTransport, type Envelope, type ListenClient, type LiveLog } from "./events-postgres";
 import { loadChangeEntry, loadImportReassigned, loadSummary } from "./lead-summary";
@@ -58,6 +59,11 @@ export async function rehydrateEvent(db: Database, envelope: Envelope): Promise<
       const reassigned = await loadImportReassigned(db, envelope.batchId);
       if (!reassigned) return null;
       return { type: "leads.imported", id: envelope.id, batchId: envelope.batchId, reassigned };
+    }
+    case "call.changed": {
+      const change = await loadCallChange(db, envelope.callId);
+      if (!change) return null;
+      return { type: "call.changed", id: envelope.id, ...change };
     }
     case "lead.changed": {
       const trashed = envelope.trashed === true;

@@ -78,7 +78,25 @@ export interface ReassignedLead {
   previousAssignedRepId: string | null;
 }
 
-export type WorkspaceEvent = LeadChangeEvent | UsersChangedEvent | LeadsImportedEvent;
+/**
+ * JustCall told us something about a call that changed nothing on a lead
+ * (unit 2.3): a call was stored, or its AI report arrived. Open Calls lists
+ * and lead records re-read it. Carries ids only; whoever may see the call
+ * (`eventForViewer`) is told which call, and which lead if they may see it.
+ */
+export interface CallChangedEvent {
+  type: "call.changed";
+  id: string;
+  callId: string;
+  /** The call's lead, null when it has none or it is in Trash. */
+  leadId: string | null;
+  /** That lead's rep (null: unassigned, or no lead). */
+  leadAssignedRepId: string | null;
+  /** The CRM user who made or took the call, if known. */
+  agentUserId: string | null;
+}
+
+export type WorkspaceEvent = LeadChangeEvent | UsersChangedEvent | LeadsImportedEvent | CallChangedEvent;
 export type EventListener = (event: WorkspaceEvent) => void;
 
 /** The seam between publishers and the transport (see the module comment). */
@@ -149,6 +167,12 @@ export function publishLeadsImported(event: Omit<LeadsImportedEvent, "type" | "i
   return full;
 }
 
+export function publishCallChanged(event: Omit<CallChangedEvent, "type" | "id">): CallChangedEvent {
+  const full: CallChangedEvent = { type: "call.changed", id: crypto.randomUUID(), ...event };
+  transport().publish(full);
+  return full;
+}
+
 export function subscribeToEvents(listener: EventListener): () => void {
   return transport().subscribe(listener);
 }
@@ -168,8 +192,18 @@ export function subscribeToEvents(listener: EventListener): () => void {
  * the refreshed lists only show what each person may see. It does carry the
  * ids of leads the import took away from this person (they could see them
  * before, not after), so their screens drop those at once (`hiddenLeadIds`).
+ *
+ * Calls (unit 2.3): the Calls list's rule. Admins; the rep who made or took
+ * the call; anyone who may see its lead. The lead id is sent only to those
+ * who may see the lead.
  */
 export function eventForViewer(event: WorkspaceEvent, viewer: Viewer): ClientEvent | null {
+  if (event.type === "call.changed") {
+    const seesLead = event.leadId !== null && canViewLead(viewer, event.leadAssignedRepId);
+    const agent = event.agentUserId !== null && event.agentUserId === viewer.id;
+    if (viewer.role !== "admin" && !seesLead && !agent) return null;
+    return { type: "call.changed", id: event.id, callId: event.callId, leadId: seesLead ? event.leadId : null };
+  }
   if (event.type === "leads.imported") {
     const hiddenLeadIds = event.reassigned
       .filter((r) => canViewLead(viewer, r.previousAssignedRepId) && !canViewLead(viewer, r.assignedRepId))

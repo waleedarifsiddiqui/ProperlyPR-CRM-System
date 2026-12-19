@@ -34,6 +34,7 @@ const SEEN_LIMIT = 500;
 
 type ChangeListener = (event: Extract<ClientEvent, { type: "lead.changed" }>) => void;
 type UsersListener = (event: Extract<ClientEvent, { type: "users.changed" }>) => void;
+type CallListener = (event: Extract<ClientEvent, { type: "call.changed" }>) => void;
 
 export class LeadStore {
   private patches = new Map<string, LeadSummary>();
@@ -54,6 +55,7 @@ export class LeadStore {
   private listeners = new Set<() => void>();
   private changeListeners = new Set<ChangeListener>();
   private userListeners = new Set<UsersListener>();
+  private callListeners = new Set<CallListener>();
   connection: ConnectionState = "connecting";
   lastRemoteAt: number | null = null;
   /** People waiting for approval (admins only; null when unknown or not an admin). */
@@ -84,6 +86,13 @@ export class LeadStore {
     this.changeListeners.add(listener);
     return () => {
       this.changeListeners.delete(listener);
+    };
+  }
+
+  onCallChange(listener: CallListener) {
+    this.callListeners.add(listener);
+    return () => {
+      this.callListeners.delete(listener);
     };
   }
 
@@ -157,6 +166,15 @@ export class LeadStore {
     if (event.type === "lead.hidden") {
       this.hide(event.leadId, event.reason === "trashed");
       this.notify();
+      return true;
+    }
+    if (event.type === "call.changed") {
+      // A call or its AI report (unit 2.3): no lead to patch. The caller
+      // refreshes the page's server data (Calls list, the record's Calls
+      // panel); the slide-over's panel re-reads it through onCallChange.
+      this.lastRemoteAt = Date.now();
+      this.notify();
+      for (const listener of [...this.callListeners]) listener(event);
       return true;
     }
     const fromHere =
@@ -285,6 +303,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       source.addEventListener("lead.hidden", handle as EventListener);
       source.addEventListener("users.changed", handle as EventListener);
       source.addEventListener("leads.imported", handle as EventListener);
+      source.addEventListener("call.changed", handle as EventListener);
       source.onerror = () => {
         store.setConnection("offline");
         if (source?.readyState === EventSource.CLOSED) {
@@ -415,6 +434,16 @@ export function useLeadChanges(handler: ChangeListener) {
     ref.current = handler;
   });
   useEffect(() => store.onChange((event) => ref.current(event)), [store]);
+}
+
+/** Calls `handler` for every call change this tab hears about (unit 2.3). */
+export function useCallChanges(handler: CallListener) {
+  const store = useStore();
+  const ref = useRef(handler);
+  useEffect(() => {
+    ref.current = handler;
+  });
+  useEffect(() => store.onCallChange((event) => ref.current(event)), [store]);
 }
 
 /** For code that changes leads from this tab: announce the change, then apply the reply. */

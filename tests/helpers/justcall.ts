@@ -110,6 +110,77 @@ export function callCompletedBody(
   };
 }
 
+/**
+ * A "Call AI report generated" body (unit 2.3), shaped like the docs' sample
+ * (https://developer.justcall.io/docs/call-events): the call object again,
+ * plus `justcall_ai` with the summary, transcript, sentiment, score, moments
+ * and tags. `family: "sales_dialer"` sends `sd.call_ai_generated`, whose
+ * call id is `call_id` and whose report may carry `action_items`.
+ */
+export function callAiReportBody(
+  webhookUrl: string,
+  call: {
+    id: number | string;
+    family?: "justcall" | "sales_dialer";
+    contactNumber?: string;
+    summary?: string;
+    /** [speaker, sentence] pairs; timings are made up, five seconds apart. */
+    transcript?: [number, string][];
+    sentiment?: string;
+    score?: number;
+    moments?: string[];
+    tags?: string[];
+    actionItems?: string[];
+    /** Send this `justcall_ai` block as is (an empty one, say). */
+    rawAi?: Record<string, unknown>;
+    disposition?: string;
+    requestId?: string;
+  },
+) {
+  const salesDialer = call.family === "sales_dialer";
+  const ai = call.rawAi ?? {
+    call_moments: call.moments ?? ["Pricing"],
+    call_score: call.score ?? 7,
+    tags: call.tags ?? ["Follow-up"],
+    call_score_parameters: {},
+    manual_call_score: 0,
+    customer_sentiment: call.sentiment ?? "Positive",
+    call_transcription: (call.transcript ?? [
+      [0, "Hi, this is Agent Smith from ProperlyPR."],
+      [1, "Hello, yes, I got your email."],
+    ]).map(([speaker, sentence], i) => ({
+      speaker_id: speaker,
+      sentence,
+      timestamp: { starttime: i * 5, endtime: i * 5 + 4 },
+    })),
+    call_summary: call.summary ?? "The client wants a quote for a press release next month.",
+    ...(salesDialer ? { action_items: call.actionItems ?? ["Send the quote"] } : {}),
+  };
+  return {
+    request_id: call.requestId ?? randomUUID(),
+    webhook_url: webhookUrl,
+    url_id: "65d31ef34b883328abcd",
+    type: salesDialer ? "sd.call_ai_generated" : "jc.call_ai_generated",
+    metadata: {},
+    data: {
+      ...(salesDialer ? { call_id: call.id } : { id: call.id }),
+      call_sid: `CA${String(call.id)}`,
+      contact_number: call.contactNumber ?? "+1 212-555-0100",
+      agent_email: "agent@properlypr.com",
+      call_date: "2026-12-19",
+      call_time: "14:34:13",
+      call_info: {
+        direction: "Outgoing",
+        type: "answered",
+        disposition: call.disposition ?? "",
+        notes: "",
+        recording: "https://callingservice.justcall.io/api/create_s3presigned_url.php?recsid=RE0001",
+      },
+      justcall_ai: ai,
+    },
+  };
+}
+
 /** A "Call updated in JustCall" body: the call id and the changed fields only. */
 export function callUpdatedBody(
   webhookUrl: string,
