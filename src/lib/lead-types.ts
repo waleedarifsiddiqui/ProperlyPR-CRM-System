@@ -59,6 +59,8 @@ export interface LeadSummary {
  * "trashed" / "restored": moved to Trash and back; "dnc_cleared": an admin
  * cleared the do-not-call flag, with their reason as the note (unit 1.7).
  * "justcall_export": someone sent the lead to JustCall as a contact (unit 2.4).
+ * "justcall_call": someone started a call to the lead from the CRM through
+ * JustCall (unit 2.6); its outcome comes back through the webhook.
  */
 export type TimelineKind =
   | "status_change"
@@ -68,7 +70,8 @@ export type TimelineKind =
   | "trashed"
   | "restored"
   | "dnc_cleared"
-  | "justcall_export";
+  | "justcall_export"
+  | "justcall_call";
 
 export interface TimelineEntry {
   id: string;

@@ -171,8 +171,31 @@ Since unit 2.4, people can send leads to JustCall as contacts (bulk bar on Organ
 
 **What the errors mean.** "JustCall refused the CRM's API key (HTTP 401)": the key or secret on `crm-app` is wrong or was revoked; the export stops at the first lead. "JustCall's API rate limit was reached" / "hourly API limit … used up": wait and export the rest. "JustCall had a problem (HTTP 5xx)" or "didn't answer within 15 seconds": JustCall's side; that lead is skipped and the rest go on. "JustCall refused it (HTTP 400): …": JustCall's own reason for that contact. The app never logs or shows the key or the secret.
 
+## Click-to-call through JustCall
+
+Since unit 2.6, **Call** on the organization record, the lead slide-over and Today's Next up opens JustCall with the lead's number filled in, and the timeline says "Call started by <rep> through JustCall". The server decides first: do-not-call leads and leads paused by an open "Phone matches a do-not-call lead" Review item are refused, and the screens show no Call button for them. How it works: `docs/architecture.md`, "Click-to-call (unit 2.6)".
+
+**1. Nothing to set on `crm-app`.** No variable or key is used: JustCall's API can't start a call for a person, so the CRM opens JustCall in the rep's browser or phone instead. (`JUSTCALL_DIALER_URL` and `JUSTCALL_APP_CALL_URL` exist for the end-to-end tests only and are ignored by a deployed build.)
+
+**2. Migration.** `drizzle/0013_justcall_call.sql`: one `ALTER TYPE "history_kind" ADD VALUE 'justcall_call'`, nothing else, safe in Railway's pre-deploy step. A rolled-back app would show a `justcall_call` timeline row as a plain status line.
+
+**3. What each rep needs in JustCall** (once per person and device):
+
+- **Same email.** Their JustCall login must be their CRM sign-in address (decisions.md, JustCall), so the call that comes back through the webhook is theirs.
+- **On a computer:** be signed in to JustCall in the same browser (https://app.justcall.io), with the microphone allowed for app.justcall.io. Call opens JustCall's web dialer in a small window with the number filled in; the rep presses the dial button there. If the browser blocks the window, the CRM says so and shows an "Open JustCall's dialer" link. Reps who use the JustCall desktop app can turn on "Open desktop apps via your CRM" (JustCall → Settings → My Dialer → Dialer Setting → Call Experience; needs the JustCall Chrome extension and desktop app 5 or later) so JustCall hands web-dialer calls to the desktop app; that is JustCall's setting and was not tried.
+- **On a phone:** the JustCall app installed and signed in. Call opens it with `justcall://app/call?number=+1…`; if nothing opens, the "Open JustCall's dialer" link opens the web dialer instead.
+
+**4. Check it on staging** (with a number you own; it starts a real call only when you press dial in JustCall):
+
+1. Open a test organization's record whose phone is your own number. Its Contact section shows the number and **Call**.
+2. On a computer, press **Call**: "Starting call…", then "Calling through JustCall…", and a JustCall window with your number filled in (country +1, the US flag). The timeline says "Call started by <you> through JustCall".
+3. Dial, answer, hang up and set a disposition in JustCall: the webhook moves the lead's status as before (done rule justcall-sync 1).
+4. On an Android phone and on an iPhone, press **Call** on the record and on Today's Next up: the JustCall app should open with the number. Note what happens on each (JustCall's team reported this link failing on iOS in one other app; the "Open JustCall's dialer" link is the fallback).
+5. Mark the test lead do not call: the Call button disappears, and the record shows the do-not-call banner.
+
 ## Known limits
 
+- Click-to-call (unit 2.6) opens JustCall; it can't tell whether the rep then dialled. "Call started by …" on the timeline means the CRM allowed the call and opened JustCall; the call itself appears on the Calls panel when JustCall's webhook reports it. The phone deep link (`justcall://app/call?number=`) comes from JustCall's team on a public forum, not JustCall's developer docs, and wasn't tried on a real phone.
 - Live updates sent by other instances while an instance is reconnecting to Postgres are missed by that instance's open screens; they catch up on their next change or refresh.
 - JustCall's signature covers the secret, the URL, the event type and the timestamp, not the body. A delivery is accepted only with the right secret and within 5 minutes of its timestamp, and each `request_id` is processed once, but someone who captured a signed delivery's headers could reuse them with another body of the same type within those 5 minutes. Deliveries travel over HTTPS, so that needs the headers to leak first.
 - The timestamp JustCall signs (`2024-03-21 17:08:22` in its docs) has no time zone; it is read as UTC. If real deliveries are all refused as stale, the log line shows by how many seconds, which reveals the zone; verify on staging with the first real delivery.

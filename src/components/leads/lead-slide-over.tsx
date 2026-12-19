@@ -19,6 +19,7 @@ import {
   sentenceCase,
   titleCase,
 } from "./lead-record-parts";
+import { CallButton } from "./click-to-call";
 import { JustCallValue } from "./justcall-export";
 import { LeadWork } from "./lead-work";
 import { OutreachBanner } from "./outreach-banner";
@@ -29,10 +30,11 @@ import { OutreachBanner } from "./outreach-banner";
  * itself when the lead changes anywhere (live updates). "Open full record"
  * goes to the organization page (/organizations/[id]).
  *
- * Do-not-call leads get a hatched banner and no call or email links at all
- * (done rules 2 and 5): there is nothing here that could contact them. So do
- * leads whose outreach is paused because their phone matches a do-not-call
- * lead (`outreachBlock`, unit 2.3c), with a link to Review.
+ * Do-not-call leads get a hatched banner and no Call button or email link at
+ * all (done rules 2 and 5): there is nothing here that could contact them. So
+ * do leads whose outreach is paused because their phone matches a do-not-call
+ * lead (`outreachBlock`, unit 2.3c), with a link to Review. "Call" goes
+ * through JustCall and the server's checks (unit 2.6, `CallButton`).
  */
 
 type Load =
@@ -191,15 +193,11 @@ function LeadRecord({
           <Row term="Phone">
             {lead.phone ? (
               <span className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-lg font-semibold tracking-wide">{formatPhone(lead.phone)}</span>
-                {lead.outreachBlock ? null : (
-                  <a
-                    href={`tel:+1${lead.phone}`}
-                    className="inline-flex min-h-10 items-center rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet"
-                  >
-                    Call
-                  </a>
-                )}
+                <span className="text-lg font-semibold tracking-wide" data-contact="phone">
+                  {formatPhone(lead.phone)}
+                </span>
+                {/* Unit 2.6: Call through JustCall; none for do-not-call or paused leads (the server refuses them too). */}
+                <CallButton lead={lead} onCalled={onChanged} />
               </span>
             ) : (
               <span className="text-copy">No phone number</span>

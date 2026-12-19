@@ -319,6 +319,6 @@ test("Calls fits the screen: empty, with filters open, and with a do-not-call le
   await expect(panel.getByText("Do not call", { exact: true })).toBeVisible();
   await expect(panel.getByText("Past calls are kept here.", { exact: false })).toBeVisible();
   await expect(panel.locator("[data-lead-call]")).toHaveCount(1);
-  await expect(page.locator('a[href^="tel:"]')).toHaveCount(0);
+  await expect(page.locator('a[href^="tel:"], [data-click-to-call]')).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
 });

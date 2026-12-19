@@ -336,8 +336,8 @@ export function LeadNoteForm({
 
 /**
  * The lead's timeline, newest first: status changes, notes, rep changes,
- * edits, Trash and restore, do-not-call being cleared (with the reason) and
- * exports to JustCall (unit 2.4).
+ * edits, Trash and restore, do-not-call being cleared (with the reason),
+ * exports to JustCall (unit 2.4) and calls started through JustCall (unit 2.6).
  */
 export function LeadTimeline({ entries, headingId }: { entries: TimelineEntry[]; headingId: string }) {
   return (
@@ -373,6 +373,8 @@ function TimelineItem({ entry }: { entry: TimelineEntry }) {
     what = `${who} restored it from Trash`;
   } else if (entry.kind === "justcall_export") {
     what = `Exported to JustCall by ${who}`;
+  } else if (entry.kind === "justcall_call") {
+    what = `Call started by ${who} through JustCall`;
   } else if (entry.kind === "dnc_cleared") {
     what =
       entry.fromStatus && entry.fromStatus !== entry.toStatus ? (

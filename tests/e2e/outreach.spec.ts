@@ -64,7 +64,8 @@ function toasts(page: Page) {
   return page.getByRole("region", { name: "Notifications" });
 }
 
-const contactLinks = 'a[href^="tel:"], a[href^="mailto:"], a[href^="sms:"]';
+/** Anything that could contact the lead: the old links, and the Call button (unit 2.6). */
+const contactLinks = 'a[href^="tel:"], a[href^="mailto:"], a[href^="sms:"], [data-click-to-call]';
 
 test("a hand-added organization with a do-not-call lead's number is paused until it is resolved on Review", async ({
   page,
@@ -140,7 +141,8 @@ test("a hand-added organization with a do-not-call lead's number is paused until
     await admin.close();
   }
   await expect(page.getByRole("note", { name: "Outreach paused" })).toHaveCount(0);
-  await expect(page.locator(`a[href="tel:+1${phone}"]`)).toBeVisible();
+  // Unit 2.6: the Call button (through JustCall) is back.
+  await expect(page.getByRole("button", { name: "Call", exact: true })).toBeVisible();
   await expect(page.getByRole("list", { name: "Timeline" })).toContainText("Outreach is no longer paused.");
   await expectNoHorizontalOverflow(page);
 });

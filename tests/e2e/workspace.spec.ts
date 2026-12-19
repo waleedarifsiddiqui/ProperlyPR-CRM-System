@@ -338,9 +338,9 @@ test("a do-not-call lead has no call or email links and is left out of downloads
   await page.getByRole("button", { name: blocked.name, exact: true }).click();
   const sheet = page.getByRole("dialog", { name: blocked.name });
   await expect(sheet.getByRole("note", { name: "Do not call" })).toBeVisible();
-  await expect(sheet.locator('a[href^="tel:"]')).toHaveCount(0);
+  await expect(sheet.locator('a[href^="tel:"], [data-click-to-call]')).toHaveCount(0);
   await expect(sheet.locator('a[href^="mailto:"]')).toHaveCount(0);
-  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"]')).toHaveCount(0);
+  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"], [data-click-to-call]')).toHaveCount(0);
   // Phones mustn't turn the plain-text number into a tap-to-call link either.
   await expect(page.locator('meta[name="format-detection"]')).toHaveAttribute("content", /telephone=no/);
 
@@ -348,7 +348,7 @@ test("a do-not-call lead has no call or email links and is left out of downloads
   await sheet.getByRole("combobox", { name: "Status" }).selectOption("interested");
   await expect(toasts(page)).toContainText("It stays do-not-call.");
   await expect(sheet.getByRole("note", { name: "Do not call" })).toBeVisible();
-  await expect(sheet.locator('a[href^="tel:"]')).toHaveCount(0);
+  await expect(sheet.locator('a[href^="tel:"], [data-click-to-call]')).toHaveCount(0);
 
   const download = await page.request.get(`/api/leads/export?q=${encodeURIComponent(prefix)}`);
   expect(download.ok()).toBe(true);

@@ -12,6 +12,14 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * - PUT  /api/test/justcall/v2.1/contacts                    update by id
  * - GET  /api/test/justcall/requests                         what the CRM sent (for assertions)
  *
+ * Click-to-call (unit 2.6) opens JustCall rather than calling its API; the
+ * Playwright server points `JUSTCALL_DIALER_URL` and `JUSTCALL_APP_CALL_URL`
+ * here, so what a browser opened is recorded too (path `dialer` or `app/call`,
+ * the number in `query`, `rawQuery` as sent):
+ * - GET  /api/test/justcall/dialer?numbers=+1…   stands in for app.justcall.io/dialer (a small page)
+ * - GET  /api/test/justcall/app/call?number=+1…  stands in for justcall://app/call (204, so the
+ *                                                 page that opened it stays, as with an app link)
+ *
  * It answers like the real API was seen to (401 `{"status":"failed","message":"Unauthorized"}`
  * without the right key, 400 "Contact not found" for an unknown id) and keeps
  * everything in memory for the life of the dev server.
@@ -33,7 +41,7 @@ interface FakeContact {
 interface FakeState {
   nextId: number;
   contacts: FakeContact[];
-  requests: { method: string; path: string; query: Record<string, string>; body: unknown }[];
+  requests: { method: string; path: string; query: Record<string, string>; rawQuery?: string; body: unknown }[];
 }
 
 const store = globalThis as unknown as { __fakeJustCall?: FakeState };
@@ -44,6 +52,8 @@ function state(): FakeState {
 
 const digits = (value: unknown) => (typeof value === "string" ? value.replace(/\D/g, "").slice(-10) : "");
 const text = (value: unknown) => (typeof value === "string" ? value : "");
+const escapeHtml = (value: string) =>
+  value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 function authorized(request: Request): boolean {
   const expected = `${process.env.JUSTCALL_API_KEY ?? ""}:${process.env.JUSTCALL_API_SECRET ?? ""}`;
@@ -70,6 +80,14 @@ async function handle(request: Request, path: string[]): Promise<Response> {
 
   if (route === "requests" && request.method === "GET") {
     return Response.json({ requests: s.requests, contacts: s.contacts }, { headers: { "Cache-Control": "no-store" } });
+  }
+  if ((route === "dialer" || route === "app/call") && request.method === "GET") {
+    s.requests.push({ method: "GET", path: route, query: Object.fromEntries(url.searchParams), rawQuery: url.search, body: null });
+    if (route === "app/call") return new Response(null, { status: 204 });
+    return new Response(
+      `<!doctype html><title>Fake JustCall dialer</title><p data-fake-dialer>Fake JustCall dialer: ${escapeHtml(url.search)}</p>`,
+      { headers: { "content-type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
+    );
   }
   if (route !== "v2.1/contacts") return Response.json({ status: "failed", message: "Not found" }, { status: 404 });
   if (!authorized(request)) return Response.json({ status: "failed", message: "Unauthorized" }, { status: 401 });

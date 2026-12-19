@@ -20,6 +20,13 @@ export const E2E_JUSTCALL_API_SECRET = "e2e-justcall-api-secret";
 export const E2E_JUSTCALL_API_BASE_URL = "http://localhost:3100/api/test/justcall";
 
 /**
+ * Click-to-call (unit 2.6) on the e2e server: JustCall's web dialer and the
+ * JustCall app link replaced by the fake, which records what a browser opened.
+ */
+export const E2E_JUSTCALL_DIALER_URL = "http://localhost:3100/api/test/justcall/dialer";
+export const E2E_JUSTCALL_APP_CALL_URL = "http://localhost:3100/api/test/justcall/app/call";
+
+/**
  * A properlypr.com address that is not an initial admin, so it signs up as a
  * pending rep. Unique per test project and run so parallel tests don't share it.
  */

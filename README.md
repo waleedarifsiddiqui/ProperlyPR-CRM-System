@@ -85,6 +85,10 @@ Two more environment variables, needed only for this:
 
 - `JUSTCALL_API_KEY` and `JUSTCALL_API_SECRET`: the team's JustCall API key and secret (the same API Secret as `JUSTCALL_WEBHOOK_SECRET`). Without them, Export to JustCall says "JustCall export is not set up on this server". With them in your `.env`, `npm run dev` exports to the **real** JustCall account; the tests never do (Vitest replaces `fetch`, and the Playwright server uses a fake JustCall at `/api/test/justcall`).
 
+### Calling through JustCall
+
+**Call** on a lead's record, its slide-over and Today's **Next up** opens JustCall with the number filled in: JustCall's web dialer in a small window on a computer (sign in to JustCall in the same browser first), the JustCall app on a phone. The rep presses dial in JustCall; the call and its disposition come back through the webhook as before. The lead's timeline says "Call started by Sehar through JustCall". The number stays on screen as plain text for anyone who dials by hand, and there are no phone-app (`tel:`) links any more. **Do-not-call leads, and leads paused because their phone matches a do-not-call lead, have no Call button, and the server refuses them** even if asked directly; so does a lead with no phone. Nothing to configure in the CRM (no key is used: JustCall's API can't start a call for a person, so the CRM opens JustCall instead). In `npm run dev`, Call opens the real JustCall; the Playwright server opens a fake at `/api/test/justcall/dialer`. Details in `docs/architecture.md`, "Click-to-call (unit 2.6)"; what each rep needs in JustCall in `docs/deployment.md`, "Click-to-call through JustCall".
+
 ## Database
 
 | Command | What it does |

@@ -4,6 +4,8 @@ import {
   E2E_JUSTCALL_API_BASE_URL,
   E2E_JUSTCALL_API_KEY,
   E2E_JUSTCALL_API_SECRET,
+  E2E_JUSTCALL_APP_CALL_URL,
+  E2E_JUSTCALL_DIALER_URL,
   E2E_JUSTCALL_SECRET,
   E2E_JUSTCALL_WEBHOOK_URL,
 } from "./tests/e2e/helpers/accounts";
@@ -86,6 +88,11 @@ export default defineConfig({
       JUSTCALL_API_KEY: E2E_JUSTCALL_API_KEY,
       JUSTCALL_API_SECRET: E2E_JUSTCALL_API_SECRET,
       JUSTCALL_API_BASE_URL: E2E_JUSTCALL_API_BASE_URL,
+      // Click-to-call (unit 2.6): JustCall's web dialer and app link replaced
+      // by the same fake (src/server/click-to-call.ts honours these only where
+      // the test routes are on), so a test can see what a browser opened.
+      JUSTCALL_DIALER_URL: E2E_JUSTCALL_DIALER_URL,
+      JUSTCALL_APP_CALL_URL: E2E_JUSTCALL_APP_CALL_URL,
     },
   },
 });

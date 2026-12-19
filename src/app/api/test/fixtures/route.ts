@@ -12,7 +12,7 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * Creates one organization with one lead, so that each test works on a lead
  * of its own and parallel tests don't disturb each other.
  *
- * Body: { name, status?, dueToday?, agreedTodayAt?: "HH:MM", repEmail?, phone?, email?, ein?, deleted?, doNotCall?,
+ * Body: { name, status?, dueToday?, agreedTodayAt?: "HH:MM", repEmail?, phone? (null: none), email?, ein?, deleted?, doNotCall?,
  *         review?: { reason, details? } }
  */
 export async function POST(request: Request) {
@@ -57,7 +57,8 @@ export async function POST(request: Request) {
       organizationId: org.id,
       personName: "Test Contact",
       contactRole: "Executive Director",
-      phone: typeof body.phone === "string" ? body.phone : "6095550100",
+      // `phone: null` for a lead with no phone (unit 2.6: no Call button).
+      phone: typeof body.phone === "string" ? body.phone : body.phone === null ? null : "6095550100",
       workingEmail: typeof body.email === "string" ? body.email : "contact@example.org",
       emailAllowed: "yes",
       workTab: "Cold Call Sequence",

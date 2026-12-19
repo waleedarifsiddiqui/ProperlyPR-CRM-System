@@ -71,7 +71,9 @@ test("the record opens from the table, the board and the slide-over, shows the C
   const contact = page.getByRole("region", { name: "Contact", exact: true });
   await expect(contact).toContainText("(609) 555-0100");
   await expect(contact).toContainText("contact@example.org");
-  await expect(contact.locator('a[href="tel:+16095550100"]')).toHaveCount(1);
+  // Unit 2.6: Call through JustCall replaced the tel: link; the number stays as text.
+  await expect(contact.getByRole("button", { name: "Call", exact: true })).toHaveCount(1);
+  await expect(contact.locator('a[href^="tel:"]')).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Organization", exact: true })).toContainText("1 TEST ST, TRENTON, NJ 08608");
   await expect(page.getByRole("region", { name: "Nonprofit details (optional)" })).toContainText("23-7057664");
   await expect(page.getByRole("region", { name: "Status and work" })).toContainText("Cold Call Sequence");
@@ -216,7 +218,7 @@ test("a do-not-call record has no call or email links; a deleted one shows it is
   const contact = page.getByRole("region", { name: "Contact", exact: true });
   await expect(contact).toContainText("(609) 555-0100");
   await expect(contact).toContainText("contact@example.org");
-  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"], a[href^="sms:"]')).toHaveCount(0);
+  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"], a[href^="sms:"], [data-click-to-call]')).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
 
   const trashed = await createLead(page, { name: uniqueName(testInfo, "Trashed"), deleted: true });

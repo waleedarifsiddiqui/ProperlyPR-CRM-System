@@ -1,0 +1,1 @@
+ALTER TYPE "public"."history_kind" ADD VALUE 'justcall_call';

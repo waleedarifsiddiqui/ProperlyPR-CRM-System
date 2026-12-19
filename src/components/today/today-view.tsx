@@ -6,6 +6,7 @@ import { DNC_PHONE_REVIEW_HREF } from "@/lib/outreach";
 import { formatPhone } from "@/lib/phone";
 import { CLOSED_STATUSES, statusLabel } from "@/lib/statuses";
 import { describeDue, easternDate, easternInstant, easternParts, formatEasternDay, formatEasternTime } from "@/lib/time";
+import { CallButton } from "@/components/leads/click-to-call";
 import { StatusLamp, StatusTag } from "@/components/leads/status";
 import { useNow } from "@/components/shell/top-bar";
 import Link from "next/link";
@@ -301,17 +302,19 @@ function NextUp({ lead, now }: { lead: LeadSummary; now: number | null }) {
           {lead.personName ? `, ${lead.personName}` : ""}
           {lead.nextStep ? `. ${lead.nextStep}` : ""}
         </p>
+        {/* The number as plain text, for anyone who dials by hand. */}
+        {lead.phone ? (
+          <p className="mt-1 text-base font-semibold tracking-wide tabular-nums" data-contact="phone">
+            {formatPhone(lead.phone)}
+          </p>
+        ) : null}
       </div>
-      <div className="flex shrink-0 flex-wrap gap-2">
-        {/* Today never lists do-not-call leads; the check stays here as well.
-            Outreach paused (phone matches a do-not-call lead, unit 2.3c): no Call link, and why. */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 sm:max-w-88 sm:justify-end">
+        {/* Today never lists do-not-call leads; CallButton shows nothing for them or for a
+            lead with no phone, and the server refuses them (unit 2.6, done rules 2 and 5).
+            Outreach paused (phone matches a do-not-call lead, unit 2.3c): no Call, and why. */}
         {lead.phone && !lead.outreachBlock ? (
-          <a
-            href={`tel:+1${lead.phone}`}
-            className="inline-flex min-h-11 items-center rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet"
-          >
-            Call {formatPhone(lead.phone)}
-          </a>
+          <CallButton lead={lead} />
         ) : lead.outreachBlock === "dnc_phone_review" ? (
           <Link
             href={DNC_PHONE_REVIEW_HREF}
@@ -375,6 +378,7 @@ function ChangeLine({ change, fresh }: { change: ChangeEntry; fresh: boolean }) 
   else if (change.kind === "restored") what = <>restored from Trash:</>;
   else if (change.kind === "dnc_cleared") what = <>cleared do not call on</>;
   else if (change.kind === "justcall_export") what = <>exported to JustCall:</>;
+  else if (change.kind === "justcall_call") what = <>started a JustCall call to</>;
   else if (change.fromStatus === null) what = <>added</>;
   else what = <>moved</>;
   return (

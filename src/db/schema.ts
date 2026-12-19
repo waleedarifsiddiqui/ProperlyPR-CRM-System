@@ -153,6 +153,8 @@ export const historyKind = pgEnum("history_kind", [
   "dnc_cleared",
   // Unit 2.4 (migration `0012`): someone sent the lead to JustCall as a contact.
   "justcall_export",
+  // Unit 2.6 (migration `0013`): someone started a call to the lead from the CRM through JustCall.
+  "justcall_call",
 ]);
 /**
  * Why a record is on Review. Unit 2.3c (migration `0010`) adds
