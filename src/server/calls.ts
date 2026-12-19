@@ -5,6 +5,7 @@ import { calls, leads, organizations, users } from "@/db/schema";
 import { safeRecordingUrl } from "@/lib/call-review";
 import {
   CALLS_PAGE_SIZE,
+  missedCallLabel,
   NO_DISPOSITION,
   UNKNOWN_AGENT,
   type CallMatch,
@@ -62,6 +63,8 @@ export const CALL_CSV_COLUMNS = [
   "Disposition",
   "Call notes",
   "Match",
+  // Unit 2.3b: "Yes (After hours)" for an incoming call nobody answered.
+  "Missed",
   "Do not call",
   "Recording",
   "AI notes",
@@ -139,6 +142,8 @@ function callFilters(user: CurrentUser, query: CallQuery): SQL | undefined {
     );
   }
   if (query.matches.length) conditions.push(or(...query.matches.map((m) => MATCH_CONDITIONS[m])));
+  // Unit 2.3b: incoming calls nobody answered, to call back.
+  if (query.missed) conditions.push(eq(calls.missed, true));
   return conditions.length ? and(...conditions) : undefined;
 }
 
@@ -169,6 +174,9 @@ const rowColumns = {
   notes: calls.notes,
   matchStatus: calls.matchStatus,
   resolution: calls.resolution,
+  missed: calls.missed,
+  callType: calls.callType,
+  missedReason: calls.missedReason,
   recordingUrl: calls.recordingUrl,
   aiSummary: calls.aiSummary,
   hasTranscript: sql<boolean>`${calls.aiTranscript} is not null`,
@@ -234,6 +242,11 @@ function directionOf(value: string | null): "incoming" | "outgoing" | null {
   return value === "incoming" || value === "outgoing" ? value : null;
 }
 
+/** Unit 2.3b: a missed incoming call, with why ("After hours"), or null. */
+function missedOf(row: { missed: boolean; callType: string | null; missedReason: string | null }): { label: string | null } | null {
+  return row.missed ? { label: missedCallLabel(row.callType, row.missedReason) } : null;
+}
+
 function toRow(user: CurrentUser, row: Row): CallRow {
   const match = matchOf(row);
   const mayReview = user.role === "admin" || (row.agentUserId !== null && row.agentUserId === user.id);
@@ -246,6 +259,8 @@ function toRow(user: CurrentUser, row: Row): CallRow {
     durationSeconds: row.durationSeconds,
     disposition: row.disposition,
     match,
+    missed: missedOf(row),
+    // A missed call that matched no lead has no Review item (unit 2.3b), so no link.
     reviewReason:
       row.openReview && mayReview && (match === "unmatched" || match === "multiple")
         ? match === "unmatched"
@@ -369,6 +384,7 @@ export async function exportCallsCsv(query: CallQuery): Promise<CallsCsv> {
       view.disposition,
       dnc ? "" : row.notes,
       matchCsv(view.match),
+      view.missed ? (view.missed.label ? `Yes (${view.missed.label})` : "Yes") : "No",
       dnc ? "Yes" : "No",
       dnc ? "" : safeRecordingUrl(row.recordingUrl),
       dnc ? "" : row.aiSummary,
@@ -440,6 +456,7 @@ export async function loadLeadCalls(db: Database, user: CurrentUser, leadId: str
       id: call.id,
       startedAt: call.startedAt?.toISOString() ?? null,
       direction: directionOf(call.direction),
+      missed: missedOf(call),
       ...agentOf({ ...call, agentUserName, agentUserEmail }),
       durationSeconds: call.durationSeconds,
       disposition: call.disposition,

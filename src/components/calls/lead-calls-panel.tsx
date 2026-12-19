@@ -63,7 +63,12 @@ export function LeadCallsPanel({
 }
 
 function CallEntry({ call }: { call: LeadCall }) {
-  const direction = call.direction ? `${callDirectionLabel(call.direction)} call` : "Call";
+  // Unit 2.3b: "Missed incoming call · After hours".
+  const direction = call.missed
+    ? `Missed incoming call${call.missed.label ? ` · ${call.missed.label}` : ""}`
+    : call.direction
+      ? `${callDirectionLabel(call.direction)} call`
+      : "Call";
   return (
     <li className="min-w-0 py-3" data-lead-call={call.id}>
       <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">

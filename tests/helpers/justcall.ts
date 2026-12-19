@@ -57,6 +57,10 @@ export function callCompletedBody(
     notes?: string;
     /** JustCall's recording URL; "" for a call with no recording. */
     recording?: string;
+    /** `call_info.type` (unit 2.3b): "answered" by default; "missed", "voicemail", ... */
+    callType?: string;
+    /** `call_info.missed_call_reason`, e.g. "Call arrived after your working hours". */
+    missedReason?: string;
     requestId?: string;
   },
 ) {
@@ -85,8 +89,8 @@ export function callCompletedBody(
       cost_incurred: 0.065,
       call_info: {
         direction: call.direction ?? "Outgoing",
-        type: "answered",
-        missed_call_reason: "",
+        type: call.callType ?? "answered",
+        missed_call_reason: call.missedReason ?? "",
         status: "Unarchived",
         disposition: call.disposition ?? "",
         notes: call.notes ?? "",

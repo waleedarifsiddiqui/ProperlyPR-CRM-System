@@ -12,6 +12,7 @@ export type ReviewReason =
   | "duplicate_phone"
   | "missing_phone"
   | "csv_row_invalid"
+  /** Unit 2.3b (in the enum since 1.4): a rep set "Wrong / Bad Number" on a call to the lead; someone fixes or removes the phone. */
   | "wrong_number"
   | "unmatched_call"
   | "multi_match_call"
@@ -261,7 +262,7 @@ export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
   duplicate_phone: "Phone shared with another organization",
   missing_phone: "No usable phone number",
   csv_row_invalid: "CSV rows that weren't imported",
-  wrong_number: "Wrong number",
+  wrong_number: "Wrong numbers reported from calls",
   unmatched_call: "Calls that matched no lead",
   multi_match_call: "Calls that matched several leads",
 };
@@ -276,7 +277,8 @@ export const REVIEW_REASON_HINTS: Record<ReviewReason, string> = {
   duplicate_phone: "The same number belongs to more than one organization. Check who answers before calling.",
   missing_phone: "There is no 10-digit US number for these. Find one before calling.",
   csv_row_invalid: "These rows were skipped. Fix them in the file and import it again.",
-  wrong_number: "Calls reached the wrong person.",
+  wrong_number:
+    "A rep set \"Wrong / Bad Number\" on a JustCall call, and the lead was moved to Not connected. Fix or remove the phone on the organization's record, then mark it resolved.",
   unmatched_call:
     "Calls whose number isn't on any lead. Attach each to its organization, add the organization, or mark it a wrong number.",
   multi_match_call: "Calls whose number is on several leads. Pick the organization the call was with, or mark it a wrong number.",

@@ -5,6 +5,7 @@ import { startTransition, useOptimistic, useState } from "react";
 import { markDoNotCallAction } from "@/app/actions/leads";
 import { resolveReviewItemAction } from "@/app/actions/review";
 import { REVIEW_REASON_HINTS, REVIEW_REASON_LABELS, type ReviewGroup, type ReviewItemView } from "@/lib/import-types";
+import { callNumberLabel } from "@/lib/call-review";
 import { formatPhone } from "@/lib/phone";
 import { formatEasternMoment } from "@/lib/time";
 import { useLocalChanges } from "@/components/workspace/live";
@@ -260,7 +261,11 @@ function ReviewRow({
   const { openLead } = useWorkspace();
   const d = item.details;
   const source = sourceOf(d);
-  const title = onRecord
+  // Unit 2.3b: a wrong number is titled by the number; the organization is the line under it.
+  const wrongNumber = item.reason === "wrong_number" && typeof d.callId === "string";
+  const title = wrongNumber
+    ? `Wrong number reported by JustCall for ${callNumberLabel(typeof d.phone === "string" ? d.phone : null)}`
+    : onRecord
     ? REVIEW_REASON_LABELS[item.reason]
     : item.organizationName ??
       (typeof d.organization === "string" && d.organization
@@ -271,7 +276,21 @@ function ReviewRow({
   return (
     <li data-review-item={item.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0">
-        {onRecord ? (
+        {wrongNumber ? (
+          <>
+            <p className="font-semibold break-words">{title}</p>
+            {/* The item is on the lead, so only people who may see the lead see it (and its name). */}
+            {!onRecord && item.leadId && item.organizationName ? (
+              <button
+                type="button"
+                onClick={() => openLead(item.leadId!)}
+                className="text-left text-[0.9375rem] font-semibold break-words text-copy underline underline-offset-2 hover:text-carbon"
+              >
+                {item.organizationName}
+              </button>
+            ) : null}
+          </>
+        ) : onRecord ? (
           <p className="font-semibold break-words">{title}</p>
         ) : item.leadId ? (
           <button

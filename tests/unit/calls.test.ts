@@ -604,6 +604,7 @@ describe("the Calls list: search, filters and paging", () => {
       to: "2026-01-31",
       dispositions: ["Interested, maybe", NO_DISPOSITION],
       matches: ["unmatched", "multiple"],
+      missed: true,
       page: 3,
     };
     expect(parseCallQuery(callQueryToParams(q))).toEqual(q);

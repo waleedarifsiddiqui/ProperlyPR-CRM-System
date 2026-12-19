@@ -766,14 +766,16 @@ describe("the disposition mapping", () => {
     expect(statusForDisposition("constructor")).toBeNull();
   });
 
-  it("lists no disposition under two statuses", () => {
-    const seen = new Map<string, string>();
-    for (const { text, status } of listedDispositions()) {
+  it("lists no disposition twice (unit 2.3b: team codes and aliases together)", () => {
+    const seen = new Set<string>();
+    for (const { text } of listedDispositions()) {
       const key = normalizeDisposition(text);
-      if (seen.has(key)) expect(seen.get(key)).toBe(status);
-      seen.set(key, status);
+      expect(seen.has(key), `${text} is listed twice`).toBe(false);
+      seen.add(key);
     }
-    expect(Object.keys(DEFAULT_DISPOSITION_MAP).length).toBe(seen.size);
+    // Every listed disposition that sets a status is in the status map; "Call" (note only) isn't.
+    const withStatus = listedDispositions().filter((d) => d.status !== null);
+    expect(Object.keys(DEFAULT_DISPOSITION_MAP).length).toBe(withStatus.length);
   });
 });
 

@@ -25,8 +25,10 @@ import { DoNotCallMark } from "@/components/leads/status";
 /**
  * The Calls section's list (unit 2.3): JustCall's calls, newest first, with
  * search, filters by rep, date, disposition and match, paging and Download
- * CSV. Filters live in the URL, as on Organizations. A table on wider
- * screens; on phones each call is a card, so nothing scrolls sideways.
+ * CSV. Unit 2.3b adds the "Missed" filter and chip: incoming calls nobody
+ * answered, listed here (not on Review) so someone can call back. Filters
+ * live in the URL, as on Organizations. A table on wider screens; on phones
+ * each call is a card, so nothing scrolls sideways.
  *
  * The page's server data is refreshed by LiveProvider when a call or a lead
  * changes, so new calls and AI notes appear without a reload. Nothing here
@@ -71,7 +73,7 @@ export function CallsList({ page, query, team, dispositions }: Props) {
       .map((d) => ({ value: d, label: d })),
     { value: NO_DISPOSITION, label: "No disposition" },
   ];
-  const clear = () => go({ q: "", reps: [], from: null, to: null, dispositions: [], matches: [], page: 1 });
+  const clear = () => go({ q: "", reps: [], from: null, to: null, dispositions: [], matches: [], missed: false, page: 1 });
 
   return (
     <div>
@@ -110,6 +112,19 @@ export function CallsList({ page, query, team, dispositions }: Props) {
               selected={query.matches}
               onChange={(values) => set({ matches: values as CallMatch[] })}
             />
+            {/* Unit 2.3b: incoming calls nobody answered, so someone can call back. */}
+            <button
+              type="button"
+              aria-pressed={query.missed}
+              data-filter="missed"
+              onClick={() => set({ missed: !query.missed })}
+              className={[
+                "inline-flex min-h-10 items-center gap-1.5 rounded-chip border px-3 text-sm",
+                query.missed ? "border-carbon bg-carbon font-semibold text-sheet" : "border-ruling bg-sheet hover:border-copy",
+              ].join(" ")}
+            >
+              Missed
+            </button>
             {hasCallFilters(query) ? (
               <button
                 type="button"
@@ -280,7 +295,19 @@ function CallOrganizationCell({ call }: { call: CallRow }) {
       ) : (
         <p className="text-copy">No organization</p>
       )}
-      {call.match !== "matched" ? (
+      {call.missed ? (
+        <p className="mt-1">
+          {/* A missed call that matched no lead has no Review item (unit 2.3b): a plain chip, no link. */}
+          <span
+            data-call-missed
+            className="inline-flex min-h-8 max-w-full items-center rounded-chip border border-ruling px-2 text-sm break-words"
+          >
+            <span className="font-semibold">Missed</span>
+            {call.missed.label ? <span className="text-copy">&nbsp;· {call.missed.label}</span> : null}
+          </span>
+        </p>
+      ) : null}
+      {call.match !== "matched" && !(call.missed && call.match === "unmatched" && !call.reviewReason) ? (
         <p className="mt-1">
           {call.reviewReason ? (
             <Link

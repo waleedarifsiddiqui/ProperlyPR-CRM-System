@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { and, asc, count, eq, isNull } from "drizzle-orm";
+import { and, asc, count, eq, isNull, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
 import {
   calls,
@@ -12,7 +12,8 @@ import {
   type CallAiInsights,
   type CallTranscriptLine,
 } from "@/db/schema";
-import { normalizeDisposition, statusForDisposition } from "@/lib/justcall-dispositions";
+import { isMissedIncomingCall, missedCallLabel } from "@/lib/calls";
+import { dispositionRule, normalizeDisposition } from "@/lib/justcall-dispositions";
 import { formatPhone, normalizePhone } from "@/lib/phone";
 import { statusLabel } from "@/lib/statuses";
 import { formatEasternMoment } from "@/lib/time";
@@ -68,6 +69,14 @@ import { applyLeadChangeInTx, JUSTCALL_ACTOR, publishAppliedChange, type Actor, 
  *    arrives before "call completed" waits on the call like an early update.
  *    After the commit, an event that changed nothing on a lead publishes
  *    `call.changed`, so open Calls lists and lead records show it.
+ * 7. Unit 2.3b. The team's real dispositions ("ProperlyPR Sales: No Answer";
+ *    the list name is dropped): "Wrong / Bad Number" moves the lead to Not
+ *    connected and adds a `wrong_number` Review item on it, once per call;
+ *    "Pipedrive: Call" is noted without a status change. Missed incoming calls
+ *    (`calls.missed`, from `call_info.type` / `missed_call_reason`) that match
+ *    no lead or several get no Review item (they are listed on Calls under
+ *    "Missed"); one that matches a lead gets a "Missed call from …" timeline
+ *    entry. Outgoing calls nobody picked up keep the handling above.
  *
  * Nothing here calls, texts, emails or exports anyone.
  */
@@ -213,6 +222,10 @@ export interface CallFacts {
   agentEmail?: string | null;
   agentName?: string | null;
   direction?: "incoming" | "outgoing" | null;
+  /** `call_info.type`, lower case ("answered", "missed", "voicemail", ...), from the completed event (unit 2.3b). */
+  callType?: string | null;
+  /** `call_info.missed_call_reason` ("Call arrived after your working hours"), from the completed event. */
+  missedReason?: string | null;
   startedAt?: Date | null;
   durationSeconds?: number | null;
   recordingUrl?: string;
@@ -327,6 +340,8 @@ export function readCallFacts(family: CallFamily, kind: EventKind, data: Json): 
     facts.agentName = text(data.agent_name);
     const direction = text(info.direction)?.toLowerCase();
     facts.direction = direction === "incoming" || direction === "outgoing" ? direction : null;
+    facts.callType = text(info.type)?.toLowerCase() ?? null;
+    facts.missedReason = text(info.missed_call_reason);
     facts.startedAt = utcInstant(data.call_date, data.call_time);
     const durations = isRecord(data.call_duration) ? data.call_duration : {};
     facts.durationSeconds = seconds(family === "sales_dialer" ? info.duration : durations.total_duration);
@@ -589,6 +604,9 @@ async function applyCallEvent(
     set.agentEmail = facts.agentEmail ?? null;
     set.agentName = facts.agentName ?? null;
     set.direction = facts.direction ?? null;
+    set.callType = facts.callType ?? null;
+    set.missedReason = facts.missedReason ?? null;
+    set.missed = isMissedIncomingCall(facts.direction, facts.callType, facts.missedReason);
     set.startedAt = facts.startedAt ?? null;
     set.durationSeconds = facts.durationSeconds ?? null;
     set.endedAt =
@@ -622,11 +640,20 @@ async function applyCallEvent(
       notes.push(`matched lead ${match.ids[0]}`);
     } else {
       set.matchStatus = call.matchStatus = match.total === 0 ? "unmatched" : "multiple";
-      await tx.insert(reviewItems).values({
-        reason: match.total === 0 ? "unmatched_call" : "multi_match_call",
-        details: await reviewDetails(tx, call, match),
-      });
-      notes.push(match.total === 0 ? "matched no lead; review item added" : `matched ${match.total} leads; review item added`);
+      const found = match.total === 0 ? "matched no lead" : `matched ${match.total} leads`;
+      if (call.missed) {
+        // Unit 2.3b (decisions.md, "Missed inbound calls"): a missed incoming
+        // call is listed on Calls ("Missed" filter) for someone to call back,
+        // not put on Review, which it would flood (about 140 a week on the
+        // Main Line). Several matches too: the rule is about not flooding Review.
+        notes.push(`missed incoming call ${found}; no review item (listed on Calls as missed)`);
+      } else {
+        await tx.insert(reviewItems).values({
+          reason: match.total === 0 ? "unmatched_call" : "multi_match_call",
+          details: await reviewDetails(tx, call, match),
+        });
+        notes.push(`${found}; review item added`);
+      }
     }
   }
 
@@ -762,27 +789,40 @@ export async function applyCallToLead(
   const work: CallLeadWork = { set: {}, applied: [], notes: [] };
 
   if (newlyMatched) {
+    const dncNote = `Call received for a do-not-call lead.${
+      agent ? ` JustCall call by ${agent}${attached}.` : attachedBy ? ` Attached by ${attachedBy}.` : ""
+    }`;
     const outcome = await applyLeadChangeInTx(tx, actor, leadId, (lead) =>
-      lead.doNotCall
+      call.missed
         ? {
+            // Unit 2.3b: a missed incoming call on a lead is a timeline entry
+            // (author JustCall), with no status change; a disposition, if
+            // JustCall ever sends one for it, applies below as usual.
             set: {},
             history: {
               kind: "note",
               fromStatus: lead.status,
               toStatus: lead.status,
               source: "justcall",
-              note: clip(
-                `Call received for a do-not-call lead.${
-                  agent ? ` JustCall call by ${agent}${attached}.` : attachedBy ? ` Attached by ${attachedBy}.` : ""
-                }`,
-              ),
+              note: clip(`${missedCallNote(call, attachedBy)}${lead.doNotCall ? ` ${dncNote} Don't call back.` : ""}`),
             },
           }
-        : { set: {}, history: null },
+        : lead.doNotCall
+          ? {
+              set: {},
+              history: {
+                kind: "note",
+                fromStatus: lead.status,
+                toStatus: lead.status,
+                source: "justcall",
+                note: clip(dncNote),
+              },
+            }
+          : { set: {}, history: null },
     );
     if (outcome.row) {
       work.applied.push({ leadId, outcome });
-      work.notes.push("do-not-call lead noted");
+      work.notes.push(call.missed ? "missed call noted" : "do-not-call lead noted");
     }
   }
   const dispositionWork = await applyDisposition(tx, actor, call, agent, attachedBy);
@@ -810,11 +850,31 @@ async function applyDisposition(
   const newDisposition = Boolean(disposition) && normalizeDisposition(disposition) !== normalizeDisposition(call.handledDisposition);
 
   let change: LeadChange | null = null;
+  // Unit 2.3b: "Wrong / Bad Number" also puts the lead on Review, once per call.
+  let wrongNumber: { organizationId: string | null; phone: string | null } | null = null;
   if (newDisposition && disposition) {
-    const status = statusForDisposition(disposition);
+    const rule = dispositionRule(disposition);
+    const status = rule?.status ?? null;
+    const flagsWrongNumber = Boolean(rule?.wrongNumber) && !(await hasOpenWrongNumberItem(tx, call.id));
+    const onReview = flagsWrongNumber ? " The number is on Review as a wrong number." : "";
     const by = `${agent ? ` by ${agent}` : ""}${attached}`;
     const withNotes = (head: string) => clip(freshNotes ? `${head}\nCall notes: ${freshNotes}` : head);
     change = (lead) => {
+      if (flagsWrongNumber) wrongNumber = { organizationId: lead.organizationId, phone: lead.phone };
+      if (rule && !status) {
+        // Listed as note only ("Pipedrive: Call"): recorded, no status change.
+        notes.push(`disposition '${disposition}' noted (no status change)`);
+        return {
+          set: {},
+          history: {
+            kind: "note",
+            fromStatus: lead.status,
+            toStatus: lead.status,
+            source: "justcall",
+            note: withNotes(`JustCall disposition '${disposition}' set${by}; it doesn't change the status.`),
+          },
+        };
+      }
       if (!status) {
         notes.push(`disposition '${disposition}' not mapped`);
         return {
@@ -834,7 +894,8 @@ async function applyDisposition(
       }
       if (lead.status === status) {
         notes.push(`status already ${status}`);
-        if (!freshNotes) return { set: {}, history: null };
+        // A wrong number is always on the timeline, since it adds a Review item.
+        if (!freshNotes && !onReview) return { set: {}, history: null };
         return {
           set: {},
           history: {
@@ -842,7 +903,7 @@ async function applyDisposition(
             fromStatus: lead.status,
             toStatus: lead.status,
             source: "justcall",
-            note: withNotes(`JustCall disposition '${disposition}' set${by}; the status was already ${statusLabel(status)}.`),
+            note: withNotes(`JustCall disposition '${disposition}' set${by}; the status was already ${statusLabel(status)}.${onReview}`),
           },
         };
       }
@@ -856,7 +917,7 @@ async function applyDisposition(
           fromStatus: lead.status,
           toStatus: status,
           source: "justcall",
-          note: withNotes(`JustCall disposition '${disposition}' set${by}.`),
+          note: withNotes(`JustCall disposition '${disposition}' set${by}.${onReview}`),
         },
       };
     };
@@ -885,7 +946,91 @@ async function applyDisposition(
     const outcome = await applyLeadChangeInTx(tx, actor, leadId, change);
     if (outcome.row) applied.push({ leadId, outcome });
   }
+  // After the lead's lock and change (a lead in Trash threw above, so it gets no item).
+  const flagged = wrongNumber as { organizationId: string | null; phone: string | null } | null;
+  if (flagged && disposition) {
+    await tx.insert(reviewItems).values({
+      organizationId: flagged.organizationId,
+      leadId,
+      reason: WRONG_NUMBER_REASON,
+      details: wrongNumberDetails(call, disposition, agent, attachedBy, flagged.phone),
+    });
+    notes.push("wrong number; review item added");
+  }
   return { set, applied, notes };
+}
+
+/** The Review reason a "Wrong / Bad Number" disposition adds (unit 2.3b; in the enum since 1.4). */
+export const WRONG_NUMBER_REASON = "wrong_number" as const;
+
+/** An open wrong-number item for this call already: a repeat or a re-set disposition adds no second one. */
+async function hasOpenWrongNumberItem(tx: Tx, callId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: reviewItems.id })
+    .from(reviewItems)
+    .where(
+      and(
+        eq(reviewItems.reason, WRONG_NUMBER_REASON),
+        isNull(reviewItems.resolvedAt),
+        sql`${reviewItems.details} ->> 'callId' = ${callId}`,
+      ),
+    )
+    .limit(1);
+  return Boolean(row);
+}
+
+/**
+ * A wrong-number item's details: the call (id, number, who, when, the
+ * disposition) and the lead's phone when it was reported, so Review can say
+ * whether it has been changed since.
+ */
+function wrongNumberDetails(
+  call: Call,
+  disposition: string,
+  agent: string | null,
+  attachedBy: string | null,
+  leadPhone: string | null,
+): Record<string, unknown> {
+  const phone = call.contactPhone ?? call.contactNumberRaw;
+  const number = call.contactPhone ? formatPhone(call.contactPhone) : (call.contactNumberRaw ?? "an unknown number");
+  const at = (call.startedAt ?? new Date()).toISOString();
+  return {
+    callId: call.id,
+    justcallCallId: call.justcallCallId,
+    source: call.source,
+    phone,
+    leadPhone,
+    direction: call.direction,
+    disposition,
+    agentEmail: call.agentEmail,
+    agentName: agent,
+    agentUserId: call.agentUserId,
+    at,
+    ...(attachedBy ? { attachedBy } : {}),
+    note: `${agent ?? "The rep"} set '${disposition}' on a JustCall call ${callPreposition(call.direction)} ${number}, ${formatEasternMoment(at)}${
+      attachedBy ? `, attached by ${attachedBy}` : ""
+    }. Fix or remove the phone on the organization's record, then mark this resolved.`,
+  };
+}
+
+function callPreposition(direction: string | null): "from" | "to" | "with" {
+  return direction === "incoming" ? "from" : direction === "outgoing" ? "to" : "with";
+}
+
+/**
+ * "Missed call from (609) 520-0900, Dec 19, 2026, 2:58 PM ET (after hours:
+ * Call arrived after your working hours)." on the lead's timeline (unit 2.3b).
+ */
+export function missedCallNote(
+  call: Pick<Call, "contactPhone" | "contactNumberRaw" | "startedAt" | "callType" | "missedReason">,
+  attachedBy: string | null = null,
+): string {
+  const number = call.contactPhone ? formatPhone(call.contactPhone) : (call.contactNumberRaw ?? "an unknown number");
+  const when = call.startedAt ? `, ${formatEasternMoment(call.startedAt)}` : "";
+  const label = missedCallLabel(call.callType, call.missedReason);
+  const reason = call.missedReason?.trim();
+  const why = label && reason && label !== reason ? `${label}: ${reason}` : (reason ?? label);
+  return `Missed call from ${number}${when}${why ? ` (${why})` : ""}.${attachedBy ? ` Attached by ${attachedBy}.` : ""}`;
 }
 
 function clip(note: string): string {

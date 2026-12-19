@@ -2,7 +2,7 @@ import { isUuid } from "./lead-query";
 
 /**
  * The Calls section (unit 2.3): the list's filters as they live in the URL
- * (?q=&rep=&from=&to=&disposition=&match=&page=), and the shapes the server
+ * (?q=&rep=&from=&to=&disposition=&match=&missed=1&page=), and the shapes the server
  * sends to the browser for the list and for a lead's Calls panel. Pure and
  * safe in the browser; the queries are in src/server/calls.ts.
  */
@@ -21,6 +21,86 @@ export const CALL_MATCH_LABELS: Record<CallMatch, string> = {
   pending: "Waiting for JustCall's call details",
 };
 
+// --- Missed calls (unit 2.3b) -----------------------------------------------------
+
+/**
+ * JustCall's `call_info.type` values that mean nobody at ProperlyPR spoke to
+ * an incoming caller, compared lower case with letters only. From JustCall's
+ * call object (https://developer.justcall.io/reference/call_get_v21, "a
+ * further breakdown of direction"; incoming: Answered, Missed, Voicemail,
+ * Abandoned before ringing, Busy, Failed, Blocked, Unanswered, In Progress,
+ * Restricted). A caller who left a voicemail counts as missed: nobody picked
+ * up. Answered and In Progress are not missed; an unknown type isn't either,
+ * unless JustCall gives a missed-call reason.
+ */
+export const MISSED_CALL_TYPES = [
+  "missed",
+  "voicemail",
+  "unanswered",
+  "abandoned before ringing",
+  "abandoned",
+  "busy",
+  "failed",
+  "blocked",
+  "restricted",
+] as const;
+
+const typeKey = (value: string | null | undefined) => (value ?? "").toLowerCase().replace(/[^a-z]/g, "");
+const MISSED_KEYS = new Set<string>(MISSED_CALL_TYPES.map(typeKey));
+
+/**
+ * An incoming call nobody answered (decisions.md, "Missed inbound calls"):
+ * one of `MISSED_CALL_TYPES`, or any incoming call JustCall gives a
+ * `missed_call_reason` for. Outgoing calls are never "missed" here: a call
+ * the rep made that nobody picked up keeps unit 2.1's handling.
+ */
+export function isMissedIncomingCall(
+  direction: string | null | undefined,
+  type: string | null | undefined,
+  missedReason: string | null | undefined,
+): boolean {
+  if (direction !== "incoming") return false;
+  return MISSED_KEYS.has(typeKey(type)) || Boolean(missedReason?.trim());
+}
+
+/** JustCall's missed-call reasons (same call object docs) → a short label for the chip. */
+const REASON_LABELS: Record<string, string> = {
+  callarrivedafteryourworkinghours: "After hours",
+  callwasnotpickedbyanyagent: "Not picked up",
+  callneverranganyoftheavailableagents: "No agent available",
+};
+
+const TYPE_LABELS: Record<string, string> = {
+  voicemail: "Voicemail left",
+  unanswered: "Not answered",
+  abandonedbeforeringing: "Hung up before it rang",
+  abandoned: "Hung up",
+  busy: "Busy",
+  failed: "Failed",
+  blocked: "Blocked",
+  restricted: "Restricted",
+};
+
+/**
+ * Why a missed call was missed, short: "After hours", "Not picked up",
+ * "Voicemail left". A voicemail is always "Voicemail left" (JustCall's
+ * voicemail sample also carries the reason "Call was not picked by any
+ * agent", which would hide that a message is waiting); otherwise JustCall's
+ * reason first, then its call type; JustCall's own wording (up to 40
+ * characters) for a reason this doesn't know; null when neither says anything
+ * more than "missed".
+ */
+export function missedCallLabel(type: string | null | undefined, missedReason: string | null | undefined): string | null {
+  if (typeKey(type) === "voicemail") return TYPE_LABELS.voicemail;
+  const reason = missedReason?.trim();
+  if (reason) {
+    const known = REASON_LABELS[typeKey(reason)];
+    if (known) return known;
+    return reason.length <= 40 ? reason : `${reason.slice(0, 39)}…`;
+  }
+  return TYPE_LABELS[typeKey(type)] ?? null;
+}
+
 /** The Rep filter's value for calls whose JustCall agent isn't a CRM user. */
 export const UNKNOWN_AGENT = "unknown";
 /** The Disposition filter's value for calls with no disposition set. */
@@ -36,10 +116,12 @@ export interface CallQuery {
   /** Dispositions as JustCall writes them (compared ignoring case), or NO_DISPOSITION. */
   dispositions: string[];
   matches: CallMatch[];
+  /** Only incoming calls nobody answered (unit 2.3b, `?missed=1`). */
+  missed: boolean;
   page: number;
 }
 
-export const EMPTY_CALL_QUERY: CallQuery = { q: "", reps: [], from: null, to: null, dispositions: [], matches: [], page: 1 };
+export const EMPTY_CALL_QUERY: CallQuery = { q: "", reps: [], from: null, to: null, dispositions: [], matches: [], missed: false, page: 1 };
 
 type ParamSource = URLSearchParams | Record<string, string | string[] | undefined>;
 
@@ -88,9 +170,10 @@ export function parseCallQuery(source: ParamSource): CallQuery {
         .filter((v): v is CallMatch => (CALL_MATCHES as readonly string[]).includes(v)),
     ),
   ];
+  const missed = ["1", "true", "yes"].includes((getAll(source, "missed")[0] ?? "").trim().toLowerCase());
   const pageNumber = Number.parseInt(getAll(source, "page")[0] ?? "1", 10);
   const page = Number.isFinite(pageNumber) && pageNumber > 0 ? Math.min(pageNumber, 10_000) : 1;
-  return { q, reps, from, to, dispositions, matches, page };
+  return { q, reps, from, to, dispositions, matches, missed, page };
 }
 
 /** The URL form of a query; empty filters are left out. */
@@ -102,12 +185,13 @@ export function callQueryToParams(query: Partial<CallQuery>): URLSearchParams {
   if (query.to) params.set("to", query.to);
   for (const disposition of query.dispositions ?? []) params.append("disposition", disposition);
   if (query.matches?.length) params.set("match", query.matches.join(","));
+  if (query.missed) params.set("missed", "1");
   if (query.page && query.page > 1) params.set("page", String(query.page));
   return params;
 }
 
 export function hasCallFilters(query: CallQuery): boolean {
-  return Boolean(query.q || query.reps.length || query.from || query.to || query.dispositions.length || query.matches.length);
+  return Boolean(query.q || query.reps.length || query.from || query.to || query.dispositions.length || query.matches.length || query.missed);
 }
 
 // --- What the server sends --------------------------------------------------------
@@ -145,6 +229,11 @@ export interface CallRow {
   durationSeconds: number | null;
   disposition: string | null;
   match: CallMatch;
+  /**
+   * An incoming call nobody answered (unit 2.3b): `{ label }` with why
+   * ("After hours"; null when JustCall didn't say), or null for any other call.
+   */
+  missed: { label: string | null } | null;
   /** Unresolved Review item this person may sort out: link to Review. */
   reviewReason: "unmatched_call" | "multi_match_call" | null;
   organization: CallOrganization;
@@ -165,6 +254,8 @@ export interface LeadCall {
   id: string;
   startedAt: string | null;
   direction: "incoming" | "outgoing" | null;
+  /** An incoming call nobody answered (unit 2.3b), with why; null otherwise. */
+  missed: { label: string | null } | null;
   agent: string | null;
   agentIsUser: boolean;
   durationSeconds: number | null;

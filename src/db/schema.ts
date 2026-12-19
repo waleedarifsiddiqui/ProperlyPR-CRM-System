@@ -421,6 +421,21 @@ export const calls = pgTable(
      */
     resolution: text("resolution"),
     /**
+     * Unit 2.3b (migration `0011`), from the call-completed event:
+     * - `callType`: JustCall's `call_info.type`, lower case ("answered",
+     *   "missed", "voicemail", ...); null until that event arrives.
+     * - `missed`: an incoming call nobody answered (`isMissedIncomingCall` in
+     *   src/lib/calls.ts). One that matches no lead, or several, gets no Review
+     *   item; it is listed on Calls under the "Missed" filter (decisions.md,
+     *   "Missed inbound calls"). Outgoing calls are never marked missed.
+     * - `missedReason`: JustCall's `call_info.missed_call_reason` ("Call
+     *   arrived after your working hours"), as sent.
+     * Calls stored before 0011 are `missed = false` (no backfill).
+     */
+    callType: text("call_type"),
+    missed: boolean("missed").notNull().default(false),
+    missedReason: text("missed_reason"),
+    /**
      * JustCall's AI report for the call (unit 2.3, migration `0009`), from the
      * "Call AI report generated" event (`jc.call_ai_generated` /
      * `sd.call_ai_generated`, `data.justcall_ai`). All null until a report
@@ -447,6 +462,8 @@ export const calls = pgTable(
     index("calls_lead_idx").on(table.leadId, table.startedAt),
     index("calls_contact_phone_idx").on(table.contactPhone),
     index("calls_agent_user_idx").on(table.agentUserId),
+    // The Calls list's "Missed" filter (unit 2.3b): only the missed ones, which are few next to all calls.
+    index("calls_missed_idx").on(table.startedAt).where(sql`${table.missed}`),
     check("calls_source_known", sql`${table.source} IN ('justcall', 'sales_dialer')`),
     check("calls_match_status_known", sql`${table.matchStatus} IN ('pending', 'matched', 'unmatched', 'multiple')`),
     check("calls_contact_phone_ten_digits", sql`${table.contactPhone} IS NULL OR ${table.contactPhone} ~ '^[0-9]{10}$'`),
