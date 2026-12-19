@@ -1,0 +1,176 @@
+"use client";
+
+import Link from "next/link";
+import { startTransition, useOptimistic, useState } from "react";
+import { resolveReviewItemAction } from "@/app/actions/review";
+import { REVIEW_REASON_HINTS, type ReviewGroup, type ReviewItemView } from "@/lib/import-types";
+import { formatPhone } from "@/lib/phone";
+import { formatEasternMoment } from "@/lib/time";
+import { useToast } from "@/components/workspace/toasts";
+import { useWorkspace } from "@/components/workspace/workspace-provider";
+
+/**
+ * Review's list: unresolved items grouped by reason. The organization's name
+ * opens its lead in the slide-over; "Mark resolved" (admins, and the rep the
+ * lead is assigned to) hides the item at once and rolls back if refused.
+ */
+export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: number }) {
+  const [resolved, markResolved] = useOptimistic<Set<string>, string>(new Set(), (current, id) => new Set([...current, id]));
+  const [busy, setBusy] = useState<string | null>(null);
+  const toast = useToast();
+
+  const resolve = (item: ReviewItemView) => {
+    setBusy(item.id);
+    startTransition(async () => {
+      markResolved(item.id);
+      const result = await resolveReviewItemAction(item.id);
+      setBusy(null);
+      if (!result.ok) {
+        toast({ message: result.error, tone: "error" });
+        return;
+      }
+      toast({ message: `Marked ${item.organizationName ?? "the item"} resolved.`, tone: "done" });
+    });
+  };
+
+  const left = total - resolved.size;
+  if (left <= 0) {
+    return (
+      <div className="mt-6 rounded-panel border border-dashed border-ruling bg-sheet px-5 py-10 text-center">
+        <p className="text-base font-semibold">Nothing to review</p>
+        <p className="mt-1 text-sm text-copy">Imports and, later, calls add items here when a record needs a person to look at it.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-6 space-y-8">
+      <p className="text-sm text-copy" aria-live="polite">
+        {left.toLocaleString("en-US")} {left === 1 ? "item needs" : "items need"} attention.
+      </p>
+      {groups.map((group) => {
+        const items = group.items.filter((i) => !resolved.has(i.id));
+        const groupLeft = group.total - (group.items.length - items.length);
+        if (groupLeft <= 0) return null;
+        return (
+          <section key={group.reason} aria-labelledby={`review-${group.reason}`} data-review-group={group.reason}>
+            <h2 id={`review-${group.reason}`} className="text-lg font-bold">
+              {group.label} <span className="font-normal text-copy">({groupLeft.toLocaleString("en-US")})</span>
+            </h2>
+            <p className="mt-0.5 max-w-[65ch] text-sm text-copy">{REVIEW_REASON_HINTS[group.reason]}</p>
+            <ul className="mt-3 divide-y divide-ruling overflow-hidden rounded-panel bg-sheet">
+              {items.map((item) => (
+                <ReviewRow key={item.id} item={item} busy={busy === item.id} onResolve={() => resolve(item)} />
+              ))}
+            </ul>
+            {group.total > group.items.length ? (
+              <p className="mt-2 text-sm text-copy">
+                Showing the latest {group.items.length} of {group.total.toLocaleString("en-US")}.
+              </p>
+            ) : null}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function describe(item: ReviewItemView): string {
+  const d = item.details;
+  switch (item.reason) {
+    case "rep_not_matched": {
+      const candidates = Number(d.candidates ?? 0);
+      return candidates > 1
+        ? `The file named "${String(d.repName ?? "")}", and ${candidates} people have that first name. Left unassigned.`
+        : `The file named "${String(d.repName ?? "")}", who isn't an approved user. Left unassigned.`;
+    }
+    case "missing_phone":
+      return d.problem === "not_us_number"
+        ? `The phone "${String(d.phone ?? "")}" isn't a 10-digit US number.`
+        : "The file had no phone number.";
+    case "duplicate_phone": {
+      // Never list the item's own organization among "the others".
+      const listed = (d.organizations as string[] | undefined) ?? [];
+      const names = listed.filter((name) => name !== item.organizationName);
+      const totalOthers = Math.max(names.length, Number(d.otherCount ?? listed.length) - (listed.length - names.length));
+      const phone = formatPhone(String(d.phone ?? ""));
+      // Reps get a count only: the other organizations may be another rep's.
+      if (names.length === 0) {
+        return totalOthers > 1
+          ? `${phone} is also the number for ${totalOthers} other organizations.`
+          : `${phone} is also the number for another organization.`;
+      }
+      const shown = names.slice(0, 3).join(", ");
+      const rest = totalOthers - Math.min(names.length, 3);
+      const more = rest > 0 ? ` and ${rest} more` : "";
+      return `${phone} is also the number for ${shown}${more}.`;
+    }
+    case "csv_row_invalid": {
+      const errors = (d.errors as string[] | undefined) ?? [];
+      const dnc = !d.doNotCall
+        ? ""
+        : d.doNotCallMarked === false
+          ? " The row says do not call, but no lead matched it, so nothing was marked."
+          : " The row says do not call; the same organization was marked do not call.";
+      return `${errors.join(". ")}.${dnc}`;
+    }
+    default:
+      return typeof d.note === "string" ? d.note : "";
+  }
+}
+
+function ReviewRow({ item, busy, onResolve }: { item: ReviewItemView; busy: boolean; onResolve: () => void }) {
+  const { openLead } = useWorkspace();
+  const d = item.details;
+  const source =
+    typeof d.fileName === "string"
+      ? `${d.fileName}${typeof d.line === "number" ? `, row ${d.line}` : ""}`
+      : null;
+  const title = item.organizationName ?? (typeof d.organization === "string" && d.organization ? d.organization : "Row without an organization name");
+  return (
+    <li data-review-item={item.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className="min-w-0">
+        {item.leadId ? (
+          <button
+            type="button"
+            onClick={() => openLead(item.leadId!)}
+            className="text-left font-semibold break-words underline-offset-2 hover:underline"
+          >
+            {title}
+          </button>
+        ) : (
+          <p className="font-semibold break-words">{title}</p>
+        )}
+        <p className="mt-0.5 text-[0.9375rem] break-words">{describe(item)}</p>
+        <p className="mt-0.5 text-xs text-copy">
+          {source ? `From ${source}, ` : ""}
+          {formatEasternMoment(item.createdAt)}
+          {item.leadId ? `. ${item.assignedRepName ? `Assigned to ${item.assignedRepName}` : "Unassigned"}` : ""}
+        </p>
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {item.leadId ? (
+          <Link
+            href={`/organizations?q=${encodeURIComponent(item.organizationName ?? "")}`}
+            className="inline-flex min-h-10 items-center rounded-chip px-2 text-sm font-semibold text-copy underline-offset-2 hover:text-carbon hover:underline"
+          >
+            Find in Organizations
+          </Link>
+        ) : null}
+        {item.canResolve ? (
+          <button
+            type="button"
+            onClick={onResolve}
+            disabled={busy}
+            aria-label={`Mark resolved: ${title}`}
+            className="min-h-10 rounded-chip border border-ruling bg-sheet px-3 text-sm font-semibold hover:border-copy disabled:opacity-50"
+          >
+            Mark resolved
+          </button>
+        ) : (
+          <span className="text-xs text-copy">An admin or the assigned rep resolves this</span>
+        )}
+      </div>
+    </li>
+  );
+}

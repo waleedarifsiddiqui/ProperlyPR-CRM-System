@@ -1,0 +1,151 @@
+import { and, count, desc, eq, isNull, or, sql, type SQL } from "drizzle-orm";
+import { getDb } from "@/db/client";
+import { leads, organizations, reviewItems, users } from "@/db/schema";
+import { REVIEW_REASON_LABELS, type ReviewGroup } from "@/lib/import-types";
+import { isUuid } from "@/lib/lead-query";
+import { requireUser, type CurrentUser } from "@/server/auth";
+import { ForbiddenError, NotFoundError } from "./errors";
+import { displayName } from "./leads";
+
+/**
+ * Review (first version, unit 1.4): unresolved review items grouped by reason,
+ * each linked to its lead, and "Mark resolved". Unit 1.7 extends it.
+ *
+ * Who sees what: admins see every unresolved item. Reps see items on leads
+ * they can see (their own and unassigned ones); items without a lead (CSV
+ * rows that weren't imported) are for admins. Items on deleted organizations
+ * or leads are left out.
+ *
+ * Who resolves: an admin, or the rep the lead is assigned to.
+ */
+
+const PER_REASON = 100;
+
+function visibleTo(user: CurrentUser): SQL {
+  const notDeleted = and(
+    or(isNull(reviewItems.leadId), isNull(leads.deletedAt)),
+    or(isNull(organizations.id), isNull(organizations.deletedAt)),
+  )!;
+  if (user.role === "admin") return and(isNull(reviewItems.resolvedAt), notDeleted)!;
+  return and(
+    isNull(reviewItems.resolvedAt),
+    notDeleted,
+    sql`${reviewItems.leadId} is not null`,
+    or(isNull(leads.assignedRepId), eq(leads.assignedRepId, user.id)),
+  )!;
+}
+
+function canResolve(user: CurrentUser, assignedRepId: string | null): boolean {
+  return user.role === "admin" || (assignedRepId !== null && assignedRepId === user.id);
+}
+
+/**
+ * What a person may read of an item's details. A shared-phone item names the
+ * other organizations with that number, which may be another rep's; reps get
+ * only how many there are, never their names.
+ */
+function detailsFor(user: CurrentUser, reason: string, details: Record<string, unknown>): Record<string, unknown> {
+  if (user.role === "admin" || reason !== "duplicate_phone") return details;
+  const names = Array.isArray(details.organizations) ? details.organizations : [];
+  const { organizations: _hidden, ...rest } = details;
+  void _hidden;
+  return { ...rest, organizations: [], otherCount: Number(details.otherCount ?? names.length) };
+}
+
+/** The organization of an item: its own, or its lead's. */
+const itemOrganizationId = sql`coalesce(${reviewItems.organizationId}, ${leads.organizationId})`;
+
+export async function listReviewItems(): Promise<{ groups: ReviewGroup[]; total: number }> {
+  const user = await requireUser();
+  const db = await getDb();
+  const where = visibleTo(user);
+
+  const totals = await db
+    .select({ reason: reviewItems.reason, n: count() })
+    .from(reviewItems)
+    .leftJoin(leads, eq(reviewItems.leadId, leads.id))
+    .leftJoin(organizations, eq(organizations.id, itemOrganizationId))
+    .where(where)
+    .groupBy(reviewItems.reason);
+
+  const groups = await Promise.all(
+    totals
+      .filter((t) => t.n > 0)
+      .map(async (t): Promise<ReviewGroup> => {
+        const rows = await db
+          .select({
+            id: reviewItems.id,
+            reason: reviewItems.reason,
+            leadId: reviewItems.leadId,
+            organizationId: organizations.id,
+            organizationName: organizations.name,
+            assignedRepId: leads.assignedRepId,
+            repName: users.name,
+            repEmail: users.email,
+            details: reviewItems.details,
+            createdAt: reviewItems.createdAt,
+          })
+          .from(reviewItems)
+          .leftJoin(leads, eq(reviewItems.leadId, leads.id))
+          .leftJoin(organizations, eq(organizations.id, itemOrganizationId))
+          .leftJoin(users, eq(leads.assignedRepId, users.id))
+          .where(and(where, eq(reviewItems.reason, t.reason)))
+          .orderBy(desc(reviewItems.createdAt), sql`${organizations.name} asc nulls last`, desc(reviewItems.id))
+          .limit(PER_REASON);
+        return {
+          reason: t.reason,
+          label: REVIEW_REASON_LABELS[t.reason],
+          total: t.n,
+          items: rows.map((r) => ({
+            id: r.id,
+            reason: r.reason,
+            leadId: r.leadId,
+            organizationId: r.organizationId,
+            organizationName: r.organizationName,
+            assignedRepName: r.repEmail ? displayName({ name: r.repName, email: r.repEmail }) : null,
+            details: detailsFor(user, r.reason, r.details ?? {}),
+            createdAt: r.createdAt.toISOString(),
+            canResolve: canResolve(user, r.assignedRepId),
+          })),
+        };
+      }),
+  );
+  const order = Object.keys(REVIEW_REASON_LABELS);
+  groups.sort((a, b) => order.indexOf(a.reason) - order.indexOf(b.reason));
+  return { groups, total: groups.reduce((n, g) => n + g.total, 0) };
+}
+
+/** Marks one item resolved. Admins, or the rep the item's lead is assigned to. */
+export async function resolveReviewItem(itemId: string): Promise<{ id: string }> {
+  const user = await requireUser();
+  const db = await getDb();
+  const gone = "That item was already resolved or no longer exists.";
+  if (!isUuid(itemId)) throw new NotFoundError(gone);
+  return db.transaction(async (tx) => {
+    const [item] = await tx
+      .select({
+        id: reviewItems.id,
+        resolvedAt: reviewItems.resolvedAt,
+        leadId: reviewItems.leadId,
+        assignedRepId: leads.assignedRepId,
+        leadDeletedAt: leads.deletedAt,
+        organizationDeletedAt: organizations.deletedAt,
+      })
+      .from(reviewItems)
+      .leftJoin(leads, eq(reviewItems.leadId, leads.id))
+      .leftJoin(organizations, eq(organizations.id, itemOrganizationId))
+      .where(eq(reviewItems.id, itemId))
+      .for("update", { of: reviewItems })
+      .limit(1);
+    // Items on deleted organizations or leads aren't on Review, so they can't be resolved either.
+    if (!item || item.resolvedAt || item.leadDeletedAt || item.organizationDeletedAt) throw new NotFoundError(gone);
+    if (!canResolve(user, item.assignedRepId)) {
+      throw new ForbiddenError("Only an admin or the rep this lead is assigned to can resolve it.");
+    }
+    await tx
+      .update(reviewItems)
+      .set({ resolvedAt: new Date(), resolvedById: user.id, updatedAt: new Date() })
+      .where(eq(reviewItems.id, itemId));
+    return { id: itemId };
+  });
+}

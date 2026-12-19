@@ -2,9 +2,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { eq, inArray, sql } from "drizzle-orm";
-import { parseCsv } from "../lib/csv";
-import { normalizePhone } from "../lib/phone";
-import { PIPELINE_ORDER, parseStatus } from "../lib/statuses";
+import { parseOrganizationsCsv } from "../lib/org-import";
+import { PIPELINE_ORDER } from "../lib/statuses";
 import type { LeadStatus } from "../lib/status-values";
 import { addDays, easternDate, easternInstant } from "../lib/time";
 import type { Database } from "./client";
@@ -158,16 +157,6 @@ interface PlannedLead {
   changedToday: boolean;
 }
 
-function readSampleRows(csvPath: string): Record<string, string>[] {
-  const [header, ...rows] = parseCsv(readFileSync(csvPath, "utf8"));
-  return rows.map((row) => Object.fromEntries(header.map((h, i) => [h, row[i] ?? ""])));
-}
-
-function emptyToNull(value: string | undefined): string | null {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : null;
-}
-
 export async function seedDatabase(db: Database, options: SeedOptions = {}): Promise<SeedSummary> {
   const env = options.env ?? process.env;
   if (env.NODE_ENV === "production") {
@@ -209,49 +198,19 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
   const planned: PlannedLead[] = [];
 
   // --- The six sample rows -------------------------------------------------------
-  for (const row of readSampleRows(options.sampleCsvPath ?? SAMPLE_CSV)) {
-    const name = row["Organization"];
+  // Read with the CSV import's own parser (src/lib/org-import.ts), so the seed
+  // stores them exactly as an import would: status New, the file's Status kept
+  // as importedStatus, phones normalised, reps matched by first name.
+  const csvPath = options.sampleCsvPath ?? SAMPLE_CSV;
+  // A data file read at run time, not source: keep it out of output file tracing.
+  const sample = parseOrganizationsCsv(readFileSync(/*turbopackIgnore: true*/ csvPath, "utf8"));
+  for (const row of sample.rows) {
+    const name = row.organization.name;
     const orgId = seedId(`org:${name}`);
-    const repId = byFirstName.get(row["Assigned rep"].trim().toLowerCase()) ?? null;
-    const revenue = Number.parseInt(row["Reported revenue (USD)"], 10);
-    const agreed = emptyToNull(row["Agreed time (ET)"]);
+    const repId = byFirstName.get(row.repName.toLowerCase()) ?? null;
     planned.push({
-      org: {
-        id: orgId,
-        name,
-        industry: "Nonprofit",
-        ein: emptyToNull(row["EIN"]),
-        website: emptyToNull(row["Website"]),
-        domain: emptyToNull(row["Domain"]),
-        mailingAddress: emptyToNull(row["Mailing address"]),
-        focusArea: emptyToNull(row["Focus area"]),
-        mission: emptyToNull(row["Mission / programs"]),
-        reportedRevenueUsd: Number.isFinite(revenue) ? revenue : null,
-        taxPeriod: emptyToNull(row["Tax period"]),
-        researchNotes: emptyToNull(row["Research notes"]),
-        researchSource: emptyToNull(row["Research source"]),
-        assignedRepId: repId,
-        importBatchId: batchId,
-      },
-      lead: {
-        id: seedId(`lead:${name}`),
-        organizationId: orgId,
-        personName: emptyToNull(row["Person name"]),
-        contactRole: emptyToNull(row["Contact role"]),
-        phone: normalizePhone(row["Phone"]),
-        workingEmail: emptyToNull(row["Working email"]),
-        publishedEmailCandidate: emptyToNull(row["Published email candidate"]),
-        emailAllowed: "unknown",
-        permissionEvidence: emptyToNull(row["Permission evidence"]),
-        workTab: emptyToNull(row["Work tab"]),
-        // The sample's Status values ("Contact review", "Cold calls", ...) are
-        // not call outcomes; anything that isn't one starts as New.
-        status: parseStatus(row["Status"]) ?? "new",
-        nextStep: emptyToNull(row["Next step"]),
-        dueDate: emptyToNull(row["Due date"]),
-        agreedTime: agreed ? easternInstant(agreed.slice(0, 10), Number(agreed.slice(11, 13)) || 0, Number(agreed.slice(14, 16)) || 0) : null,
-        assignedRepId: repId,
-      },
+      org: { id: orgId, ...row.organization, industry: "Nonprofit", assignedRepId: repId, importBatchId: batchId },
+      lead: { id: seedId(`lead:${name}`), organizationId: orgId, ...row.lead, status: "new", assignedRepId: repId },
       path: [],
       importedDaysAgo: 19,
       changedToday: false,

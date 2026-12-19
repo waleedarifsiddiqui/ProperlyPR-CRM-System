@@ -84,6 +84,7 @@ const summaryColumns = {
   assignedRepId: leads.assignedRepId,
   repName: users.name,
   repEmail: users.email,
+  importBatchId: organizations.importBatchId,
   version: leads.version,
   updatedAt: leads.updatedAt,
 };
@@ -112,6 +113,7 @@ function toSummary(row: SummaryRow): LeadSummary {
     doNotCall: Boolean(row.doNotCall),
     assignedRepId: row.assignedRepId ?? null,
     assignedRepName: row.repEmail ? displayName({ name: row.repName ?? null, email: row.repEmail }) : null,
+    importBatchId: row.importBatchId ?? null,
     version: row.version ?? 1,
     updatedAt: (row.updatedAt ?? new Date(0)).toISOString(),
   };
@@ -157,6 +159,7 @@ function filtersFor(query: LeadQuery, today: string): SQL | undefined {
   }
   if (query.statuses.length) conditions.push(inArray(leads.status, query.statuses));
   if (query.workTabs.length) conditions.push(inArray(leads.workTab, query.workTabs));
+  if (query.batch && isUuid(query.batch)) conditions.push(eq(organizations.importBatchId, query.batch));
   if (query.reps.length) {
     const ids = query.reps.filter(isUuid);
     conditions.push(
@@ -305,6 +308,7 @@ export async function getLead(leadId: string): Promise<LeadDetail> {
       researchNotes: organizations.researchNotes,
       researchSource: organizations.researchSource,
       permissionEvidence: leads.permissionEvidence,
+      importedStatus: leads.importedStatus,
     })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
@@ -342,6 +346,7 @@ export async function getLead(leadId: string): Promise<LeadDetail> {
     researchNotes: row.researchNotes,
     researchSource: row.researchSource,
     permissionEvidence: row.permissionEvidence,
+    importedStatus: row.importedStatus,
     timeline: history.map(toTimeline),
     canEdit: canEditLead(user, row.assignedRepId),
     canAssign: canAssignReps(user),
@@ -425,54 +430,77 @@ interface WriteResult {
   previousAssignedRepId: string | null;
 }
 
+/** A transaction handle (what `db.transaction` passes to its callback). */
+export type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+export type LeadChange = (current: typeof leads.$inferSelect) => {
+  set: Partial<typeof leads.$inferInsert>;
+  history: Omit<typeof leadStatusHistory.$inferInsert, "leadId" | "changedById"> | null;
+  organizationRep?: string | null;
+};
+
 /**
- * Locks the lead, checks the user may change it, applies `apply`, writes one
- * timeline row and bumps the version, all in one transaction.
+ * The body of `writeLeadChange`, inside a transaction the caller owns: locks
+ * the lead, checks the user may change it, applies `change`, bumps the
+ * version and writes one timeline row. Publishing is left to the caller,
+ * after its commit. The CSV import uses this to fill in existing leads inside
+ * its own transaction (src/server/imports.ts); everything else goes through
+ * `writeLeadChange`.
  */
-async function writeLeadChange(
-  db: Database,
+export async function applyLeadChangeInTx(
+  tx: Tx,
   user: CurrentUser,
   leadId: string,
-  apply: (current: typeof leads.$inferSelect) => {
-    set: Partial<typeof leads.$inferInsert>;
-    history: Omit<typeof leadStatusHistory.$inferInsert, "leadId" | "changedById"> | null;
-    organizationRep?: string | null;
-  },
-): Promise<WriteResult> {
+  change: LeadChange,
+): Promise<{ previousAssignedRepId: string | null; row: typeof leadStatusHistory.$inferSelect | null }> {
   if (!isUuid(leadId)) throw new NotFoundError();
-  const outcome = await db.transaction(async (tx) => {
-    const [current] = await tx
-      .select({ lead: leads, orgDeletedAt: organizations.deletedAt })
-      .from(leads)
-      .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-      .where(eq(leads.id, leadId))
-      .for("update", { of: leads })
-      .limit(1);
-    if (!current || current.lead.deletedAt || current.orgDeletedAt) throw new NotFoundError();
-    const lead = current.lead;
-    if (!canEditLead(user, lead.assignedRepId)) {
-      throw new ForbiddenError("This lead is assigned to another rep. Only they or an admin can change it.");
-    }
+  const [current] = await tx
+    .select({ lead: leads, orgDeletedAt: organizations.deletedAt })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .where(eq(leads.id, leadId))
+    .for("update", { of: leads })
+    .limit(1);
+  if (!current || current.lead.deletedAt || current.orgDeletedAt) throw new NotFoundError();
+  const lead = current.lead;
+  if (!canEditLead(user, lead.assignedRepId)) {
+    throw new ForbiddenError("This lead is assigned to another rep. Only they or an admin can change it.");
+  }
 
-    const { set, history, organizationRep } = apply(lead);
-    if (!history) return { previousAssignedRepId: lead.assignedRepId, row: null };
+  const { set, history, organizationRep } = change(lead);
+  if (!history) return { previousAssignedRepId: lead.assignedRepId, row: null };
 
+  await tx
+    .update(leads)
+    .set({
+      ...set,
+      // Sticky: nothing clears the do-not-call flag once set (docs/architecture.md).
+      doNotCall: lead.doNotCall || Boolean(set.doNotCall),
+      version: lead.version + 1,
+      updatedAt: new Date(),
+    })
+    .where(eq(leads.id, leadId));
+  if (organizationRep !== undefined) {
     await tx
-      .update(leads)
-      .set({ ...set, version: lead.version + 1, updatedAt: new Date() })
-      .where(eq(leads.id, leadId));
-    if (organizationRep !== undefined) {
-      await tx
-        .update(organizations)
-        .set({ assignedRepId: organizationRep, updatedAt: new Date() })
-        .where(eq(organizations.id, lead.organizationId));
-    }
-    const [row] = await tx
-      .insert(leadStatusHistory)
-      .values({ ...history, leadId, changedById: user.id })
-      .returning();
-    return { previousAssignedRepId: lead.assignedRepId, row };
-  });
+      .update(organizations)
+      .set({ assignedRepId: organizationRep, updatedAt: new Date() })
+      .where(eq(organizations.id, lead.organizationId));
+  }
+  const [row] = await tx
+    .insert(leadStatusHistory)
+    .values({ ...history, leadId, changedById: user.id })
+    .returning();
+  return { previousAssignedRepId: lead.assignedRepId, row };
+}
+
+/**
+ * Locks the lead, checks the user may change it, applies `apply`, writes one
+ * timeline row and bumps the version, all in one transaction; then publishes
+ * the change.
+ */
+async function writeLeadChange(db: Database, user: CurrentUser, leadId: string, apply: LeadChange): Promise<WriteResult> {
+  if (!isUuid(leadId)) throw new NotFoundError();
+  const outcome = await db.transaction((tx) => applyLeadChangeInTx(tx, user, leadId, apply));
 
   const summary = await loadSummary(db, leadId);
   if (!summary) throw new NotFoundError();

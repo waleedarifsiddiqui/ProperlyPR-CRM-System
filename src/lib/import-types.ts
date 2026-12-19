@@ -1,0 +1,187 @@
+import type { OrganizationCsvColumn } from "./csv";
+import { EASTERN } from "./time";
+
+/**
+ * Shapes the CSV import sends to the browser (unit 1.4). Types and labels
+ * only, safe in client components. Built by src/server/imports.ts.
+ */
+
+export type ReviewReason =
+  | "rep_not_matched"
+  | "duplicate_phone"
+  | "missing_phone"
+  | "csv_row_invalid"
+  | "wrong_number"
+  | "unmatched_call"
+  | "multi_match_call";
+
+/** What happens to one row of the file. */
+export type ImportRowAction =
+  /** A new organization with its lead. */
+  | "create"
+  /** Same EIN, or same name and domain, as an organization already in the CRM: its empty fields are filled in. */
+  | "update"
+  /** Same organization as an earlier row of this file: folded into that row. */
+  | "merge"
+  /** Invalid: not imported (listed in Review). */
+  | "skip";
+
+export interface ImportCounts {
+  /** Rows under the header that have anything in them. */
+  total: number;
+  /** Organizations that import (new or updated) with nothing to review. */
+  clean: number;
+  /** Organizations that import with at least one review item. */
+  withReview: number;
+  /** Rows skipped because they can't be read. */
+  invalid: number;
+  /** Rows folded into an earlier row of the same file. */
+  merged: number;
+  /** New organizations. */
+  created: number;
+  /** Organizations already in the CRM (matched by EIN, or by name and domain). */
+  updated: number;
+  /** Of `updated`, those with no empty field the file could fill. */
+  unchanged: number;
+  /** Review items the import creates (including one per skipped row). */
+  reviewItems: number;
+  /**
+   * Organizations already in the CRM, and not otherwise updated, that a
+   * skipped row marks do not call (the rest of the row isn't used).
+   */
+  doNotCallOnly: number;
+}
+
+/** One line of "why" in the preview: `Rep "Sahar" not matched ×12`. */
+export interface ImportReasonCount {
+  reason: ReviewReason;
+  label: string;
+  count: number;
+}
+
+export interface ImportPreviewRow {
+  line: number;
+  action: ImportRowAction;
+  organization: string;
+  /** For "update": the organization it matched. For "merge": the line it was folded into. */
+  matchedName: string | null;
+  mergedIntoLine: number | null;
+  ein: string | null;
+  /** Ten digits, or null. */
+  phone: string | null;
+  personName: string | null;
+  /** The approved user the rep cell matched, or null. */
+  repName: string | null;
+  /** The "Assigned rep" cell as written. */
+  repCell: string;
+  workTab: string | null;
+  /** The file's Status, kept for reference; the lead starts as New. */
+  importedStatus: string | null;
+  doNotCall: boolean;
+  /**
+   * For a skipped row that says do not call: whether the same organization
+   * was found (in this file or in the CRM) and will be marked do not call.
+   */
+  skippedDoNotCall: "in_file" | "in_crm" | "not_found" | null;
+  nextStep: string | null;
+  dueDate: string | null;
+  /** ISO instant. */
+  agreedTime: string | null;
+  /** Review items this row creates, in words. */
+  reviews: string[];
+  /** Why the row is skipped (action "skip"). */
+  errors: string[];
+}
+
+export interface ImportColumns {
+  matched: { header: string; column: OrganizationCsvColumn }[];
+  missingRequired: OrganizationCsvColumn[];
+  missingOptional: OrganizationCsvColumn[];
+  ignored: string[];
+}
+
+export interface ImportPreview {
+  fileName: string;
+  columns: ImportColumns;
+  /** Why the file can't be imported at all, or null. */
+  blocked: string | null;
+  counts: ImportCounts;
+  reasons: ImportReasonCount[];
+  /** The first rows of the file as they will be stored. */
+  rows: ImportPreviewRow[];
+}
+
+export interface ImportResult {
+  batchId: string;
+  fileName: string;
+  counts: ImportCounts;
+  reasons: ImportReasonCount[];
+}
+
+/** One import, for the batch filter on Organizations. */
+export interface ImportBatchOption {
+  id: string;
+  fileName: string;
+  /** ISO instant. */
+  createdAt: string;
+  rowCount: number;
+  importedCount: number;
+}
+
+/** One unresolved review item, as Review lists it (src/server/review.ts). */
+export interface ReviewItemView {
+  id: string;
+  reason: ReviewReason;
+  leadId: string | null;
+  organizationId: string | null;
+  organizationName: string | null;
+  assignedRepName: string | null;
+  details: Record<string, unknown>;
+  /** ISO instant. */
+  createdAt: string;
+  canResolve: boolean;
+}
+
+export interface ReviewGroup {
+  reason: ReviewReason;
+  label: string;
+  total: number;
+  items: ReviewItemView[];
+}
+
+export const PREVIEW_ROW_LIMIT = 20;
+
+const batchFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: EASTERN,
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+/** "Imported Dec 19, 2:02 PM ET": how an import is named on the batch chip. */
+export function batchLabel(batch: Pick<ImportBatchOption, "createdAt"> | undefined): string {
+  if (!batch) return "One import";
+  return `Imported ${batchFormatter.format(new Date(batch.createdAt))} ET`;
+}
+
+export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
+  rep_not_matched: "Rep not matched",
+  duplicate_phone: "Phone shared with another organization",
+  missing_phone: "No usable phone number",
+  csv_row_invalid: "CSV rows that weren't imported",
+  wrong_number: "Wrong number",
+  unmatched_call: "Calls that matched no lead",
+  multi_match_call: "Calls that matched several leads",
+};
+
+/** What the person should do about each kind of item. */
+export const REVIEW_REASON_HINTS: Record<ReviewReason, string> = {
+  rep_not_matched: "The file named a rep that isn't exactly one approved user. Assign a rep, then mark it resolved.",
+  duplicate_phone: "The same number belongs to more than one organization. Check who answers before calling.",
+  missing_phone: "There is no 10-digit US number for these. Find one before calling.",
+  csv_row_invalid: "These rows were skipped. Fix them in the file and import it again.",
+  wrong_number: "Calls reached the wrong person.",
+  unmatched_call: "Calls whose number isn't on any lead.",
+  multi_match_call: "Calls whose number is on several leads.",
+};

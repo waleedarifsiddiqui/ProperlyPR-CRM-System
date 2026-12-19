@@ -119,6 +119,13 @@ class LeadStore {
       // The count sent when the stream opens is not a change.
       return !event.snapshot;
     }
+    if (event.type === "leads.imported") {
+      // A CSV import: nothing to patch; the caller refreshes the page's
+      // server query, which brings in the new leads.
+      this.lastRemoteAt = Date.now();
+      this.notify();
+      return true;
+    }
     if (event.type === "lead.hidden") {
       this.hidden.add(event.leadId);
       this.patches.delete(event.leadId);
@@ -230,6 +237,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       source.addEventListener("lead.changed", handle as EventListener);
       source.addEventListener("lead.hidden", handle as EventListener);
       source.addEventListener("users.changed", handle as EventListener);
+      source.addEventListener("leads.imported", handle as EventListener);
       source.onerror = () => {
         store.setConnection("offline");
         if (source?.readyState === EventSource.CLOSED) {

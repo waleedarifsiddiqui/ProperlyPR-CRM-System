@@ -34,6 +34,8 @@ export interface LeadSummary {
   doNotCall: boolean;
   assignedRepId: string | null;
   assignedRepName: string | null;
+  /** The CSV import that created the organization, if any (the batch filter). */
+  importBatchId: string | null;
   version: number;
   /** ISO instant. */
   updatedAt: string;
@@ -63,6 +65,8 @@ export interface LeadDetail extends LeadSummary {
   researchNotes: string | null;
   researchSource: string | null;
   permissionEvidence: string | null;
+  /** The Status column of the CSV row it was imported from, for reference. */
+  importedStatus: string | null;
   timeline: TimelineEntry[];
   /** Whether the viewer may change status and add notes. */
   canEdit: boolean;
@@ -118,6 +122,16 @@ export type ActionResult<T> = { ok: true; data: T } | { ok: false; error: string
 export type ClientEvent =
   | { type: "lead.changed"; id: string; lead: LeadSummary; change: ChangeEntry }
   | { type: "lead.hidden"; id: string; leadId: string }
+  | {
+      /**
+       * A CSV import added or updated organizations (unit 1.4). One event per
+       * import instead of one per lead; open screens re-run their server
+       * query, which applies each person's own visibility.
+       */
+      type: "leads.imported";
+      id: string;
+      batchId: string;
+    }
   | {
       /**
        * User management changed (unit 1.3). `pendingCount` is the number of

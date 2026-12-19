@@ -3,7 +3,7 @@ import { isLeadStatus } from "./statuses";
 import type { LeadStatus } from "./status-values";
 
 /**
- * The list filters, as they live in the URL (?q=&status=&tab=&rep=&due=&sort=&dir=&page=).
+ * The list filters, as they live in the URL (?q=&status=&tab=&rep=&due=&batch=&sort=&dir=&page=).
  * Pure: parsed on the server for the query and in the browser for the filter
  * chips, so a link or a saved view reproduces the same list.
  */
@@ -23,6 +23,8 @@ export interface LeadQuery {
   /** User ids, or "unassigned". */
   reps: string[];
   due: DueFilter | null;
+  /** One CSV import (import_batches.id): only the organizations it created. */
+  batch: string | null;
   sort: SortKey;
   dir: "asc" | "desc";
   page: number;
@@ -34,6 +36,7 @@ export const EMPTY_QUERY: LeadQuery = {
   workTabs: [],
   reps: [],
   due: null,
+  batch: null,
   sort: "due",
   dir: "asc",
   page: 1,
@@ -70,6 +73,8 @@ export function parseLeadQuery(source: ParamSource): LeadQuery {
   ].slice(0, 20);
   const dueRaw = getAll(source, "due")[0];
   const due = (DUE_FILTERS as readonly string[]).includes(dueRaw ?? "") ? (dueRaw as DueFilter) : null;
+  const batchRaw = getAll(source, "batch")[0];
+  const batch = isUuid(batchRaw) ? batchRaw.toLowerCase() : null;
   const sortRaw = getAll(source, "sort")[0];
   const sort = (SORT_KEYS as readonly string[]).includes(sortRaw ?? "")
     ? (sortRaw as SortKey)
@@ -77,7 +82,7 @@ export function parseLeadQuery(source: ParamSource): LeadQuery {
   const dir = getAll(source, "dir")[0] === "desc" ? "desc" : "asc";
   const pageNumber = Number.parseInt(getAll(source, "page")[0] ?? "1", 10);
   const page = Number.isFinite(pageNumber) && pageNumber > 0 ? Math.min(pageNumber, 10_000) : 1;
-  return { q, statuses, workTabs, reps, due, sort, dir, page };
+  return { q, statuses, workTabs, reps, due, batch, sort, dir, page };
 }
 
 /** The URL form of a query; defaults are left out so URLs stay short. */
@@ -88,6 +93,7 @@ export function leadQueryToParams(query: Partial<LeadQuery>): URLSearchParams {
   if (query.workTabs?.length) params.set("tab", query.workTabs.join(","));
   if (query.reps?.length) params.set("rep", query.reps.join(","));
   if (query.due) params.set("due", query.due);
+  if (query.batch) params.set("batch", query.batch);
   if (query.sort && query.sort !== EMPTY_QUERY.sort) params.set("sort", query.sort);
   if (query.dir && query.dir !== EMPTY_QUERY.dir) params.set("dir", query.dir);
   if (query.page && query.page > 1) params.set("page", String(query.page));
@@ -100,7 +106,10 @@ export function leadQueryToParams(query: Partial<LeadQuery>): URLSearchParams {
  * leave a filtered list before the server's own re-render arrives.
  */
 export function matchesQuery(
-  lead: Pick<LeadSummary, "organizationName" | "personName" | "workingEmail" | "workTab" | "phone" | "status" | "assignedRepId" | "dueDate">,
+  lead: Pick<
+    LeadSummary,
+    "organizationName" | "personName" | "workingEmail" | "workTab" | "phone" | "status" | "assignedRepId" | "dueDate" | "importBatchId"
+  >,
   query: LeadQuery,
   today: string,
 ): boolean {
@@ -115,6 +124,7 @@ export function matchesQuery(
     if (!textHit && !phoneHit) return false;
   }
   if (query.statuses.length && !query.statuses.includes(lead.status)) return false;
+  if (query.batch && lead.importBatchId !== query.batch) return false;
   if (query.workTabs.length && !query.workTabs.includes(lead.workTab ?? "")) return false;
   if (query.reps.length) {
     const ok = lead.assignedRepId ? query.reps.includes(lead.assignedRepId) : query.reps.includes("unassigned");
@@ -141,6 +151,6 @@ export function matchesQuery(
 /** Whether any filter (not sort or page) is set. */
 export function hasFilters(query: LeadQuery): boolean {
   return Boolean(
-    query.q || query.statuses.length || query.workTabs.length || query.reps.length || query.due,
+    query.q || query.statuses.length || query.workTabs.length || query.reps.length || query.due || query.batch,
   );
 }

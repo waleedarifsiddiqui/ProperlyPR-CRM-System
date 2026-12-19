@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { DUE_FILTERS, hasFilters, leadQueryToParams, type DueFilter, type LeadQuery } from "@/lib/lead-query";
+import { batchLabel, type ImportBatchOption } from "@/lib/import-types";
 import type { TeamMember } from "@/lib/lead-types";
 import { STATUS_META } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
@@ -42,6 +43,7 @@ export function FilterBar({
   team,
   statusOptions,
   showStatus = true,
+  batches,
 }: {
   query: LeadQuery;
   onChange: (next: LeadQuery) => void;
@@ -49,6 +51,8 @@ export function FilterBar({
   team: TeamMember[];
   statusOptions: readonly LeadStatus[];
   showStatus?: boolean;
+  /** CSV imports to filter by (admins only; leave out to hide the chip). */
+  batches?: ImportBatchOption[];
 }) {
   const set = (patch: Partial<LeadQuery>) => onChange({ ...query, ...patch, page: 1 });
   const repName = (id: string) => (id === "unassigned" ? "Unassigned" : team.find((t) => t.id === id)?.name ?? "Someone");
@@ -91,10 +95,24 @@ export function FilterBar({
           selected={query.due ? [query.due] : []}
           onChange={(values) => set({ due: (values[0] as DueFilter | undefined) ?? null })}
         />
+        {batches && (batches.length || query.batch) ? (
+          <FilterMenu
+            label="Import"
+            single
+            bare
+            summary={query.batch ? batchLabel(batches.find((b) => b.id === query.batch)) : null}
+            options={batches.map((b) => ({
+              value: b.id,
+              label: `${batchLabel(b)} (${b.fileName})`,
+            }))}
+            selected={query.batch ? [query.batch] : []}
+            onChange={(values) => set({ batch: values[0] ?? null })}
+          />
+        ) : null}
         {hasFilters(query) ? (
           <button
             type="button"
-            onClick={() => onChange({ ...query, q: "", statuses: [], workTabs: [], reps: [], due: null, page: 1 })}
+            onClick={() => onChange({ ...query, q: "", statuses: [], workTabs: [], reps: [], due: null, batch: null, page: 1 })}
             className="min-h-10 rounded-chip px-2 text-sm font-semibold text-copy underline-offset-2 hover:text-carbon hover:underline"
           >
             Clear filters
@@ -110,10 +128,12 @@ export function BoardFilterBar({
   query,
   workTabs,
   team,
+  batches,
 }: {
   query: LeadQuery;
   workTabs: string[];
   team: TeamMember[];
+  batches?: ImportBatchOption[];
 }) {
   const { go, isPending } = useQueryNavigation("/organizations", { view: "board" });
   return (
@@ -125,6 +145,7 @@ export function BoardFilterBar({
         team={team}
         statusOptions={[]}
         showStatus={false}
+        batches={batches}
       />
     </div>
   );
@@ -185,6 +206,7 @@ export function FilterMenu({
   selected,
   onChange,
   single = false,
+  bare = false,
 }: {
   label: string;
   summary: string | null;
@@ -192,6 +214,8 @@ export function FilterMenu({
   selected: string[];
   onChange: (values: string[]) => void;
   single?: boolean;
+  /** Show the summary alone on the chip (it already says what it filters). */
+  bare?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
@@ -237,7 +261,7 @@ export function FilterMenu({
           summary ? "border-carbon bg-carbon font-semibold text-sheet" : "border-ruling bg-sheet hover:border-copy",
         ].join(" ")}
       >
-        <span className="truncate">{summary ? `${label}: ${summary}` : label}</span>
+        <span className="truncate">{summary ? (bare ? summary : `${label}: ${summary}`) : label}</span>
         <svg aria-hidden="true" viewBox="0 0 12 12" className="size-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6">
           <path d="M3 4.5l3 3 3-3" />
         </svg>

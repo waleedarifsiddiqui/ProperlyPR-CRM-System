@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { csvCell, parseCsv, toCsv } from "@/lib/csv";
-import { EMPTY_QUERY, leadQueryToParams, parseLeadQuery } from "@/lib/lead-query";
+import { EMPTY_QUERY, leadQueryToParams, matchesQuery, parseLeadQuery } from "@/lib/lead-query";
 import type { LeadSummary } from "@/lib/lead-types";
 import { PIPELINE_ORDER, parseStatus, STATUS_META } from "@/lib/statuses";
 import { LEAD_STATUSES } from "@/lib/status-values";
@@ -135,6 +135,16 @@ describe("list filters in the URL", () => {
       page: 2,
     };
     expect(parseLeadQuery(leadQueryToParams(query))).toEqual(query);
+  });
+
+  it("keeps an import batch id, and drops a batch that isn't one", () => {
+    const id = "0b0cf4e9-ca0b-4bcf-9a0e-0b0cf4e9ca0b";
+    const query = { ...EMPTY_QUERY, batch: id };
+    expect(parseLeadQuery(leadQueryToParams(query))).toEqual(query);
+    expect(parseLeadQuery(new URLSearchParams("batch=19-dec")).batch).toBeNull();
+    const lead = { organizationName: "A", personName: null, workingEmail: null, workTab: null, phone: null, status: "new" as const, assignedRepId: null, dueDate: null };
+    expect(matchesQuery({ ...lead, importBatchId: id }, query, "2026-12-19")).toBe(true);
+    expect(matchesQuery({ ...lead, importBatchId: null }, query, "2026-12-19")).toBe(false);
   });
 
   it("drops anything it doesn't recognise", () => {

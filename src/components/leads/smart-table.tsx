@@ -3,6 +3,7 @@
 import { startTransition, useCallback, useMemo, useState } from "react";
 import { assignRepAction, bulkChangeStatusAction } from "@/app/actions/leads";
 import { leadQueryToParams, matchesQuery, type LeadQuery, type SortKey } from "@/lib/lead-query";
+import type { ImportBatchOption } from "@/lib/import-types";
 import type { LeadPage, LeadSummary, TeamMember } from "@/lib/lead-types";
 import { formatPhone } from "@/lib/phone";
 import { PIPELINE_ORDER, STATUS_META, statusLabel } from "@/lib/statuses";
@@ -34,6 +35,8 @@ interface Props {
   statusOptions: readonly LeadStatus[];
   /** Statuses the page always shows (Interested leads); used when no status filter is chosen. */
   lockedStatuses?: readonly LeadStatus[];
+  /** CSV imports for the batch filter (admins only). */
+  batches?: ImportBatchOption[];
 }
 
 const SORTABLE: { key: SortKey; label: string }[] = [
@@ -55,6 +58,7 @@ export function SmartTable({
   userId,
   statusOptions,
   lockedStatuses,
+  batches,
 }: Props) {
   const { go, isPending } = useQueryNavigation(basePath);
   const effectiveQuery = useMemo(
@@ -78,7 +82,14 @@ export function SmartTable({
   return (
     <div className="group">
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
-        <FilterBar query={query} onChange={go} workTabs={workTabs} team={team} statusOptions={statusOptions} />
+        <FilterBar
+          query={query}
+          onChange={go}
+          workTabs={workTabs}
+          team={team}
+          statusOptions={statusOptions}
+          batches={batches}
+        />
         <div className="mt-0 flex flex-wrap items-center gap-2 sm:mt-5">
           <SavedViews userId={userId} basePath={basePath} params={params} />
           <a
@@ -100,7 +111,7 @@ export function SmartTable({
 
       <div className={`mt-3 transition-opacity ${isPending ? "opacity-60" : ""}`} aria-busy={isPending}>
         {rows.length === 0 ? (
-          <EmptyState onClear={() => go({ ...query, q: "", statuses: [], workTabs: [], reps: [], due: null, page: 1 })} />
+          <EmptyState onClear={() => go({ ...query, q: "", statuses: [], workTabs: [], reps: [], due: null, batch: null, page: 1 })} />
         ) : (
           <table className="w-full border-separate border-spacing-0 text-[0.9375rem] max-md:block">
             <caption className="sr-only">Leads, sorted by {SORTABLE.find((s) => s.key === query.sort)?.label ?? "due date"}</caption>

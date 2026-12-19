@@ -356,6 +356,7 @@ function LeadRecord({ lead, onChanged }: { lead: LeadDetail; onChanged: () => vo
           ) : null}
           {lead.mission ? <Row term="Mission">{sentenceCase(lead.mission)}</Row> : null}
           {lead.researchNotes ? <Row term="Research notes">{lead.researchNotes}</Row> : null}
+          {lead.importedStatus ? <Row term="Status in CSV">{lead.importedStatus}</Row> : null}
         </dl>
       </section>
     </article>

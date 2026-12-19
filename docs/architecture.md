@@ -31,16 +31,20 @@ src/
       account/status/       Where this browser belongs now (approved, pending, signed out)
       leads/[id]/           One lead with its timeline (the slide-over loads this)
       leads/export/         CSV download of the current filter (24 sample columns)
+      imports/              CSV import: POST the file to preview it or import it (admins)
       search/               Command palette search
       test/seed, test/fixtures, test/users   Test-only (see "Test-only routes")
     actions/leads.ts        Server Actions: change status (one or bulk), add note, assign rep
     actions/users.ts        Server Actions for Settings → Users
+    actions/review.ts       Server Action: mark a review item resolved
   components/
     shell/                  Sidebar, top bar (live signal, Eastern clock), page frame, theme toggle
     workspace/              Workspace provider: live store (SSE), toasts, command palette,
                             shortcuts, slide-over host, modal, theme script
     leads/                  Smart table, filter bar, saved views, pipeline board, slide-over
     today/                  Today view
+    imports/                The import screen (choose a file, preview, import)
+    review/                 The Review list
   server/                   All data access and business rules. Each function takes the
                             session and enforces role + approval. UI never queries the DB.
     auth.ts                 NextAuth(), requireUser(), requireAdmin(), session state
@@ -58,7 +62,9 @@ src/
     errors.ts               ForbiddenError, NotFoundError, InvalidInputError, DoNotCallError
     api-auth.ts             401 JSON for route handlers instead of a redirect
     test-routes.ts          Guard for the test-only routes
-    users.ts  imports.ts  review.ts  trash.ts
+    imports.ts              CSV import: preview, import, the batch list (admins only)
+    review.ts               Review: unresolved items by reason, mark resolved
+    users.ts  trash.ts
   proxy.ts                  Optimistic redirect to /sign-in when there is no session cookie
   db/
     schema.ts               Drizzle schema
@@ -66,7 +72,8 @@ src/
     seed-data.ts            Mock data (deterministic, idempotent, refuses production)
     seed.ts                 `npm run db:seed`: migrates, then loads seed-data.ts
   lib/                      Pure helpers, safe in the browser: csv, phone, Eastern time,
-                            statuses, lead query (URL ⇄ filters), shared lead types
+                            statuses, lead query (URL ⇄ filters), shared lead types,
+                            org-import (reading the organizations CSV), import-types
 drizzle/                    Generated migrations (committed)
 tests/
   unit/                     Vitest: helpers and server functions against PGlite
@@ -81,7 +88,7 @@ All tables have `id` (uuid), `createdAt`, `updatedAt`. Organizations and leads a
 - **users**: `email` (unique, must end `@properlypr.com`), `name`, `image`, `role` (`admin` | `rep`), `status` (`pending` | `approved` | `disabled`), `approvedBy`, `approvedAt`, `lastSignInAt`, `canAssignReps`, `disabledReason`. First admins come from the `INITIAL_ADMIN_EMAILS` env var: on their first sign-in they are created as approved admins. Everyone else is created `pending`, unless an admin added them first (then they are approved already).
 - **user_events**: the user-management audit trail (`actorId`, `subjectId`, `subjectEmail`, `action`, `details`); see "User management".
 - **organizations**: `name`, `industry` (free text; general category for any kind of business), `ein` (optional), `website`, `domain`, `mailingAddress`, `focusArea` (IRS code, optional), `mission`, `reportedRevenueUsd` (optional), `taxPeriod` (optional), `researchNotes`, `researchSource`, `assignedRepId` (FK users, nullable), `importBatchId`.
-- **leads**: `organizationId` (FK; one lead per organization today, but the FK is on the lead so an organization can have many later), `personName`, `contactRole`, `phone` (normalised to 10 digits, nullable), `workingEmail`, `publishedEmailCandidate`, `emailAllowed` (`yes` | `no` | `unknown`), `permissionEvidence`, `workTab`, `status` (the call-outcome statuses in `decisions.md`), `nextStep`, `dueDate`, `agreedTime` (timestamptz), `doNotCall` (bool, set when status becomes Do not call; stays true even if status changes later; a CHECK constraint refuses `status = do_not_call` without the flag), `assignedRepId` (denormalised copy of the organization's rep for fast filtering), `version` (integer bumped on every change, so live clients keep the newest copy of a lead).
+- **leads**: `organizationId` (FK; one lead per organization today, but the FK is on the lead so an organization can have many later), `personName`, `contactRole`, `phone` (normalised to 10 digits, nullable), `workingEmail`, `publishedEmailCandidate`, `emailAllowed` (`yes` | `no` | `unknown`), `permissionEvidence`, `workTab`, `importedStatus` (the Status column of the CSV row the lead was first imported from, for reference only; see "CSV import"), `status` (the call-outcome statuses in `decisions.md`), `nextStep`, `dueDate`, `agreedTime` (timestamptz), `doNotCall` (bool, set when status becomes Do not call; stays true even if status changes later; a CHECK constraint refuses `status = do_not_call` without the flag), `assignedRepId` (denormalised copy of the organization's rep for fast filtering), `version` (integer bumped on every change, so live clients keep the newest copy of a lead).
 - **lead_status_history**: `leadId`, `kind` (`status_change` | `note` | `assignment`), `fromStatus`, `toStatus`, `changedById` (nullable for system/JustCall), `source` (`manual` | `justcall` | `import`), `note`, `createdAt`. This is the lead's timeline: a note or a rep change writes a row with the status unchanged.
 - **import_batches**: `fileName`, `uploadedById`, `rowCount`, `importedCount`, `reviewCount`, `createdAt`.
 - **review_items**: `organizationId` or `leadId`, `reason` (`rep_not_matched` | `duplicate_phone` | `missing_phone` | `csv_row_invalid` | `wrong_number` | …), `details` (json), `resolvedAt`, `resolvedById`. The Review section lists unresolved items.
@@ -138,9 +145,10 @@ The UI calls these through Server Actions (`src/app/actions/leads.ts`), which re
 
 ```
 changeStatus (any browser) ─▶ writeLeadChange ─▶ publishLeadChange ─▶ event bus (src/server/events.ts)
+CSV import ─▶ importOrganizations ─▶ publishLeadsImported (one per import) ──▶ event bus
                                                                            │ one subscription per open stream
 GET /api/events (SSE, per signed-in browser) ◀── eventForViewer() filters by who may see the lead
-   │ lead.changed { lead summary, change } / lead.hidden { leadId }
+   │ lead.changed { lead summary, change } / lead.hidden { leadId } / leads.imported { batchId }
    ▼
 LiveProvider (src/components/workspace/live.tsx): one EventSource per tab, a lead store
 (useSyncExternalStore) that patches lead summaries by version, then a debounced router.refresh()
@@ -161,13 +169,39 @@ LiveProvider (src/components/workspace/live.tsx): one EventSource per tab, a lea
 
 `GET /api/leads/export` returns the current filter (same query string as the table) in the 24 columns of `docs/samples/` so it re-imports cleanly. It never includes do-not-call leads; the count left out is in the `X-Left-Out-Do-Not-Call` header and the table says so. Cells are quoted and any cell starting with `=`, `+`, `-`, `@`, tab or CR (other than a number) gets a leading `'` so spreadsheets don't run it as a formula.
 
+### CSV import (unit 1.4)
+
+Admins import organizations at `/organizations/import` (the "Import CSV" link on Organizations). A rep who opens it sees "Admins only"; `POST /api/imports` answers 403 to a rep, and every function in `src/server/imports.ts` starts with `requireAdmin()`. Importing never contacts anyone.
+
+**Flow.** One screen, three steps: choose a file, check the preview, import. The browser sends the file itself as the request body (`text/csv`, not FormData) to `POST /api/imports?step=preview|import&name=<file name>`, twice: once to preview, once to import. Nothing is stored between the two, and the import re-checks everything against the CRM as it is at that moment. It is a route handler rather than a Server Action because Server Action bodies are capped at 1 MB. The body is read as a stream and refused with 413 as soon as it passes 10 MB (the browser checks the size first). A request whose `Origin` is another site is refused.
+
+**Pipeline** (`src/lib/org-import.ts` reads the file; `src/server/imports.ts` plans and writes):
+
+0. **Reading the file.** The bytes are read as UTF-8 (a byte order mark is dropped); if they aren't valid UTF-8 they are read as Windows-1252, which is what Excel's plain "CSV" save writes. NUL characters are dropped (Postgres can't store them). A file with a quotation mark that is never closed is blocked with a message, rather than read as one huge cell.
+1. **Columns.** Headers are matched by name ignoring case, spaces and punctuation, plus a few aliases ("Agreed time", "Email allowed", "Revenue"). Only `Organization` is required; without it the import is blocked. Missing optional columns leave those fields empty; unknown (or repeated) columns are ignored and listed in the preview.
+2. **Rows.** Blank rows are dropped. A row is invalid, and skipped, when the organization name is missing or a Due date, Agreed time or Reported revenue can't be read. Each skipped row becomes a `csv_row_invalid` review item with no organization or lead (`details` holds the file, the line and the reasons). Dates are YYYY-MM-DD (M/D/YYYY is accepted). "Agreed time (ET)" is an Eastern wall-clock time ("2026-12-19 14:30", "2026-12-19 2:30 PM"). EINs are stored as nine digits when they have nine. Phones go through `normalizePhone`. A cell starting with an apostrophe before =, +, - or @ (the formula guard Download CSV adds) loses the apostrophe, so exports round-trip.
+3. **Status.** Every imported lead starts as **New** (user decision). The row's Status is kept in `leads.importedStatus` (shown as "Status in CSV" on the lead) and in the first timeline entry; Work tab and Next step have their own columns. A Status (or Work tab) that *contains* "do not call", "don't call", "no call-back"/"no callback" or the word "DNC", in any case ("Do Not Call - requested", "DNC (asked twice)"), sets `doNotCall = true` on the lead (status still New), so nothing can later call, text, email or export it (done rules 2 and 5). The match errs on the side of caution: a false positive only hides a lead from calling until someone checks it, a false negative could contact someone who asked not to be. (So "Called, no callback yet" counts as do not call too.) A row that is skipped as invalid but says do not call still sets the flag on the same organization (same dedupe rule as step 4, so a row with no name is still found by its EIN) if it is elsewhere in the file or already in the CRM, with a timeline note; nothing else from the row is used. The preview row and the Review item say whether a lead was marked or nothing matched (`details.doNotCall`, `details.doNotCallMarked`). A file whose only effect is such a flag can still be imported ("Mark N organizations do not call"; `counts.doNotCallOnly`).
+4. **Same organization (dedupe rule).** Two organizations are the same when they have the same EIN, or the same name (ignoring case and spacing) and the same domain (ignoring scheme, `www.` and path), unless both have EINs and they differ. A name alone is never enough: two "First Baptist Church"es are different organizations. So re-importing a Download CSV into the same CRM adds a second copy of any organization that has neither an EIN nor a domain. Rows of one file that are the same organization are folded into the first ("Same as an earlier row" in the preview). A row that is the same as an organization already in the CRM (not deleted; the oldest if several) is an **update**: only the organization's and its first lead's *empty* fields are filled in ("Unknown" counts as empty for Email allowed). Nothing is overwritten, the lead's status never changes, `importedStatus` keeps the first file's value, the rep is set only if nobody is assigned, and do-not-call can be set but never cleared. The organization keeps its original `importBatchId`. A deleted organization doesn't match, so the file creates a new one.
+5. **Reps.** "Assigned rep" is a first name, matched case-insensitively to the first word of an approved user's name (or of their address when they have no name; for them the whole part before the @, e.g. "sam.lee", also matches, since that is what Download CSV writes). Exactly one match assigns the organization and its lead; none or several leave them unassigned with a `rep_not_matched` item (`details.repName`, `details.candidates`). A blank cell just leaves them unassigned.
+6. **Phones.** No usable phone (blank, or not a 10-digit US number) gives a `missing_phone` item. A phone that another organization also has (elsewhere in the file, or already in the CRM) gives a `duplicate_phone` item on the imported lead, naming up to ten of the others; organizations already in the CRM aren't flagged again. On updates, an item already open on the lead isn't repeated.
+7. **Write.** One transaction per import, behind a Postgres advisory lock so two imports can't both create the same organization. It writes the `import_batches` row (file name, who, row count, imported count, review count), new organizations (`importBatchId` set) and leads in chunks of 500, a `lead_status_history` row per new lead (`source = import`, "Imported from organizations.csv (row 5). Status in the file: Cold calls."), the filled-in existing leads through `applyLeadChangeInTx` (the body of `writeLeadChange`: row locked, version bumped, a timeline note with source `import`), and the review items. Any failure rolls the whole import back. 5,000 rows take about 2 seconds on PGlite.
+8. **Live.** After the commit the import publishes one `leads.imported` event instead of one per lead. Every open screen re-runs its server query (`router.refresh`), which applies each person's own visibility, so open tables and boards gain the new rows without a reload.
+
+**Preview** shows the rows in the file and how many import cleanly, import with review items (and why, e.g. `Rep "Sahar" not matched ×12`), are already in the CRM, are folded into an earlier row, or are invalid and skipped; which columns were found, missing or ignored; and the first 20 rows as they will be stored. **The result** links to "View imported" (`/organizations?batch=<id>`) and "Review N items".
+
+**Batch filter.** `?batch=<import id>` on Organizations (table and board, and Download CSV) shows the organizations an import created. Admins get a chip for it listing the 20 latest imports, named like "Imported Dec 19, 2:02 PM ET" (Eastern and en-US, like every other time in the app).
+
+### Review (first version, unit 1.4)
+
+`/review` lists unresolved `review_items` grouped by reason (rep not matched, shared phone, no usable phone, CSV rows that weren't imported, and the call reasons phase 2 adds), the latest 100 per reason. The organization's name opens its lead in the slide-over. Admins see every item; reps see items on their own and unassigned leads (items without a lead are for admins). **Mark resolved** sets `resolvedAt` and `resolvedById`; admins and the rep the lead is assigned to may do it (`resolveReviewItem` checks, in a transaction that locks the item). Items on deleted organizations or leads are left out, and can't be resolved. A shared-phone item names the other organizations to admins only; a rep sees how many there are, because they may be another rep's (`listReviewItems` removes the names on the server). Unit 1.7 extends this page.
+
 ### Test-only routes
 
 `POST /api/test/seed` loads the mock data, `POST /api/test/fixtures` creates one organization with one lead, so each Playwright test works on a lead of its own, and `POST /api/test/users` puts one properlypr.com user into a given role and status (`GET` answers the pending count the admins' badge should show). Both answer 404 unless `E2E_TEST_ROUTES=1` (only `playwright.config.ts` sets it) and the code was built for development or test: `src/server/test-routes.ts` uses the same build-time `process.env.NODE_ENV` guard as the sign-in stub, so a `next build` compiles them to "not found".
 
 ## Do-not-call
 
-`leads.doNotCall` is the single flag. Setting status to "Do not call" (or "No call-back") sets it, and nothing clears it: moving the lead to another status later keeps the flag (`writeLeadChange` only ever sets it). Any server function that would email or text a lead checks the flag first and throws `DoNotCallError`. The UI also hides the actions (no `tel:` or `mailto:` links, a hatched "Do not call" banner in the slide-over, left out of Today's call lists), but the server check is the one that counts. The CSV download leaves do-not-call leads out on the server. DNC also blocks calls (Sales Dialer, click-to-call) and export to JustCall; the same server-side check applies.
+`leads.doNotCall` is the single flag. Setting status to "Do not call" (or "No call-back") sets it, and so does importing a CSV row whose Status says so (the lead is still New), and nothing clears it: moving the lead to another status later keeps the flag (`writeLeadChange` only ever sets it). Any server function that would email or text a lead checks the flag first and throws `DoNotCallError`. The UI also hides the actions (no `tel:` or `mailto:` links, a hatched "Do not call" banner in the slide-over, left out of Today's call lists), but the server check is the one that counts. The CSV download leaves do-not-call leads out on the server. DNC also blocks calls (Sales Dialer, click-to-call) and export to JustCall; the same server-side check applies.
 
 ## Database in each environment
 
@@ -181,8 +215,8 @@ LiveProvider (src/components/workspace/live.tsx): one EventSource per tab, a lea
 
 ## Testing
 
-- Unit/integration (Vitest): helpers, CSV import, authorization in server functions, the do-not-call refusal, the domain check at sign-in.
-- E2E (Playwright, port 3100, mobile viewport included): sign-in refusal for non-properlypr accounts (via a test-only auth stub enabled by `E2E_AUTH_STUB=1`, never in production builds), pending-approval page, admin approving a user, import → assign → status change flow. A `seed` project loads the mock data into the test server's in-memory database first; the workspace tests (`tests/e2e/workspace.spec.ts`) cover live updates across two browser sessions, dragging on the board, Move to on phones, the slide-over, the palette, dark mode and do-not-call. `tests/e2e/users.spec.ts` covers Settings → Users: approving a sign-up (the person's waiting page moves on by itself, admins' counts follow live), the rep's "Admins only" page, disabling someone (live sign-out, next navigation, the leftover cookie on `/sign-in`), adding a user (gmail.com refused on screen; a properlypr.com address gets straight in), the assign-reps permission and no sideways scrolling with a row menu open. `tests/unit/user-admin.test.ts` runs the server functions through the real `requireUser()`/`requireAdmin()`.
+- Unit/integration (Vitest): helpers, CSV import (`tests/unit/org-import.test.ts` reads files; `tests/unit/imports.test.ts` covers the server side: reps, do-not-call, phones, dedupe, one transaction, the Download CSV round trip, 5,000 rows, Review), authorization in server functions, the do-not-call refusal, the domain check at sign-in.
+- E2E (Playwright, port 3100, mobile viewport included): sign-in refusal for non-properlypr accounts (via a test-only auth stub enabled by `E2E_AUTH_STUB=1`, never in production builds), pending-approval page, admin approving a user, import → assign → status change flow. `tests/e2e/import.spec.ts` covers the import screen (preview counts, import, summary, the batch filter, Review, another browser's open board, unusable and oversized files, a rep's "Admins only") with no sideways scrolling at each step. A `seed` project loads the mock data into the test server's in-memory database first; the workspace tests (`tests/e2e/workspace.spec.ts`) cover live updates across two browser sessions, dragging on the board, Move to on phones, the slide-over, the palette, dark mode and do-not-call. `tests/e2e/users.spec.ts` covers Settings → Users: approving a sign-up (the person's waiting page moves on by itself, admins' counts follow live), the rep's "Admins only" page, disabling someone (live sign-out, next navigation, the leftover cookie on `/sign-in`), adding a user (gmail.com refused on screen; a properlypr.com address gets straight in), the assign-reps permission and no sideways scrolling with a row menu open. `tests/unit/user-admin.test.ts` runs the server functions through the real `requireUser()`/`requireAdmin()`.
 - `npm run check` runs lint, typecheck, tests and build. Every unit must pass it before review.
 
 ## Time

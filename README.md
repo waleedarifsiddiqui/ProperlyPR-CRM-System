@@ -96,3 +96,21 @@ Keyboard shortcuts (press `?` in the app to see them):
 | `Esc` | Close the open panel |
 
 `GET /api/health` returns `{"status":"ok"}` when the app can reach its database.
+
+## Importing organizations
+
+Admins import a CSV from **Organizations > Import CSV** (`/organizations/import`). Reps who open it see "Admins only".
+
+1. **Choose a file.** A CSV with the columns of the organizations sheet (see `docs/samples/organizations.csv`): Organization, EIN, Person name, Contact role, Phone, …, Status, Next step, Due date, Agreed time (ET). Column names are matched ignoring case and spaces, the order doesn't matter, and only Organization is required; other columns are ignored. Up to 10 MB (a few thousand rows is fine). A file from **Download CSV** imports as it is.
+2. **Check the preview.** Nothing is saved yet. It shows how many rows import cleanly, how many import with something to review (and why: a rep name that matches nobody, no phone, a phone another organization also has), how many organizations are already in the CRM, and which rows are skipped and why (no organization name, a date that can't be read). Below that, the first 20 rows as they will be stored.
+3. **Import.** Everything is saved at once, or nothing is if something goes wrong. The summary links to **View imported** (Organizations filtered to this import; the "Imported …" chip on Organizations does the same later) and to **Review**.
+
+What to expect:
+
+- **Every imported lead starts as New.** The file's Status is kept on the lead for reference ("Status in CSV" in the slide-over). A Status (or Work tab) that mentions "Do not call", "Don't call", "No call-back" or "DNC" anywhere in it marks the lead do-not-call, so the CRM never calls, texts, emails or exports it.
+- **Reps** are matched by first name to an approved user ("sehar" finds Sehar). If nobody or more than one person has that first name, the organization stays unassigned and appears in Review.
+- **Organizations already in the CRM** (same EIN, or same name and domain) aren't added twice: the import only fills in their empty fields and never changes a status or a rep that is already set.
+- Importing never contacts anyone.
+
+**Review** (`/review`) lists what needs a person, grouped by reason. Click an organization to open its lead, fix it, then **Mark resolved** (admins, or the rep the lead is assigned to).
+

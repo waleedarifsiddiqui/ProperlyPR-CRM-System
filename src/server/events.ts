@@ -47,7 +47,19 @@ export interface UsersChangedEvent {
   subjectId: string | null;
 }
 
-export type WorkspaceEvent = LeadChangeEvent | UsersChangedEvent;
+/**
+ * A CSV import committed (unit 1.4): organizations and leads were created or
+ * filled in. Imports can touch thousands of leads, so instead of one
+ * `lead.changed` per lead, every open screen gets this one event and re-runs
+ * its server query (which applies the viewer's own visibility).
+ */
+export interface LeadsImportedEvent {
+  type: "leads.imported";
+  id: string;
+  batchId: string;
+}
+
+export type WorkspaceEvent = LeadChangeEvent | UsersChangedEvent | LeadsImportedEvent;
 export type EventListener = (event: WorkspaceEvent) => void;
 
 /** The seam for a multi-instance transport (see the module comment). */
@@ -112,6 +124,12 @@ export function publishUsersChanged(event: Omit<UsersChangedEvent, "type" | "id"
   return full;
 }
 
+export function publishLeadsImported(event: Omit<LeadsImportedEvent, "type" | "id">): LeadsImportedEvent {
+  const full: LeadsImportedEvent = { type: "leads.imported", id: crypto.randomUUID(), ...event };
+  transport().publish(full);
+  return full;
+}
+
 export function subscribeToEvents(listener: EventListener): () => void {
   return transport().subscribe(listener);
 }
@@ -126,8 +144,14 @@ export function subscribeToEvents(listener: EventListener): () => void {
  * User changes: admins get the pending count; the person whose account
  * changed gets `you: true` (and no count unless they are an admin); nobody
  * else hears about it.
+ *
+ * Imports: everyone is told to refresh; the event carries no lead data, and
+ * the refreshed lists only show what each person may see.
  */
 export function eventForViewer(event: WorkspaceEvent, viewer: Viewer): ClientEvent | null {
+  if (event.type === "leads.imported") {
+    return { type: "leads.imported", id: event.id, batchId: event.batchId };
+  }
   if (event.type === "users.changed") {
     const you = event.subjectId === viewer.id;
     const admin = viewer.role === "admin";

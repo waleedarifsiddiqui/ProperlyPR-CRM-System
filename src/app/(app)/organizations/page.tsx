@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Suspense } from "react";
 import { BoardFilterBar } from "@/components/leads/filter-bar";
 import { PipelineBoard } from "@/components/leads/pipeline-board";
@@ -10,6 +11,7 @@ import { parseLeadQuery } from "@/lib/lead-query";
 import { PIPELINE_ORDER } from "@/lib/statuses";
 import { easternDate } from "@/lib/time";
 import { requireUser } from "@/server/auth";
+import { listImportBatches } from "@/server/imports";
 import { canAssignReps } from "@/server/lead-access";
 import { listBoardLeads, listLeads, listWorkTabs } from "@/server/leads";
 import { listTeam } from "@/server/team";
@@ -50,9 +52,31 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
   const query = parseLeadQuery(params);
   const view = params.view === "board" ? "board" : "table";
   const today = easternDate();
-  const [workTabs, team] = await Promise.all([listWorkTabs(), listTeam()]);
+  const admin = user.role === "admin";
+  const [workTabs, team, batches] = await Promise.all([
+    listWorkTabs(),
+    listTeam(),
+    // The import filter is for admins, who run the imports.
+    admin ? listImportBatches(query.batch) : Promise.resolve(undefined),
+  ]);
   const header = (
-    <PageHeader title={section.label} description={DESCRIPTION} actions={<ViewSwitch view={view} params={listParams(params)} />} />
+    <PageHeader
+      title={section.label}
+      description={DESCRIPTION}
+      actions={
+        <>
+          {admin ? (
+            <Link
+              href="/organizations/import"
+              className="inline-flex min-h-10 items-center rounded-chip border border-ruling bg-sheet px-3 text-sm font-semibold hover:border-copy"
+            >
+              Import CSV
+            </Link>
+          ) : null}
+          <ViewSwitch view={view} params={listParams(params)} />
+        </>
+      }
+    />
   );
 
   if (view === "board") {
@@ -60,7 +84,7 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
     return (
       <>
         {header}
-        <BoardFilterBar query={query} workTabs={workTabs} team={team} />
+        <BoardFilterBar query={query} workTabs={workTabs} team={team} batches={batches} />
         <PipelineBoard leads={board.rows} query={query} today={today} truncated={board.truncated} />
       </>
     );
@@ -80,6 +104,7 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
         canAssign={canAssignReps(user)}
         userId={user.id}
         statusOptions={PIPELINE_ORDER}
+        batches={batches}
       />
     </>
   );

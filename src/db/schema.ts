@@ -193,6 +193,9 @@ export const organizations = pgTable(
   (table) => [
     index("organizations_name_idx").on(table.name),
     index("organizations_assigned_rep_idx").on(table.assignedRepId),
+    // CSV import (unit 1.4): the batch filter and the duplicate checks.
+    index("organizations_import_batch_idx").on(table.importBatchId),
+    index("organizations_ein_idx").on(table.ein),
   ],
 );
 
@@ -213,6 +216,12 @@ export const leads = pgTable(
     emailAllowed: emailAllowed("email_allowed").notNull().default("unknown"),
     permissionEvidence: text("permission_evidence"),
     workTab: text("work_tab"),
+    /**
+     * The Status column of the CSV row this lead was imported from, kept for
+     * reference only ("Contact review", "Cold calls", ...). An imported lead's
+     * `status` is always New (docs/decisions.md); null for leads not imported.
+     */
+    importedStatus: text("imported_status"),
     status: leadStatus("status").notNull().default("new"),
     nextStep: text("next_step"),
     /** A calendar date (YYYY-MM-DD), not an instant. */
@@ -236,6 +245,8 @@ export const leads = pgTable(
     index("leads_assigned_rep_idx").on(table.assignedRepId),
     index("leads_status_idx").on(table.status),
     index("leads_due_date_idx").on(table.dueDate),
+    // Shared-phone checks on import (and JustCall's phone matching later).
+    index("leads_phone_idx").on(table.phone),
     check("leads_phone_ten_digits", sql`${table.phone} IS NULL OR ${table.phone} ~ '^[0-9]{10}$'`),
     // A lead whose status is "Do not call" always carries the flag.
     check(
@@ -282,7 +293,10 @@ export const reviewItems = pgTable(
     resolvedById: uuid("resolved_by_id").references(() => users.id, { onDelete: "set null" }),
     ...timestamps,
   },
-  (table) => [index("review_items_unresolved_idx").on(table.resolvedAt)],
+  (table) => [
+    index("review_items_unresolved_idx").on(table.resolvedAt),
+    index("review_items_lead_idx").on(table.leadId),
+  ],
 );
 
 export type Organization = typeof organizations.$inferSelect;
