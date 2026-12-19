@@ -38,6 +38,8 @@ type UsersListener = (event: Extract<ClientEvent, { type: "users.changed" }>) =>
 class LeadStore {
   private patches = new Map<string, LeadSummary>();
   private hidden = new Set<string>();
+  /** Of `hidden`, the leads that were moved to Trash (unit 1.7), not given to another rep. */
+  private trashed = new Set<string>();
   /**
    * Organization records this tab showed as "no longer yours" (their lead was
    * reassigned away). The page's refresh then can't load them, and the record
@@ -90,13 +92,25 @@ class LeadStore {
     if (current && current.version >= lead.version) return false;
     this.patches.set(lead.id, lead);
     this.hidden.delete(lead.id);
+    this.trashed.delete(lead.id);
     return true;
   }
 
-  /** This person may no longer see the lead (reassigned to another rep). */
-  private hide(leadId: string) {
+  /** This person may no longer see the lead (reassigned to another rep, or moved to Trash). */
+  private hide(leadId: string, trashed = false) {
     this.hidden.add(leadId);
     this.patches.delete(leadId);
+    if (trashed) this.trashed.add(leadId);
+    else this.trashed.delete(leadId);
+  }
+
+  /**
+   * This tab moved leads to Trash: drop them now, without waiting for the
+   * event (which says the same thing a moment later).
+   */
+  trashLocal(leadIds: string[]) {
+    for (const id of leadIds) this.hide(id, true);
+    this.notify();
   }
 
   /**
@@ -141,7 +155,7 @@ class LeadStore {
       return true;
     }
     if (event.type === "lead.hidden") {
-      this.hide(event.leadId);
+      this.hide(event.leadId, event.reason === "trashed");
       this.notify();
       return true;
     }
@@ -170,6 +184,9 @@ class LeadStore {
   }
   isHidden(id: string) {
     return this.hidden.has(id);
+  }
+  isTrashed(id: string) {
+    return this.trashed.has(id);
   }
   /** Not a notify(): only read when the record's page is next rendered. */
   setOrganizationLost(organizationId: string, lost: boolean) {
@@ -334,6 +351,13 @@ export function useLeadHidden(leadId: string): boolean {
   return store.isHidden(leadId);
 }
 
+/** True once the lead was moved to Trash (unit 1.7), until it is restored. */
+export function useLeadTrashed(leadId: string): boolean {
+  const store = useStore();
+  useStoreVersion(store);
+  return store.isTrashed(leadId);
+}
+
 /**
  * The organization record remembers, for this tab, that it was taken away
  * (`lost`), so the "not found" the server gives on the next refresh can say
@@ -373,11 +397,13 @@ export function useLeadChanges(handler: ChangeListener) {
 export function useLocalChanges(): {
   begin: (leadId: string) => void;
   apply: (lead: LeadSummary) => void;
+  trash: (leadIds: string[]) => void;
 } {
   const store = useStore();
   const begin = useCallback((leadId: string) => store.beginLocal(leadId), [store]);
   const apply = useCallback((lead: LeadSummary) => store.applyLocal(lead), [store]);
-  return useMemo(() => ({ begin, apply }), [begin, apply]);
+  const trash = useCallback((leadIds: string[]) => store.trashLocal(leadIds), [store]);
+  return useMemo(() => ({ begin, apply, trash }), [begin, apply, trash]);
 }
 
 /** Calls `handler` whenever user management changes (admins: any account; others: their own). */

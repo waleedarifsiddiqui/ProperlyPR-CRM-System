@@ -1,15 +1,15 @@
 import { and, count, desc, eq, isNull, or, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
 import { leads, organizations, reviewItems, users } from "@/db/schema";
-import { REVIEW_REASON_LABELS, type ReviewGroup, type ReviewItemView } from "@/lib/import-types";
+import { REVIEW_REASON_LABELS, type ReviewGroup, type ReviewItemView, type ReviewReason } from "@/lib/import-types";
 import { isUuid } from "@/lib/lead-query";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { ForbiddenError, NotFoundError } from "./errors";
 import { displayName } from "./leads";
 
 /**
- * Review (first version, unit 1.4): unresolved review items grouped by reason,
- * each linked to its lead, and "Mark resolved". Unit 1.7 extends it.
+ * Review (unit 1.4, extended in 1.7): unresolved review items grouped by
+ * reason, each linked to its lead, "Mark resolved", and a filter by reason.
  *
  * Who sees what: admins see every unresolved item. Reps see items on leads
  * they can see (their own and unassigned ones); items without a lead (CSV
@@ -55,10 +55,29 @@ function detailsFor(user: CurrentUser, reason: string, details: Record<string, u
 /** The organization of an item: its own, or its lead's. */
 const itemOrganizationId = sql`coalesce(${reviewItems.organizationId}, ${leads.organizationId})`;
 
-export async function listReviewItems(): Promise<{ groups: ReviewGroup[]; total: number }> {
+/** A reason from the URL (`?reason=`), or null for anything else. */
+export function parseReviewReason(value: unknown): ReviewReason | null {
+  const text = Array.isArray(value) ? value[0] : value;
+  return typeof text === "string" && Object.prototype.hasOwnProperty.call(REVIEW_REASON_LABELS, text)
+    ? (text as ReviewReason)
+    : null;
+}
+
+/**
+ * Unresolved items the person may see, grouped by reason. With `reason`
+ * (unit 1.7, the filter chips) only that group is loaded; `counts` always
+ * has every reason's count, for the chips.
+ */
+export async function listReviewItems(filter: { reason?: ReviewReason | null } = {}): Promise<{
+  groups: ReviewGroup[];
+  total: number;
+  counts: { reason: ReviewReason; label: string; total: number }[];
+  reason: ReviewReason | null;
+}> {
   const user = await requireUser();
   const db = await getDb();
   const where = visibleTo(user);
+  const chosen = filter.reason && parseReviewReason(filter.reason);
 
   const totals = await db
     .select({ reason: reviewItems.reason, n: count() })
@@ -67,10 +86,15 @@ export async function listReviewItems(): Promise<{ groups: ReviewGroup[]; total:
     .leftJoin(organizations, eq(organizations.id, itemOrganizationId))
     .where(where)
     .groupBy(reviewItems.reason);
+  const order = Object.keys(REVIEW_REASON_LABELS);
+  const counts = totals
+    .filter((t) => t.n > 0)
+    .map((t) => ({ reason: t.reason, label: REVIEW_REASON_LABELS[t.reason], total: t.n }))
+    .sort((a, b) => order.indexOf(a.reason) - order.indexOf(b.reason));
 
   const groups = await Promise.all(
     totals
-      .filter((t) => t.n > 0)
+      .filter((t) => t.n > 0 && (!chosen || t.reason === chosen))
       .map(async (t): Promise<ReviewGroup> => {
         const rows = await db
           .select({
@@ -100,9 +124,8 @@ export async function listReviewItems(): Promise<{ groups: ReviewGroup[]; total:
         };
       }),
   );
-  const order = Object.keys(REVIEW_REASON_LABELS);
   groups.sort((a, b) => order.indexOf(a.reason) - order.indexOf(b.reason));
-  return { groups, total: groups.reduce((n, g) => n + g.total, 0) };
+  return { groups, total: groups.reduce((n, g) => n + g.total, 0), counts, reason: chosen || null };
 }
 
 function toView(

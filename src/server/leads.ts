@@ -274,9 +274,21 @@ export async function listWorkTabs(): Promise<string[]> {
   return rows.map((r) => r.workTab!).filter(Boolean);
 }
 
-async function loadSummary(db: Database, leadId: string): Promise<LeadSummary | null> {
+/**
+ * One lead's summary, as it is stored now. Deleted leads are left out unless
+ * `includeDeleted` (the "moved to Trash" event still needs the lead's rep).
+ */
+async function loadSummary(
+  db: Database,
+  leadId: string,
+  { includeDeleted = false }: { includeDeleted?: boolean } = {},
+): Promise<LeadSummary | null> {
   const [row] = await summaryQuery(db)
-    .where(and(eq(leads.id, leadId), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
+    .where(
+      includeDeleted
+        ? eq(leads.id, leadId)
+        : and(eq(leads.id, leadId), isNull(leads.deletedAt), isNull(organizations.deletedAt)),
+    )
     .limit(1);
   return row ? toSummary(row) : null;
 }
@@ -486,9 +498,18 @@ export async function applyLeadChangeInTx(
      * then set nothing but `doNotCall` (anything else throws).
      */
     doNotCallOnly?: boolean;
+    /**
+     * Only for `clearDoNotCall` (src/server/do-not-call.ts, unit 1.7): the one
+     * change allowed to turn the sticky do-not-call flag off. Admins only;
+     * anyone else gets ForbiddenError here as well as in the caller.
+     */
+    clearDoNotCall?: boolean;
   } = {},
 ): Promise<{ previousAssignedRepId: string | null; row: typeof leadStatusHistory.$inferSelect | null }> {
   if (!isUuid(leadId)) throw new NotFoundError();
+  if (options.clearDoNotCall && user.role !== "admin") {
+    throw new ForbiddenError("Only admins can clear do not call.");
+  }
   const [current] = await tx
     .select({ lead: leads, orgDeletedAt: organizations.deletedAt })
     .from(leads)
@@ -508,12 +529,14 @@ export async function applyLeadChangeInTx(
   }
   if (!history) return { previousAssignedRepId: lead.assignedRepId, row: null };
 
+  // Sticky: nothing clears the do-not-call flag once set (docs/architecture.md),
+  // except an admin's "Clear do not call" (unit 1.7).
+  const doNotCall = options.clearDoNotCall ? false : lead.doNotCall || Boolean(set.doNotCall);
   await tx
     .update(leads)
     .set({
       ...set,
-      // Sticky: nothing clears the do-not-call flag once set (docs/architecture.md).
-      doNotCall: lead.doNotCall || Boolean(set.doNotCall),
+      doNotCall,
       version: lead.version + 1,
       updatedAt: new Date(),
     })
@@ -526,7 +549,8 @@ export async function applyLeadChangeInTx(
   }
   const [row] = await tx
     .insert(leadStatusHistory)
-    .values({ ...history, leadId, changedById: user.id })
+    // The entry that turns the flag on is the one the Do Not Call section reads.
+    .values({ ...history, leadId, changedById: user.id, marksDoNotCall: !lead.doNotCall && doNotCall })
     .returning();
   return { previousAssignedRepId: lead.assignedRepId, row };
 }
@@ -536,9 +560,15 @@ export async function applyLeadChangeInTx(
  * timeline row and bumps the version, all in one transaction; then publishes
  * the change.
  */
-async function writeLeadChange(db: Database, user: CurrentUser, leadId: string, apply: LeadChange): Promise<WriteResult> {
+export async function writeLeadChange(
+  db: Database,
+  user: CurrentUser,
+  leadId: string,
+  apply: LeadChange,
+  options: { clearDoNotCall?: boolean } = {},
+): Promise<WriteResult> {
   if (!isUuid(leadId)) throw new NotFoundError();
-  const outcome = await db.transaction((tx) => applyLeadChangeInTx(tx, user, leadId, apply));
+  const outcome = await db.transaction((tx) => applyLeadChangeInTx(tx, user, leadId, apply, options));
   return publishAppliedChange(db, user, leadId, outcome);
 }
 
@@ -553,8 +583,18 @@ export async function publishAppliedChange(
   user: CurrentUser,
   leadId: string,
   outcome: Awaited<ReturnType<typeof applyLeadChangeInTx>>,
+  {
+    trashed = false,
+  }: {
+    /**
+     * The lead was just moved to Trash (src/server/trash.ts, unit 1.7): it is
+     * read even though it is deleted, and everyone who could see it is told
+     * to drop it (`eventForViewer` turns the event into `lead.hidden`).
+     */
+    trashed?: boolean;
+  } = {},
 ): Promise<WriteResult> {
-  const summary = await loadSummary(db, leadId);
+  const summary = await loadSummary(db, leadId, { includeDeleted: trashed });
   if (!summary) throw new NotFoundError();
   if (!outcome.row) return { lead: summary, change: null, previousAssignedRepId: outcome.previousAssignedRepId };
 
@@ -569,7 +609,12 @@ export async function publishAppliedChange(
     actorName: displayName(user),
     at: outcome.row.createdAt.toISOString(),
   };
-  publishLeadChange({ lead: summary, change, previousAssignedRepId: outcome.previousAssignedRepId });
+  publishLeadChange({
+    lead: summary,
+    change,
+    previousAssignedRepId: outcome.previousAssignedRepId,
+    ...(trashed ? { trashed: true } : {}),
+  });
   return { lead: summary, change, previousAssignedRepId: outcome.previousAssignedRepId };
 }
 

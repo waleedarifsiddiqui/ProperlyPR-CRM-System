@@ -22,7 +22,8 @@ import { useToast } from "@/components/workspace/toasts";
  * every value.
  */
 
-const GROUPS: { legend: string; hint?: string; fields: OrganizationField[]; needsLead?: boolean }[] = [
+/** The form's sections, shared with "Add organization" (unit 1.7). */
+export const ORGANIZATION_FORM_GROUPS: { legend: string; hint?: string; fields: OrganizationField[]; needsLead?: boolean }[] = [
   { legend: "Organization", fields: ["name", "industry", "website", "domain", "mailingAddress", "mission"] },
   {
     legend: "Contact",
@@ -110,13 +111,13 @@ export function OrganizationEditForm({
           {error.message}
         </p>
       ) : null}
-      {GROUPS.filter((g) => !g.needsLead || lead).map((group) => (
+      {ORGANIZATION_FORM_GROUPS.filter((g) => !g.needsLead || lead).map((group) => (
         <fieldset key={group.legend} className="min-w-0">
           <legend className="text-base font-bold">{group.legend}</legend>
           {group.hint ? <p className="mt-0.5 text-sm text-copy">{group.hint}</p> : null}
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             {group.fields.map((field) => (
-              <Field
+              <OrganizationFormField
                 key={field}
                 id={`${formId}-${field}`}
                 field={field}
@@ -149,7 +150,8 @@ export function OrganizationEditForm({
   );
 }
 
-function Field({
+/** One labelled input of the organization form (edit and add). */
+export function OrganizationFormField({
   id,
   field,
   value,

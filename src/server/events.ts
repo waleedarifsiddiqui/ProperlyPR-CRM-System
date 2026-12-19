@@ -30,6 +30,13 @@ export interface LeadChangeEvent {
   change: ChangeEntry;
   /** The rep before the change, so a rep who just lost the lead is told to hide it. */
   previousAssignedRepId: string | null;
+  /**
+   * The lead was moved to Trash (unit 1.7). Everyone who could see it is told
+   * to drop it (`lead.hidden` with `reason: "trashed"`); nobody gets the change
+   * itself, since a deleted lead is on no list. Restoring it is an ordinary
+   * `lead.changed`, which brings it back.
+   */
+  trashed?: boolean;
 }
 
 /**
@@ -181,6 +188,14 @@ export function eventForViewer(event: WorkspaceEvent, viewer: Viewer): ClientEve
       subjectId: admin ? event.subjectId : null,
       you,
     };
+  }
+  if (event.trashed) {
+    // Moved to Trash: whoever could see it drops it; the rep is unchanged by
+    // trashing, but check the one before too in case.
+    if (canViewLead(viewer, event.lead.assignedRepId) || canViewLead(viewer, event.previousAssignedRepId)) {
+      return { type: "lead.hidden", id: event.id, leadId: event.lead.id, reason: "trashed" };
+    }
+    return null;
   }
   if (canViewLead(viewer, event.lead.assignedRepId)) {
     return { type: "lead.changed", id: event.id, lead: event.lead, change: event.change };

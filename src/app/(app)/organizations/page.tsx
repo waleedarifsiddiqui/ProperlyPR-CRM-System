@@ -64,7 +64,13 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
       description={DESCRIPTION}
       actions={
         <>
-          {/* Every approved user may import (user decision 2026-12-19). */}
+          {/* Every approved user may add one by hand (unit 1.7) and import (user decision 2026-12-19). */}
+          <Link
+            href="/organizations/new"
+            className="inline-flex min-h-10 items-center rounded-chip bg-carbon px-3 text-sm font-semibold text-sheet"
+          >
+            Add organization
+          </Link>
           <Link
             href="/organizations/import"
             className="inline-flex min-h-10 items-center rounded-chip border border-ruling bg-sheet px-3 text-sm font-semibold hover:border-copy"
@@ -103,6 +109,7 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
         userId={user.id}
         statusOptions={PIPELINE_ORDER}
         batches={batches}
+        canBulkTrash={user.role === "admin"}
       />
     </>
   );

@@ -357,13 +357,20 @@ test("Interested leads lists next step, due date and agreed time, opens the lead
   const meeting = await createLead(page, { name: `${prefix} meeting`, status: "meeting_booked", dueToday: false });
   const cold = await createLead(page, { name: `${prefix} cold`, status: "voicemail" });
   const theirs = await createLead(page, { name: `${prefix} theirs`, status: "interested", repEmail: "eman@properlypr.com" });
+  // All four warm outcomes are on the list (user decision 2026-12-19, unit 1.7).
+  const moreInfo = await createLead(page, { name: `${prefix} moreinfo`, status: "requested_more_info" });
+  const emailAsked = await createLead(page, { name: `${prefix} emailasked`, status: "email_requested" });
+  const notInterested = await createLead(page, { name: `${prefix} nope`, status: "not_interested" });
 
   await page.goto(`/interested?q=${encodeURIComponent(prefix)}`);
   const row = page.locator(`[data-lead-row="${interested.leadId}"]`);
   await expect(row).toBeVisible();
   await expect(page.locator(`[data-lead-row="${meeting.leadId}"]`)).toBeVisible();
   await expect(page.locator(`[data-lead-row="${theirs.leadId}"]`)).toBeVisible();
+  await expect(page.locator(`[data-lead-row="${moreInfo.leadId}"]`)).toBeVisible();
+  await expect(page.locator(`[data-lead-row="${emailAsked.leadId}"]`)).toBeVisible();
   await expect(page.locator(`[data-lead-row="${cold.leadId}"]`)).toHaveCount(0);
+  await expect(page.locator(`[data-lead-row="${notInterested.leadId}"]`)).toHaveCount(0);
   await expect(row.locator('[data-cell="next-step"]')).toContainText("First call");
   await expect(row.locator('[data-cell="due"]')).toContainText("Today");
   await expect(row.locator('[data-cell="agreed"]')).toContainText("3:30 PM ET");
@@ -380,11 +387,15 @@ test("Interested leads lists next step, due date and agreed time, opens the lead
 
   // Download CSV holds the list's statuses only.
   const href = await page.locator("[data-download-csv]").getAttribute("href");
-  expect(href).toContain("status=interested%2Cmeeting_booked");
+  const statusParam = new URL(href!, "http://x").searchParams.get("status")?.split(",") ?? [];
+  expect(statusParam.sort()).toEqual(["email_requested", "interested", "meeting_booked", "requested_more_info"]);
   const csv = await (await page.request.get(href!)).text();
   expect(csv).toContain(interested.name);
   expect(csv).toContain(meeting.name);
+  expect(csv).toContain(moreInfo.name);
+  expect(csv).toContain(emailAsked.name);
   expect(csv).not.toContain(cold.name);
+  expect(csv).not.toContain(notInterested.name);
 
   // The slide-over and the full record.
   await row.getByRole("button", { name: interested.name, exact: true }).click();

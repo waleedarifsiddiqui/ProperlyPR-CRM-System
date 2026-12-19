@@ -137,10 +137,20 @@ export const leadStatus = pgEnum("lead_status", LEAD_STATUSES);
 export const emailAllowed = pgEnum("email_allowed", ["yes", "no", "unknown"]);
 export const historySource = pgEnum("history_source", ["manual", "justcall", "import"]);
 /**
- * What a timeline entry records: a status change, a note, a change of rep, or
- * an edit of the organization's or contact's details (unit 1.5).
+ * What a timeline entry records: a status change, a note, a change of rep, an
+ * edit of the organization's or contact's details (unit 1.5), moving the
+ * organization to Trash and restoring it, and an admin clearing do-not-call
+ * (unit 1.7).
  */
-export const historyKind = pgEnum("history_kind", ["status_change", "note", "assignment", "edit"]);
+export const historyKind = pgEnum("history_kind", [
+  "status_change",
+  "note",
+  "assignment",
+  "edit",
+  "trashed",
+  "restored",
+  "dnc_cleared",
+]);
 export const reviewReason = pgEnum("review_reason", [
   "rep_not_matched",
   "duplicate_phone",
@@ -151,9 +161,13 @@ export const reviewReason = pgEnum("review_reason", [
   "multi_match_call",
 ]);
 
-/** `deletedAt` for soft delete; nothing is hard-deleted from the UI. */
+/**
+ * `deletedAt` for soft delete; nothing is hard-deleted from the UI. Unit 1.7
+ * adds who moved it to Trash: a rep may restore only what they deleted.
+ */
 const softDelete = {
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  deletedById: uuid("deleted_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
 };
 
 export const importBatches = pgTable("import_batches", {
@@ -274,6 +288,11 @@ export const leadStatusHistory = pgTable(
     changedById: uuid("changed_by_id").references(() => users.id, { onDelete: "set null" }),
     source: historySource("source").notNull().default("manual"),
     note: text("note"),
+    /**
+     * True on the entry that turned the lead's do-not-call flag on (unit 1.7):
+     * the Do Not Call section reads when, by whom and why from it.
+     */
+    marksDoNotCall: boolean("marks_do_not_call").notNull().default(false),
     ...timestamps,
   },
   (table) => [

@@ -1,22 +1,26 @@
 import { and, asc, count, eq, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
-import { getDb } from "@/db/client";
-import { importBatches, leads, organizations, users } from "@/db/schema";
+import { getDb, type Database } from "@/db/client";
+import { importBatches, leadStatusHistory, leads, organizations, users } from "@/db/schema";
 import { isUuid, PAGE_SIZE } from "@/lib/lead-query";
 import type { LeadSummary } from "@/lib/lead-types";
+import { domainKey, nameKey } from "@/lib/org-import";
 import {
   describeFields,
   ORGANIZATION_FIELD_NAMES,
+  parseNewOrganization,
   parseOrganizationEdit,
   type OrganizationField,
   type OrganizationRecord,
   type ParsedValue,
 } from "@/lib/organization-record";
+import type { CreateOrganizationResult, DuplicateMatch, DuplicateReason } from "@/lib/record-sections";
 import type { LeadStatus } from "@/lib/status-values";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
-import { canEditOrganization, canViewLead } from "./lead-access";
+import { canAssignReps, canEditOrganization, canViewLead } from "./lead-access";
 import { applyLeadChangeInTx, displayName, loadLeadDetail, publishAppliedChange } from "./leads";
 import { reviewItemsForOrganization } from "./review";
+import { canRestoreOrganization } from "./trash";
 
 /**
  * Organizations as such (one row per organization, whatever number of leads
@@ -128,8 +132,8 @@ const NOT_FOUND = "That organization no longer exists or isn't yours to see.";
  * same answer, so a rep can't tell another rep's organization from none.
  *
  * A deleted organization the viewer could otherwise see comes back as
- * `{ state: "trash" }` with its name only: the page says it is in Trash and
- * offers no editing.
+ * `{ state: "trash" }` with its name, who deleted it and whether this person
+ * may restore it: the page says it is in Trash and offers no editing.
  */
 export async function getOrganizationRecord(organizationId: string): Promise<OrganizationRecord> {
   const user = await requireUser();
@@ -154,7 +158,17 @@ export async function getOrganizationRecord(organizationId: string): Promise<Org
   if (first && !canViewLead(user, first.assignedRepId)) throw new NotFoundError(NOT_FOUND);
 
   if (org.deletedAt) {
-    return { state: "trash", id: org.id, name: org.name, deletedAt: org.deletedAt.toISOString() };
+    const [deleter] = org.deletedById
+      ? await db.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, org.deletedById)).limit(1)
+      : [];
+    return {
+      state: "trash",
+      id: org.id,
+      name: org.name,
+      deletedAt: org.deletedAt.toISOString(),
+      deletedByName: deleter ? displayName(deleter) : null,
+      canRestore: canRestoreOrganization(user, org),
+    };
   }
 
   const [lead, reviewItems, importBatch] = await Promise.all([
@@ -293,6 +307,181 @@ export async function updateOrganizationDetails(
   }
   const result = await publishAppliedChange(db, user, outcome.leadId, outcome.applied);
   return { changed: outcome.changed, lead: result.lead };
+}
+
+// --- Add organization by hand (unit 1.7) -----------------------------------------------
+
+const normalisedName = sql<string>`lower(regexp_replace(btrim(${organizations.name}), '\\s+', ' ', 'g'))`;
+const DUPLICATE_LIMIT = 10;
+
+/**
+ * Organizations in the CRM (not in Trash) that look like this one, by the
+ * CSV import's rules (src/server/imports.ts): the same EIN; or the same name
+ * (ignoring case and spacing) and the same domain, unless both have different
+ * EINs; and, separately, the same phone number. A person may only learn the
+ * name and id of matches they could open; another rep's organization is
+ * reported without either ("assigned to another rep").
+ */
+export async function findDuplicateOrganizations(
+  db: Database,
+  user: CurrentUser,
+  candidate: { name: string; ein: string | null; domain: string | null; phone: string | null },
+): Promise<DuplicateMatch[]> {
+  const ein = candidate.ein && /^\d{9}$/.test(candidate.ein) ? candidate.ein : null;
+  const domain = domainKey(candidate.domain);
+  const key = nameKey(candidate.name);
+  const found = new Map<string, { id: string; name: string; repId: string | null; reasons: Set<DuplicateReason> }>();
+  const note = (id: string, name: string, repId: string | null, reason: DuplicateReason) => {
+    const entry = found.get(id) ?? { id, name, repId, reasons: new Set<DuplicateReason>() };
+    entry.reasons.add(reason);
+    found.set(id, entry);
+  };
+
+  if (ein || domain) {
+    const rows = await db
+      .select({
+        id: organizations.id,
+        name: organizations.name,
+        ein: organizations.ein,
+        domain: organizations.domain,
+        repId: organizations.assignedRepId,
+      })
+      .from(organizations)
+      .where(
+        and(
+          isNull(organizations.deletedAt),
+          or(ein ? eq(organizations.ein, ein) : undefined, domain ? eq(normalisedName, key) : undefined),
+        ),
+      )
+      .orderBy(asc(organizations.createdAt), asc(organizations.id))
+      .limit(100);
+    for (const r of rows) {
+      const theirEin = r.ein && /^\d{9}$/.test(r.ein) ? r.ein : null;
+      if (ein && theirEin === ein) note(r.id, r.name, r.repId, "ein");
+      else if (domain && domainKey(r.domain) === domain && nameKey(r.name) === key && !(ein && theirEin && ein !== theirEin)) {
+        note(r.id, r.name, r.repId, "name_domain");
+      }
+    }
+  }
+  if (candidate.phone) {
+    const rows = await db
+      .select({ id: organizations.id, name: organizations.name, repId: leads.assignedRepId })
+      .from(leads)
+      .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+      .where(and(eq(leads.phone, candidate.phone), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
+      .orderBy(asc(organizations.createdAt), asc(organizations.id))
+      .limit(100);
+    for (const r of rows) note(r.id, r.name, r.repId, "phone");
+  }
+
+  const order: DuplicateReason[] = ["ein", "name_domain", "phone"];
+  return [...found.values()].slice(0, DUPLICATE_LIMIT).map((m) => {
+    const visible = canViewLead(user, m.repId);
+    return {
+      organizationId: visible ? m.id : null,
+      name: visible ? m.name : null,
+      reasons: order.filter((r) => m.reasons.has(r)),
+    };
+  });
+}
+
+export interface NewOrganizationInput {
+  /** Field → text, as the form has it (the same fields as editing). */
+  values: Partial<Record<OrganizationField, string>>;
+  /** The rep: a user id, null for nobody, or left out for the person adding it. */
+  assignedRepId?: string | null;
+  /** True once the person has seen the possible duplicates and still wants to add it. */
+  acknowledgeDuplicates?: boolean;
+}
+
+/**
+ * "Add organization" (unit 1.7): every approved user adds an organization by
+ * hand, with its lead at status New and a timeline entry "Added by X".
+ *
+ * Rep: the person adding it unless they choose otherwise. Choosing someone
+ * else, or nobody, is assigning, so it needs `canAssignReps` (admins, and
+ * reps an admin has allowed to); a plain rep adds organizations for
+ * themselves only. The rep must be an approved user.
+ *
+ * Fields are read with the record's edit rules (`parseNewOrganization`: name
+ * required, the phone normalised as on import, emails and EIN checked). If it
+ * looks like an organization already in the CRM (same EIN, same name and
+ * domain, or same phone), nothing is created and the matches come back so the
+ * form can warn; sending it again with `acknowledgeDuplicates` adds it anyway.
+ * A warning, never a block: two organizations may share a phone.
+ */
+export async function createOrganization(input: NewOrganizationInput): Promise<CreateOrganizationResult> {
+  const user = await requireUser();
+  const db = await getDb();
+  if (!input || typeof input !== "object") throw new InvalidInputError("Fill in the organization's name first.");
+  const parsed = parseNewOrganization(input.values);
+  if (!parsed.ok) throw new InvalidInputError(parsed.error);
+
+  const repId = input.assignedRepId === undefined ? user.id : input.assignedRepId;
+  if (repId !== user.id && !canAssignReps(user)) {
+    throw new ForbiddenError(
+      "You can add organizations for yourself only. An admin, or someone allowed to assign reps, can give them to someone else.",
+    );
+  }
+  if (repId !== null) {
+    if (typeof repId !== "string" || !isUuid(repId)) throw new InvalidInputError("Choose a rep from the list.");
+    const [rep] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.id, repId), eq(users.status, "approved")))
+      .limit(1);
+    if (!rep) throw new InvalidInputError("Only approved team members can be assigned organizations.");
+  }
+
+  const org = parsed.organization as Partial<Record<OrganizationField, ParsedValue>>;
+  const lead = parsed.lead as Partial<Record<OrganizationField, ParsedValue>>;
+  const name = String(org.name);
+  if (!input.acknowledgeDuplicates) {
+    const duplicates = await findDuplicateOrganizations(db, user, {
+      name,
+      ein: (org.ein as string | null | undefined) ?? null,
+      domain: (org.domain as string | null | undefined) ?? null,
+      phone: (lead.phone as string | null | undefined) ?? null,
+    });
+    if (duplicates.length) return { state: "duplicates", duplicates };
+  }
+
+  const created = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(organizations)
+      .values({ ...(org as Partial<typeof organizations.$inferInsert>), name, assignedRepId: repId })
+      .returning({ id: organizations.id });
+    const [newLead] = await tx
+      .insert(leads)
+      .values({
+        ...(lead as Partial<typeof leads.$inferInsert>),
+        organizationId: row.id,
+        status: "new",
+        assignedRepId: repId,
+      })
+      .returning({ id: leads.id });
+    const [history] = await tx
+      .insert(leadStatusHistory)
+      .values({
+        leadId: newLead.id,
+        kind: "status_change",
+        fromStatus: null,
+        toStatus: "new",
+        source: "manual",
+        changedById: user.id,
+        note: `Added by ${displayName(user)}.`,
+      })
+      .returning();
+    return { organizationId: row.id, leadId: newLead.id, history };
+  });
+
+  // Open screens of whoever may see it pick it up (the rep didn't change, so
+  // nobody is told to hide it).
+  const result = await publishAppliedChange(db, user, created.leadId, {
+    previousAssignedRepId: repId,
+    row: created.history,
+  });
+  return { state: "created", organizationId: created.organizationId, name, lead: result.lead };
 }
 
 /** One organization with the ids of its leads. */

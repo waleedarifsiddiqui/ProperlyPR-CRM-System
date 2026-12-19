@@ -360,6 +360,9 @@ function ChangeLine({ change, fresh }: { change: ChangeEntry; fresh: boolean }) 
   if (change.kind === "note") what = <>added a note to</>;
   else if (change.kind === "assignment") what = <>changed the rep of</>;
   else if (change.kind === "edit") what = <>edited the details of</>;
+  else if (change.kind === "trashed") what = <>moved to Trash:</>;
+  else if (change.kind === "restored") what = <>restored from Trash:</>;
+  else if (change.kind === "dnc_cleared") what = <>cleared do not call on</>;
   else if (change.fromStatus === null) what = <>added</>;
   else what = <>moved</>;
   return (

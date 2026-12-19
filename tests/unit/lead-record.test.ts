@@ -547,16 +547,29 @@ describe("the Interested leads list", () => {
     await db().update(organizations).set({ name: `${tag} theirs` }).where(eq(organizations.id, theirs.org.id));
     const cold = await makeLead({ status: "voicemail" });
     await db().update(organizations).set({ name: `${tag} cold` }).where(eq(organizations.id, cold.org.id));
+    // The other two warm outcomes (user decision 2026-12-19, unit 1.7).
+    const moreInfo = await makeLead({ repId: sehar.id, status: "requested_more_info" });
+    await db().update(organizations).set({ name: `${tag} moreinfo` }).where(eq(organizations.id, moreInfo.org.id));
+    const emailAsked = await makeLead({ status: "email_requested" });
+    await db().update(organizations).set({ name: `${tag} emailasked` }).where(eq(organizations.id, emailAsked.org.id));
+    const notInterested = await makeLead({ status: "not_interested" });
+    await db().update(organizations).set({ name: `${tag} nope` }).where(eq(organizations.id, notInterested.org.id));
+
+    expect([...INTERESTED_STATUSES]).toEqual(["interested", "requested_more_info", "email_requested", "meeting_booked"]);
 
     session.user = sehar;
     const page = await listLeads(q({ q: tag, statuses: [...INTERESTED_STATUSES] }));
-    expect(page.rows.map((r) => r.id).sort()).toEqual([mine.lead.id, open.lead.id].sort());
+    expect(page.rows.map((r) => r.id).sort()).toEqual(
+      [mine.lead.id, open.lead.id, moreInfo.lead.id, emailAsked.lead.id].sort(),
+    );
     expect(page.rows.find((r) => r.id === mine.lead.id)).toMatchObject({ nextStep: "Proposal", dueDate: "2026-12-22" });
     expect(page.rows.find((r) => r.id === open.lead.id)?.agreedTime).toBe(easternInstant("2026-12-23", 11, 0).toISOString());
 
     session.user = admin;
     const all = await listLeads(q({ q: tag, statuses: [...INTERESTED_STATUSES] }));
-    expect(all.rows).toHaveLength(3);
+    expect(all.rows).toHaveLength(5);
+    expect(all.rows.map((r) => r.id)).not.toContain(cold.lead.id);
+    expect(all.rows.map((r) => r.id)).not.toContain(notInterested.lead.id);
   });
 
   it("sorts by agreed time, empty ones last", async () => {

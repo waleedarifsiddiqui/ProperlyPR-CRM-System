@@ -4,8 +4,30 @@ import { refresh } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import type { ActionResult, LeadSummary } from "@/lib/lead-types";
 import type { OrganizationField } from "@/lib/organization-record";
+import type { CreateOrganizationResult } from "@/lib/record-sections";
 import { isExpectedError } from "@/server/errors";
-import { updateOrganizationDetails } from "@/server/organizations";
+import { createOrganization, updateOrganizationDetails, type NewOrganizationInput } from "@/server/organizations";
+
+/**
+ * "Add organization" (unit 1.7). `createOrganization` runs `requireUser()`,
+ * checks the rep choice (a rep without "Can assign reps" adds for themselves
+ * only) and validates every field; a possible duplicate comes back as
+ * `{ state: "duplicates" }` without creating anything.
+ */
+export async function createOrganizationAction(
+  input: NewOrganizationInput,
+): Promise<ActionResult<CreateOrganizationResult>> {
+  try {
+    const data = await createOrganization(input);
+    if (data.state === "created") refresh();
+    return { ok: true, data };
+  } catch (error) {
+    unstable_rethrow(error);
+    if (isExpectedError(error)) return { ok: false, error: error.message };
+    console.error("Adding an organization failed", error);
+    return { ok: false, error: "The organization wasn't added. Check your connection and try again." };
+  }
+}
 
 /**
  * "Save" on the organization record (/organizations/[id], unit 1.5). A thin

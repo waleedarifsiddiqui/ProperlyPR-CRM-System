@@ -771,6 +771,8 @@ async function writePlan(
       changedById: user.id,
       source: "import",
       note: importNote(fileName, t),
+      // The Do Not Call section reads when and why from this entry (unit 1.7).
+      marksDoNotCall: t.lead.doNotCall,
       createdAt: now,
       updatedAt: now,
     });

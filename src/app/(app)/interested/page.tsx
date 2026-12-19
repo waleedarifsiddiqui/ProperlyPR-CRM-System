@@ -19,7 +19,7 @@ export const metadata: Metadata = {
 };
 
 const DESCRIPTION =
-  "Leads that are interested or have a meeting booked, with their next step, due date and agreed time. Search, filter, sort and download them like Organizations.";
+  "Warm leads: interested, asked for more information, asked for an email, or with a meeting booked, with their next step, due date and agreed time. Search, filter, sort and download them like Organizations.";
 
 export default function InterestedLeadsPage({ searchParams }: PageProps<"/interested">) {
   return (
@@ -34,7 +34,7 @@ export default function InterestedLeadsPage({ searchParams }: PageProps<"/intere
 async function InterestedContent({ searchParams }: Pick<PageProps<"/interested">, "searchParams">) {
   const user = await requireUser();
   const parsed = parseLeadQuery(await searchParams);
-  // Only the statuses in INTERESTED_STATUSES (Interested and Meeting booked),
+  // Only the statuses in INTERESTED_STATUSES (the four warm outcomes),
   // whatever the URL asks for. Visibility is the leads' rule (listLeads):
   // reps see their own and unassigned leads, admins all.
   const chosen = parsed.statuses.filter((s) => INTERESTED_STATUSES.includes(s));
@@ -59,6 +59,7 @@ async function InterestedContent({ searchParams }: Pick<PageProps<"/interested">
         statusOptions={INTERESTED_STATUSES}
         lockedStatuses={INTERESTED_STATUSES}
         workColumns
+        canBulkTrash={user.role === "admin"}
       />
     </>
   );

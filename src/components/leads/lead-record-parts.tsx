@@ -334,7 +334,10 @@ export function LeadNoteForm({
   );
 }
 
-/** The lead's timeline, newest first: status changes, notes, rep changes and edits. */
+/**
+ * The lead's timeline, newest first: status changes, notes, rep changes,
+ * edits, Trash and restore, and do-not-call being cleared (with the reason).
+ */
 export function LeadTimeline({ entries, headingId }: { entries: TimelineEntry[]; headingId: string }) {
   return (
     <>
@@ -363,6 +366,19 @@ function TimelineItem({ entry }: { entry: TimelineEntry }) {
     what = `${who}: ${entry.note ?? "changed the rep"}`;
   } else if (entry.kind === "edit") {
     what = `${who}: ${entry.note ?? "edited the details"}`;
+  } else if (entry.kind === "trashed") {
+    what = `${who} moved it to Trash`;
+  } else if (entry.kind === "restored") {
+    what = `${who} restored it from Trash`;
+  } else if (entry.kind === "dnc_cleared") {
+    what =
+      entry.fromStatus && entry.fromStatus !== entry.toStatus ? (
+        <>
+          {who} cleared do not call and moved it to <StatusTag status={entry.toStatus} className="font-semibold" />
+        </>
+      ) : (
+        `${who} cleared do not call`
+      );
   } else if (entry.fromStatus === null) {
     what = (
       <>

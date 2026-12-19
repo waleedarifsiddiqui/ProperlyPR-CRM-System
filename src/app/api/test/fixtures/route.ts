@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { connection } from "next/server";
 import { getDb } from "@/db/client";
-import { leadStatusHistory, leads, organizations, users } from "@/db/schema";
+import { leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
+import { REVIEW_REASON_LABELS, type ReviewReason } from "@/lib/import-types";
 import { isLeadStatus } from "@/lib/statuses";
 import { easternDate, easternInstant } from "@/lib/time";
 import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
@@ -11,7 +12,8 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * Creates one organization with one lead, so that each test works on a lead
  * of its own and parallel tests don't disturb each other.
  *
- * Body: { name, status?, dueToday?, agreedTodayAt?: "HH:MM", repEmail?, phone?, email?, ein?, deleted? }
+ * Body: { name, status?, dueToday?, agreedTodayAt?: "HH:MM", repEmail?, phone?, email?, ein?, deleted?, doNotCall?,
+ *         review?: { reason, details? } }
  */
 export async function POST(request: Request) {
   await connection();
@@ -47,6 +49,8 @@ export async function POST(request: Request) {
       deletedAt: body.deleted === true ? new Date() : null,
     })
     .returning();
+  // A deleted fixture's lead went to Trash with it (as "Move to Trash" does).
+  const leadDeletedAt = org.deletedAt;
   const [lead] = await db
     .insert(leads)
     .values({
@@ -58,11 +62,12 @@ export async function POST(request: Request) {
       emailAllowed: "yes",
       workTab: "Cold Call Sequence",
       status,
-      doNotCall: status === "do_not_call",
+      doNotCall: status === "do_not_call" || body.doNotCall === true,
       nextStep: "First call",
       dueDate: body.dueToday === false ? null : today,
       agreedTime,
       assignedRepId: repId,
+      deletedAt: leadDeletedAt,
     })
     .returning();
   await db.insert(leadStatusHistory).values({
@@ -71,6 +76,18 @@ export async function POST(request: Request) {
     fromStatus: null,
     toStatus: status,
     source: "import",
+    marksDoNotCall: lead.doNotCall,
+    note: lead.doNotCall ? "Asked not to be called again." : null,
   });
+  // An open review item on the lead, for Review's tests (unit 1.7).
+  const review = body.review as { reason?: unknown; details?: unknown } | undefined;
+  if (review && typeof review.reason === "string" && Object.prototype.hasOwnProperty.call(REVIEW_REASON_LABELS, review.reason)) {
+    await db.insert(reviewItems).values({
+      organizationId: org.id,
+      leadId: lead.id,
+      reason: review.reason as ReviewReason,
+      details: review.details && typeof review.details === "object" ? (review.details as Record<string, unknown>) : {},
+    });
+  }
   return Response.json({ leadId: lead.id, organizationId: org.id, name });
 }

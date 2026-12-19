@@ -82,11 +82,16 @@ export const ALL_STATUSES: readonly LeadStatus[] = LEAD_STATUSES;
 export const CLOSED_STATUSES: ReadonlySet<LeadStatus> = new Set(["not_interested", "do_not_call"]);
 
 /**
- * The Interested leads section shows these. Not the whole "engaged" group:
- * Requested more info and Email requested are left out (kept as built in
- * 1.2b; see docs/architecture.md, "Interested leads").
+ * The Interested leads section shows these: every warm outcome, the whole
+ * "engaged" group (user decision 2026-12-19, unit 1.7; it showed only
+ * Interested and Meeting booked before). In pipeline order.
  */
-export const INTERESTED_STATUSES: readonly LeadStatus[] = ["interested", "meeting_booked"];
+export const INTERESTED_STATUSES: readonly LeadStatus[] = [
+  "interested",
+  "requested_more_info",
+  "email_requested",
+  "meeting_booked",
+];
 
 export function statusLabel(status: LeadStatus): string {
   return STATUS_META[status].label;

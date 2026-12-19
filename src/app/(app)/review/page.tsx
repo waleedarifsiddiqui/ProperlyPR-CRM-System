@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { ReviewFilter } from "@/components/review/review-filter";
 import { ReviewList } from "@/components/review/review-list";
 import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
-import { listReviewItems } from "@/server/review";
+import { listReviewItems, parseReviewReason } from "@/server/review";
 
 const section = getSection("review");
 
@@ -16,25 +17,30 @@ const DESCRIPTION =
   "Records that need a person to look at them, grouped by reason: reps the CSV named but who aren't in the team, missing or shared phone numbers, and rows that couldn't be imported. Fix the record, then mark the item resolved.";
 
 /**
- * Review, first version (unit 1.4). Admins see every unresolved item; reps
- * see items on their own and unassigned leads (src/server/review.ts).
+ * Review (unit 1.4, filter by reason in 1.7). Admins see every unresolved
+ * item; reps see items on their own and unassigned leads, never other reps'
+ * organization names (src/server/review.ts). Items on organizations in Trash
+ * are left out.
  */
-export default function ReviewPage() {
+export default function ReviewPage({ searchParams }: PageProps<"/review">) {
   return (
     <PageBody>
       <Suspense fallback={<ReviewSkeleton />}>
-        <ReviewContent />
+        <ReviewContent searchParams={searchParams} />
       </Suspense>
     </PageBody>
   );
 }
 
-async function ReviewContent() {
-  const { groups, total } = await listReviewItems();
+async function ReviewContent({ searchParams }: Pick<PageProps<"/review">, "searchParams">) {
+  const params = await searchParams;
+  const { groups, total, counts, reason } = await listReviewItems({ reason: parseReviewReason(params.reason) });
   return (
     <>
       <PageHeader title={section.label} description={DESCRIPTION} />
-      <ReviewList groups={groups} total={total} />
+      <ReviewFilter counts={counts} reason={reason} />
+      {/* A new list per filter, so items resolved under one filter don't linger in another. */}
+      <ReviewList key={reason ?? "all"} groups={groups} total={total} />
     </>
   );
 }

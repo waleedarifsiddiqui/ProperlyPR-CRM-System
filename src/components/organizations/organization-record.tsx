@@ -18,9 +18,12 @@ import {
 } from "@/components/leads/lead-record-parts";
 import { LeadWork } from "@/components/leads/lead-work";
 import { OrganizationReviewItems } from "@/components/review/review-list";
+import { MoveToTrash } from "@/components/trash/move-to-trash";
+import { useTrashActions } from "@/components/trash/use-trash-actions";
 import {
   useFlashKey,
   useLeadHidden,
+  useLeadTrashed,
   useLiveLeads,
   useOrganizationLost,
   useRememberOrganizationLost,
@@ -44,7 +47,17 @@ import { OrganizationEditForm } from "./organization-edit-form";
  * are plain text, with no tel: or mailto: links.
  */
 export function OrganizationRecordView({ record }: { record: OrganizationRecord }) {
-  if (record.state === "trash") return <InTrash name={record.name} deletedAt={record.deletedAt} />;
+  if (record.state === "trash") {
+    return (
+      <InTrash
+        id={record.id}
+        name={record.name}
+        deletedAt={record.deletedAt}
+        deletedByName={record.deletedByName}
+        canRestore={record.canRestore}
+      />
+    );
+  }
   return <ReadyRecord record={record} />;
 }
 
@@ -52,11 +65,25 @@ function ReadyRecord({ record }: { record: Extract<OrganizationRecord, { state: 
   const serverLeads = useMemo(() => (record.lead ? [record.lead] : []), [record.lead]);
   const [liveSummary] = useLiveLeads(serverLeads);
   const hidden = useLeadHidden(record.lead?.id ?? "");
+  const trashed = useLeadTrashed(record.lead?.id ?? "");
   const flashKey = useFlashKey(record.lead?.id ?? "");
   const [editing, setEditing] = useState(false);
-  const lost = Boolean(record.lead && (hidden || !liveSummary));
+  const lost = Boolean(record.lead && !trashed && (hidden || !liveSummary));
   useRememberOrganizationLost(record.organization.id, lost);
 
+  // Moved to Trash here or on another screen: say so until the page's
+  // refresh brings the Trash view (with Restore for those who may).
+  if (trashed) {
+    return (
+      <Notice title={record.organization.name}>
+        This organization was just moved to Trash, so it has left every list. It can be restored from{" "}
+        <Link href="/trash" className="font-semibold underline underline-offset-2">
+          Trash
+        </Link>
+        .
+      </Notice>
+    );
+  }
   if (lost) return <NoLongerYours />;
 
   const lead: LeadDetail | null = record.lead && liveSummary ? { ...record.lead, ...liveSummary } : record.lead;
@@ -158,6 +185,12 @@ function ReadyRecord({ record }: { record: Extract<OrganizationRecord, { state: 
           ) : (
             <Details record={record} lead={lead} />
           )}
+
+          {record.canEdit && !editing ? (
+            <section aria-label="Trash" className="border-t border-ruling pt-4">
+              <MoveToTrash organizationId={org.id} name={name} />
+            </section>
+          ) : null}
         </div>
 
         <div className="min-w-0 space-y-6">
@@ -326,11 +359,47 @@ function formatEin(ein: string): string {
   return /^\d{9}$/.test(ein) ? `${ein.slice(0, 2)}-${ein.slice(2)}` : ein;
 }
 
-function InTrash({ name, deletedAt }: { name: string; deletedAt: string }) {
+function InTrash({
+  id,
+  name,
+  deletedAt,
+  deletedByName,
+  canRestore,
+}: {
+  id: string;
+  name: string;
+  deletedAt: string;
+  deletedByName: string | null;
+  canRestore: boolean;
+}) {
+  const { restoreOne } = useTrashActions();
+  const [busy, setBusy] = useState(false);
   return (
     <Notice title={name}>
-      This organization is in Trash (deleted {formatEasternMoment(deletedAt)}), so it can&apos;t be changed and isn&apos;t
-      on any list. Trash will offer a way to restore it.
+      This organization is in Trash (moved there {formatEasternMoment(deletedAt)}
+      {deletedByName ? ` by ${deletedByName}` : ""}), so it can&apos;t be changed and isn&apos;t on any list.{" "}
+      {canRestore
+        ? "Restoring it brings it back with its status, do-not-call flag and timeline."
+        : "Only the person who moved it there, or an admin, can restore it."}
+      <span className="mt-4 flex flex-wrap items-center gap-3">
+        {canRestore ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              await restoreOne(id, name);
+              setBusy(false);
+            }}
+            className="min-h-11 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet disabled:opacity-60"
+          >
+            {busy ? "Restoring" : "Restore"}
+          </button>
+        ) : null}
+        <Link href="/trash" className="inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-2">
+          Go to Trash
+        </Link>
+      </span>
     </Notice>
   );
 }

@@ -39,12 +39,16 @@ export interface OrganizationImportSource {
 
 export type OrganizationRecord =
   | {
-      /** Soft-deleted: shown as "in Trash", read-only (restore is unit 1.7). */
+      /** Soft-deleted: shown as "in Trash", read-only, with Restore for those who may (unit 1.7). */
       state: "trash";
       id: string;
       name: string;
       /** ISO instant. */
       deletedAt: string;
+      /** Who moved it to Trash, or null if not recorded. */
+      deletedByName: string | null;
+      /** Admins, and the rep who moved it to Trash. */
+      canRestore: boolean;
     }
   | {
       state: "ready";
@@ -55,7 +59,10 @@ export type OrganizationRecord =
       reviewItems: ReviewItemView[];
       /** The CSV import that created it (admins, and the rep who imported it; otherwise null). */
       importBatch: OrganizationImportSource | null;
-      /** Whether the viewer may edit the details: admins, and reps on their own and unassigned leads. */
+      /**
+       * Whether the viewer may edit the details, and move it to Trash (unit
+       * 1.7): admins, and reps on their own and unassigned leads.
+       */
       canEdit: boolean;
     };
 
@@ -224,6 +231,30 @@ export function parseOrganizationEdit(input: unknown): ParsedEdit {
     else lead[key] = parsed.value;
   }
   return { ok: true, organization, lead };
+}
+
+/** An empty "Add organization" form (unit 1.7). */
+export function emptyOrganizationForm(): OrganizationFormValues {
+  const values = {} as OrganizationFormValues;
+  for (const field of ORGANIZATION_FIELD_NAMES) values[field] = "";
+  values.emailAllowed = "unknown";
+  return values;
+}
+
+/**
+ * Reads a new organization (unit 1.7): the same fields and rules as editing
+ * one, with the name required. The phone goes through `normalizePhone`, as on
+ * import and edit. Empty fields are stored empty.
+ */
+export function parseNewOrganization(input: unknown): ParsedEdit {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return { ok: false, field: null, error: "Fill in the organization's name first." };
+  }
+  const name = (input as Record<string, unknown>).name;
+  if (typeof name !== "string" || !name.trim()) {
+    return { ok: false, field: "name", error: "Organization name can't be empty." };
+  }
+  return parseOrganizationEdit(input);
 }
 
 /** "name, phone and working email": the fields an edit changed, for the timeline. */

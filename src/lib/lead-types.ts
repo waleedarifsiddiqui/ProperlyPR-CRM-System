@@ -41,8 +41,12 @@ export interface LeadSummary {
   updatedAt: string;
 }
 
-/** "edit": someone changed the organization's or contact's details (unit 1.5). */
-export type TimelineKind = "status_change" | "note" | "assignment" | "edit";
+/**
+ * "edit": someone changed the organization's or contact's details (unit 1.5).
+ * "trashed" / "restored": moved to Trash and back; "dnc_cleared": an admin
+ * cleared the do-not-call flag, with their reason as the note (unit 1.7).
+ */
+export type TimelineKind = "status_change" | "note" | "assignment" | "edit" | "trashed" | "restored" | "dnc_cleared";
 
 export interface TimelineEntry {
   id: string;
@@ -135,7 +139,13 @@ export type ActionResult<T> = { ok: true; data: T } | { ok: false; error: string
 /** A change pushed to open screens over server-sent events. */
 export type ClientEvent =
   | { type: "lead.changed"; id: string; lead: LeadSummary; change: ChangeEntry }
-  | { type: "lead.hidden"; id: string; leadId: string }
+  | {
+      type: "lead.hidden";
+      id: string;
+      leadId: string;
+      /** "trashed": it was moved to Trash (unit 1.7); otherwise it was given to another rep. */
+      reason?: "trashed";
+    }
   | {
       /**
        * A CSV import added or updated organizations (unit 1.4). One event per

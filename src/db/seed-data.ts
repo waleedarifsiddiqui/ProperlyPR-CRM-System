@@ -353,6 +353,8 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
             : status === "meeting_booked"
               ? "Agreed to a 30-minute discovery meeting."
               : null,
+        // The entry that turned the flag on (the Do Not Call section reads it).
+        marksDoNotCall: status === "do_not_call" && statuses.indexOf("do_not_call") === step,
         createdAt: at,
         updatedAt: at,
       });

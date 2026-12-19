@@ -327,6 +327,8 @@ async function activityOf(tx: Tx, userId: string): Promise<number> {
     tx.select({ n: count() }).from(leadStatusHistory).where(eq(leadStatusHistory.changedById, userId)),
     tx.select({ n: count() }).from(leads).where(eq(leads.assignedRepId, userId)),
     tx.select({ n: count() }).from(organizations).where(eq(organizations.assignedRepId, userId)),
+    // Who moved an organization to Trash (unit 1.7): a rep may restore only their own.
+    tx.select({ n: count() }).from(organizations).where(eq(organizations.deletedById, userId)),
     tx.select({ n: count() }).from(importBatches).where(eq(importBatches.uploadedById, userId)),
     tx.select({ n: count() }).from(reviewItems).where(eq(reviewItems.resolvedById, userId)),
     tx.select({ n: count() }).from(userEvents).where(eq(userEvents.actorId, userId)),

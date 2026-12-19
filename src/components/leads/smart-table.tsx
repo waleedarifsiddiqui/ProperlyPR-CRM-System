@@ -10,6 +10,7 @@ import { formatPhone } from "@/lib/phone";
 import { PIPELINE_ORDER, STATUS_META, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { describeDue, easternDate, formatEasternTime, formatShortDate } from "@/lib/time";
+import { useTrashActions } from "@/components/trash/use-trash-actions";
 import { useFlashKey, useLiveLeads, useLocalChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
@@ -44,6 +45,11 @@ interface Props {
    * agreed time can be sorted. The work tab column gives way to them.
    */
   workColumns?: boolean;
+  /**
+   * Admins: "Move to Trash" in the bulk bar (unit 1.7). Reps move one
+   * organization at a time, from its record or the slide-over.
+   */
+  canBulkTrash?: boolean;
 }
 
 const SORTABLE: { key: SortKey; label: string }[] = [
@@ -77,6 +83,7 @@ export function SmartTable({
   lockedStatuses,
   batches,
   workColumns = false,
+  canBulkTrash = false,
 }: Props) {
   const { go, isPending } = useQueryNavigation(basePath);
   const effectiveQuery = useMemo(
@@ -234,6 +241,7 @@ export function SmartTable({
           leads={visibleSelected}
           team={team}
           canAssign={canAssign}
+          canTrash={canBulkTrash}
           statusOptions={PIPELINE_ORDER}
           onDone={() => setSelected(new Set())}
         />
@@ -424,20 +432,34 @@ function BulkBar({
   leads,
   team,
   canAssign,
+  canTrash,
   statusOptions,
   onDone,
 }: {
   leads: LeadSummary[];
   team: TeamMember[];
   canAssign: boolean;
+  canTrash: boolean;
   statusOptions: readonly LeadStatus[];
   onDone: () => void;
 }) {
   const toast = useToast();
   const local = useLocalChanges();
+  const { trashMany } = useTrashActions();
   const [status, setStatus] = useState<LeadStatus | "">("");
   const [rep, setRep] = useState<string>("");
   const [busy, setBusy] = useState(false);
+  const [confirmTrash, setConfirmTrash] = useState(false);
+
+  const applyTrash = () => {
+    setBusy(true);
+    startTransition(async () => {
+      const done = await trashMany([...new Set(leads.map((l) => l.organizationId))]);
+      setBusy(false);
+      setConfirmTrash(false);
+      if (done) onDone();
+    });
+  };
   const ids = leads.map((l) => l.id);
   const count = `${leads.length} ${leads.length === 1 ? "lead" : "leads"}`;
 
@@ -550,6 +572,38 @@ function BulkBar({
             Assign rep
           </button>
         </div>
+      ) : null}
+      {canTrash ? (
+        confirmTrash ? (
+          <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Confirm Move to Trash">
+            <span className="text-sm">Move {count} to Trash? They can be restored from Trash.</span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={applyTrash}
+              className="min-h-10 shrink-0 rounded-chip bg-sheet px-3 text-sm font-semibold text-carbon disabled:opacity-50"
+            >
+              {busy ? "Moving to Trash" : `Move ${count} to Trash`}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirmTrash(false)}
+              className="min-h-10 shrink-0 rounded-chip border border-sheet/40 px-3 text-sm font-semibold disabled:opacity-50"
+            >
+              Keep them
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setConfirmTrash(true)}
+            className="min-h-10 shrink-0 rounded-chip border border-sheet/40 px-3 text-sm font-semibold disabled:opacity-50"
+          >
+            Move to Trash
+          </button>
+        )
       ) : null}
       <button
         type="button"

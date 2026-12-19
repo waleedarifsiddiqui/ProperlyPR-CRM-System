@@ -25,6 +25,9 @@ New · Meeting booked · Interested · Requested more info · Email requested ·
 Status changes: JustCall sets the status automatically after a call; the rep can then confirm it or change it at will.
 Do not call (decided 2026-12-19): a DNC lead cannot be texted or emailed (done rule), and DNC also blocks calls and export to JustCall. The server refuses all four.
 
+## Interested list (decided 2026-12-19)
+Shows leads in Interested, Meeting booked, Requested more info and Email requested (user: "YES" to including the last two; built in 1.7).
+
 ## Sections (modelled on the old CRM's sidebar)
 Today, Overview, Organizations, Interested leads, Calls, Sales Analytics, Sales Dialer, Emails due, Sales inbox, Meetings, Nurture (follow up after ~90 days), Review (records needing attention, with a reason: wrong number, duplicates, CSV rows to review), Do Not Call, Trash (soft delete), Forecast, Settings. Lists have search, filter by work tab and rep, bulk select, Download CSV. Times are shown in US Eastern.
 

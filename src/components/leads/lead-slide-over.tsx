@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { LeadDetail } from "@/lib/lead-types";
 import { webLink } from "@/lib/organization-record";
 import { formatPhone } from "@/lib/phone";
+import { MoveToTrash } from "@/components/trash/move-to-trash";
 import { useFlashKey, useLeadChanges, useLeadHidden } from "@/components/workspace/live";
 import { Modal } from "@/components/workspace/modal";
 import { rememberRecent } from "@/components/workspace/recent";
@@ -130,14 +131,28 @@ export function LeadSlideOver({ leadId, onClose }: { leadId: string; onClose: ()
               </button>
             </div>
           ) : null}
-          {load.state === "ready" ? <LeadRecord lead={load.lead} onChanged={fetchLead} /> : null}
+          {load.state === "ready" ? (
+            <LeadRecord
+              lead={load.lead}
+              onChanged={fetchLead}
+              onTrashed={onClose}
+            />
+          ) : null}
         </div>
       </div>
     </Modal>
   );
 }
 
-function LeadRecord({ lead, onChanged }: { lead: LeadDetail; onChanged: () => void }) {
+function LeadRecord({
+  lead,
+  onChanged,
+  onTrashed,
+}: {
+  lead: LeadDetail;
+  onChanged: () => void;
+  onTrashed: () => void;
+}) {
   const flashKey = useFlashKey(lead.id);
   const websiteHref = lead.website ? webLink(lead.website) : null;
 
@@ -273,6 +288,13 @@ function LeadRecord({ lead, onChanged }: { lead: LeadDetail; onChanged: () => vo
           {lead.importedStatus ? <Row term="Status in CSV">{lead.importedStatus}</Row> : null}
         </dl>
       </section>
+
+      {/* Unit 1.7: the same rule as editing (admins; reps on their own and unassigned leads). */}
+      {lead.canEdit ? (
+        <section aria-label="Trash" className="mt-6 px-4 sm:px-5">
+          <MoveToTrash organizationId={lead.organizationId} name={lead.organizationName} onTrashed={onTrashed} />
+        </section>
+      ) : null}
     </article>
   );
 }
