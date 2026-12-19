@@ -1,0 +1,214 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens: see docs/design.md. The message-pad palette (pad, sheet,
+ * carbon, copy, ruling), one accent that means "now / just changed" (slip),
+ * a focus colour and a stop colour for do-not-call. Dark mode ("Night shift")
+ * overrides the same variables, so utilities like bg-sheet and text-carbon
+ * work in both modes. Use these tokens, never Tailwind's default palette.
+ */
+@theme {
+  --font-sans: var(--font-atkinson), "Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
+
+  --color-pad: #f4f5fa;
+  --color-sheet: #ffffff;
+  --color-carbon: #1f2557;
+  --color-copy: #565c86;
+  --color-ruling: #d6daeb;
+  --color-slip: #d6336c;
+  --color-focus: #3946d4;
+  --color-stop: #b42318;
+  /* Tints derived from the core palette. */
+  --color-wash: #e9ebf5;
+  --color-slip-wash: #fde7ef;
+  --color-stop-wash: #fdecea;
+
+  --radius-chip: 4px;
+  --radius-panel: 10px;
+
+  --text-2xs: 0.75rem;
+  --text-xs: 0.8125rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.1875rem;
+  --text-xl: 1.4375rem;
+  --text-2xl: 1.75rem;
+  --text-3xl: 2.5rem;
+
+  --animate-flash: flash 1.6s ease-out 1;
+  --animate-sheet-in: sheet-in 180ms ease-out 1;
+  --animate-rise: rise 140ms ease-out 1;
+  --animate-pulse-dot: pulse-dot 2.4s ease-in-out infinite;
+}
+
+:root {
+  --status-new: #6b7194;
+  --status-no-answer: #b7791f;
+  --status-voicemail: #a0731c;
+  --status-not-connected: #8c5a2b;
+  --status-interested: #2f855a;
+  --status-more-info: #2c7a7b;
+  --status-email: #2b6cb0;
+  --status-meeting: #1e6b45;
+  --status-not-interested: #8a8fa8;
+  --status-dnc: #b42318;
+  color-scheme: light;
+}
+
+/* Night shift: explicit choice, or the system preference when none is saved. */
+[data-theme="dark"] {
+  --color-pad: #121531;
+  --color-sheet: #1b1f42;
+  --color-carbon: #e7e9f8;
+  --color-copy: #a6abd4;
+  --color-ruling: #30365f;
+  --color-slip: #ff6b9e;
+  --color-focus: #8f9bff;
+  --color-stop: #ff8a7a;
+  --color-wash: #252a52;
+  --color-slip-wash: #3d1f3c;
+  --color-stop-wash: #3a1f2c;
+  --status-new: #9ca2c8;
+  --status-no-answer: #e0a84a;
+  --status-voicemail: #d9a441;
+  --status-not-connected: #c98d5a;
+  --status-interested: #5fc48e;
+  --status-more-info: #57bdbe;
+  --status-email: #6ca6e8;
+  --status-meeting: #48b57b;
+  --status-not-interested: #8a8fa8;
+  --status-dnc: #ff8a7a;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-pad: #121531;
+    --color-sheet: #1b1f42;
+    --color-carbon: #e7e9f8;
+    --color-copy: #a6abd4;
+    --color-ruling: #30365f;
+    --color-slip: #ff6b9e;
+    --color-focus: #8f9bff;
+    --color-stop: #ff8a7a;
+    --color-wash: #252a52;
+    --color-slip-wash: #3d1f3c;
+    --color-stop-wash: #3a1f2c;
+    --status-new: #9ca2c8;
+    --status-no-answer: #e0a84a;
+    --status-voicemail: #d9a441;
+    --status-not-connected: #c98d5a;
+    --status-interested: #5fc48e;
+    --status-more-info: #57bdbe;
+    --status-email: #6ca6e8;
+    --status-meeting: #48b57b;
+    --status-not-interested: #8a8fa8;
+    --status-dnc: #ff8a7a;
+    color-scheme: dark;
+  }
+}
+
+@keyframes flash {
+  0% {
+    background-color: var(--color-slip-wash);
+    box-shadow: inset 3px 0 0 var(--color-slip);
+  }
+  100% {
+    box-shadow: inset 3px 0 0 transparent;
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateX(2rem);
+    opacity: 0;
+  }
+}
+
+@keyframes rise {
+  from {
+    transform: translateY(0.5rem);
+    opacity: 0;
+  }
+}
+
+@keyframes pulse-dot {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    background-color: var(--color-pad);
+    color: var(--color-carbon);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* One visible focus style for everything (docs/design.md). */
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--color-slip-wash);
+  }
+
+  /* Keep the page behind an open modal still. */
+  html:has(dialog[open]) {
+    overflow: hidden;
+  }
+
+  dialog::backdrop {
+    background: rgb(18 21 49 / 0.45);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  /* The status lamp: a dot in the status colour. Do not call is hatched. */
+  .lamp {
+    display: inline-block;
+    flex: none;
+    width: 0.625rem;
+    height: 0.625rem;
+    border-radius: 9999px;
+    background: var(--lamp, var(--status-new));
+  }
+  .lamp[data-status="do_not_call"] {
+    border-radius: 2px;
+    background: repeating-linear-gradient(
+      -45deg,
+      var(--status-dnc) 0 2px,
+      transparent 2px 4px
+    );
+    box-shadow: inset 0 0 0 1.5px var(--status-dnc);
+  }
+
+  /* A hatched band for do-not-call banners. */
+  .hatch {
+    background-image: repeating-linear-gradient(
+      -45deg,
+      color-mix(in srgb, var(--color-stop) 14%, transparent) 0 6px,
+      transparent 6px 12px
+    );
+  }
+}

@@ -1,0 +1,74 @@
+import { defineConfig, devices } from "@playwright/test";
+import { E2E_ADMIN_EMAIL } from "./tests/e2e/helpers/accounts";
+
+/** Signs the test server's session cookies. Test-only; not a real secret. */
+const E2E_AUTH_SECRET = "e2e-only-secret-not-used-anywhere-else-0123456789";
+
+const PORT = 3100;
+const baseURL = `http://localhost:${PORT}`;
+
+/**
+ * End-to-end tests (`npm run test:e2e`). Playwright starts its own Next.js
+ * dev server on port 3100 with a fresh in-memory database, building into
+ * .next-e2e so it doesn't collide with `npm run dev` on port 3000.
+ *
+ * Every flow runs on a phone viewport and a desktop viewport (done rule 3,
+ * "Works on mobile").
+ *
+ * Sign-in uses the test-only stub (E2E_AUTH_STUB=1, see
+ * src/server/auth-config.ts) instead of Google; tests/e2e/helpers/auth.ts
+ * signs in through it.
+ */
+export default defineConfig({
+  testDir: "./tests/e2e",
+  fullyParallel: true,
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 2 : 0,
+  // The dev server compiles each route on first visit; keep load modest.
+  workers: process.env.CI ? 1 : 2,
+  timeout: 60_000,
+  expect: { timeout: 15_000 },
+  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
+  use: {
+    baseURL,
+    trace: "retain-on-failure",
+  },
+  projects: [
+    // Loads the mock data (src/db/seed-data.ts) into the test server's
+    // in-memory database through the test-only POST /api/test/seed.
+    { name: "seed", testMatch: /seed\.setup\.ts$/ },
+    {
+      name: "phone",
+      use: { ...devices["Pixel 7"] },
+      dependencies: ["seed"],
+    },
+    {
+      name: "desktop",
+      use: { ...devices["Desktop Chrome"], viewport: { width: 1366, height: 900 } },
+      dependencies: ["seed"],
+    },
+  ],
+  webServer: {
+    command: `npx next dev --port ${PORT}`,
+    url: `${baseURL}/api/health`,
+    reuseExistingServer: false,
+    timeout: 180_000,
+    stdout: "pipe",
+    stderr: "pipe",
+    env: {
+      NEXT_DIST_DIR: ".next-e2e",
+      // Fresh database every run; never the dev database or Postgres.
+      PGLITE_DATA_DIR: "memory://",
+      DATABASE_URL: "",
+      NEXT_TELEMETRY_DISABLED: "1",
+      // Sign-in for tests (never the user's .env values; these win over .env):
+      // the test-only stub replaces Google, with its own secret and admin list.
+      E2E_AUTH_STUB: "1",
+      // Test-only routes (/api/test/seed, /api/test/fixtures); ignored by
+      // production builds (src/server/test-routes.ts).
+      E2E_TEST_ROUTES: "1",
+      AUTH_SECRET: E2E_AUTH_SECRET,
+      INITIAL_ADMIN_EMAILS: E2E_ADMIN_EMAIL,
+    },
+  },
+});

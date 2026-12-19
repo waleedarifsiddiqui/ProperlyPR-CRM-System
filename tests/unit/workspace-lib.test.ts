@@ -1,0 +1,205 @@
+import { describe, expect, it, vi } from "vitest";
+import { csvCell, parseCsv, toCsv } from "@/lib/csv";
+import { EMPTY_QUERY, leadQueryToParams, parseLeadQuery } from "@/lib/lead-query";
+import type { LeadSummary } from "@/lib/lead-types";
+import { PIPELINE_ORDER, parseStatus, STATUS_META } from "@/lib/statuses";
+import { LEAD_STATUSES } from "@/lib/status-values";
+import {
+  addDays,
+  daysBetween,
+  describeDue,
+  easternDate,
+  easternInstant,
+  formatEasternCsv,
+  formatEasternTime,
+  startOfEasternDay,
+} from "@/lib/time";
+import { canAssignReps, canEditLead, canViewLead } from "@/server/lead-access";
+import { formatSse, InProcessTransport, type WorkspaceEvent } from "@/server/events";
+import { areTestRoutesEnabled } from "@/server/test-routes";
+import { parseViews } from "@/components/leads/saved-views";
+
+describe("saved views in storage", () => {
+  it("reads a well-formed list and ignores anything else", () => {
+    const view = { id: "a", name: "Overdue", params: "due=overdue" };
+    expect(parseViews(JSON.stringify([view]))).toEqual([view]);
+    expect(parseViews(JSON.stringify([view, { id: 1 }, null, "x"]))).toEqual([view]);
+    expect(parseViews('{"id":"a"}')).toEqual([]);
+    expect(parseViews("not json")).toEqual([]);
+    expect(parseViews("null")).toEqual([]);
+  });
+});
+
+describe("test-only routes (/api/test/*)", () => {
+  it("are on only with E2E_TEST_ROUTES=1 outside production", () => {
+    expect(areTestRoutesEnabled({ NODE_ENV: "development", E2E_TEST_ROUTES: "1" })).toBe(true);
+    expect(areTestRoutesEnabled({ NODE_ENV: "development" })).toBe(false);
+    expect(areTestRoutesEnabled({ NODE_ENV: "development", E2E_TEST_ROUTES: "true" })).toBe(false);
+    expect(areTestRoutesEnabled({ NODE_ENV: "production", E2E_TEST_ROUTES: "1" })).toBe(false);
+  });
+
+  it("stay off in code built for production, whatever the runtime env says", async () => {
+    vi.resetModules();
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      const built = await import("@/server/test-routes");
+      for (const runtimeNodeEnv of ["test", "development", "staging", undefined]) {
+        expect(built.areTestRoutesEnabled({ NODE_ENV: runtimeNodeEnv, E2E_TEST_ROUTES: "1" })).toBe(false);
+      }
+      expect(built.testRouteNotFound().status).toBe(404);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+});
+
+describe("Eastern time", () => {
+  it("reads the Eastern date of an instant across midnight UTC", () => {
+    expect(easternDate(new Date("2026-12-20T03:00:00Z"))).toBe("2026-12-19");
+    expect(easternDate(new Date("2026-12-20T05:30:00Z"))).toBe("2026-12-20");
+  });
+
+  it("turns Eastern wall-clock times into instants in winter and summer", () => {
+    expect(easternInstant("2026-12-19", 9, 30).toISOString()).toBe("2026-12-19T14:30:00.000Z");
+    expect(easternInstant("2026-07-04", 9, 30).toISOString()).toBe("2026-07-04T13:30:00.000Z");
+    expect(startOfEasternDay(new Date("2026-12-19T15:00:00Z")).toISOString()).toBe(
+      "2026-12-19T05:00:00.000Z",
+    );
+  });
+
+  it("handles the days the clocks change", () => {
+    // 8 March 2026: clocks go forward at 2am; 10am is EDT.
+    expect(easternInstant("2026-03-08", 10).toISOString()).toBe("2026-03-08T14:00:00.000Z");
+    // 1 November 2026: clocks go back; 10am is EST.
+    expect(easternInstant("2026-11-01", 10).toISOString()).toBe("2026-11-01T15:00:00.000Z");
+  });
+
+  it("formats and compares dates", () => {
+    expect(formatEasternTime("2026-12-19T14:30:00Z")).toBe("9:30 AM");
+    expect(formatEasternCsv(new Date("2026-12-19T19:05:00Z"))).toBe("2026-12-19 14:05");
+    expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
+    expect(daysBetween("2026-12-19", "2026-12-16")).toBe(-3);
+    expect(describeDue("2026-12-19", "2026-12-19")).toBe("Today");
+    expect(describeDue("2026-12-16", "2026-12-19")).toBe("3 days overdue");
+    expect(describeDue("2026-12-20", "2026-12-19")).toBe("Tomorrow");
+  });
+});
+
+describe("CSV", () => {
+  it("quotes every cell and doubles quotes", () => {
+    expect(toCsv(["A", "B"], [["x", 'say "hi"'], [null, 5]])).toBe('"A","B"\r\n"x","say ""hi"""\r\n"","5"\r\n');
+  });
+
+  it("neutralises spreadsheet formulas but leaves numbers alone", () => {
+    expect(csvCell("=HYPERLINK(\"x\")")).toBe('"\'=HYPERLINK(""x"")"');
+    expect(csvCell("@SUM(A1)")).toBe('"\'@SUM(A1)"');
+    expect(csvCell("-12")).toBe('"-12"');
+    expect(csvCell("6095200900")).toBe('"6095200900"');
+  });
+
+  it("parses what it writes, including commas, quotes and newlines", () => {
+    const csv = toCsv(["Name", "Notes"], [["A, Inc", 'line 1\nline "2"']]);
+    expect(parseCsv(csv)).toEqual([
+      ["Name", "Notes"],
+      ["A, Inc", 'line 1\nline "2"'],
+    ]);
+  });
+});
+
+describe("statuses", () => {
+  it("has a label for every status and puts every status on the board once", () => {
+    for (const status of LEAD_STATUSES) expect(STATUS_META[status].label).toBeTruthy();
+    expect([...PIPELINE_ORDER].sort()).toEqual([...LEAD_STATUSES].sort());
+  });
+
+  it("reads labels, ids and No call-back", () => {
+    expect(parseStatus("Meeting booked")).toBe("meeting_booked");
+    expect(parseStatus("requested_more_info")).toBe("requested_more_info");
+    expect(parseStatus("No call-back")).toBe("do_not_call");
+    expect(parseStatus("Contact review")).toBeNull();
+  });
+});
+
+describe("list filters in the URL", () => {
+  it("round-trips a query", () => {
+    const query = {
+      ...EMPTY_QUERY,
+      q: "crescent",
+      statuses: ["interested" as const, "meeting_booked" as const],
+      workTabs: ["Review"],
+      reps: ["unassigned"],
+      due: "overdue" as const,
+      sort: "organization" as const,
+      dir: "desc" as const,
+      page: 2,
+    };
+    expect(parseLeadQuery(leadQueryToParams(query))).toEqual(query);
+  });
+
+  it("drops anything it doesn't recognise", () => {
+    const parsed = parseLeadQuery(
+      new URLSearchParams("status=won,interested&rep=';drop table&due=someday&sort=x&page=-4"),
+    );
+    expect(parsed).toEqual({ ...EMPTY_QUERY, statuses: ["interested"] });
+  });
+});
+
+describe("lead access rules", () => {
+  const admin = { id: "a", role: "admin" as const };
+  const rep = { id: "r", role: "rep" as const };
+  it("admins see and change every lead and assign reps", () => {
+    expect(canViewLead(admin, "someone")).toBe(true);
+    expect(canEditLead(admin, "someone")).toBe(true);
+    expect(canAssignReps(admin)).toBe(true);
+  });
+  it("reps see and change their own and unassigned leads only", () => {
+    expect(canViewLead(rep, "r")).toBe(true);
+    expect(canViewLead(rep, null)).toBe(true);
+    expect(canViewLead(rep, "other")).toBe(false);
+    expect(canEditLead(rep, "other")).toBe(false);
+    expect(canAssignReps(rep)).toBe(false);
+  });
+});
+
+describe("event bus", () => {
+  const event = {
+    type: "lead.changed",
+    id: "e1",
+    lead: { id: "l1", assignedRepId: null } as LeadSummary,
+    change: {} as WorkspaceEvent["change"],
+    previousAssignedRepId: null,
+  } satisfies WorkspaceEvent;
+
+  it("delivers to every subscriber until they unsubscribe", () => {
+    const bus = new InProcessTransport();
+    const a = vi.fn();
+    const b = vi.fn();
+    const stopA = bus.subscribe(a);
+    bus.subscribe(b);
+    bus.publish(event);
+    stopA();
+    bus.publish(event);
+    expect(a).toHaveBeenCalledTimes(1);
+    expect(b).toHaveBeenCalledTimes(2);
+    expect(bus.size).toBe(1);
+  });
+
+  it("keeps delivering when one subscriber throws", () => {
+    const bus = new InProcessTransport();
+    const ok = vi.fn();
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    bus.subscribe(() => {
+      throw new Error("broken stream");
+    });
+    bus.subscribe(ok);
+    bus.publish(event);
+    expect(ok).toHaveBeenCalledOnce();
+    spy.mockRestore();
+  });
+
+  it("formats a server-sent event", () => {
+    const text = formatSse({ type: "lead.hidden", id: "e2", leadId: "l1" });
+    expect(text).toBe('id: e2\nevent: lead.hidden\ndata: {"type":"lead.hidden","id":"e2","leadId":"l1"}\n\n');
+  });
+});

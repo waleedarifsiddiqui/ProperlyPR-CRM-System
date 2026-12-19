@@ -1,0 +1,290 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
+import { DUE_FILTERS, hasFilters, leadQueryToParams, type DueFilter, type LeadQuery } from "@/lib/lead-query";
+import type { TeamMember } from "@/lib/lead-types";
+import { STATUS_META } from "@/lib/statuses";
+import type { LeadStatus } from "@/lib/status-values";
+import { StatusLamp } from "./status";
+
+/**
+ * Search and filter chips for the lead lists. Filters live in the URL, so a
+ * reload, a shared link or a saved view shows the same list; changing one
+ * re-renders the page on the server (the list dims while it loads).
+ */
+
+export const DUE_LABELS: Record<DueFilter, string> = {
+  overdue: "Overdue",
+  today: "Due today",
+  week: "Due this week",
+  none: "No due date",
+};
+
+/** Navigates to the same page with a new query, keeping extra params (e.g. view=board). */
+export function useQueryNavigation(basePath: string, extraParams: Record<string, string> = {}) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const extra = JSON.stringify(extraParams);
+  const go = (next: LeadQuery) => {
+    const params = leadQueryToParams(next);
+    for (const [k, v] of Object.entries(JSON.parse(extra) as Record<string, string>)) params.set(k, v);
+    const search = params.toString();
+    startTransition(() => router.replace(search ? `${basePath}?${search}` : basePath, { scroll: false }));
+  };
+  return { go, isPending };
+}
+
+export function FilterBar({
+  query,
+  onChange,
+  workTabs,
+  team,
+  statusOptions,
+  showStatus = true,
+}: {
+  query: LeadQuery;
+  onChange: (next: LeadQuery) => void;
+  workTabs: string[];
+  team: TeamMember[];
+  statusOptions: readonly LeadStatus[];
+  showStatus?: boolean;
+}) {
+  const set = (patch: Partial<LeadQuery>) => onChange({ ...query, ...patch, page: 1 });
+  const repName = (id: string) => (id === "unassigned" ? "Unassigned" : team.find((t) => t.id === id)?.name ?? "Someone");
+
+  return (
+    <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+      <SearchBox value={query.q} onSearch={(q) => set({ q })} />
+      <div className="flex flex-wrap items-center gap-2">
+        {showStatus ? (
+          <FilterMenu
+            label="Status"
+            summary={summarise(query.statuses.map((s) => STATUS_META[s].label))}
+            options={statusOptions.map((s) => ({ value: s, label: STATUS_META[s].label, status: s }))}
+            selected={query.statuses}
+            onChange={(values) => set({ statuses: values as LeadStatus[] })}
+          />
+        ) : null}
+        <FilterMenu
+          label="Work tab"
+          summary={summarise(query.workTabs)}
+          options={workTabs.map((t) => ({ value: t, label: t }))}
+          selected={query.workTabs}
+          onChange={(values) => set({ workTabs: values })}
+        />
+        <FilterMenu
+          label="Rep"
+          summary={summarise(query.reps.map(repName))}
+          options={[
+            { value: "unassigned", label: "Unassigned" },
+            ...team.map((t) => ({ value: t.id, label: t.status === "pending" ? `${t.name} (pending)` : t.name })),
+          ]}
+          selected={query.reps}
+          onChange={(values) => set({ reps: values })}
+        />
+        <FilterMenu
+          label="Due"
+          single
+          summary={query.due ? DUE_LABELS[query.due] : null}
+          options={DUE_FILTERS.map((d) => ({ value: d, label: DUE_LABELS[d] }))}
+          selected={query.due ? [query.due] : []}
+          onChange={(values) => set({ due: (values[0] as DueFilter | undefined) ?? null })}
+        />
+        {hasFilters(query) ? (
+          <button
+            type="button"
+            onClick={() => onChange({ ...query, q: "", statuses: [], workTabs: [], reps: [], due: null, page: 1 })}
+            className="min-h-10 rounded-chip px-2 text-sm font-semibold text-copy underline-offset-2 hover:text-carbon hover:underline"
+          >
+            Clear filters
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** The board's filters (status is the board's columns, so it isn't a filter there). */
+export function BoardFilterBar({
+  query,
+  workTabs,
+  team,
+}: {
+  query: LeadQuery;
+  workTabs: string[];
+  team: TeamMember[];
+}) {
+  const { go, isPending } = useQueryNavigation("/organizations", { view: "board" });
+  return (
+    <div className={isPending ? "opacity-60" : ""}>
+      <FilterBar
+        query={{ ...query, statuses: [] }}
+        onChange={go}
+        workTabs={workTabs}
+        team={team}
+        statusOptions={[]}
+        showStatus={false}
+      />
+    </div>
+  );
+}
+
+function summarise(labels: string[]): string | null {
+  if (labels.length === 0) return null;
+  if (labels.length === 1) return labels[0];
+  return `${labels[0]} and ${labels.length - 1} more`;
+}
+
+function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) => void }) {
+  const [text, setText] = useState(value);
+  const [synced, setSynced] = useState(value);
+  // The URL changed from elsewhere (Clear filters, a saved view): follow it.
+  if (value !== synced) {
+    setSynced(value);
+    setText(value);
+  }
+  const onSearchRef = useRef(onSearch);
+  useEffect(() => {
+    onSearchRef.current = onSearch;
+  });
+  useEffect(() => {
+    if (text.trim() === value) return;
+    const timer = setTimeout(() => onSearchRef.current(text.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [text, value]);
+
+  return (
+    <label className="relative block sm:w-72">
+      <span className="sr-only">Search organizations</span>
+      <svg aria-hidden="true" viewBox="0 0 20 20" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-copy" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <circle cx="8.5" cy="8.5" r="5.5" />
+        <path d="M13 13l4 4" />
+      </svg>
+      <input
+        type="search"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        placeholder="Search name, person, phone"
+        className="min-h-11 w-full rounded-chip border border-ruling bg-sheet pr-3 pl-9 text-base placeholder:text-copy"
+      />
+    </label>
+  );
+}
+
+interface Option {
+  value: string;
+  label: string;
+  status?: LeadStatus;
+}
+
+export function FilterMenu({
+  label,
+  summary,
+  options,
+  selected,
+  onChange,
+  single = false,
+}: {
+  label: string;
+  summary: string | null;
+  options: Option[];
+  selected: string[];
+  onChange: (values: string[]) => void;
+  single?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        rootRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const toggle = (value: string) => {
+    if (single) {
+      onChange(selected.includes(value) ? [] : [value]);
+      setOpen(false);
+      return;
+    }
+    onChange(selected.includes(value) ? selected.filter((v) => v !== value) : [...selected, value]);
+  };
+
+  return (
+    <div ref={rootRef} className="sm:relative">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((o) => !o)}
+        className={[
+          "inline-flex min-h-10 max-w-[16rem] items-center gap-1.5 rounded-chip border px-3 text-sm",
+          summary ? "border-carbon bg-carbon font-semibold text-sheet" : "border-ruling bg-sheet hover:border-copy",
+        ].join(" ")}
+      >
+        <span className="truncate">{summary ? `${label}: ${summary}` : label}</span>
+        <svg aria-hidden="true" viewBox="0 0 12 12" className="size-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6">
+          <path d="M3 4.5l3 3 3-3" />
+        </svg>
+      </button>
+      {open ? (
+        <div
+          id={panelId}
+          role="group"
+          aria-label={label}
+          className="fixed inset-x-3 bottom-3 z-40 max-h-[60dvh] animate-rise overflow-y-auto rounded-panel border border-ruling bg-sheet p-2 shadow-[0_16px_40px_rgb(18_21_49/0.25)] sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-0 sm:mt-1 sm:w-64"
+        >
+          <ul>
+            {options.length === 0 ? <li className="px-2 py-2 text-sm text-copy">Nothing to filter by yet.</li> : null}
+            {options.map((option) => (
+              <li key={option.value}>
+                <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-chip px-2 text-[0.9375rem] hover:bg-wash">
+                  <input
+                    type={single ? "radio" : "checkbox"}
+                    name={single ? panelId : undefined}
+                    checked={selected.includes(option.value)}
+                    onChange={() => toggle(option.value)}
+                    className="size-4 accent-carbon"
+                  />
+                  {option.status ? <StatusLamp status={option.status} /> : null}
+                  <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-1 flex justify-between gap-2 border-t border-ruling px-1 pt-2">
+            <button
+              type="button"
+              onClick={() => onChange([])}
+              className="min-h-10 rounded-chip px-2 text-sm text-copy hover:text-carbon"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="min-h-10 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet"
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

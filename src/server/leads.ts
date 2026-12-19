@@ -1,0 +1,721 @@
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  lt,
+  lte,
+  notInArray,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { getDb, type Database } from "@/db/client";
+import { leadStatusHistory, leads, organizations, users } from "@/db/schema";
+import { ORGANIZATION_CSV_COLUMNS, toCsv } from "@/lib/csv";
+import { isUuid, PAGE_SIZE, type LeadQuery } from "@/lib/lead-query";
+import type {
+  ChangeEntry,
+  LeadDetail,
+  LeadPage,
+  LeadSummary,
+  TimelineEntry,
+  TodayData,
+} from "@/lib/lead-types";
+import { CLOSED_STATUSES, isLeadStatus, PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
+import type { LeadStatus } from "@/lib/status-values";
+import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
+import { requireUser, type CurrentUser } from "@/server/auth";
+import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
+import { publishLeadChange } from "./events";
+import { canAssignReps, canEditLead } from "./lead-access";
+
+/**
+ * Leads: listing, the board, Today, the lead record and its changes.
+ *
+ * Every exported function starts with `requireUser()` (src/server/auth.ts),
+ * which redirects anyone who is not a signed-in, approved user. Then the
+ * role rules in lead-access.ts apply: reps see and change leads assigned to
+ * them plus unassigned ones; admins see and change everything and assign reps.
+ * Soft-deleted leads and organizations are never returned.
+ *
+ * Changes publish a live-update event (events.ts) after they commit.
+ */
+
+const CLOSED = [...CLOSED_STATUSES];
+const NOTE_MAX = 2000;
+const BOARD_LIMIT = 500;
+const EXPORT_LIMIT = 10_000;
+const BULK_LIMIT = 200;
+
+/** The name shown for a person: their name, or the part of the email before @. */
+export function displayName(user: { name: string | null; email: string } | null): string | null {
+  if (!user) return null;
+  return user.name?.trim() || user.email.split("@")[0];
+}
+
+const summaryColumns = {
+  id: leads.id,
+  organizationId: leads.organizationId,
+  organizationName: organizations.name,
+  industry: organizations.industry,
+  mailingAddress: organizations.mailingAddress,
+  website: organizations.website,
+  personName: leads.personName,
+  contactRole: leads.contactRole,
+  phone: leads.phone,
+  workingEmail: leads.workingEmail,
+  publishedEmailCandidate: leads.publishedEmailCandidate,
+  emailAllowed: leads.emailAllowed,
+  workTab: leads.workTab,
+  status: leads.status,
+  nextStep: leads.nextStep,
+  dueDate: leads.dueDate,
+  agreedTime: leads.agreedTime,
+  doNotCall: leads.doNotCall,
+  assignedRepId: leads.assignedRepId,
+  repName: users.name,
+  repEmail: users.email,
+  version: leads.version,
+  updatedAt: leads.updatedAt,
+};
+
+type SummaryRow = Awaited<ReturnType<typeof summaryQuery>>[number];
+
+function toSummary(row: SummaryRow): LeadSummary {
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    organizationName: row.organizationName,
+    industry: row.industry ?? null,
+    mailingAddress: row.mailingAddress ?? null,
+    website: row.website ?? null,
+    personName: row.personName ?? null,
+    contactRole: row.contactRole ?? null,
+    phone: row.phone ?? null,
+    workingEmail: row.workingEmail ?? null,
+    publishedEmailCandidate: row.publishedEmailCandidate ?? null,
+    emailAllowed: row.emailAllowed ?? "unknown",
+    workTab: row.workTab ?? null,
+    status: row.status,
+    nextStep: row.nextStep ?? null,
+    dueDate: row.dueDate ?? null,
+    agreedTime: row.agreedTime ? row.agreedTime.toISOString() : null,
+    doNotCall: Boolean(row.doNotCall),
+    assignedRepId: row.assignedRepId ?? null,
+    assignedRepName: row.repEmail ? displayName({ name: row.repName ?? null, email: row.repEmail }) : null,
+    version: row.version ?? 1,
+    updatedAt: (row.updatedAt ?? new Date(0)).toISOString(),
+  };
+}
+
+function summaryQuery(db: Database) {
+  return db
+    .select(summaryColumns)
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .leftJoin(users, eq(leads.assignedRepId, users.id));
+}
+
+/** Not deleted, and visible to this user. */
+function visibleTo(user: CurrentUser): SQL {
+  const conditions: (SQL | undefined)[] = [isNull(leads.deletedAt), isNull(organizations.deletedAt)];
+  if (user.role !== "admin") {
+    conditions.push(or(isNull(leads.assignedRepId), eq(leads.assignedRepId, user.id)));
+  }
+  return and(...conditions)!;
+}
+
+function escapeLike(text: string): string {
+  return text.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/** The WHERE clause for a list query's filters (not visibility). */
+function filtersFor(query: LeadQuery, today: string): SQL | undefined {
+  const conditions: (SQL | undefined)[] = [];
+
+  if (query.q) {
+    const pattern = `%${escapeLike(query.q)}%`;
+    const digits = query.q.replace(/\D/g, "");
+    conditions.push(
+      or(
+        ilike(organizations.name, pattern),
+        ilike(leads.personName, pattern),
+        ilike(leads.workingEmail, pattern),
+        ilike(leads.workTab, pattern),
+        digits.length >= 3 ? like(leads.phone, `%${digits}%`) : undefined,
+      ),
+    );
+  }
+  if (query.statuses.length) conditions.push(inArray(leads.status, query.statuses));
+  if (query.workTabs.length) conditions.push(inArray(leads.workTab, query.workTabs));
+  if (query.reps.length) {
+    const ids = query.reps.filter(isUuid);
+    conditions.push(
+      or(
+        ids.length ? inArray(leads.assignedRepId, ids) : undefined,
+        query.reps.includes("unassigned") ? isNull(leads.assignedRepId) : undefined,
+      ),
+    );
+  }
+  switch (query.due) {
+    case "overdue":
+      conditions.push(lt(leads.dueDate, today), notInArray(leads.status, CLOSED));
+      break;
+    case "today":
+      conditions.push(eq(leads.dueDate, today));
+      break;
+    case "week":
+      conditions.push(gte(leads.dueDate, today), lte(leads.dueDate, addDays(today, 6)));
+      break;
+    case "none":
+      conditions.push(isNull(leads.dueDate));
+      break;
+  }
+  return conditions.length ? and(...conditions) : undefined;
+}
+
+const STATUS_RANK = sql.raw(
+  `CASE "leads"."status" ${PIPELINE_ORDER.map((s, i) => `WHEN '${s}' THEN ${i}`).join(" ")} END`,
+);
+
+function orderFor(query: LeadQuery): SQL[] {
+  const dir = query.dir === "desc" ? sql.raw("desc") : sql.raw("asc");
+  const primary: Record<LeadQuery["sort"], SQL> = {
+    organization: sql`${organizations.name} ${dir}`,
+    status: sql`${STATUS_RANK} ${dir}`,
+    rep: sql`coalesce(${users.name}, ${users.email}) ${dir} nulls last`,
+    tab: sql`${leads.workTab} ${dir} nulls last`,
+    due: sql`${leads.dueDate} ${dir} nulls last`,
+    updated: sql`${leads.updatedAt} ${dir}`,
+  };
+  return [primary[query.sort], asc(organizations.name), asc(leads.id)];
+}
+
+interface Clock {
+  /** For tests: the moment to treat as now. */
+  now?: Date;
+}
+
+/** A page of leads for the table, filtered, searched and sorted. */
+export async function listLeads(query: LeadQuery, { now = new Date() }: Clock = {}): Promise<LeadPage> {
+  const user = await requireUser();
+  const db = await getDb();
+  const where = and(visibleTo(user), filtersFor(query, easternDate(now)));
+  const [{ total }] = await db
+    .select({ total: count() })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .leftJoin(users, eq(leads.assignedRepId, users.id))
+    .where(where);
+  const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const page = Math.min(query.page, lastPage);
+  const rows = await summaryQuery(db)
+    .where(where)
+    .orderBy(...orderFor(query))
+    .limit(PAGE_SIZE)
+    .offset((page - 1) * PAGE_SIZE);
+  return { rows: rows.map((r) => toSummary(r)), total, page, pageSize: PAGE_SIZE };
+}
+
+/** Every matching lead for the pipeline board (no paging, capped). */
+export async function listBoardLeads(
+  query: LeadQuery,
+  { now = new Date() }: Clock = {},
+): Promise<{ rows: LeadSummary[]; truncated: boolean }> {
+  const user = await requireUser();
+  const db = await getDb();
+  const rows = await summaryQuery(db)
+    .where(and(visibleTo(user), filtersFor({ ...query, statuses: [] }, easternDate(now))))
+    .orderBy(sql`${leads.dueDate} asc nulls last`, asc(organizations.name))
+    .limit(BOARD_LIMIT + 1);
+  return {
+    rows: rows.slice(0, BOARD_LIMIT).map((r) => toSummary(r)),
+    truncated: rows.length > BOARD_LIMIT,
+  };
+}
+
+/** The work tabs in use, for the filter chips. */
+export async function listWorkTabs(): Promise<string[]> {
+  const user = await requireUser();
+  const db = await getDb();
+  const rows = await db
+    .selectDistinct({ workTab: leads.workTab })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .where(and(visibleTo(user), isNotNull(leads.workTab)))
+    .orderBy(asc(leads.workTab));
+  return rows.map((r) => r.workTab!).filter(Boolean);
+}
+
+async function loadSummary(db: Database, leadId: string): Promise<LeadSummary | null> {
+  const [row] = await summaryQuery(db)
+    .where(and(eq(leads.id, leadId), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
+    .limit(1);
+  return row ? toSummary(row) : null;
+}
+
+const actors = alias(users, "actors");
+
+function toTimeline(row: {
+  id: string;
+  kind: TimelineEntry["kind"];
+  fromStatus: LeadStatus | null;
+  toStatus: LeadStatus;
+  note: string | null;
+  source: TimelineEntry["source"];
+  createdAt: Date;
+  actorName: string | null;
+  actorEmail: string | null;
+}): TimelineEntry {
+  return {
+    id: row.id,
+    kind: row.kind,
+    fromStatus: row.fromStatus,
+    toStatus: row.toStatus,
+    note: row.note,
+    source: row.source,
+    actorName: row.actorEmail ? displayName({ name: row.actorName, email: row.actorEmail }) : null,
+    at: row.createdAt.toISOString(),
+  };
+}
+
+/** One lead with its organization and timeline, for the slide-over. */
+export async function getLead(leadId: string): Promise<LeadDetail> {
+  const user = await requireUser();
+  const db = await getDb();
+  if (!isUuid(leadId)) throw new NotFoundError();
+  const [row] = await db
+    .select({
+      ...summaryColumns,
+      ein: organizations.ein,
+      domain: organizations.domain,
+      focusArea: organizations.focusArea,
+      mission: organizations.mission,
+      reportedRevenueUsd: organizations.reportedRevenueUsd,
+      taxPeriod: organizations.taxPeriod,
+      researchNotes: organizations.researchNotes,
+      researchSource: organizations.researchSource,
+      permissionEvidence: leads.permissionEvidence,
+    })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .leftJoin(users, eq(leads.assignedRepId, users.id))
+    .where(and(eq(leads.id, leadId), visibleTo(user)))
+    .limit(1);
+  if (!row) throw new NotFoundError();
+
+  const history = await db
+    .select({
+      id: leadStatusHistory.id,
+      kind: leadStatusHistory.kind,
+      fromStatus: leadStatusHistory.fromStatus,
+      toStatus: leadStatusHistory.toStatus,
+      note: leadStatusHistory.note,
+      source: leadStatusHistory.source,
+      createdAt: leadStatusHistory.createdAt,
+      actorName: actors.name,
+      actorEmail: actors.email,
+    })
+    .from(leadStatusHistory)
+    .leftJoin(actors, eq(leadStatusHistory.changedById, actors.id))
+    .where(eq(leadStatusHistory.leadId, leadId))
+    .orderBy(desc(leadStatusHistory.createdAt), desc(leadStatusHistory.id))
+    .limit(200);
+
+  return {
+    ...toSummary(row),
+    ein: row.ein,
+    domain: row.domain,
+    focusArea: row.focusArea,
+    mission: row.mission,
+    reportedRevenueUsd: row.reportedRevenueUsd,
+    taxPeriod: row.taxPeriod,
+    researchNotes: row.researchNotes,
+    researchSource: row.researchSource,
+    permissionEvidence: row.permissionEvidence,
+    timeline: history.map(toTimeline),
+    canEdit: canEditLead(user, row.assignedRepId),
+    canAssign: canAssignReps(user),
+  };
+}
+
+/** Today in US Eastern: agreed times, calls due, overdue follow-ups and the team's changes. */
+export async function getToday({ now = new Date() }: Clock = {}): Promise<TodayData> {
+  const user = await requireUser();
+  const db = await getDb();
+  const today = easternDate(now);
+  const dayStart = easternInstant(today);
+  const dayEnd = easternInstant(addDays(today, 1));
+  const open = and(visibleTo(user), notInArray(leads.status, CLOSED), eq(leads.doNotCall, false));
+  const agreedToday = and(gte(leads.agreedTime, dayStart), lt(leads.agreedTime, dayEnd));
+
+  const [agreed, dueToday, overdue, changes] = await Promise.all([
+    summaryQuery(db).where(and(open, agreedToday)).orderBy(asc(leads.agreedTime)).limit(100),
+    summaryQuery(db)
+      .where(
+        and(
+          open,
+          eq(leads.dueDate, today),
+          or(isNull(leads.agreedTime), lt(leads.agreedTime, dayStart), gte(leads.agreedTime, dayEnd)),
+        ),
+      )
+      .orderBy(asc(organizations.name))
+      .limit(100),
+    summaryQuery(db)
+      .where(and(open, lt(leads.dueDate, today)))
+      .orderBy(asc(leads.dueDate), asc(organizations.name))
+      .limit(50),
+    db
+      .select({
+        id: leadStatusHistory.id,
+        leadId: leadStatusHistory.leadId,
+        organizationName: organizations.name,
+        kind: leadStatusHistory.kind,
+        fromStatus: leadStatusHistory.fromStatus,
+        toStatus: leadStatusHistory.toStatus,
+        note: leadStatusHistory.note,
+        createdAt: leadStatusHistory.createdAt,
+        actorName: actors.name,
+        actorEmail: actors.email,
+      })
+      .from(leadStatusHistory)
+      .innerJoin(leads, eq(leadStatusHistory.leadId, leads.id))
+      .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+      .leftJoin(actors, eq(leadStatusHistory.changedById, actors.id))
+      .where(and(visibleTo(user), gte(leadStatusHistory.createdAt, dayStart)))
+      .orderBy(desc(leadStatusHistory.createdAt))
+      .limit(40),
+  ]);
+
+  return {
+    today,
+    agreed: agreed.map((r) => toSummary(r)),
+    dueToday: dueToday.map((r) => toSummary(r)),
+    overdue: overdue.map((r) => toSummary(r)),
+    changes: changes.map(
+      (c): ChangeEntry => ({
+        id: c.id,
+        leadId: c.leadId,
+        organizationName: c.organizationName,
+        kind: c.kind,
+        fromStatus: c.fromStatus,
+        toStatus: c.toStatus,
+        note: c.note,
+        actorName: c.actorEmail ? displayName({ name: c.actorName, email: c.actorEmail }) : null,
+        at: c.createdAt.toISOString(),
+      }),
+    ),
+  };
+}
+
+// --- Changes ------------------------------------------------------------------
+
+interface WriteResult {
+  lead: LeadSummary;
+  change: ChangeEntry | null;
+  previousAssignedRepId: string | null;
+}
+
+/**
+ * Locks the lead, checks the user may change it, applies `apply`, writes one
+ * timeline row and bumps the version, all in one transaction.
+ */
+async function writeLeadChange(
+  db: Database,
+  user: CurrentUser,
+  leadId: string,
+  apply: (current: typeof leads.$inferSelect) => {
+    set: Partial<typeof leads.$inferInsert>;
+    history: Omit<typeof leadStatusHistory.$inferInsert, "leadId" | "changedById"> | null;
+    organizationRep?: string | null;
+  },
+): Promise<WriteResult> {
+  if (!isUuid(leadId)) throw new NotFoundError();
+  const outcome = await db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({ lead: leads, orgDeletedAt: organizations.deletedAt })
+      .from(leads)
+      .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+      .where(eq(leads.id, leadId))
+      .for("update", { of: leads })
+      .limit(1);
+    if (!current || current.lead.deletedAt || current.orgDeletedAt) throw new NotFoundError();
+    const lead = current.lead;
+    if (!canEditLead(user, lead.assignedRepId)) {
+      throw new ForbiddenError("This lead is assigned to another rep. Only they or an admin can change it.");
+    }
+
+    const { set, history, organizationRep } = apply(lead);
+    if (!history) return { previousAssignedRepId: lead.assignedRepId, row: null };
+
+    await tx
+      .update(leads)
+      .set({ ...set, version: lead.version + 1, updatedAt: new Date() })
+      .where(eq(leads.id, leadId));
+    if (organizationRep !== undefined) {
+      await tx
+        .update(organizations)
+        .set({ assignedRepId: organizationRep, updatedAt: new Date() })
+        .where(eq(organizations.id, lead.organizationId));
+    }
+    const [row] = await tx
+      .insert(leadStatusHistory)
+      .values({ ...history, leadId, changedById: user.id })
+      .returning();
+    return { previousAssignedRepId: lead.assignedRepId, row };
+  });
+
+  const summary = await loadSummary(db, leadId);
+  if (!summary) throw new NotFoundError();
+  if (!outcome.row) return { lead: summary, change: null, previousAssignedRepId: outcome.previousAssignedRepId };
+
+  const change: ChangeEntry = {
+    id: outcome.row.id,
+    leadId,
+    organizationName: summary.organizationName,
+    kind: outcome.row.kind,
+    fromStatus: outcome.row.fromStatus,
+    toStatus: outcome.row.toStatus,
+    note: outcome.row.note,
+    actorName: displayName(user),
+    at: outcome.row.createdAt.toISOString(),
+  };
+  publishLeadChange({ lead: summary, change, previousAssignedRepId: outcome.previousAssignedRepId });
+  return { lead: summary, change, previousAssignedRepId: outcome.previousAssignedRepId };
+}
+
+function cleanNote(note: string | null | undefined): string | null {
+  if (note == null) return null;
+  const trimmed = note.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > NOTE_MAX) throw new InvalidInputError(`Notes can be up to ${NOTE_MAX} characters.`);
+  return trimmed;
+}
+
+async function changeStatusAs(
+  db: Database,
+  user: CurrentUser,
+  leadId: string,
+  toStatus: LeadStatus,
+  note: string | null,
+): Promise<LeadSummary> {
+  if (!isLeadStatus(toStatus)) throw new InvalidInputError("Choose one of the listed statuses.");
+  const result = await writeLeadChange(db, user, leadId, (lead) => {
+    if (lead.status === toStatus && !note) return { set: {}, history: null };
+    return {
+      set: {
+        status: toStatus,
+        // Sticky: once do-not-call, always do-not-call (docs/architecture.md).
+        doNotCall: lead.doNotCall || toStatus === "do_not_call",
+      },
+      history: { kind: "status_change", fromStatus: lead.status, toStatus, note, source: "manual" },
+    };
+  });
+  return result.lead;
+}
+
+/**
+ * Changes a lead's status and records it in the timeline. Choosing "Do not
+ * call" also sets the lead's do-not-call flag, which no later status change
+ * clears. Choosing the status it already has (without a note) changes nothing.
+ */
+export async function changeLeadStatus(
+  leadId: string,
+  toStatus: LeadStatus,
+  note?: string | null,
+): Promise<LeadSummary> {
+  const user = await requireUser();
+  const db = await getDb();
+  return changeStatusAs(db, user, leadId, toStatus, cleanNote(note));
+}
+
+/** Changes the status of several leads; each is checked on its own. */
+export async function bulkChangeLeadStatus(
+  leadIds: string[],
+  toStatus: LeadStatus,
+): Promise<{ changed: LeadSummary[]; refused: { leadId: string; reason: string }[] }> {
+  const user = await requireUser();
+  const db = await getDb();
+  if (!Array.isArray(leadIds) || leadIds.length === 0) throw new InvalidInputError("Select at least one lead.");
+  if (leadIds.length > BULK_LIMIT) throw new InvalidInputError(`Select up to ${BULK_LIMIT} leads at a time.`);
+  const changed: LeadSummary[] = [];
+  const refused: { leadId: string; reason: string }[] = [];
+  for (const leadId of new Set(leadIds)) {
+    try {
+      changed.push(await changeStatusAs(db, user, leadId, toStatus, null));
+    } catch (error) {
+      if (error instanceof ForbiddenError || error instanceof NotFoundError) {
+        refused.push({ leadId, reason: error.message });
+      } else {
+        throw error;
+      }
+    }
+  }
+  return { changed, refused };
+}
+
+/** Adds a note to the lead's timeline without changing its status. */
+export async function addLeadNote(leadId: string, note: string): Promise<LeadSummary> {
+  const user = await requireUser();
+  const db = await getDb();
+  const text = cleanNote(note);
+  if (!text) throw new InvalidInputError("Write a note first.");
+  const result = await writeLeadChange(db, user, leadId, (lead) => ({
+    set: {},
+    history: { kind: "note", fromStatus: lead.status, toStatus: lead.status, note: text, source: "manual" },
+  }));
+  return result.lead;
+}
+
+/**
+ * Assigns leads (and their organizations) to a rep, or unassigns them with
+ * `repId = null`. Admins only. The rep must be an approved user: a pending
+ * person can't sign in yet, and their leads would vanish from everyone else's
+ * view. Each lead is its own change; leads that were deleted meanwhile are
+ * skipped, so the result lists only the leads that were assigned.
+ */
+export async function assignRep(leadIds: string[], repId: string | null): Promise<LeadSummary[]> {
+  const user = await requireUser();
+  const db = await getDb();
+  if (!canAssignReps(user)) throw new ForbiddenError("Only admins can assign reps.");
+  if (!Array.isArray(leadIds) || leadIds.length === 0) throw new InvalidInputError("Select at least one lead.");
+  if (leadIds.length > BULK_LIMIT) throw new InvalidInputError(`Select up to ${BULK_LIMIT} leads at a time.`);
+
+  let repName: string | null = null;
+  if (repId !== null) {
+    if (!isUuid(repId)) throw new InvalidInputError("Choose a rep from the list.");
+    const [rep] = await db
+      .select({ name: users.name, email: users.email })
+      .from(users)
+      .where(and(eq(users.id, repId), eq(users.status, "approved")))
+      .limit(1);
+    if (!rep) throw new InvalidInputError("Only approved team members can be assigned leads.");
+    repName = displayName(rep);
+  }
+
+  const updated: LeadSummary[] = [];
+  for (const leadId of new Set(leadIds)) {
+    try {
+      const result = await writeLeadChange(db, user, leadId, (lead) => {
+        if (lead.assignedRepId === repId) return { set: {}, history: null };
+        return {
+          set: { assignedRepId: repId },
+          organizationRep: repId,
+          history: {
+            kind: "assignment",
+            fromStatus: lead.status,
+            toStatus: lead.status,
+            note: repName ? `Assigned to ${repName}` : "Unassigned",
+            source: "manual",
+          },
+        };
+      });
+      updated.push(result.lead);
+    } catch (error) {
+      if (!(error instanceof NotFoundError)) throw error;
+    }
+  }
+  return updated;
+}
+
+// --- Download CSV ---------------------------------------------------------------
+
+const EMAIL_ALLOWED_CSV = { yes: "Yes", no: "No", unknown: "Unknown" } as const;
+
+/**
+ * The current filter as a CSV in the 24-column organizations format
+ * (docs/samples/organizations.csv), all matching rows, not just one page.
+ *
+ * Do-not-call leads are always left out: nothing the CRM produces may carry a
+ * do-not-call lead's contact details out of it (done rules 2 and 5).
+ */
+export async function exportLeadsCsv(
+  query: LeadQuery,
+  { now = new Date() }: Clock = {},
+): Promise<{ csv: string; rowCount: number; leftOutDoNotCall: number }> {
+  const user = await requireUser();
+  const db = await getDb();
+  const where = and(visibleTo(user), filtersFor(query, easternDate(now)));
+
+  const [{ dnc }] = await db
+    .select({ dnc: count() })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .leftJoin(users, eq(leads.assignedRepId, users.id))
+    .where(and(where, eq(leads.doNotCall, true)));
+
+  const rows = await db
+    .select({
+      organization: organizations.name,
+      ein: organizations.ein,
+      personName: leads.personName,
+      contactRole: leads.contactRole,
+      phone: leads.phone,
+      workingEmail: leads.workingEmail,
+      publishedEmailCandidate: leads.publishedEmailCandidate,
+      emailAllowed: leads.emailAllowed,
+      permissionEvidence: leads.permissionEvidence,
+      website: organizations.website,
+      domain: organizations.domain,
+      mailingAddress: organizations.mailingAddress,
+      repName: users.name,
+      repEmail: users.email,
+      focusArea: organizations.focusArea,
+      mission: organizations.mission,
+      reportedRevenueUsd: organizations.reportedRevenueUsd,
+      taxPeriod: organizations.taxPeriod,
+      researchNotes: organizations.researchNotes,
+      researchSource: organizations.researchSource,
+      workTab: leads.workTab,
+      status: leads.status,
+      nextStep: leads.nextStep,
+      dueDate: leads.dueDate,
+      agreedTime: leads.agreedTime,
+    })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .leftJoin(users, eq(leads.assignedRepId, users.id))
+    .where(and(where, eq(leads.doNotCall, false)))
+    .orderBy(...orderFor(query))
+    .limit(EXPORT_LIMIT);
+
+  const body = rows.map((r) => {
+    const rep = r.repEmail ? displayName({ name: r.repName, email: r.repEmail }) : null;
+    return [
+      r.organization,
+      r.ein,
+      r.personName,
+      r.contactRole,
+      r.phone,
+      r.workingEmail,
+      r.publishedEmailCandidate,
+      EMAIL_ALLOWED_CSV[r.emailAllowed],
+      r.permissionEvidence,
+      r.website,
+      r.domain,
+      r.mailingAddress,
+      rep ? rep.split(/\s+/)[0] : "",
+      r.focusArea,
+      r.mission,
+      r.reportedRevenueUsd,
+      r.taxPeriod,
+      r.researchNotes,
+      r.researchSource,
+      r.workTab,
+      statusLabel(r.status),
+      r.nextStep,
+      r.dueDate,
+      r.agreedTime ? formatEasternCsv(r.agreedTime) : "",
+    ];
+  });
+  return { csv: toCsv(ORGANIZATION_CSV_COLUMNS, body), rowCount: rows.length, leftOutDoNotCall: dnc };
+}

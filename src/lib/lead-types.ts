@@ -1,0 +1,120 @@
+import type { LeadStatus } from "./status-values";
+
+/**
+ * Shapes the server sends to the browser. Types only, so client components
+ * can import them without pulling in server code. Every field is plain JSON
+ * (dates as strings) so the same shape travels through Server Components,
+ * Server Actions, route handlers and server-sent events.
+ */
+
+export type EmailAllowed = "yes" | "no" | "unknown";
+
+/** One row on the board, in the table, on Today. */
+export interface LeadSummary {
+  id: string;
+  organizationId: string;
+  organizationName: string;
+  industry: string | null;
+  mailingAddress: string | null;
+  website: string | null;
+  personName: string | null;
+  contactRole: string | null;
+  /** Ten digits or null. */
+  phone: string | null;
+  workingEmail: string | null;
+  publishedEmailCandidate: string | null;
+  emailAllowed: EmailAllowed;
+  workTab: string | null;
+  status: LeadStatus;
+  nextStep: string | null;
+  /** YYYY-MM-DD. */
+  dueDate: string | null;
+  /** ISO instant. */
+  agreedTime: string | null;
+  doNotCall: boolean;
+  assignedRepId: string | null;
+  assignedRepName: string | null;
+  version: number;
+  /** ISO instant. */
+  updatedAt: string;
+}
+
+export type TimelineKind = "status_change" | "note" | "assignment";
+
+export interface TimelineEntry {
+  id: string;
+  kind: TimelineKind;
+  fromStatus: LeadStatus | null;
+  toStatus: LeadStatus;
+  note: string | null;
+  source: "manual" | "justcall" | "import";
+  actorName: string | null;
+  /** ISO instant. */
+  at: string;
+}
+
+export interface LeadDetail extends LeadSummary {
+  ein: string | null;
+  domain: string | null;
+  focusArea: string | null;
+  mission: string | null;
+  reportedRevenueUsd: number | null;
+  taxPeriod: string | null;
+  researchNotes: string | null;
+  researchSource: string | null;
+  permissionEvidence: string | null;
+  timeline: TimelineEntry[];
+  /** Whether the viewer may change status and add notes. */
+  canEdit: boolean;
+  /** Whether the viewer may change the rep (admins). */
+  canAssign: boolean;
+}
+
+/** A change on the team feed ("Changed today"). */
+export interface ChangeEntry {
+  id: string;
+  leadId: string;
+  organizationName: string;
+  kind: TimelineKind;
+  fromStatus: LeadStatus | null;
+  toStatus: LeadStatus;
+  note: string | null;
+  actorName: string | null;
+  at: string;
+}
+
+export interface TodayData {
+  /** Eastern date, YYYY-MM-DD. */
+  today: string;
+  /** Leads with an agreed call-back or meeting time today, earliest first. */
+  agreed: LeadSummary[];
+  /** Open leads due today without a time agreed today. */
+  dueToday: LeadSummary[];
+  /** Open leads whose due date has passed, oldest first. */
+  overdue: LeadSummary[];
+  /** Status changes and notes made today across the team (that the viewer can see). */
+  changes: ChangeEntry[];
+}
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  email: string;
+  role: "admin" | "rep";
+  status: "pending" | "approved" | "disabled";
+}
+
+export interface LeadPage {
+  rows: LeadSummary[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+/** What a mutation sends back to the browser. */
+export type ActionResult<T> = { ok: true; data: T } | { ok: false; error: string };
+
+/** A change pushed to open screens over server-sent events. */
+export type ClientEvent =
+  | { type: "lead.changed"; id: string; lead: LeadSummary; change: ChangeEntry }
+  | { type: "lead.hidden"; id: string; leadId: string };

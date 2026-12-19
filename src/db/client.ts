@@ -1,0 +1,153 @@
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+import type { Assume } from "drizzle-orm";
+import { drizzle as drizzleNodePg } from "drizzle-orm/node-postgres";
+import { migrate as migrateNodePg } from "drizzle-orm/node-postgres/migrator";
+import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
+import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
+import { Pool } from "pg";
+import * as schema from "./schema";
+
+/**
+ * Database access for the whole app.
+ *
+ * - `DATABASE_URL` set     -> Postgres through the `pg` driver (production).
+ * - `DATABASE_URL` unset   -> PGlite, an embedded Postgres:
+ *     - `PGLITE_DATA_DIR` if set (`memory://` means in memory),
+ *     - in memory under Vitest / NODE_ENV=test,
+ *     - otherwise persisted in `.data/dev/` (development).
+ *
+ * In production (`NODE_ENV=production`) the app refuses to fall back to an
+ * embedded database silently: either `DATABASE_URL` or an explicit
+ * `PGLITE_DATA_DIR` must be set.
+ *
+ * Application code calls `getDb()`. Only `src/server/*` should import this
+ * module; the UI never queries the database directly.
+ */
+
+/**
+ * The part of a raw `db.execute(sql\`...\`)` result that both drivers share:
+ * `{ rows }`. Typed query-builder calls (`db.select()...`) are unaffected.
+ */
+export interface QueryResultHKT extends PgQueryResultHKT {
+  type: RowsResult<Assume<this["row"], Record<string, unknown>>>;
+}
+interface RowsResult<TRow> {
+  rows: TRow[];
+}
+
+/** The database type used everywhere, whichever driver is behind it. */
+export type Database = PgDatabase<QueryResultHKT, typeof schema>;
+
+export type DriverConfig =
+  | { driver: "pg"; connectionString: string }
+  /** `dataDir: undefined` means an in-memory database. */
+  | { driver: "pglite"; dataDir: string | undefined };
+
+export const DEV_DATA_DIR = ".data/dev";
+export const IN_MEMORY = "memory://";
+export const MIGRATIONS_FOLDER = path.join(process.cwd(), "drizzle");
+
+type Env = Partial<Record<string, string | undefined>>;
+
+export function resolveDriverConfig(env: Env = process.env): DriverConfig {
+  const url = env.DATABASE_URL?.trim();
+  if (url) return { driver: "pg", connectionString: url };
+
+  const dir = env.PGLITE_DATA_DIR?.trim();
+  if (dir) {
+    return { driver: "pglite", dataDir: dir === IN_MEMORY ? undefined : dir };
+  }
+
+  if (env.NODE_ENV === "test" || env.VITEST) {
+    return { driver: "pglite", dataDir: undefined };
+  }
+
+  if (env.NODE_ENV === "production") {
+    throw new Error(
+      "DATABASE_URL is not set. Production needs a Postgres connection string " +
+        "(set PGLITE_DATA_DIR explicitly to run a production build on the embedded database).",
+    );
+  }
+
+  return { driver: "pglite", dataDir: DEV_DATA_DIR };
+}
+
+export interface DatabaseHandle {
+  db: Database;
+  driver: DriverConfig["driver"];
+  /** Applies every migration in drizzle/ that has not run yet. */
+  migrate(): Promise<void>;
+  close(): Promise<void>;
+}
+
+export function createDatabase(
+  config: DriverConfig = resolveDriverConfig(),
+): DatabaseHandle {
+  if (config.driver === "pg") {
+    const pool = new Pool({
+      connectionString: config.connectionString,
+      // Fail instead of waiting forever when the host can't be reached.
+      connectionTimeoutMillis: 10_000,
+    });
+    const db = drizzleNodePg({ client: pool, schema });
+    return {
+      db,
+      driver: "pg",
+      migrate: () => migrateNodePg(db, { migrationsFolder: MIGRATIONS_FOLDER }),
+      close: () => pool.end(),
+    };
+  }
+
+  let dataDir: string | undefined;
+  if (config.dataDir) {
+    // A runtime data folder, not source: keep it out of output file tracing.
+    dataDir = path.resolve(/*turbopackIgnore: true*/ process.cwd(), config.dataDir);
+    mkdirSync(dataDir, { recursive: true });
+  }
+  const client = new PGlite(dataDir);
+  const db = drizzlePglite({ client, schema });
+  return {
+    db,
+    driver: "pglite",
+    migrate: () => migratePglite(db, { migrationsFolder: MIGRATIONS_FOLDER }),
+    close: () => client.close(),
+  };
+}
+
+// One connection per server process. Kept on globalThis so that hot reloads
+// in `next dev` reuse it instead of opening the PGlite data directory twice.
+const globalForDb = globalThis as typeof globalThis & {
+  __properlyprDb?: Promise<Database>;
+};
+
+/**
+ * The app's shared database. Embedded PGlite databases are migrated on first
+ * use, so `npm run dev` and the e2e server work without a separate step.
+ * Postgres is never migrated implicitly: run `npm run db:migrate`.
+ */
+export function getDb(): Promise<Database> {
+  if (!globalForDb.__properlyprDb) {
+    globalForDb.__properlyprDb = (async () => {
+      const handle = createDatabase();
+      if (handle.driver === "pglite") {
+        try {
+          await handle.migrate();
+        } catch (error) {
+          await handle.close().catch(() => {});
+          throw error;
+        }
+      }
+      return handle.db;
+    })();
+    // Don't cache a failed start-up; the next call tries again.
+    globalForDb.__properlyprDb.catch(() => {
+      globalForDb.__properlyprDb = undefined;
+    });
+  }
+  return globalForDb.__properlyprDb;
+}
+
+export { schema };

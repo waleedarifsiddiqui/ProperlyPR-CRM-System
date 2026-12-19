@@ -1,0 +1,100 @@
+import type { Metadata } from "next";
+import { Suspense } from "react";
+import { BoardFilterBar } from "@/components/leads/filter-bar";
+import { PipelineBoard } from "@/components/leads/pipeline-board";
+import { SmartTable } from "@/components/leads/smart-table";
+import { ViewSwitch } from "@/components/leads/view-switch";
+import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
+import { getSection } from "@/components/shell/sections";
+import { parseLeadQuery } from "@/lib/lead-query";
+import { PIPELINE_ORDER } from "@/lib/statuses";
+import { easternDate } from "@/lib/time";
+import { requireUser } from "@/server/auth";
+import { listBoardLeads, listLeads, listWorkTabs } from "@/server/leads";
+import { listTeam } from "@/server/team";
+
+const section = getSection("organizations");
+
+export const metadata: Metadata = {
+  title: section.label,
+  description: section.description,
+};
+
+const DESCRIPTION =
+  "Every organization and its lead. Search, filter by work tab, rep and due date, switch to the board to move leads between statuses, and download what you see as a CSV.";
+
+export default function OrganizationsPage({ searchParams }: PageProps<"/organizations">) {
+  return (
+    <PageBody wide>
+      <Suspense fallback={<OrganizationsSkeleton />}>
+        <OrganizationsContent searchParams={searchParams} />
+      </Suspense>
+    </PageBody>
+  );
+}
+
+/** The URL's list parameters (not the slide-over's ?lead=). */
+function listParams(params: Record<string, string | string[] | undefined>): URLSearchParams {
+  const out = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (key === "lead" || value === undefined) continue;
+    for (const v of Array.isArray(value) ? value : [value]) out.append(key, v);
+  }
+  return out;
+}
+
+async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizations">, "searchParams">) {
+  const params = await searchParams;
+  const user = await requireUser();
+  const query = parseLeadQuery(params);
+  const view = params.view === "board" ? "board" : "table";
+  const today = easternDate();
+  const [workTabs, team] = await Promise.all([listWorkTabs(), listTeam()]);
+  const header = (
+    <PageHeader title={section.label} description={DESCRIPTION} actions={<ViewSwitch view={view} params={listParams(params)} />} />
+  );
+
+  if (view === "board") {
+    const board = await listBoardLeads(query);
+    return (
+      <>
+        {header}
+        <BoardFilterBar query={query} workTabs={workTabs} team={team} />
+        <PipelineBoard leads={board.rows} query={query} today={today} truncated={board.truncated} />
+      </>
+    );
+  }
+
+  const page = await listLeads(query);
+  return (
+    <>
+      {header}
+      <SmartTable
+        page={page}
+        query={query}
+        today={today}
+        basePath="/organizations"
+        workTabs={workTabs}
+        team={team}
+        canAssign={user.role === "admin"}
+        userId={user.id}
+        statusOptions={PIPELINE_ORDER}
+      />
+    </>
+  );
+}
+
+function OrganizationsSkeleton() {
+  return (
+    <div aria-busy="true">
+      <PageHeader title={section.label} description={DESCRIPTION} />
+      <div className="mt-5 flex flex-wrap gap-2">
+        {[18, 6, 7, 5, 5].map((w, i) => (
+          <span key={i} className="block h-10 rounded-chip bg-wash" style={{ width: `${w}rem` }} />
+        ))}
+      </div>
+      <ListSkeleton rows={10} />
+      <p className="sr-only">Loading organizations</p>
+    </div>
+  );
+}

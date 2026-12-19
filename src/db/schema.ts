@@ -1,0 +1,246 @@
+import { sql } from "drizzle-orm";
+import { LEAD_STATUSES, type LeadStatus } from "../lib/status-values";
+import {
+  bigint,
+  boolean,
+  check,
+  date,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+  type AnyPgColumn,
+} from "drizzle-orm/pg-core";
+
+/**
+ * Drizzle schema. The same schema and the same generated SQL in `drizzle/`
+ * run on Postgres (production) and PGlite (development and tests).
+ *
+ * Conventions (see docs/architecture.md):
+ * - every table has a uuid `id`, `createdAt` and `updatedAt`
+ * - all timestamps are `timestamptz` and stored in UTC
+ * - organizations and leads add `deletedAt` for soft delete
+ */
+
+/** `createdAt` / `updatedAt` columns shared by every table. */
+export const timestamps = {
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+};
+
+/** Only ProperlyPR Google Workspace accounts may hold a user row. */
+export const ALLOWED_EMAIL_DOMAIN = "properlypr.com";
+
+export const userRole = pgEnum("user_role", ["admin", "rep"]);
+export const userStatus = pgEnum("user_status", [
+  "pending",
+  "approved",
+  "disabled",
+]);
+
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Stored lowercase; must be an @properlypr.com address. */
+    email: text("email").notNull().unique(),
+    name: text("name"),
+    image: text("image"),
+    role: userRole("role").notNull().default("rep"),
+    status: userStatus("status").notNull().default("pending"),
+    approvedBy: uuid("approved_by").references((): AnyPgColumn => users.id, {
+      onDelete: "set null",
+    }),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    // Defence in depth for done rule 1: even if application code had a bug,
+    // the database refuses a user whose email is not lowercase @properlypr.com.
+    check(
+      "users_email_properlypr",
+      sql`${table.email} = lower(${table.email}) AND ${table.email} LIKE ${sql.raw(`'%@${ALLOWED_EMAIL_DOMAIN}'`)}`,
+    ),
+  ],
+);
+
+export type User = typeof users.$inferSelect;
+export type NewUser = typeof users.$inferInsert;
+
+// --- Organizations and leads (docs/architecture.md, "Data model") ----------
+
+/**
+ * Call-outcome statuses from docs/decisions.md ("Statuses"), defined in
+ * src/lib/status-values.ts. The labels shown to people live in
+ * src/lib/statuses.ts.
+ */
+export { LEAD_STATUSES, type LeadStatus };
+
+export const leadStatus = pgEnum("lead_status", LEAD_STATUSES);
+export const emailAllowed = pgEnum("email_allowed", ["yes", "no", "unknown"]);
+export const historySource = pgEnum("history_source", ["manual", "justcall", "import"]);
+/** What a timeline entry records: a status change, a note, or a change of rep. */
+export const historyKind = pgEnum("history_kind", ["status_change", "note", "assignment"]);
+export const reviewReason = pgEnum("review_reason", [
+  "rep_not_matched",
+  "duplicate_phone",
+  "missing_phone",
+  "csv_row_invalid",
+  "wrong_number",
+  "unmatched_call",
+  "multi_match_call",
+]);
+
+/** `deletedAt` for soft delete; nothing is hard-deleted from the UI. */
+const softDelete = {
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+};
+
+export const importBatches = pgTable("import_batches", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  fileName: text("file_name").notNull(),
+  uploadedById: uuid("uploaded_by_id").references(() => users.id, { onDelete: "set null" }),
+  rowCount: integer("row_count").notNull().default(0),
+  importedCount: integer("imported_count").notNull().default(0),
+  reviewCount: integer("review_count").notNull().default(0),
+  ...timestamps,
+});
+
+export const organizations = pgTable(
+  "organizations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    /** General category for any kind of business (nonprofit, plumber, ...). */
+    industry: text("industry"),
+    /** Nonprofit-only fields are optional. */
+    ein: text("ein"),
+    website: text("website"),
+    domain: text("domain"),
+    mailingAddress: text("mailing_address"),
+    /** IRS focus-area code, e.g. B82Z. */
+    focusArea: text("focus_area"),
+    mission: text("mission"),
+    reportedRevenueUsd: bigint("reported_revenue_usd", { mode: "number" }),
+    /** YYYY-MM. */
+    taxPeriod: text("tax_period"),
+    researchNotes: text("research_notes"),
+    researchSource: text("research_source"),
+    assignedRepId: uuid("assigned_rep_id").references(() => users.id, { onDelete: "set null" }),
+    importBatchId: uuid("import_batch_id").references(() => importBatches.id, {
+      onDelete: "set null",
+    }),
+    ...timestamps,
+    ...softDelete,
+  },
+  (table) => [
+    index("organizations_name_idx").on(table.name),
+    index("organizations_assigned_rep_idx").on(table.assignedRepId),
+  ],
+);
+
+export const leads = pgTable(
+  "leads",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** One lead per organization today; the FK is on the lead so that can grow. */
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    personName: text("person_name"),
+    contactRole: text("contact_role"),
+    /** Ten US digits, or null when unknown (src/lib/phone.ts normalises). */
+    phone: text("phone"),
+    workingEmail: text("working_email"),
+    publishedEmailCandidate: text("published_email_candidate"),
+    emailAllowed: emailAllowed("email_allowed").notNull().default("unknown"),
+    permissionEvidence: text("permission_evidence"),
+    workTab: text("work_tab"),
+    status: leadStatus("status").notNull().default("new"),
+    nextStep: text("next_step"),
+    /** A calendar date (YYYY-MM-DD), not an instant. */
+    dueDate: date("due_date", { mode: "string" }),
+    /** The agreed call-back or meeting time; shown in US Eastern. */
+    agreedTime: timestamp("agreed_time", { withTimezone: true }),
+    /**
+     * Set whenever the status becomes "Do not call" and never cleared by the
+     * app, even if the status changes afterwards (docs/architecture.md).
+     */
+    doNotCall: boolean("do_not_call").notNull().default(false),
+    /** Denormalised copy of the organization's rep, for fast filtering. */
+    assignedRepId: uuid("assigned_rep_id").references(() => users.id, { onDelete: "set null" }),
+    /** Goes up by one on every change; live updates use it to ignore stale events. */
+    version: integer("version").notNull().default(1),
+    ...timestamps,
+    ...softDelete,
+  },
+  (table) => [
+    index("leads_organization_idx").on(table.organizationId),
+    index("leads_assigned_rep_idx").on(table.assignedRepId),
+    index("leads_status_idx").on(table.status),
+    index("leads_due_date_idx").on(table.dueDate),
+    check("leads_phone_ten_digits", sql`${table.phone} IS NULL OR ${table.phone} ~ '^[0-9]{10}$'`),
+    // A lead whose status is "Do not call" always carries the flag.
+    check(
+      "leads_do_not_call_flag",
+      sql`${table.status} <> 'do_not_call' OR ${table.doNotCall}`,
+    ),
+  ],
+);
+
+export const leadStatusHistory = pgTable(
+  "lead_status_history",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references(() => leads.id, { onDelete: "cascade" }),
+    kind: historyKind("kind").notNull().default("status_change"),
+    /** Null for the first status a lead was given. */
+    fromStatus: leadStatus("from_status"),
+    toStatus: leadStatus("to_status").notNull(),
+    /** Null for changes made by the system or JustCall. */
+    changedById: uuid("changed_by_id").references(() => users.id, { onDelete: "set null" }),
+    source: historySource("source").notNull().default("manual"),
+    note: text("note"),
+    ...timestamps,
+  },
+  (table) => [
+    index("lead_status_history_lead_idx").on(table.leadId, table.createdAt),
+    index("lead_status_history_created_idx").on(table.createdAt),
+  ],
+);
+
+export const reviewItems = pgTable(
+  "review_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").references(() => organizations.id, {
+      onDelete: "cascade",
+    }),
+    leadId: uuid("lead_id").references(() => leads.id, { onDelete: "cascade" }),
+    reason: reviewReason("reason").notNull(),
+    details: jsonb("details").$type<Record<string, unknown>>(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedById: uuid("resolved_by_id").references(() => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [index("review_items_unresolved_idx").on(table.resolvedAt)],
+);
+
+export type Organization = typeof organizations.$inferSelect;
+export type NewOrganization = typeof organizations.$inferInsert;
+export type Lead = typeof leads.$inferSelect;
+export type NewLead = typeof leads.$inferInsert;
+export type LeadStatusHistoryRow = typeof leadStatusHistory.$inferSelect;
+export type ImportBatch = typeof importBatches.$inferSelect;
+export type ReviewItem = typeof reviewItems.$inferSelect;

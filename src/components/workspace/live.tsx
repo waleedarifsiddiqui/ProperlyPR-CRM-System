@@ -1,0 +1,296 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react";
+import type { ClientEvent, LeadSummary } from "@/lib/lead-types";
+
+/**
+ * Live updates in the browser (done rule 1).
+ *
+ * One EventSource per tab listens to GET /api/events. Each "lead.changed"
+ * event carries the lead as it now is; the store below keeps the newest copy
+ * of every changed lead (by `version`), and the hooks overlay those copies on
+ * whatever the server rendered, so the board, the table, Today and the
+ * slide-over update in place without a reload. A short while after a burst of
+ * remote events the page's server components are refreshed too
+ * (router.refresh), which settles sorting, paging and counts.
+ *
+ * Changes made in this tab are applied from the Server Action's reply
+ * (`applyLocal`) and are not flashed when their own event comes back.
+ */
+
+export type ConnectionState = "connecting" | "live" | "offline";
+
+/** How many recent event ids each tab remembers to ignore repeats. */
+const SEEN_LIMIT = 500;
+
+type ChangeListener = (event: Extract<ClientEvent, { type: "lead.changed" }>) => void;
+
+class LeadStore {
+  private patches = new Map<string, LeadSummary>();
+  private hidden = new Set<string>();
+  /** Lead id → id of the remote event that last changed it (drives the flash). */
+  private flashes = new Map<string, string>();
+  private localVersions = new Map<string, number>();
+  private pending = new Map<string, number>();
+  private seen = new Set<string>();
+  private listeners = new Set<() => void>();
+  private changeListeners = new Set<ChangeListener>();
+  connection: ConnectionState = "connecting";
+  lastRemoteAt: number | null = null;
+  private snapshot = 0;
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+  getSnapshot = () => this.snapshot;
+
+  private notify() {
+    this.snapshot++;
+    for (const listener of [...this.listeners]) listener();
+  }
+
+  onChange(listener: ChangeListener) {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
+
+  private put(lead: LeadSummary): boolean {
+    const current = this.patches.get(lead.id);
+    if (current && current.version >= lead.version) return false;
+    this.patches.set(lead.id, lead);
+    this.hidden.delete(lead.id);
+    return true;
+  }
+
+  /**
+   * This tab is about to change a lead. Its own event can arrive before the
+   * Server Action replies; for a few seconds, events for the lead count as ours.
+   */
+  beginLocal(leadId: string) {
+    this.pending.set(leadId, Date.now() + 8000);
+  }
+
+  /** A change this tab made, from the Server Action's reply. */
+  applyLocal(lead: LeadSummary) {
+    this.localVersions.set(lead.id, lead.version);
+    this.pending.delete(lead.id);
+    if (this.put(lead)) this.notify();
+  }
+
+  /** Returns true when the event was new to this tab. */
+  receive(event: ClientEvent): boolean {
+    if (this.seen.has(event.id)) return false;
+    this.seen.add(event.id);
+    // Repeats only arrive shortly after the original (a reconnect replay), so
+    // remembering the latest few hundred ids is enough; drop the oldest.
+    if (this.seen.size > SEEN_LIMIT) {
+      const oldest = this.seen.values().next().value;
+      if (oldest !== undefined) this.seen.delete(oldest);
+    }
+    if (event.type === "lead.hidden") {
+      this.hidden.add(event.leadId);
+      this.patches.delete(event.leadId);
+      this.notify();
+      return true;
+    }
+    const fromHere =
+      (this.localVersions.get(event.lead.id) ?? 0) >= event.lead.version ||
+      (this.pending.get(event.lead.id) ?? 0) > Date.now();
+    this.put(event.lead);
+    if (!fromHere) {
+      this.flashes.set(event.lead.id, event.id);
+      this.lastRemoteAt = Date.now();
+    }
+    this.notify();
+    for (const listener of [...this.changeListeners]) listener(event);
+    return !fromHere;
+  }
+
+  setConnection(state: ConnectionState) {
+    if (this.connection === state) return;
+    this.connection = state;
+    this.notify();
+  }
+
+  latest(lead: LeadSummary): LeadSummary {
+    const patch = this.patches.get(lead.id);
+    return patch && patch.version > lead.version ? patch : lead;
+  }
+  isHidden(id: string) {
+    return this.hidden.has(id);
+  }
+  flashKey(id: string) {
+    return this.flashes.get(id);
+  }
+  /** Changed leads this tab knows about that the server list may not include yet. */
+  patched(): LeadSummary[] {
+    return [...this.patches.values()];
+  }
+}
+
+interface LiveContextValue {
+  store: LeadStore;
+}
+
+const LiveContext = createContext<LiveContextValue | null>(null);
+
+function useStore(): LeadStore {
+  const value = useContext(LiveContext);
+  if (!value) throw new Error("Live hooks need <LiveProvider>.");
+  return value.store;
+}
+
+const REFRESH_AFTER_MS = 700;
+
+export function LiveProvider({ children }: { children: React.ReactNode }) {
+  const store = useMemo(() => new LeadStore(), []);
+  const router = useRouter();
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    let source: EventSource | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let attempts = 0;
+    let stopped = false;
+
+    const scheduleRefresh = () => {
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+      refreshTimer.current = setTimeout(() => router.refresh(), REFRESH_AFTER_MS);
+    };
+
+    const handle = (message: MessageEvent<string>) => {
+      try {
+        const event = JSON.parse(message.data) as ClientEvent;
+        if (store.receive(event)) scheduleRefresh();
+      } catch (error) {
+        console.error("Live updates: unreadable event", error);
+      }
+    };
+
+    const connect = () => {
+      if (stopped) return;
+      store.setConnection("connecting");
+      source = new EventSource("/api/events");
+      source.addEventListener("ready", () => {
+        // Anything missed while disconnected is picked up by a refresh.
+        if (attempts > 0) scheduleRefresh();
+        attempts = 0;
+        store.setConnection("live");
+      });
+      source.addEventListener("lead.changed", handle as EventListener);
+      source.addEventListener("lead.hidden", handle as EventListener);
+      source.onerror = () => {
+        store.setConnection("offline");
+        if (source?.readyState === EventSource.CLOSED) {
+          // The browser gave up (e.g. a 401); try again with a growing delay.
+          source.close();
+          attempts++;
+          retry = setTimeout(connect, Math.min(30_000, 1000 * 2 ** attempts));
+        } else {
+          attempts++;
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      stopped = true;
+      source?.close();
+      if (retry) clearTimeout(retry);
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+    };
+  }, [store, router]);
+
+  return <LiveContext.Provider value={{ store }}>{children}</LiveContext.Provider>;
+}
+
+function useStoreVersion(store: LeadStore) {
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, () => 0);
+}
+
+/**
+ * The server's leads with live changes laid over them. Leads hidden from this
+ * person are dropped; `include` decides whether a changed lead belongs in this
+ * list (e.g. still matches the filter), and lets leads the server list didn't
+ * have join it.
+ */
+export function useLiveLeads(
+  serverLeads: LeadSummary[],
+  include?: (lead: LeadSummary) => boolean,
+  { addNew = true }: { addNew?: boolean } = {},
+): LeadSummary[] {
+  const store = useStore();
+  const version = useStoreVersion(store);
+  return useMemo(() => {
+    void version;
+    const ids = new Set(serverLeads.map((l) => l.id));
+    const merged = serverLeads
+      .filter((l) => !store.isHidden(l.id))
+      .map((l) => store.latest(l))
+      .filter((l) => !include || include(l));
+    if (include && addNew) {
+      for (const lead of store.patched()) {
+        if (!ids.has(lead.id) && include(lead)) merged.push(lead);
+      }
+    }
+    return merged;
+  }, [serverLeads, include, addNew, store, version]);
+}
+
+/** Bumps whenever a teammate changes this lead; use as a React key to replay the flash. */
+export function useFlashKey(leadId: string): string | undefined {
+  const store = useStore();
+  useStoreVersion(store);
+  return store.flashKey(leadId);
+}
+
+/**
+ * True once the server has said this person may no longer see the lead (it
+ * was reassigned to another rep), until a later change shows it again.
+ */
+export function useLeadHidden(leadId: string): boolean {
+  const store = useStore();
+  useStoreVersion(store);
+  return store.isHidden(leadId);
+}
+
+/** Calls `handler` for every lead change this tab hears about. */
+export function useLeadChanges(handler: ChangeListener) {
+  const store = useStore();
+  const ref = useRef(handler);
+  useEffect(() => {
+    ref.current = handler;
+  });
+  useEffect(() => store.onChange((event) => ref.current(event)), [store]);
+}
+
+/** For code that changes leads from this tab: announce the change, then apply the reply. */
+export function useLocalChanges(): {
+  begin: (leadId: string) => void;
+  apply: (lead: LeadSummary) => void;
+} {
+  const store = useStore();
+  const begin = useCallback((leadId: string) => store.beginLocal(leadId), [store]);
+  const apply = useCallback((lead: LeadSummary) => store.applyLocal(lead), [store]);
+  return useMemo(() => ({ begin, apply }), [begin, apply]);
+}
+
+export function useConnection(): { state: ConnectionState; lastRemoteAt: number | null } {
+  const store = useStore();
+  useStoreVersion(store);
+  return { state: store.connection, lastRemoteAt: store.lastRemoteAt };
+}

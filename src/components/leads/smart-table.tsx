@@ -1,0 +1,446 @@
+"use client";
+
+import { startTransition, useCallback, useMemo, useState } from "react";
+import { assignRepAction, bulkChangeStatusAction } from "@/app/actions/leads";
+import { leadQueryToParams, matchesQuery, type LeadQuery, type SortKey } from "@/lib/lead-query";
+import type { LeadPage, LeadSummary, TeamMember } from "@/lib/lead-types";
+import { formatPhone } from "@/lib/phone";
+import { PIPELINE_ORDER, STATUS_META, statusLabel } from "@/lib/statuses";
+import type { LeadStatus } from "@/lib/status-values";
+import { describeDue, easternDate, formatEasternTime } from "@/lib/time";
+import { useFlashKey, useLiveLeads, useLocalChanges } from "@/components/workspace/live";
+import { useToast } from "@/components/workspace/toasts";
+import { useWorkspace } from "@/components/workspace/workspace-provider";
+import { FilterBar, useQueryNavigation } from "./filter-bar";
+import { SavedViews } from "./saved-views";
+import { DoNotCallMark, StatusTag } from "./status";
+
+/**
+ * The lead list as a table: sortable columns, filter chips, search, saved
+ * views, bulk select with a sticky action bar, and Download CSV of the
+ * current filter. Rows update live. On phones each row becomes a card, so
+ * nothing scrolls sideways.
+ */
+
+interface Props {
+  page: LeadPage;
+  query: LeadQuery;
+  today: string;
+  basePath: string;
+  workTabs: string[];
+  team: TeamMember[];
+  canAssign: boolean;
+  userId: string;
+  statusOptions: readonly LeadStatus[];
+  /** Statuses the page always shows (Interested leads); used when no status filter is chosen. */
+  lockedStatuses?: readonly LeadStatus[];
+}
+
+const SORTABLE: { key: SortKey; label: string }[] = [
+  { key: "organization", label: "Organization" },
+  { key: "status", label: "Status" },
+  { key: "rep", label: "Rep" },
+  { key: "tab", label: "Work tab" },
+  { key: "due", label: "Due" },
+];
+
+export function SmartTable({
+  page,
+  query,
+  today,
+  basePath,
+  workTabs,
+  team,
+  canAssign,
+  userId,
+  statusOptions,
+  lockedStatuses,
+}: Props) {
+  const { go, isPending } = useQueryNavigation(basePath);
+  const effectiveQuery = useMemo(
+    () => (lockedStatuses && query.statuses.length === 0 ? { ...query, statuses: [...lockedStatuses] } : query),
+    [query, lockedStatuses],
+  );
+  const include = useCallback((lead: LeadSummary) => matchesQuery(lead, effectiveQuery, today), [effectiveQuery, today]);
+  const rows = useLiveLeads(page.rows, include, { addNew: false });
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const visibleSelected = rows.filter((r) => selected.has(r.id));
+  const allSelected = rows.length > 0 && visibleSelected.length === rows.length;
+  const params = leadQueryToParams(query).toString();
+  const exportParams = leadQueryToParams({ ...effectiveQuery, page: 1 }).toString();
+  const lastPage = Math.max(1, Math.ceil(page.total / page.pageSize));
+
+  const sortBy = (key: SortKey) => {
+    const dir = query.sort === key && query.dir === "asc" ? "desc" : "asc";
+    go({ ...query, sort: key, dir, page: 1 });
+  };
+
+  return (
+    <div className="group">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+        <FilterBar query={query} onChange={go} workTabs={workTabs} team={team} statusOptions={statusOptions} />
+        <div className="mt-0 flex flex-wrap items-center gap-2 sm:mt-5">
+          <SavedViews userId={userId} basePath={basePath} params={params} />
+          <a
+            href={`/api/leads/export${exportParams ? `?${exportParams}` : ""}`}
+            download
+            className="inline-flex min-h-10 items-center rounded-chip bg-carbon px-3 text-sm font-semibold text-sheet"
+          >
+            Download CSV
+          </a>
+        </div>
+      </div>
+
+      <p className="mt-3 text-sm text-copy" aria-live="polite">
+        {page.total === 0
+          ? "No leads"
+          : `${page.total} ${page.total === 1 ? "lead" : "leads"}${lastPage > 1 ? `, page ${page.page} of ${lastPage}` : ""}`}
+        . Do-not-call leads are left out of downloads.
+      </p>
+
+      <div className={`mt-3 transition-opacity ${isPending ? "opacity-60" : ""}`} aria-busy={isPending}>
+        {rows.length === 0 ? (
+          <EmptyState onClear={() => go({ ...query, q: "", statuses: [], workTabs: [], reps: [], due: null, page: 1 })} />
+        ) : (
+          <table className="w-full border-separate border-spacing-0 text-[0.9375rem] max-md:block">
+            <caption className="sr-only">Leads, sorted by {SORTABLE.find((s) => s.key === query.sort)?.label ?? "due date"}</caption>
+            <thead className="max-md:hidden">
+              <tr className="text-left text-sm text-copy">
+                <th scope="col" className="w-10 border-b border-ruling py-2 pl-3">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all leads on this page"
+                    checked={allSelected}
+                    onChange={() =>
+                      setSelected(allSelected ? new Set() : new Set(rows.map((r) => r.id)))
+                    }
+                    className="size-4 accent-carbon"
+                  />
+                </th>
+                {SORTABLE.map((col) => (
+                  <th
+                    key={col.key}
+                    scope="col"
+                    aria-sort={query.sort === col.key ? (query.dir === "asc" ? "ascending" : "descending") : "none"}
+                    className={[
+                      "border-b border-ruling py-1 font-normal",
+                      col.key === "tab" ? "max-lg:hidden" : "",
+                    ].join(" ")}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => sortBy(col.key)}
+                      className="inline-flex min-h-9 items-center gap-1 rounded-chip px-2 hover:bg-wash hover:text-carbon"
+                    >
+                      {col.label}
+                      <SortMark active={query.sort === col.key} dir={query.dir} />
+                    </button>
+                  </th>
+                ))}
+                <th scope="col" className="border-b border-ruling px-2 py-2 font-normal max-xl:hidden">
+                  Next step
+                </th>
+                <th scope="col" className="border-b border-ruling px-2 py-2 font-normal max-xl:hidden">
+                  Phone
+                </th>
+              </tr>
+            </thead>
+            <tbody className="max-md:flex max-md:flex-col max-md:gap-2">
+              {rows.map((lead) => (
+                <LeadRow
+                  key={lead.id}
+                  lead={lead}
+                  today={today}
+                  selected={selected.has(lead.id)}
+                  onSelect={(on) =>
+                    setSelected((current) => {
+                      const next = new Set(current);
+                      if (on) next.add(lead.id);
+                      else next.delete(lead.id);
+                      return next;
+                    })
+                  }
+                />
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {lastPage > 1 ? (
+        <nav aria-label="Pages" className="mt-4 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            disabled={page.page <= 1}
+            onClick={() => go({ ...query, page: page.page - 1 })}
+            className="min-h-11 rounded-chip border border-ruling bg-sheet px-4 text-sm font-semibold disabled:opacity-50"
+          >
+            Previous page
+          </button>
+          <span className="text-sm text-copy">
+            Page {page.page} of {lastPage}
+          </span>
+          <button
+            type="button"
+            disabled={page.page >= lastPage}
+            onClick={() => go({ ...query, page: page.page + 1 })}
+            className="min-h-11 rounded-chip border border-ruling bg-sheet px-4 text-sm font-semibold disabled:opacity-50"
+          >
+            Next page
+          </button>
+        </nav>
+      ) : null}
+
+      {visibleSelected.length > 0 ? (
+        <BulkBar
+          leads={visibleSelected}
+          team={team}
+          canAssign={canAssign}
+          statusOptions={PIPELINE_ORDER}
+          onDone={() => setSelected(new Set())}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function SortMark({ active, dir }: { active: boolean; dir: "asc" | "desc" }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 12 12" className={`size-3 ${active ? "text-carbon" : "opacity-30"}`} fill="currentColor">
+      {active && dir === "desc" ? <path d="M2 4h8L6 9z" /> : <path d="M2 8h8L6 3z" />}
+    </svg>
+  );
+}
+
+function LeadRow({
+  lead,
+  today,
+  selected,
+  onSelect,
+}: {
+  lead: LeadSummary;
+  today: string;
+  selected: boolean;
+  onSelect: (on: boolean) => void;
+}) {
+  const { openLead } = useWorkspace();
+  const flashKey = useFlashKey(lead.id);
+  const overdue = lead.dueDate !== null && lead.dueDate < today && !lead.doNotCall && lead.status !== "not_interested";
+  const agreedToday = lead.agreedTime && easternDate(new Date(lead.agreedTime)) === today;
+  const cell = "border-b border-ruling px-2 py-2.5 align-top max-md:border-0 max-md:p-0";
+
+  return (
+    <tr
+      key={flashKey}
+      data-lead-row={lead.id}
+      className={[
+        "bg-sheet max-md:relative max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-1 max-md:rounded-panel max-md:p-3 max-md:pl-11",
+        selected ? "bg-wash" : "hover:bg-pad",
+        flashKey ? "animate-flash" : "",
+      ].join(" ")}
+    >
+      <td className={`${cell} w-10 pl-3 max-md:absolute max-md:top-3.5 max-md:left-3`}>
+        <input
+          type="checkbox"
+          aria-label={`Select ${lead.organizationName}`}
+          checked={selected}
+          onChange={(event) => onSelect(event.target.checked)}
+          className="size-4 accent-carbon"
+        />
+      </td>
+      <td className={`${cell} max-md:col-span-2`}>
+        <button
+          type="button"
+          onClick={() => openLead(lead.id)}
+          className="text-left font-semibold break-words underline-offset-2 hover:underline"
+        >
+          {lead.organizationName}
+        </button>
+        <p className="text-sm text-copy">
+          {lead.personName ?? "No contact name"}
+          {lead.doNotCall ? (
+            <span className="ml-2 align-middle">
+              <DoNotCallMark />
+            </span>
+          ) : null}
+        </p>
+      </td>
+      <td className={`${cell} whitespace-nowrap`} data-cell="status">
+        <StatusTag status={lead.status} />
+      </td>
+      <td className={`${cell} max-md:text-right max-md:text-sm max-md:text-copy`}>
+        {lead.assignedRepName ?? <span className="text-copy">Unassigned</span>}
+      </td>
+      <td className={`${cell} max-lg:hidden`}>{lead.workTab ?? <span className="text-copy">None</span>}</td>
+      <td className={`${cell} whitespace-nowrap max-md:text-sm`}>
+        {agreedToday ? (
+          <span className="font-semibold">{formatEasternTime(lead.agreedTime!)} ET</span>
+        ) : lead.dueDate ? (
+          <span className={overdue ? "font-semibold text-stop" : ""}>{describeDue(lead.dueDate, today)}</span>
+        ) : (
+          <span className="text-copy">No due date</span>
+        )}
+      </td>
+      <td className={`${cell} max-w-56 max-xl:hidden`}>
+        <span className="line-clamp-2">{lead.nextStep ?? ""}</span>
+      </td>
+      <td className={`${cell} whitespace-nowrap tabular-nums max-xl:hidden`}>
+        {lead.doNotCall ? null : formatPhone(lead.phone)}
+      </td>
+    </tr>
+  );
+}
+
+function EmptyState({ onClear }: { onClear: () => void }) {
+  return (
+    <div className="rounded-panel border border-dashed border-ruling bg-sheet px-5 py-10 text-center">
+      <p className="text-base font-semibold">No leads match these filters</p>
+      <p className="mt-1 text-sm text-copy">Clear the filters, or search for an organization, a person or a phone number.</p>
+      <button type="button" onClick={onClear} className="mt-4 min-h-11 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet">
+        Clear filters
+      </button>
+    </div>
+  );
+}
+
+function BulkBar({
+  leads,
+  team,
+  canAssign,
+  statusOptions,
+  onDone,
+}: {
+  leads: LeadSummary[];
+  team: TeamMember[];
+  canAssign: boolean;
+  statusOptions: readonly LeadStatus[];
+  onDone: () => void;
+}) {
+  const toast = useToast();
+  const local = useLocalChanges();
+  const [status, setStatus] = useState<LeadStatus | "">("");
+  const [rep, setRep] = useState<string>("");
+  const [busy, setBusy] = useState(false);
+  const ids = leads.map((l) => l.id);
+  const count = `${leads.length} ${leads.length === 1 ? "lead" : "leads"}`;
+
+  const applyStatus = () => {
+    if (!status) return;
+    setBusy(true);
+    startTransition(async () => {
+      ids.forEach((id) => local.begin(id));
+      const result = await bulkChangeStatusAction(ids, status);
+      setBusy(false);
+      if (!result.ok) {
+        toast({ message: result.error, tone: "error" });
+        return;
+      }
+      result.data.changed.forEach(local.apply);
+      const refused = result.data.refused.length;
+      toast({
+        message: `Moved ${result.data.changed.length} of ${count} to ${statusLabel(status)}.${refused ? ` ${refused} couldn't be changed: they belong to another rep or no longer exist.` : ""}`,
+        tone: refused ? "error" : "done",
+      });
+      onDone();
+    });
+  };
+
+  const applyRep = () => {
+    if (!rep) return;
+    setBusy(true);
+    const repId = rep === "unassigned" ? null : rep;
+    startTransition(async () => {
+      ids.forEach((id) => local.begin(id));
+      const result = await assignRepAction(ids, repId);
+      setBusy(false);
+      if (!result.ok) {
+        toast({ message: result.error, tone: "error" });
+        return;
+      }
+      result.data.forEach(local.apply);
+      const name = repId ? team.find((t) => t.id === repId)?.name ?? "the rep" : null;
+      const done = result.data.length;
+      const which = done === leads.length ? count : `${done} of ${count}`;
+      const gone = leads.length - done;
+      toast({
+        message: `${name ? `Assigned ${which} to ${name}.` : `Unassigned ${which}.`}${gone ? ` ${gone} no longer exist.` : ""}`,
+        tone: gone ? "error" : "done",
+      });
+      onDone();
+    });
+  };
+
+  return (
+    <div
+      role="region"
+      aria-label="Selected leads"
+      className="sticky bottom-3 z-30 mt-4 flex animate-rise flex-col gap-2 rounded-panel bg-carbon p-3 text-sheet shadow-[0_12px_32px_rgb(18_21_49/0.3)] sm:flex-row sm:flex-wrap sm:items-center"
+    >
+      <p className="font-semibold sm:mr-2">{count} selected</p>
+      <div className="flex min-w-0 gap-2">
+        <label className="sr-only" htmlFor="bulk-status">
+          New status
+        </label>
+        <select
+          id="bulk-status"
+          value={status}
+          onChange={(event) => setStatus(event.target.value as LeadStatus | "")}
+          className="min-h-10 min-w-0 flex-1 rounded-chip bg-sheet px-2 text-sm text-carbon"
+        >
+          <option value="">Change status to</option>
+          {statusOptions.map((s) => (
+            <option key={s} value={s}>
+              {STATUS_META[s].label}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          disabled={!status || busy}
+          onClick={applyStatus}
+          className="min-h-10 shrink-0 rounded-chip border border-sheet/40 px-3 text-sm font-semibold disabled:opacity-50"
+        >
+          Change status
+        </button>
+      </div>
+      {canAssign ? (
+        <div className="flex min-w-0 gap-2">
+          <label className="sr-only" htmlFor="bulk-rep">
+            Rep
+          </label>
+          <select
+            id="bulk-rep"
+            value={rep}
+            onChange={(event) => setRep(event.target.value)}
+            className="min-h-10 min-w-0 flex-1 rounded-chip bg-sheet px-2 text-sm text-carbon"
+          >
+            <option value="">Assign to</option>
+            <option value="unassigned">Nobody (unassign)</option>
+            {team
+              .filter((t) => t.status === "approved")
+              .map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+          </select>
+          <button
+            type="button"
+            disabled={!rep || busy}
+            onClick={applyRep}
+            className="min-h-10 shrink-0 rounded-chip border border-sheet/40 px-3 text-sm font-semibold disabled:opacity-50"
+          >
+            Assign rep
+          </button>
+        </div>
+      ) : null}
+      <button
+        type="button"
+        onClick={onDone}
+        className="min-h-10 rounded-chip px-3 text-sm font-semibold underline-offset-2 hover:underline sm:ml-auto"
+      >
+        Clear selection
+      </button>
+    </div>
+  );
+}

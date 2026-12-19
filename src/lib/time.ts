@@ -1,0 +1,156 @@
+/**
+ * US Eastern time helpers. The CRM stores instants in UTC and shows them in
+ * America/New_York (docs/architecture.md, "Time"). Due dates are calendar
+ * dates (YYYY-MM-DD) and are compared with "today" in Eastern time.
+ *
+ * Pure functions on Intl only, safe on the server and in the browser.
+ */
+
+export const EASTERN = "America/New_York";
+
+const partsFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: EASTERN,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+
+export interface EasternParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+/** The wall-clock date and time in Eastern for an instant. */
+export function easternParts(instant: Date): EasternParts {
+  const parts: Record<string, string> = {};
+  for (const part of partsFormatter.formatToParts(instant)) parts[part.type] = part.value;
+  return {
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
+    hour: Number(parts.hour) % 24,
+    minute: Number(parts.minute),
+    second: Number(parts.second),
+  };
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** The Eastern calendar date of an instant, as YYYY-MM-DD. */
+export function easternDate(instant: Date = new Date()): string {
+  const p = easternParts(instant);
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+}
+
+/** Minutes Eastern time is ahead of UTC at that instant (-300 in winter, -240 in summer). */
+export function easternOffsetMinutes(instant: Date): number {
+  const p = easternParts(instant);
+  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  return Math.round((asUtc - Math.floor(instant.getTime() / 1000) * 1000) / 60_000);
+}
+
+/**
+ * The instant at which an Eastern wall-clock time happens, e.g.
+ * easternInstant("2026-12-19", 9, 30) is 14:30 UTC. Handles daylight saving.
+ */
+export function easternInstant(date: string, hour = 0, minute = 0): Date {
+  const [y, m, d] = date.split("-").map(Number);
+  const guess = Date.UTC(y, m - 1, d, hour, minute);
+  // Two passes settle the offset even on the day the clocks change.
+  let instant = new Date(guess - easternOffsetMinutes(new Date(guess)) * 60_000);
+  instant = new Date(guess - easternOffsetMinutes(instant) * 60_000);
+  return instant;
+}
+
+/** Midnight at the start of the Eastern day containing `instant`. */
+export function startOfEasternDay(instant: Date = new Date()): Date {
+  return easternInstant(easternDate(instant));
+}
+
+/** Adds whole days to a YYYY-MM-DD date. */
+export function addDays(date: string, days: number): string {
+  const [y, m, d] = date.split("-").map(Number);
+  const next = new Date(Date.UTC(y, m - 1, d + days));
+  return `${next.getUTCFullYear()}-${pad(next.getUTCMonth() + 1)}-${pad(next.getUTCDate())}`;
+}
+
+/** Whole days from `from` to `to` (both YYYY-MM-DD); negative when `to` is earlier. */
+export function daysBetween(from: string, to: string): number {
+  const [fy, fm, fd] = from.split("-").map(Number);
+  const [ty, tm, td] = to.split("-").map(Number);
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000);
+}
+
+const timeFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: EASTERN,
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+/** "9:30 AM" in Eastern. */
+export function formatEasternTime(instant: Date | string): string {
+  return timeFormatter.format(new Date(instant));
+}
+
+const dayFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: EASTERN,
+  weekday: "long",
+  month: "long",
+  day: "numeric",
+});
+
+/** "Friday, December 19" in Eastern. */
+export function formatEasternDay(instant: Date | string): string {
+  return dayFormatter.format(new Date(instant));
+}
+
+const shortDateFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC",
+  month: "short",
+  day: "numeric",
+});
+
+/** "Dec 19" for a YYYY-MM-DD date. */
+export function formatShortDate(date: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return shortDateFormatter.format(new Date(Date.UTC(y, m - 1, d)));
+}
+
+/**
+ * How a due date reads relative to today: "Today", "Tomorrow", "Yesterday",
+ * "3 days overdue", "In 4 days", or the date itself further out.
+ */
+export function describeDue(dueDate: string, today: string): string {
+  const diff = daysBetween(today, dueDate);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Tomorrow";
+  if (diff === -1) return "Yesterday";
+  if (diff < 0) return `${-diff} days overdue`;
+  if (diff < 7) return `In ${diff} days`;
+  return formatShortDate(dueDate);
+}
+
+/** "YYYY-MM-DD HH:mm" in Eastern, the CSV "Agreed time (ET)" format. */
+export function formatEasternCsv(instant: Date): string {
+  const p = easternParts(instant);
+  return `${p.year}-${pad(p.month)}-${pad(p.day)} ${pad(p.hour)}:${pad(p.minute)}`;
+}
+
+/** "just now", "4 min ago", "2 h ago", or the Eastern time for older moments. */
+export function describeAgo(instant: Date | string, now: Date = new Date()): string {
+  const seconds = Math.round((now.getTime() - new Date(instant).getTime()) / 1000);
+  if (seconds < 45) return "just now";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 12) return `${hours} h ago`;
+  return formatEasternTime(instant);
+}

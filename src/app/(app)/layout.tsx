@@ -1,0 +1,75 @@
+import { Suspense } from "react";
+import { AccountArea, AccountAreaFallback } from "@/components/auth/account-area";
+import { ApprovedOnly } from "@/components/auth/approved-only";
+import { Brand } from "@/components/shell/brand";
+import { MobileNav } from "@/components/shell/mobile-nav";
+import { PageSkeleton } from "@/components/shell/page";
+import { SectionNav } from "@/components/shell/section-nav";
+import { DesktopTopBar, EasternClock, LiveSignal, SearchButton } from "@/components/shell/top-bar";
+import { WorkspaceProvider } from "@/components/workspace/workspace-provider";
+
+/**
+ * Shell for every signed-in section: a sidebar and a top bar (search, live
+ * signal, Eastern clock) on desktop (lg and up); on phones and tablets a top
+ * bar with Search and a "Menu" drawer. WorkspaceProvider adds live updates,
+ * the lead slide-over, the command palette, toasts and keyboard shortcuts.
+ *
+ * Sign-in gate: only approved users see the page content. Signed-out visitors
+ * are sent to /sign-in (by src/proxy.ts when they have no session cookie at
+ * all, otherwise by ApprovedOnly), pending users to /pending, and disabled
+ * users are signed out. The session is read inside <Suspense> boundaries so
+ * the static parts of the shell still prerender (Cache Components).
+ */
+export default function AppLayout({ children }: { children: React.ReactNode }) {
+  const account = (
+    <Suspense fallback={<AccountAreaFallback />}>
+      <AccountArea />
+    </Suspense>
+  );
+
+  return (
+    <WorkspaceProvider>
+      <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_minmax(0,1fr)]">
+        <a
+          href="#main"
+          className="sr-only z-50 rounded-chip bg-carbon px-4 py-3 text-sm font-semibold text-sheet focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
+        >
+          Skip to content
+        </a>
+
+        <aside className="hidden bg-sheet lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:border-r lg:border-ruling">
+          <div className="px-4 pt-3 pb-3">
+            <Brand />
+          </div>
+          {/* The section list scrolls on short screens; the account stays in view. */}
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <SectionNav />
+          </div>
+          <div className="shrink-0">{account}</div>
+        </aside>
+
+        <div className="flex min-w-0 flex-col">
+          <header className="sticky top-0 z-20 border-b border-ruling bg-sheet lg:hidden">
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+              <Brand />
+              <div className="flex items-center gap-2">
+                <SearchButton compact />
+                <MobileNav account={account} />
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-3 border-t border-ruling px-3 py-1">
+              <LiveSignal />
+              <EasternClock />
+            </div>
+          </header>
+          <DesktopTopBar />
+          <main id="main" tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
+            <Suspense fallback={<PageSkeleton />}>
+              <ApprovedOnly>{children}</ApprovedOnly>
+            </Suspense>
+          </main>
+        </div>
+      </div>
+    </WorkspaceProvider>
+  );
+}
