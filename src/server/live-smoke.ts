@@ -6,7 +6,8 @@
  * instances would (each with its own pool and its own LISTEN connection), on
  * a private channel of its own so running app instances never see its
  * events. It publishes through one and requires the other to receive each
- * event within 2 seconds, rebuilt from the database as a real instance would:
+ * event within the budget (2 seconds, or LIVE_SMOKE_WITHIN_MS), rebuilt from
+ * the database as a real instance would:
  *
  *   - users.changed, both ways;
  *   - lead.changed for the latest timeline entry of a lead (re-reads the lead
@@ -14,13 +15,20 @@
  *   - leads.imported for the latest import (re-reads its reassignments), if
  *     there is one.
  *
+ * The budget measures delivery, not connection set-up: before the timed checks
+ * both sides warm up (a `select 1` through each pool, then one untimed event
+ * each way on the private channel), and right before each check both pools run
+ * `select 1` again, since pg closes connections idle for 10 s. A check that
+ * misses the budget keeps waiting a while and says whether the event arrived
+ * late (slow link) or never (lost).
+ *
  * It also checks that neither side receives its own event twice. It writes
  * nothing to the database. Exit code 0 when everything passed, 1 otherwise.
  * Needs DATABASE_URL (see docs/deployment.md for running it against Railway).
  */
 import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { desc, eq, isNull } from "drizzle-orm";
+import { desc, eq, isNull, sql } from "drizzle-orm";
 import { createDatabase, describeDatabase, type DatabaseHandle } from "@/db/client";
 import { loadScriptEnv } from "@/db/load-env";
 import { importBatches, leadStatusHistory, leads } from "@/db/schema";
@@ -28,8 +36,20 @@ import type { WorkspaceEvent } from "./events";
 import type { PostgresTransport } from "./events-postgres";
 import { createPostgresTransport, rehydrateEvent } from "./live-transport";
 
-const WITHIN_MS = 2_000;
+const DEFAULT_WITHIN_MS = 2_000;
 const START_TIMEOUT_MS = 15_000;
+const WARM_UP_TIMEOUT_MS = 15_000;
+/** After a missed budget, how much longer to wait to tell "late" from "lost". */
+const LATE_WAIT_MS = 10_000;
+
+/** The per-check budget: LIVE_SMOKE_WITHIN_MS (a positive whole number of ms) or 2000. */
+function parseWithinMs(value: string | undefined): number | null {
+  if (value === undefined || value.trim() === "") return DEFAULT_WITHIN_MS;
+  const n = Number(value.trim());
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+let withinMs = DEFAULT_WITHIN_MS;
 const quiet = { info: () => {}, warn: console.warn, error: console.error };
 
 interface Side {
@@ -37,16 +57,22 @@ interface Side {
   handle: DatabaseHandle;
   transport: PostgresTransport;
   received: WorkspaceEvent[];
+  /** When each event id first reached this side's listener (Date.now()). */
+  arrivedAt: Map<string, number>;
 }
 
 function openSide(name: string, connectionString: string, channel: string): Side {
   const handle = createDatabase({ driver: "pg", connectionString });
   const received: WorkspaceEvent[] = [];
+  const arrivedAt = new Map<string, number>();
   // The same wiring as a server instance (createPostgresTransport), on this
   // side's own pool and a private channel.
   const transport = createPostgresTransport(connectionString, { db: async () => handle.db, channel, log: quiet });
-  transport.subscribe((event) => received.push(event));
-  return { name, handle, transport, received };
+  transport.subscribe((event) => {
+    if (!arrivedAt.has(event.id)) arrivedAt.set(event.id, Date.now());
+    received.push(event);
+  });
+  return { name, handle, transport, received, arrivedAt };
 }
 
 async function waitFor(check: () => boolean, ms: number): Promise<boolean> {
@@ -65,16 +91,31 @@ function report(name: string, ok: boolean, detail: string): void {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}: ${detail}`);
 }
 
-/** Publishes through `from`; `to` must receive the same event within 2 s. */
+/** A live connection in each side's pool (untimed), so a check times delivery only. */
+async function warmPools(...sides: Side[]): Promise<void> {
+  await Promise.all(sides.map((side) => side.handle.db.execute(sql`select 1`)));
+}
+
+/** Publishes through `from`; `to` must receive the same event within the budget. */
 async function check(name: string, from: Side, to: Side, event: WorkspaceEvent): Promise<void> {
+  await warmPools(from, to);
   const started = Date.now();
   from.transport.publish(event);
-  const arrived = await waitFor(() => to.received.some((e) => e.id === event.id), WITHIN_MS);
-  const ms = Date.now() - started;
-  if (!arrived) {
-    report(name, false, `${to.name} did not receive it within ${WITHIN_MS} ms`);
+  // Judged on the time the listener got it, not on when the poll noticed.
+  await waitFor(() => to.arrivedAt.has(event.id), withinMs);
+  if (!to.arrivedAt.has(event.id) || to.arrivedAt.get(event.id)! - started > withinMs) {
+    await waitFor(() => to.arrivedAt.has(event.id), LATE_WAIT_MS);
+    const at = to.arrivedAt.get(event.id);
+    report(
+      name,
+      false,
+      at === undefined
+        ? `${to.name} did not receive it within ${withinMs} ms, nor in the ${LATE_WAIT_MS} ms after (lost)`
+        : `${to.name} did not receive it within ${withinMs} ms; it arrived late, after ${at - started} ms`,
+    );
     return;
   }
+  const ms = to.arrivedAt.get(event.id)! - started;
   // Give a duplicate the chance to show up before counting.
   await new Promise((resolve) => setTimeout(resolve, 300));
   const atTarget = to.received.filter((e) => e.id === event.id);
@@ -97,8 +138,16 @@ async function main(): Promise<number> {
     console.error("live:smoke needs DATABASE_URL (a Postgres database). See docs/deployment.md.");
     return 1;
   }
+  const within = parseWithinMs(process.env.LIVE_SMOKE_WITHIN_MS);
+  if (within === null) {
+    console.error(`LIVE_SMOKE_WITHIN_MS must be a positive whole number of milliseconds (got "${process.env.LIVE_SMOKE_WITHIN_MS}").`);
+    return 1;
+  }
+  withinMs = within;
   const channel = `properlypr_live_smoke_${randomBytes(6).toString("hex")}`;
-  console.log(`Live updates smoke test on ${describeDatabase({ driver: "pg", connectionString })}, channel ${channel}`);
+  console.log(
+    `Live updates smoke test on ${describeDatabase({ driver: "pg", connectionString })}, channel ${channel}, budget ${withinMs} ms per check`,
+  );
 
   const a = openSide("A", connectionString, channel);
   const b = openSide("B", connectionString, channel);
@@ -114,6 +163,23 @@ async function main(): Promise<number> {
       return 1;
     }
     report("listen", true, "two independent connections are listening");
+
+    // Warm-up, untimed: open each pool's connection, then one event each way.
+    const warmStarted = Date.now();
+    await warmPools(a, b);
+    const poolsMs = Date.now() - warmStarted;
+    for (const [from, to] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      const id = crypto.randomUUID();
+      from.transport.publish({ type: "users.changed", id, pendingCount: 0, subjectId: null });
+      if (!(await waitFor(() => to.received.some((e) => e.id === id), WARM_UP_TIMEOUT_MS))) {
+        report("warm-up", false, `an event from ${from.name} did not reach ${to.name} within ${WARM_UP_TIMEOUT_MS} ms`);
+        return 1;
+      }
+    }
+    console.log(`Warm-up took ${Date.now() - warmStarted} ms (pools ${poolsMs} ms, one event each way after that); timed checks follow.`);
 
     await check("users.changed", a, b, {
       type: "users.changed",
