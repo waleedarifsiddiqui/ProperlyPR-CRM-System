@@ -12,10 +12,11 @@ What gets built, in what order. Phases come from `decisions.md`. Each unit is bu
 | 1.3 | Admin user management: approve/reject pending users, add/remove users, change role and permissions | done (PASS WITH NOTES, 2026-12-19) |
 | 1.4 | Data model + CSV import of organizations: parse the 24-column CSV, normalise phones, match reps by first name, create review items for unmatched reps, missing phones, shared phones and bad rows | done (PASS WITH NOTES, PASS WITH NOTES, FAIL, PASS WITH NOTES, 2026-12-19) |
 | 1.5 | Organizations list: search, filter by work tab and rep, bulk select, assign rep, Download CSV, organization detail. Also carries the 1.4 decision: a row with an unreadable Revenue is imported with revenue blank | done (FAIL then PASS WITH NOTES, 2026-12-19) |
-| 1.6 | Lead record: manual status change with history, do-not-call, notes; Interested leads list | todo |
-| 1.7 | Review, Do Not Call and Trash sections (soft delete and restore) | todo |
+| 1.6 | Lead record: edit next step / due date / agreed time / work tab, status change with a note, "Mark do not call" from the record, Interested list; rep permissions decided 2026-12-19 (CSV import for reps, edit own + unassigned, "Assign to me"); root-cause fix for the flaky phone board test | doing |
+| 1.7 | Review, Do Not Call and Trash sections (soft delete and restore), plus "Add organization" by hand. Permissions (decisions.md, 2026-12-19): reps delete single records they can edit and restore their own deletions; admins bulk delete and restore anything; clearing do-not-call is admin-only; CSV import, edit-unassigned and claim-lead for reps land in 1.6 | todo |
 | 1.8 | Today and pipeline view; mock data seed | todo |
 | 1.9 | Push to GitHub (only when the user asks) | todo |
+| 1.10 | Live updates across server instances: Postgres LISTEN/NOTIFY transport for the event bus (needed on Vercel before real use; `docs/architecture.md`, Live updates) | todo |
 
 ## Phase 2: JustCall
 
@@ -26,30 +27,60 @@ What gets built, in what order. Phases come from `decisions.md`. Each unit is bu
 | 2.3 | Calls tab; transcripts, AI notes and recordings on the lead | todo |
 | 2.4 | Export to JustCall (refused for do-not-call leads, done rule 5) | todo |
 | 2.5 | Secure N8N endpoint for pushing notes | todo |
+| 2.6 | Click-to-call / Sales Dialer from the record and Today through JustCall (refused for do-not-call leads, done rule 5); moved up from Later | todo |
 
-## Phase 3: Reporting
-
-| # | Unit | Status |
-| --- | --- | --- |
-| 3.1 | Overview | todo |
-| 3.2 | Sales Analytics | todo |
-| 3.3 | Forecast | todo |
-
-## Phase 4: Messaging
+## Phase 3: Daily work (added 2026-12-19 from the CRM feature comparison, `docs/crm-feature-gap.md`)
 
 | # | Unit | Status |
 | --- | --- | --- |
-| 4.1 | Emails due and Sales inbox | todo |
-| 4.2 | Email from the lead record with history (provider: open question) | todo |
-| 4.3 | Twilio SMS from the lead record with history | todo |
+| 3.1 | Tasks and reminders: a task list per rep (call back, send info, custom), due dates, overdue on Today, in-app notification bell; email reminders once phase 5 picks a provider | todo |
+| 3.2 | Notifications: lead assigned to you, mention, overdue follow-up, review item on your lead; in-app first, email/push later | todo |
+| 3.3 | Lead assignment rules: round-robin and by work tab/industry, applied on import and to unassigned leads; admins configure, reps see the result | todo |
+| 3.4 | Duplicate detection and merge for records added or edited by hand (admins merge, done rule: do-not-call survives a merge); tags/labels on organizations | todo |
+| 3.5 | Comments with @mentions on a record, with a notification to the mentioned user | todo |
+| 3.6 | Files and attachments on a record (storage provider: open question) | todo |
+
+## Phase 4: Reporting
+
+| # | Unit | Status |
+| --- | --- | --- |
+| 4.1 | Deal value, expected close date and probability on the lead, so reporting and forecast have numbers to work with | todo |
+| 4.2 | Overview | todo |
+| 4.3 | Sales Analytics: pipeline conversion, activity per rep (calls, outcomes, talk time from phase 2) | todo |
+| 4.4 | Forecast (uses 4.1) | todo |
+| 4.5 | Goals / quotas per rep and team, leaderboard | todo |
+
+## Phase 5: Messaging
+
+| # | Unit | Status |
+| --- | --- | --- |
+| 5.1 | Emails due and Sales inbox | todo |
+| 5.2 | Email from the lead record with history, templates and snippets (provider: open question) | todo |
+| 5.3 | Twilio SMS from the lead record with history | todo |
+| 5.4 | Two-way Gmail sync (replies land on the record) and open/click tracking | todo |
+| 5.5 | Sequences / cadences: multi-step follow-up across email, SMS and call tasks that stop on reply; absorbs Nurture (~90-day follow-up); refused for do-not-call leads (done rules 2 and 5) | todo |
+| 5.6 | Meetings: Google Calendar sync and booking links; meetings on the record and Today | todo |
+
+## Phase 6: Platform
+
+| # | Unit | Status |
+| --- | --- | --- |
+| 6.1 | Workflow rules: when X happens, do Y (create task, change status, notify, assign) | todo |
+| 6.2 | Outbound webhooks and a public API so N8N and other tools can react to CRM changes | todo |
+| 6.3 | Global audit log: who changed what, searchable by admins | todo |
+| 6.4 | Full data export (everything, not one list) | todo |
 
 ## Later
 
-Meetings, Nurture (follow-up after ~90 days), Sales Dialer (calls refused for do-not-call leads, done rule 5).
+Lead scoring / AI prioritisation, web forms for inbound leads, custom fields and custom statuses, native mobile app with push, power/predictive dialer (JustCall provides these; the CRM would only export lists).
+
+Ordering note: phases 3–6 are the orchestrator's suggested order (2026-12-19). Phase numbering before this date: Reporting was phase 3 and Messaging phase 4; `decisions.md` still says "phase 4" for the email provider question, which is now phase 5. The user can reorder; 3.1 and 3.2 could be pulled forward after phase 2 if reminders matter more than reporting.
 
 ## Open questions for the user
 
-- Email sending provider (phase 4).
+- Email sending provider (phase 5).
+- File storage provider for attachments (3.6).
+- Whether to pull 3.1 Tasks/reminders and 3.2 Notifications forward, ahead of phase 2 JustCall.
 - CSV import (1.4): re-importing a Download CSV into the same CRM adds a second copy of any organization that has neither EIN nor domain, because the dedupe rule is "same EIN, or same name and domain". Acceptable, or should name alone match when both EIN and domain are empty?
 
 Answered: unreadable Revenue → import the row with revenue blank (2026-12-19, see `decisions.md`; implemented in 1.5).

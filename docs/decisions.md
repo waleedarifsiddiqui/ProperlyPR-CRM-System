@@ -37,3 +37,30 @@ Later: Meetings, Nurture.
 
 ## Open questions (do not decide these; ask the orchestrator)
 - Email sending provider (phase 4).
+
+## Permissions (decided 2026-12-19)
+The user: "I want to make sure that sales rep have the ability to upload spreadsheets delete and etc not just admins" and "look at other crms and see what a sales rep can and cant do with it and do that for me"; approved the matrix below ("yes"). Modelled on HubSpot, Pipedrive, Close, Zoho and Salesforce: a rep works their own and unassigned records, can create and import, deletes single records but not in bulk, cannot move records between owners, and never touches users, settings or compliance flags.
+
+Every approved rep can:
+- See, search and filter their own and unassigned leads.
+- Add an organization by hand (unit 1.7).
+- Import CSV spreadsheets (unit 1.6).
+- Edit organization details and lead fields on their own and unassigned leads (unit 1.6 extends from assigned-only to unassigned too).
+- Change status, add notes and mark do-not-call on their own and unassigned leads.
+- Claim an unassigned lead for themselves ("assign to me", unit 1.6); reassigning between reps still needs the per-user "Can assign reps" switch.
+- Bulk status changes on their own leads.
+- Delete single organizations/leads they can edit to Trash, and restore what they deleted themselves (unit 1.7).
+- Download CSV of what they can see; Export to JustCall (phase 2) follows the same rule, minus do-not-call leads.
+- Resolve review items on their own leads.
+
+Admins only:
+- Reassign leads between reps (or reps with "Can assign reps").
+- Bulk delete; restore anything anyone deleted.
+- Clear do-not-call.
+- Merge duplicates (later).
+- See all import batches, and other reps' organization names in shared-phone review items.
+- Users, approvals, roles, settings, integrations and API keys.
+
+Nobody from the UI: permanent deletion (soft delete only).
+## Hosting
+- Decided 2026-12-19: team test site on Vercel (account waleedarifsiddiquis-projects, auto-deploy from GitHub master) with Postgres on Railway (ProperlyPR workspace). See architecture.md, Database in each environment. Long-term hosting still open.
