@@ -87,6 +87,7 @@ Orchestrator's reading (not the user's words):
 - An organization added by hand by a rep is unassigned by default; the rep can still claim it ("Assign to me"). 1.7 defaulted it to the rep adding it; changed in 2.3c.
 - Restore: already as built in 1.7 (reps restore their own deletions one at a time; bulk restore is admin-only). No change.
 - Hand-added organizations run the import's duplicate and validation checks and their issues become Review items (1.7 only warned; changed in 2.3c).
+- Confirmed after 2.3c (user, 2026-12-20: "both are fine as is"): Download CSV keeps including leads whose outreach is paused by a `dnc_phone` item (only do-not-call leads are left out; a download is not an export to JustCall), and a rep cannot resolve Review items on an organization they added unassigned (the 1.4 rule stays: admins or the assigned rep; the rep can "Assign to me" first or use "Mark do not call").
 ## Permissions (decided 2026-12-19)
 The user: "I want to make sure that sales rep have the ability to upload spreadsheets delete and etc not just admins" and "look at other crms and see what a sales rep can and cant do with it and do that for me"; approved the matrix below ("yes"). Modelled on HubSpot, Pipedrive, Close, Zoho and Salesforce: a rep works their own and unassigned records, can create and import, deletes single records but not in bulk, cannot move records between owners, and never touches users, settings or compliance flags.
 
