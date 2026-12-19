@@ -11,7 +11,7 @@ What gets built, in what order. Phases come from `decisions.md`. Each unit is bu
 | 1.2b | Dynamic workspace (front-end rework): live Today dashboard, pipeline board with drag-to-change-status, command palette, lead slide-over with inline status and timeline, smart data table, live updates without refresh, dark mode; pulls the organizations/leads schema and mock seed forward from 1.4. Rules: `docs/done/dynamic-workspace.md` | done (PASS WITH NOTES x2, 2026-12-19) |
 | 1.3 | Admin user management: approve/reject pending users, add/remove users, change role and permissions | done (PASS WITH NOTES, 2026-12-19) |
 | 1.4 | Data model + CSV import of organizations: parse the 24-column CSV, normalise phones, match reps by first name, create review items for unmatched reps, missing phones, shared phones and bad rows | done (PASS WITH NOTES, PASS WITH NOTES, FAIL, PASS WITH NOTES, 2026-12-19) |
-| 1.5 | Organizations list: search, filter by work tab and rep, bulk select, assign rep, Download CSV, organization detail | doing |
+| 1.5 | Organizations list: search, filter by work tab and rep, bulk select, assign rep, Download CSV, organization detail. Also carries the 1.4 decision: a row with an unreadable Revenue is imported with revenue blank | doing |
 | 1.6 | Lead record: manual status change with history, do-not-call, notes; Interested leads list | todo |
 | 1.7 | Review, Do Not Call and Trash sections (soft delete and restore) | todo |
 | 1.8 | Today and pipeline view; mock data seed | todo |
@@ -50,21 +50,9 @@ Meetings, Nurture (follow-up after ~90 days), Sales Dialer (calls refused for do
 ## Open questions for the user
 
 - Email sending provider (phase 4).
-- CSV import (1.4): a row whose Revenue value can't be read is skipped as invalid (stricter than the brief). Keep, or import the row with Revenue left empty?
 - CSV import (1.4): re-importing a Download CSV into the same CRM adds a second copy of any organization that has neither EIN nor domain, because the dedupe rule is "same EIN, or same name and domain". Acceptable, or should name alone match when both EIN and domain are empty?
 
-## Unit timings
-
-Kept by the orchestrator for every unit (user request, 2026-12-19). Time is the worker's wall-clock from spawn to final report, including its review gate(s).
-
-| Unit | Time | Reviews | Worker tokens | Tool calls |
-| --- | --- | --- | --- | --- |
-| 1.1 App scaffold | 25 min | 1 (PASS WITH NOTES) | 210k | 147 |
-| 1.2 Sign-in | 35 min | 2 (FAIL, PASS WITH NOTES) | 275k | 158 |
-| 1.2b Dynamic workspace | 84 min | 2 (PASS WITH NOTES x2) | 266k | 374 |
-| 1.3 Admin user management | 32 min | 1 (PASS WITH NOTES) | 341k | 214 |
-| 1.4 CSV import | 75 min | 4 (PASS WITH NOTES, PASS WITH NOTES, FAIL, PASS WITH NOTES) | 147k | 286 |
-| Phase 1 so far | 4 h 11 min | 10 | 1.24M | 1,179 |
+Answered: unreadable Revenue → import the row with revenue blank (2026-12-19, see `decisions.md`; implemented in 1.5).
 
 ## Notes from completed units
 

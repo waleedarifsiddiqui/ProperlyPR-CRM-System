@@ -38,3 +38,6 @@ Thumbs.db
 
 # deployment
 .vercel
+
+# team-only notes (unit timings etc.); never published (user request, 2026-12-19)
+/docs/internal/
