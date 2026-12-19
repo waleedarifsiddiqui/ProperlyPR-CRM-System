@@ -31,11 +31,21 @@ To sign in locally:
 3. Set `INITIAL_ADMIN_EMAILS`. The first admins are `waleed@properlypr.com`, `hunza@properlypr.com` and `social@properlypr.com`: the first time each of them signs in, they become an approved admin.
 4. `npm run dev` and open http://localhost:3000. You land on `/sign-in`.
 
-Everyone else at properlypr.com who signs in is created as a pending rep and sees "Waiting for approval" until an admin approves them (admin user management is roadmap unit 1.3). A disabled user is signed out and told so on the sign-in page.
+Everyone else at properlypr.com who signs in is created as a pending rep and sees "Waiting for approval" until an admin approves them (see "Managing users" below). A disabled user is signed out and told so on the sign-in page.
 
 In production, also set `AUTH_URL` to the app's public URL (or `AUTH_TRUST_HOST=true` behind a trusted proxy).
 
 The end-to-end tests don't use Google: `npm run test:e2e` starts its own server with `E2E_AUTH_STUB=1`, which adds a test-only sign-in form. Production builds ignore that variable.
+
+## Managing users
+
+Admins manage people in **Settings > Users** (`/settings/users`). Reps who open it see "Admins only".
+
+- **Approving someone.** When a properlypr.com colleague signs in for the first time, they appear under "Waiting for approval", and admins see a count on Settings in the sidebar and on Today (it updates without a refresh). Choose **Approve as rep** or **Approve as admin**. Their "Waiting for approval" page moves on to Today by itself within a few seconds. **Reject** turns the sign-up down with an optional reason: the account is disabled, so signing in again tells them so rather than putting them back in the queue.
+- **Adding someone ahead of time.** **Add user**, enter their properlypr.com address and pick Rep or Admin. They get straight in the first time they sign in with Google. Any other address (gmail.com, a look-alike domain) is refused.
+- **Changing someone.** Each person's **Actions** menu has Make admin / Make rep, Allow assigning reps / Stop assigning reps (lets a rep use Assign rep on their own and unassigned leads), Disable (signs them out at once and keeps their leads and history), Re-enable, and Remove (only for accounts with no activity, such as an address added by mistake; anyone else is disabled instead).
+- **Safety rails.** You can't demote, disable or remove yourself, and the last admin can't be demoted, disabled or removed, so there is always someone who can manage users.
+- **History.** The bottom of the page lists the latest approvals and changes, and who made them.
 
 ## Checks
 

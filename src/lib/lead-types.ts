@@ -117,4 +117,19 @@ export type ActionResult<T> = { ok: true; data: T } | { ok: false; error: string
 /** A change pushed to open screens over server-sent events. */
 export type ClientEvent =
   | { type: "lead.changed"; id: string; lead: LeadSummary; change: ChangeEntry }
-  | { type: "lead.hidden"; id: string; leadId: string };
+  | { type: "lead.hidden"; id: string; leadId: string }
+  | {
+      /**
+       * User management changed (unit 1.3). `pendingCount` is the number of
+       * people waiting for approval, for admins only (null for everyone else).
+       * `you` means this person's own account changed. `snapshot` marks the
+       * count sent when the stream opens, which is not a change.
+       */
+      type: "users.changed";
+      id: string;
+      pendingCount: number | null;
+      /** The account that changed (admins only; null for everyone else). */
+      subjectId: string | null;
+      you: boolean;
+      snapshot?: boolean;
+    };

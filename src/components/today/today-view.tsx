@@ -7,7 +7,8 @@ import { CLOSED_STATUSES, statusLabel } from "@/lib/statuses";
 import { describeDue, easternDate, easternInstant, easternParts, formatEasternDay, formatEasternTime } from "@/lib/time";
 import { StatusLamp, StatusTag } from "@/components/leads/status";
 import { useNow } from "@/components/shell/top-bar";
-import { useFlashKey, useLeadChanges, useLiveLeads } from "@/components/workspace/live";
+import Link from "next/link";
+import { useFlashKey, useLeadChanges, useLiveLeads, usePendingUsers } from "@/components/workspace/live";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 
 /**
@@ -24,7 +25,44 @@ function isOpen(lead: LeadSummary) {
   return !lead.doNotCall && !CLOSED_STATUSES.has(lead.status);
 }
 
-export function TodayView({ data, scope }: { data: TodayData; scope: "team" | "mine" }) {
+/**
+ * For admins: how many people are waiting for approval, live, with a link to
+ * Settings → Users. Renders nothing when nobody is waiting.
+ */
+function PendingApprovals({ initial }: { initial: number }) {
+  const count = usePendingUsers(initial) ?? 0;
+  if (count <= 0) return null;
+  return (
+    <aside
+      aria-label="Waiting for approval"
+      className="mt-4 flex flex-col gap-2 rounded-panel border border-ruling bg-sheet px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+    >
+      <p className="text-[0.9375rem]">
+        <span className="font-semibold" data-pending-count={count}>
+          {count === 1 ? "1 person is" : `${count} people are`}
+        </span>{" "}
+        waiting for approval to use the CRM.
+      </p>
+      <Link
+        href="/settings/users"
+        className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-chip bg-carbon px-3 text-sm font-semibold text-sheet hover:bg-focus"
+      >
+        Review sign-ups
+      </Link>
+    </aside>
+  );
+}
+
+export function TodayView({
+  data,
+  scope,
+  pendingApprovals = null,
+}: {
+  data: TodayData;
+  scope: "team" | "mine";
+  /** Admins only: people waiting for approval when the page rendered. */
+  pendingApprovals?: number | null;
+}) {
   const now = useNow();
   const agreed = useLiveLeads(data.agreed, isOpen, { addNew: false });
   const dueToday = useLiveLeads(data.dueToday, isOpen, { addNew: false });
@@ -71,6 +109,8 @@ export function TodayView({ data, scope }: { data: TodayData; scope: "team" | "m
           <span className="font-semibold text-carbon">{formatEasternDay(easternInstant(data.today, 12))}.</span> {summary}
         </p>
       </header>
+
+      {pendingApprovals !== null ? <PendingApprovals initial={pendingApprovals} /> : null}
 
       {nextUp ? <NextUp lead={nextUp} now={nowMs} /> : null}
 

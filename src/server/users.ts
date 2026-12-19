@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { users, type User } from "@/db/schema";
 import { decideSignIn, type GoogleClaims, type SignInRefusal } from "./sign-in-policy";
@@ -26,6 +26,9 @@ export interface FindOrCreateOptions {
  *   Workspace.
  * - First sign-in: creates the user. Addresses in INITIAL_ADMIN_EMAILS become
  *   approved admins; everyone else is a pending rep waiting for approval.
+ * - Every accepted sign-in records `lastSignInAt` (shown on Settings → Users).
+ *   A user an admin added ahead of time (pre-approved, unit 1.3) is found
+ *   here and gets straight in.
  * - Later sign-ins: refreshes `name` and `image` from Google. Role and status
  *   are left alone (admins manage them), with one exception: an
  *   INITIAL_ADMIN_EMAILS address still `pending` (e.g. it signed in before the
@@ -59,6 +62,7 @@ export async function findOrCreateUserFromGoogle(
         role: isInitialAdmin ? "admin" : "rep",
         status: isInitialAdmin ? "approved" : "pending",
         approvedAt: isInitialAdmin ? now : null,
+        lastSignInAt: now,
       })
       .onConflictDoNothing({ target: users.email })
       .returning();
@@ -75,6 +79,8 @@ export async function findOrCreateUserFromGoogle(
       name: name ?? current.name,
       image: image ?? current.image,
       updatedAt: now,
+      // A disabled user is refused at sign-in, so that attempt isn't a sign-in.
+      ...(current.status === "disabled" ? {} : { lastSignInAt: now }),
       ...(promote ? { role: "admin" as const, status: "approved" as const, approvedAt: now } : {}),
     })
     .where(eq(users.id, current.id))
@@ -88,6 +94,12 @@ export async function findUserById(db: Database, id: string): Promise<User | nul
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
   const [user] = await db.select().from(users).where(eq(users.id, id)).limit(1);
   return user ?? null;
+}
+
+/** How many people are waiting for an admin to approve them. */
+export async function countPendingUsers(db: Database): Promise<number> {
+  const [row] = await db.select({ n: count() }).from(users).where(eq(users.status, "pending"));
+  return row?.n ?? 0;
 }
 
 /** The user with this email (case-insensitive), or null. */

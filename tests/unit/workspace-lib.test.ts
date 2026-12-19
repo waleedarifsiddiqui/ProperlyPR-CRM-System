@@ -15,7 +15,7 @@ import {
   startOfEasternDay,
 } from "@/lib/time";
 import { canAssignReps, canEditLead, canViewLead } from "@/server/lead-access";
-import { formatSse, InProcessTransport, type WorkspaceEvent } from "@/server/events";
+import { formatSse, InProcessTransport, type LeadChangeEvent, type WorkspaceEvent } from "@/server/events";
 import { areTestRoutesEnabled } from "@/server/test-routes";
 import { parseViews } from "@/components/leads/saved-views";
 
@@ -167,7 +167,7 @@ describe("event bus", () => {
     type: "lead.changed",
     id: "e1",
     lead: { id: "l1", assignedRepId: null } as LeadSummary,
-    change: {} as WorkspaceEvent["change"],
+    change: {} as LeadChangeEvent["change"],
     previousAssignedRepId: null,
   } satisfies WorkspaceEvent;
 

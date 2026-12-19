@@ -61,6 +61,15 @@ export const users = pgTable(
       onDelete: "set null",
     }),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
+    /** Set on every accepted sign-in (src/server/users.ts). Null until the first one. */
+    lastSignInAt: timestamp("last_sign_in_at", { withTimezone: true }),
+    /**
+     * Permission an admin grants a rep: use the Assign-rep actions in the
+     * workspace (on the leads the rep can see). Admins can always assign.
+     */
+    canAssignReps: boolean("can_assign_reps").notNull().default(false),
+    /** Why an admin rejected or disabled this person; cleared when re-enabled. */
+    disabledReason: text("disabled_reason"),
     ...timestamps,
   },
   (table) => [
@@ -75,6 +84,45 @@ export const users = pgTable(
 
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
+
+/** What an admin did to a user account (the Users page history). */
+export const userEventAction = pgEnum("user_event_action", [
+  "added",
+  "approved",
+  "rejected",
+  "role_changed",
+  "permission_changed",
+  "disabled",
+  "enabled",
+  "removed",
+]);
+
+/**
+ * Audit trail of user management (unit 1.3). One row per change, written in
+ * the same transaction as the change. The subject's email is copied so the
+ * history still reads correctly after the user row is removed.
+ */
+export const userEvents = pgTable(
+  "user_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** The admin who made the change. */
+    actorId: uuid("actor_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    /** The account that changed; null once that account is removed. */
+    subjectId: uuid("subject_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    subjectEmail: text("subject_email").notNull(),
+    action: userEventAction("action").notNull(),
+    /** e.g. { role: "admin" }, { from: "rep", to: "admin" }, { reason: "..." }. */
+    details: jsonb("details").$type<Record<string, unknown>>(),
+    ...timestamps,
+  },
+  (table) => [
+    index("user_events_created_idx").on(table.createdAt),
+    index("user_events_subject_idx").on(table.subjectId),
+  ],
+);
+
+export type UserEvent = typeof userEvents.$inferSelect;
 
 // --- Organizations and leads (docs/architecture.md, "Data model") ----------
 

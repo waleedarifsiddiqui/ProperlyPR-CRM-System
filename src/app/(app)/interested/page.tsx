@@ -7,6 +7,7 @@ import { parseLeadQuery } from "@/lib/lead-query";
 import { INTERESTED_STATUSES } from "@/lib/statuses";
 import { easternDate } from "@/lib/time";
 import { requireUser } from "@/server/auth";
+import { canAssignReps } from "@/server/lead-access";
 import { listLeads, listWorkTabs } from "@/server/leads";
 import { listTeam } from "@/server/team";
 
@@ -50,7 +51,7 @@ async function InterestedContent({ searchParams }: Pick<PageProps<"/interested">
         basePath="/interested"
         workTabs={workTabs}
         team={team}
-        canAssign={user.role === "admin"}
+        canAssign={canAssignReps(user)}
         userId={user.id}
         statusOptions={INTERESTED_STATUSES}
         lockedStatuses={INTERESTED_STATUSES}

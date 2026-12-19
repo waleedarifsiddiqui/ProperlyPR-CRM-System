@@ -28,11 +28,13 @@ src/
       settings/users/       Admin user management
     api/                    Route handlers for webhooks and exports
       events/               Live updates (server-sent events), signed-in users only
+      account/status/       Where this browser belongs now (approved, pending, signed out)
       leads/[id]/           One lead with its timeline (the slide-over loads this)
       leads/export/         CSV download of the current filter (24 sample columns)
       search/               Command palette search
-      test/seed, test/fixtures   Test-only (see "Test-only routes")
+      test/seed, test/fixtures, test/users   Test-only (see "Test-only routes")
     actions/leads.ts        Server Actions: change status (one or bulk), add note, assign rep
+    actions/users.ts        Server Actions for Settings → Users
   components/
     shell/                  Sidebar, top bar (live signal, Eastern clock), page frame, theme toggle
     workspace/              Workspace provider: live store (SSE), toasts, command palette,
@@ -48,6 +50,9 @@ src/
                             status (writes history), notes, assign rep, CSV export
     organizations.ts        Organization-level list and lookup
     team.ts  search.ts      Team list for filters; palette search
+    user-admin.ts           Settings → Users: approve, reject, add, roles, permissions,
+                            disable, enable, remove, history (admins only)
+    user-rules.ts           Pure rules: the user-management safety rails
     lead-access.ts          Pure rules: who can see, change and reassign a lead
     events.ts               Event bus for live updates (see "Live updates")
     errors.ts               ForbiddenError, NotFoundError, InvalidInputError, DoNotCallError
@@ -73,7 +78,8 @@ docs/                       Decisions, roadmap, done rules, sample CSVs
 
 All tables have `id` (uuid), `createdAt`, `updatedAt`. Organizations and leads also have `deletedAt` for soft delete.
 
-- **users**: `email` (unique, must end `@properlypr.com`), `name`, `image`, `role` (`admin` | `rep`), `status` (`pending` | `approved` | `disabled`), `approvedBy`, `approvedAt`. First admins come from the `INITIAL_ADMIN_EMAILS` env var: on their first sign-in they are created as approved admins. Everyone else is created `pending`.
+- **users**: `email` (unique, must end `@properlypr.com`), `name`, `image`, `role` (`admin` | `rep`), `status` (`pending` | `approved` | `disabled`), `approvedBy`, `approvedAt`, `lastSignInAt`, `canAssignReps`, `disabledReason`. First admins come from the `INITIAL_ADMIN_EMAILS` env var: on their first sign-in they are created as approved admins. Everyone else is created `pending`, unless an admin added them first (then they are approved already).
+- **user_events**: the user-management audit trail (`actorId`, `subjectId`, `subjectEmail`, `action`, `details`); see "User management".
 - **organizations**: `name`, `industry` (free text; general category for any kind of business), `ein` (optional), `website`, `domain`, `mailingAddress`, `focusArea` (IRS code, optional), `mission`, `reportedRevenueUsd` (optional), `taxPeriod` (optional), `researchNotes`, `researchSource`, `assignedRepId` (FK users, nullable), `importBatchId`.
 - **leads**: `organizationId` (FK; one lead per organization today, but the FK is on the lead so an organization can have many later), `personName`, `contactRole`, `phone` (normalised to 10 digits, nullable), `workingEmail`, `publishedEmailCandidate`, `emailAllowed` (`yes` | `no` | `unknown`), `permissionEvidence`, `workTab`, `status` (the call-outcome statuses in `decisions.md`), `nextStep`, `dueDate`, `agreedTime` (timestamptz), `doNotCall` (bool, set when status becomes Do not call; stays true even if status changes later; a CHECK constraint refuses `status = do_not_call` without the flag), `assignedRepId` (denormalised copy of the organization's rep for fast filtering), `version` (integer bumped on every change, so live clients keep the newest copy of a lead).
 - **lead_status_history**: `leadId`, `kind` (`status_change` | `note` | `assignment`), `fromStatus`, `toStatus`, `changedById` (nullable for system/JustCall), `source` (`manual` | `justcall` | `import`), `note`, `createdAt`. This is the lead's timeline: a note or a rep change writes a row with the status unchanged.
@@ -89,6 +95,21 @@ Phase 2 adds `calls`, `call_recordings`, `unmatched_calls`. Phase 4 adds `messag
 - Rep: sees organizations and leads assigned to them, plus unassigned ones; can change status, notes, do-not-call on their leads; cannot manage users or reassign reps unless an admin grants it.
 - Admin: sees everything, manages users, imports CSVs, assigns reps.
 - Checks live in `src/server/*`. Route layouts repeat the check for redirects, but the server functions are the source of truth.
+
+### User management (unit 1.3)
+
+Settings → Users (`/settings/users`) is admin-only: a rep who opens it sees an "Admins only" page, and every function in `src/server/user-admin.ts` starts with `requireAdmin()`, so a rep calling a Server Action directly gets `ForbiddenError`.
+
+- **Columns on `users`.** `lastSignInAt` (set by `findOrCreateUserFromGoogle` on every accepted sign-in, never for a disabled account), `canAssignReps` (boolean, default false) and `disabledReason` (why an admin rejected or disabled them, cleared on re-enable). Migration `drizzle/0002_user_admin.sql`.
+- **Permissions.** Admins can always assign reps. `canAssignReps` lets a rep use the Assign-rep actions too (`canAssignReps(viewer)` in `src/server/lead-access.ts`, checked by `assignRep` in `src/server/leads.ts` and used for the bulk bar and the slide-over). It never widens what the rep can see: `writeLeadChange` still only lets them change their own and unassigned leads, so they can hand their leads on or pick up unassigned ones, not take another rep's.
+- **Actions.** Approve (as rep or admin), reject, change role, allow or stop assigning reps, disable, re-enable, remove and add. Each runs in one transaction that locks the approved admins' rows, re-checks that the caller is still one of them (a demoted admin's stale page can't act), locks the account being changed, applies the rails below and writes one `user_events` row.
+- **Reject** disables the account with the reason rather than deleting it. A pending person has no activity to lose, but deleting the row would put them straight back in the queue on their next sign-in; disabled, they see "Your account has been disabled", and an admin can re-enable or remove them later.
+- **Remove** deletes the row only when nothing points at the person (assigned leads or organizations, timeline entries, imports, resolved review items, admin actions). Otherwise it is refused with a pointer to Disable, which keeps their name on their history. It is for mistakes: a mistyped address, someone added by accident.
+- **Add user.** An admin enters an address and a role; the row is created approved, so that person gets straight in on their first Google sign-in (which still needs a verified properlypr.com Workspace account). The address must pass `isAllowedEmail` in `src/server/sign-in-policy.ts`, the same check the sign-in uses (done rule 1); anything else is refused with the sign-in's message, and the `users_email_properlypr` CHECK refuses it in the database as well. Adding someone already waiting approves them with that role.
+- **Safety rails** (`src/server/user-rules.ts`, pure and unit-tested): an admin can't demote, disable or remove themselves, and the last approved admin can't be demoted, disabled or removed. With the admin rows locked and the caller re-checked inside the transaction, two admins acting at once can't leave the CRM without an admin.
+- **Audit.** `user_events` (`actorId`, `subjectId`, `subjectEmail`, `action`, `details`, timestamps) records added, approved, rejected, role_changed, permission_changed, disabled, enabled and removed. The subject's email is copied so a removed account's history still reads. The Users page shows the latest 30 as sentences ("Waleed approved Sehar as a rep.").
+- **Live.** Every change, and every new sign-up (the `signIn` callback), publishes `users.changed` with the number of people waiting. `/api/events` sends admins that count when the stream opens and on each change (the badge on Settings in the sidebar, the notice on Today, the count on `/settings`), and their open Users page refreshes itself with the changed row flashing. The person whose account changed is told too (`you: true`): their screens ask `GET /api/account/status` and a disabled or removed person is signed out at once rather than on their next click. A pending person has no stream, so `/pending` polls `GET /api/account/status` every 4 seconds while visible and moves on to Today when they are approved.
+- **Signing out disabled users.** As in 1.2, the next request of a disabled or removed user is signed out with the reason. Opening `/sign-in` with such a leftover cookie now goes through `/auth/end-session` too, so the cookie is cleared there as well.
 
 ### Sign-in (unit 1.2)
 
@@ -109,7 +130,7 @@ Auth.js (`next-auth` 5 beta) with one provider, Google, configured from `GOOGLE_
 
 ### Changing a lead
 
-Every change goes through `writeLeadChange` in `src/server/leads.ts`: one transaction that locks the lead row (`SELECT … FOR UPDATE`), checks `canEditLead` (a rep may change their own leads and unassigned ones; an admin any lead; otherwise `ForbiddenError`), updates the lead, bumps `version`, writes a `lead_status_history` row and, after the commit, publishes the change. Status changes, notes, bulk changes and rep assignment (admin only, `canAssignReps`) all use it, so the timeline and live updates can't drift from the data.
+Every change goes through `writeLeadChange` in `src/server/leads.ts`: one transaction that locks the lead row (`SELECT … FOR UPDATE`), checks `canEditLead` (a rep may change their own leads and unassigned ones; an admin any lead; otherwise `ForbiddenError`), updates the lead, bumps `version`, writes a `lead_status_history` row and, after the commit, publishes the change. Status changes, notes, bulk changes and rep assignment (admins, or reps with the `canAssignReps` permission) all use it, so the timeline and live updates can't drift from the data.
 
 The UI calls these through Server Actions (`src/app/actions/leads.ts`), which return `{ ok, data } | { ok: false, error }` and call `refresh()` so the current page re-renders. Screens update optimistically (`useOptimistic`) and roll back if the action fails; every change shows a toast with Undo, which is just another status change back.
 
@@ -142,7 +163,7 @@ LiveProvider (src/components/workspace/live.tsx): one EventSource per tab, a lea
 
 ### Test-only routes
 
-`POST /api/test/seed` loads the mock data and `POST /api/test/fixtures` creates one organization with one lead, so each Playwright test works on a lead of its own. Both answer 404 unless `E2E_TEST_ROUTES=1` (only `playwright.config.ts` sets it) and the code was built for development or test: `src/server/test-routes.ts` uses the same build-time `process.env.NODE_ENV` guard as the sign-in stub, so a `next build` compiles them to "not found".
+`POST /api/test/seed` loads the mock data, `POST /api/test/fixtures` creates one organization with one lead, so each Playwright test works on a lead of its own, and `POST /api/test/users` puts one properlypr.com user into a given role and status (`GET` answers the pending count the admins' badge should show). Both answer 404 unless `E2E_TEST_ROUTES=1` (only `playwright.config.ts` sets it) and the code was built for development or test: `src/server/test-routes.ts` uses the same build-time `process.env.NODE_ENV` guard as the sign-in stub, so a `next build` compiles them to "not found".
 
 ## Do-not-call
 
@@ -161,7 +182,7 @@ LiveProvider (src/components/workspace/live.tsx): one EventSource per tab, a lea
 ## Testing
 
 - Unit/integration (Vitest): helpers, CSV import, authorization in server functions, the do-not-call refusal, the domain check at sign-in.
-- E2E (Playwright, port 3100, mobile viewport included): sign-in refusal for non-properlypr accounts (via a test-only auth stub enabled by `E2E_AUTH_STUB=1`, never in production builds), pending-approval page, admin approving a user, import → assign → status change flow. A `seed` project loads the mock data into the test server's in-memory database first; the workspace tests (`tests/e2e/workspace.spec.ts`) cover live updates across two browser sessions, dragging on the board, Move to on phones, the slide-over, the palette, dark mode and do-not-call.
+- E2E (Playwright, port 3100, mobile viewport included): sign-in refusal for non-properlypr accounts (via a test-only auth stub enabled by `E2E_AUTH_STUB=1`, never in production builds), pending-approval page, admin approving a user, import → assign → status change flow. A `seed` project loads the mock data into the test server's in-memory database first; the workspace tests (`tests/e2e/workspace.spec.ts`) cover live updates across two browser sessions, dragging on the board, Move to on phones, the slide-over, the palette, dark mode and do-not-call. `tests/e2e/users.spec.ts` covers Settings → Users: approving a sign-up (the person's waiting page moves on by itself, admins' counts follow live), the rep's "Admins only" page, disabling someone (live sign-out, next navigation, the leftover cookie on `/sign-in`), adding a user (gmail.com refused on screen; a properlypr.com address gets straight in), the assign-reps permission and no sideways scrolling with a row menu open. `tests/unit/user-admin.test.ts` runs the server functions through the real `requireUser()`/`requireAdmin()`.
 - `npm run check` runs lint, typecheck, tests and build. Every unit must pass it before review.
 
 ## Time

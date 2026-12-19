@@ -9,8 +9,8 @@ What gets built, in what order. Phases come from `decisions.md`. Each unit is bu
 | 1.1 | App scaffold: Next.js, Tailwind, Drizzle + PGlite/Postgres, Vitest, Playwright, `npm run check`, git init, mobile-first app shell with the sidebar sections | done (PASS WITH NOTES, 2026-12-19) |
 | 1.2 | Sign-in: Google, properlypr.com only, pending-approval gate, bootstrap admins from `INITIAL_ADMIN_EMAILS` | done (FAIL then PASS WITH NOTES, 2026-12-19) |
 | 1.2b | Dynamic workspace (front-end rework): live Today dashboard, pipeline board with drag-to-change-status, command palette, lead slide-over with inline status and timeline, smart data table, live updates without refresh, dark mode; pulls the organizations/leads schema and mock seed forward from 1.4. Rules: `docs/done/dynamic-workspace.md` | done (PASS WITH NOTES x2, 2026-12-19) |
-| 1.3 | Admin user management: approve/reject pending users, add/remove users, change role and permissions | todo |
-| 1.4 | Data model + CSV import of organizations: parse the 24-column CSV, normalise phones, match reps by first name, create review items for unmatched reps, missing phones, shared phones and bad rows | todo |
+| 1.3 | Admin user management: approve/reject pending users, add/remove users, change role and permissions | done (PASS WITH NOTES, 2026-12-19) |
+| 1.4 | Data model + CSV import of organizations: parse the 24-column CSV, normalise phones, match reps by first name, create review items for unmatched reps, missing phones, shared phones and bad rows | doing |
 | 1.5 | Organizations list: search, filter by work tab and rep, bulk select, assign rep, Download CSV, organization detail | todo |
 | 1.6 | Lead record: manual status change with history, do-not-call, notes; Interested leads list | todo |
 | 1.7 | Review, Do Not Call and Trash sections (soft delete and restore) | todo |

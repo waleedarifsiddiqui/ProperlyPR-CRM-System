@@ -32,7 +32,22 @@ export interface LeadChangeEvent {
   previousAssignedRepId: string | null;
 }
 
-export type WorkspaceEvent = LeadChangeEvent;
+/**
+ * Something changed in user management (Settings → Users, unit 1.3): a sign-up
+ * arrived, or an admin approved, added, disabled, removed or changed someone.
+ * Admins receive the new number of people waiting for approval (the badge on
+ * Settings and the notice on Today); the person who changed is told too, so
+ * their open screens can re-check their access at once.
+ */
+export interface UsersChangedEvent {
+  type: "users.changed";
+  id: string;
+  pendingCount: number;
+  /** The account that changed, if one did. */
+  subjectId: string | null;
+}
+
+export type WorkspaceEvent = LeadChangeEvent | UsersChangedEvent;
 export type EventListener = (event: WorkspaceEvent) => void;
 
 /** The seam for a multi-instance transport (see the module comment). */
@@ -91,16 +106,40 @@ export function publishLeadChange(event: Omit<LeadChangeEvent, "type" | "id">): 
   return full;
 }
 
+export function publishUsersChanged(event: Omit<UsersChangedEvent, "type" | "id">): UsersChangedEvent {
+  const full: UsersChangedEvent = { type: "users.changed", id: crypto.randomUUID(), ...event };
+  transport().publish(full);
+  return full;
+}
+
 export function subscribeToEvents(listener: EventListener): () => void {
   return transport().subscribe(listener);
 }
 
 /**
- * What one person's browser receives for an event: the change if they may
- * see the lead now; "hide it" if they could see it before the change but not
- * after (it was reassigned away from them); nothing otherwise.
+ * What one person's browser receives for an event.
+ *
+ * Lead changes: the change if they may see the lead now; "hide it" if they
+ * could see it before the change but not after (it was reassigned away from
+ * them); nothing otherwise.
+ *
+ * User changes: admins get the pending count; the person whose account
+ * changed gets `you: true` (and no count unless they are an admin); nobody
+ * else hears about it.
  */
 export function eventForViewer(event: WorkspaceEvent, viewer: Viewer): ClientEvent | null {
+  if (event.type === "users.changed") {
+    const you = event.subjectId === viewer.id;
+    const admin = viewer.role === "admin";
+    if (!admin && !you) return null;
+    return {
+      type: "users.changed",
+      id: event.id,
+      pendingCount: admin ? event.pendingCount : null,
+      subjectId: admin ? event.subjectId : null,
+      you,
+    };
+  }
   if (canViewLead(viewer, event.lead.assignedRepId)) {
     return { type: "lead.changed", id: event.id, lead: event.lead, change: event.change };
   }

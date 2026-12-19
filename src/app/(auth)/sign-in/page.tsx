@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { signInWithGoogle, signInWithTestStub } from "@/app/actions/auth";
 import { signInErrorMessage } from "@/components/auth/sign-in-messages";
-import { getSessionState } from "@/server/auth";
+import { END_SESSION_PATH, getSessionState } from "@/server/auth";
 import { decideAccess, isAuthStubEnabled } from "@/server/sign-in-policy";
 
 export const metadata: Metadata = {
@@ -58,11 +58,17 @@ async function SignInError({ searchParams }: Pick<PageProps<"/sign-in">, "search
   );
 }
 
-/** Someone already signed in doesn't need this page. */
+/**
+ * Someone already signed in doesn't need this page. A leftover session of a
+ * disabled or removed account is cleared (by /auth/end-session, which signs
+ * it out and comes back here with the reason), so the next sign-in starts
+ * clean.
+ */
 async function RedirectIfSignedIn() {
   const decision = decideAccess(await getSessionState());
   if (decision === "allow") redirect("/today");
   if (decision === "pending") redirect("/pending");
+  if (decision === "end-session") redirect(END_SESSION_PATH);
   return null;
 }
 

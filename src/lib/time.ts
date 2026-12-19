@@ -138,6 +138,20 @@ export function describeDue(dueDate: string, today: string): string {
   return formatShortDate(dueDate);
 }
 
+const momentFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: EASTERN,
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+/** "Dec 19, 2026, 9:41 AM ET": an instant with its date, in Eastern. */
+export function formatEasternMoment(instant: Date | string): string {
+  return `${momentFormatter.format(new Date(instant))} ET`;
+}
+
 /** "YYYY-MM-DD HH:mm" in Eastern, the CSV "Agreed time (ET)" format. */
 export function formatEasternCsv(instant: Date): string {
   const p = easternParts(instant);

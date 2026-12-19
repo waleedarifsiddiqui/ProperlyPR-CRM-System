@@ -33,6 +33,7 @@ export type ConnectionState = "connecting" | "live" | "offline";
 const SEEN_LIMIT = 500;
 
 type ChangeListener = (event: Extract<ClientEvent, { type: "lead.changed" }>) => void;
+type UsersListener = (event: Extract<ClientEvent, { type: "users.changed" }>) => void;
 
 class LeadStore {
   private patches = new Map<string, LeadSummary>();
@@ -44,8 +45,11 @@ class LeadStore {
   private seen = new Set<string>();
   private listeners = new Set<() => void>();
   private changeListeners = new Set<ChangeListener>();
+  private userListeners = new Set<UsersListener>();
   connection: ConnectionState = "connecting";
   lastRemoteAt: number | null = null;
+  /** People waiting for approval (admins only; null when unknown or not an admin). */
+  pendingUsers: number | null = null;
   private snapshot = 0;
 
   subscribe = (listener: () => void) => {
@@ -59,6 +63,13 @@ class LeadStore {
   private notify() {
     this.snapshot++;
     for (const listener of [...this.listeners]) listener();
+  }
+
+  onUsersChange(listener: UsersListener) {
+    this.userListeners.add(listener);
+    return () => {
+      this.userListeners.delete(listener);
+    };
   }
 
   onChange(listener: ChangeListener) {
@@ -100,6 +111,13 @@ class LeadStore {
     if (this.seen.size > SEEN_LIMIT) {
       const oldest = this.seen.values().next().value;
       if (oldest !== undefined) this.seen.delete(oldest);
+    }
+    if (event.type === "users.changed") {
+      this.pendingUsers = event.pendingCount;
+      this.notify();
+      if (!event.snapshot) for (const listener of [...this.userListeners]) listener(event);
+      // The count sent when the stream opens is not a change.
+      return !event.snapshot;
     }
     if (event.type === "lead.hidden") {
       this.hidden.add(event.leadId);
@@ -172,10 +190,28 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       refreshTimer.current = setTimeout(() => router.refresh(), REFRESH_AFTER_MS);
     };
 
+    /**
+     * An admin changed this person's own account: ask the server where they
+     * belong now. Disabled or removed → signed out with the reason; anything
+     * else just refreshes the page (e.g. a new role shows its actions).
+     */
+    const recheckAccess = async () => {
+      try {
+        const response = await fetch("/api/account/status", { cache: "no-store" });
+        const { access } = (await response.json()) as { access?: string };
+        const target =
+          access === "end-session" ? "/auth/end-session" : access === "pending" ? "/pending" : access === "sign-in" ? "/sign-in" : null;
+        if (target) window.location.assign(target);
+      } catch {
+        // Offline: the next request's own check (requireUser) still applies.
+      }
+    };
+
     const handle = (message: MessageEvent<string>) => {
       try {
         const event = JSON.parse(message.data) as ClientEvent;
         if (store.receive(event)) scheduleRefresh();
+        if (event.type === "users.changed" && event.you) void recheckAccess();
       } catch (error) {
         console.error("Live updates: unreadable event", error);
       }
@@ -193,6 +229,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       });
       source.addEventListener("lead.changed", handle as EventListener);
       source.addEventListener("lead.hidden", handle as EventListener);
+      source.addEventListener("users.changed", handle as EventListener);
       source.onerror = () => {
         store.setConnection("offline");
         if (source?.readyState === EventSource.CLOSED) {
@@ -287,6 +324,35 @@ export function useLocalChanges(): {
   const begin = useCallback((leadId: string) => store.beginLocal(leadId), [store]);
   const apply = useCallback((lead: LeadSummary) => store.applyLocal(lead), [store]);
   return useMemo(() => ({ begin, apply }), [begin, apply]);
+}
+
+/** Calls `handler` whenever user management changes (admins: any account; others: their own). */
+export function useUsersChanges(handler: UsersListener) {
+  const store = useStore();
+  const ref = useRef(handler);
+  useEffect(() => {
+    ref.current = handler;
+  });
+  useEffect(() => store.onUsersChange((event) => ref.current(event)), [store]);
+}
+
+const noStore = () => () => {};
+
+/**
+ * How many people are waiting for approval, live (admins only). Null until
+ * the stream has said, for reps, and outside the workspace. Pass the count
+ * the server rendered as `initial` to show it before the stream connects.
+ */
+export function usePendingUsers(initial: number | null = null): number | null {
+  const value = useContext(LiveContext);
+  const store = value?.store ?? null;
+  // Hydration uses the server snapshot (`initial`, what the server rendered),
+  // then React re-renders with the live count, so the HTML always matches.
+  return useSyncExternalStore(
+    store?.subscribe ?? noStore,
+    () => store?.pendingUsers ?? initial,
+    () => initial,
+  );
 }
 
 export function useConnection(): { state: ConnectionState; lastRemoteAt: number | null } {

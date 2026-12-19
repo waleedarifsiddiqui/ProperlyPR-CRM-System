@@ -17,7 +17,7 @@ A CRM for the ProperlyPR sales team, replacing a broken older CRM. Organizations
 
 ## Organizations and leads
 - One lead per organization for now, but the data model must allow an organization to have several leads later.
-- Organizations are imported by CSV, then assigned to reps ("change assigned rep"). Workflow: Organizations tab → assign reps → move to first call.
+- Organizations are imported by CSV, then assigned to reps ("change assigned rep"). Decided 2026-12-19: "every imported lead starts as New". The CSV's Status, Work tab and Next step columns are kept on the record for reference, but the lead's status is always New after import. Workflow: Organizations tab → assign reps → move to first call.
 - Sample CSVs from the user are in `docs/samples/`. Organizations CSV columns: Organization, EIN, Person name, Contact role, Phone, Working email, Published email candidate, Email allowed?, Permission evidence, Website, Domain, Mailing address, Assigned rep, Focus area, Mission / programs, Reported revenue (USD), Tax period, Research notes, Research source, Work tab, Status, Next step, Due date, Agreed time (ET). The interested-leads CSV has the same columns. Assigned rep is a first name (match to a user; flag if no match). Dates are YYYY-MM-DD. Phones are 10-digit US numbers, sometimes blank. The same phone number can belong to several organizations.
 
 ## Statuses (call outcomes)

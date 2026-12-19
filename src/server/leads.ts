@@ -578,7 +578,9 @@ export async function addLeadNote(leadId: string, note: string): Promise<LeadSum
 
 /**
  * Assigns leads (and their organizations) to a rep, or unassigns them with
- * `repId = null`. Admins only. The rep must be an approved user: a pending
+ * `repId = null`. Admins, and reps an admin has allowed to assign reps
+ * (`users.canAssignReps`); such a rep reaches only the leads they can edit
+ * (their own and unassigned ones). The rep must be an approved user: a pending
  * person can't sign in yet, and their leads would vanish from everyone else's
  * view. Each lead is its own change; leads that were deleted meanwhile are
  * skipped, so the result lists only the leads that were assigned.
@@ -586,7 +588,9 @@ export async function addLeadNote(leadId: string, note: string): Promise<LeadSum
 export async function assignRep(leadIds: string[], repId: string | null): Promise<LeadSummary[]> {
   const user = await requireUser();
   const db = await getDb();
-  if (!canAssignReps(user)) throw new ForbiddenError("Only admins can assign reps.");
+  if (!canAssignReps(user)) {
+    throw new ForbiddenError("Only admins, or reps an admin has allowed to, can assign reps.");
+  }
   if (!Array.isArray(leadIds) || leadIds.length === 0) throw new InvalidInputError("Select at least one lead.");
   if (leadIds.length > BULK_LIMIT) throw new InvalidInputError(`Select up to ${BULK_LIMIT} leads at a time.`);
 

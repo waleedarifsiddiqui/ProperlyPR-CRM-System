@@ -1,6 +1,13 @@
 import type { Metadata } from "next";
-import { SectionPlaceholder } from "@/components/shell/section-placeholder";
+import Link from "next/link";
+import { Suspense } from "react";
+import { PendingCount } from "@/components/settings/pending-count";
+import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
+import { ROLE_LABEL } from "@/lib/user-types";
+import { requireUser } from "@/server/auth";
+import { canAssignReps } from "@/server/lead-access";
+import { getPendingUserCount } from "@/server/user-admin";
 
 const section = getSection("settings");
 
@@ -10,5 +17,60 @@ export const metadata: Metadata = {
 };
 
 export default function SettingsPage() {
-  return <SectionPlaceholder section={section} />;
+  return (
+    <PageBody>
+      <PageHeader title="Settings" description="Who can use the CRM, and what you can do in it." />
+      <Suspense fallback={<ListSkeleton rows={2} />}>
+        <SettingsIndex />
+      </Suspense>
+    </PageBody>
+  );
+}
+
+async function SettingsIndex() {
+  const user = await requireUser();
+  const admin = user.role === "admin";
+  const pending = admin ? await getPendingUserCount() : null;
+
+  return (
+    <div className="mt-6 grid gap-4 md:grid-cols-2">
+      {admin ? (
+        <Link
+          href="/settings/users"
+          className="group flex min-w-0 flex-col gap-1 rounded-panel border border-ruling bg-sheet px-5 py-4 hover:border-copy"
+        >
+          <span className="flex items-center justify-between gap-3">
+            <span className="text-lg font-bold group-hover:underline group-hover:underline-offset-2">Users</span>
+            {pending !== null ? <PendingCount initial={pending} /> : null}
+          </span>
+          <span className="text-[0.9375rem] leading-relaxed text-copy">
+            Approve sign-ups, add people ahead of time, change roles and permissions, disable or remove accounts.
+          </span>
+        </Link>
+      ) : (
+        <section aria-labelledby="users-card" className="rounded-panel border border-dashed border-ruling bg-sheet px-5 py-4">
+          <h2 id="users-card" className="text-lg font-bold">
+            Users
+          </h2>
+          <p className="mt-1 text-[0.9375rem] leading-relaxed text-copy">
+            Admins only. Ask an admin to approve someone or to change a role or permission.
+          </p>
+        </section>
+      )}
+
+      <section aria-labelledby="you-card" className="rounded-panel bg-sheet px-5 py-4">
+        <h2 id="you-card" className="text-lg font-bold">
+          Your access
+        </h2>
+        <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[0.9375rem]">
+          <dt className="text-copy">Account</dt>
+          <dd className="break-all">{user.email}</dd>
+          <dt className="text-copy">Role</dt>
+          <dd>{ROLE_LABEL[user.role]}</dd>
+          <dt className="text-copy">Assign reps</dt>
+          <dd>{canAssignReps(user) ? "Yes" : "No, ask an admin"}</dd>
+        </dl>
+      </section>
+    </div>
+  );
 }

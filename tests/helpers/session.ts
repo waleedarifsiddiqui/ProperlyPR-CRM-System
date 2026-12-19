@@ -20,5 +20,13 @@ export interface TestSession {
 export async function userByEmail(db: Database, email: string): Promise<CurrentUser> {
   const [row] = await db.select().from(users).where(eq(users.email, email)).limit(1);
   if (!row) throw new Error(`No user ${email}`);
-  return { id: row.id, email: row.email, name: row.name, image: row.image, role: row.role, status: row.status };
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    image: row.image,
+    role: row.role,
+    status: row.status,
+    canAssignReps: row.canAssignReps,
+  };
 }

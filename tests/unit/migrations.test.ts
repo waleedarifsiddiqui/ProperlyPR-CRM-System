@@ -28,13 +28,34 @@ describe("migrations on a fresh PGlite database", () => {
     expect(result.rows.map((r) => r.column_name)).toEqual([
       "approved_at",
       "approved_by",
+      "can_assign_reps",
       "created_at",
+      "disabled_reason",
       "email",
       "id",
       "image",
+      "last_sign_in_at",
       "name",
       "role",
       "status",
+      "updated_at",
+    ]);
+  });
+
+  it("creates the user_events audit table", async () => {
+    const result = await db().execute<{ column_name: string }>(sql`
+      select column_name from information_schema.columns
+      where table_schema = 'public' and table_name = 'user_events'
+      order by column_name
+    `);
+    expect(result.rows.map((r) => r.column_name)).toEqual([
+      "action",
+      "actor_id",
+      "created_at",
+      "details",
+      "id",
+      "subject_email",
+      "subject_id",
       "updated_at",
     ]);
   });

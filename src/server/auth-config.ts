@@ -10,7 +10,8 @@ import {
   stubClaimsFor,
   type GoogleClaims,
 } from "./sign-in-policy";
-import { findOrCreateUserFromGoogle, findUserByEmail } from "./users";
+import { publishUsersChanged } from "./events";
+import { countPendingUsers, findOrCreateUserFromGoogle, findUserByEmail } from "./users";
 
 /**
  * Auth.js configuration, kept apart from `NextAuth()` itself (src/server/auth.ts)
@@ -115,11 +116,16 @@ export function buildAuthConfig({
           return REFUSED;
         }
 
-        const result = await findOrCreateUserFromGoogle(await getDb(), claims, {
+        const db = await getDb();
+        const result = await findOrCreateUserFromGoogle(db, claims, {
           initialAdminEmails: parseAdminEmails(env.INITIAL_ADMIN_EMAILS),
         });
         if (!result.ok) return REFUSED;
         if (result.user.status === "disabled") return DISABLED;
+        if (result.created && result.user.status === "pending") {
+          // A new sign-up: admins' "waiting for approval" badges go up live.
+          publishUsersChanged({ pendingCount: await countPendingUsers(db), subjectId: result.user.id });
+        }
         return true;
       },
 

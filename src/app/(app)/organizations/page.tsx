@@ -10,6 +10,7 @@ import { parseLeadQuery } from "@/lib/lead-query";
 import { PIPELINE_ORDER } from "@/lib/statuses";
 import { easternDate } from "@/lib/time";
 import { requireUser } from "@/server/auth";
+import { canAssignReps } from "@/server/lead-access";
 import { listBoardLeads, listLeads, listWorkTabs } from "@/server/leads";
 import { listTeam } from "@/server/team";
 
@@ -76,7 +77,7 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
         basePath="/organizations"
         workTabs={workTabs}
         team={team}
-        canAssign={user.role === "admin"}
+        canAssign={canAssignReps(user)}
         userId={user.id}
         statusOptions={PIPELINE_ORDER}
       />

@@ -5,6 +5,7 @@ import { getSection } from "@/components/shell/sections";
 import { TodayView } from "@/components/today/today-view";
 import { requireUser } from "@/server/auth";
 import { getToday } from "@/server/leads";
+import { getPendingUserCount } from "@/server/user-admin";
 
 const section = getSection("today");
 
@@ -25,8 +26,9 @@ export default function TodayPage() {
 
 async function TodayContent() {
   const user = await requireUser();
-  const data = await getToday();
-  return <TodayView data={data} scope={user.role === "admin" ? "team" : "mine"} />;
+  const admin = user.role === "admin";
+  const [data, pending] = await Promise.all([getToday(), admin ? getPendingUserCount() : null]);
+  return <TodayView data={data} scope={admin ? "team" : "mine"} pendingApprovals={pending} />;
 }
 
 function TodaySkeleton() {

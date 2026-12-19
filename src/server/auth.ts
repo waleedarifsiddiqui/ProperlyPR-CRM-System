@@ -21,7 +21,10 @@ import { findUserById } from "./users";
 export const { handlers, auth, signIn, signOut } = NextAuth(buildAuthConfig());
 
 /** The signed-in user as the app sees it. Read fresh from `users` per request. */
-export type CurrentUser = Pick<User, "id" | "email" | "name" | "image" | "role" | "status">;
+export type CurrentUser = Pick<
+  User,
+  "id" | "email" | "name" | "image" | "role" | "status" | "canAssignReps"
+>;
 
 export interface SessionState {
   hasSession: boolean;
@@ -50,8 +53,8 @@ export const getSessionState = cache(async (): Promise<SessionState> => {
   if (!id) return { hasSession: false, user: null };
   const row = await findUserById(await getDb(), id);
   if (!row) return { hasSession: true, user: null };
-  const { email, name, image, role, status } = row;
-  return { hasSession: true, user: { id: row.id, email, name, image, role, status } };
+  const { email, name, image, role, status, canAssignReps } = row;
+  return { hasSession: true, user: { id: row.id, email, name, image, role, status, canAssignReps } };
 });
 
 /** The current user whatever their status, or null when signed out. */

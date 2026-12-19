@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
+import { ApprovalWatcher } from "@/components/auth/approval-watcher";
 import { Avatar } from "@/components/auth/avatar";
 import { SignOutButton } from "@/components/auth/sign-out-button";
 import { END_SESSION_PATH, getSessionState } from "@/server/auth";
@@ -54,6 +55,7 @@ async function PendingAccount() {
           </div>
         </div>
       </section>
+      <ApprovalWatcher />
       <div className="mt-6 grid gap-3 sm:grid-cols-2">
         <Link
           href="/today"
