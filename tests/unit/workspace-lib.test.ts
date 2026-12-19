@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { csvCell, parseCsv, toCsv } from "@/lib/csv";
-import { EMPTY_QUERY, leadQueryToParams, matchesQuery, parseLeadQuery } from "@/lib/lead-query";
+import { downloadLabel, EMPTY_QUERY, EXPORT_LIMIT, leadQueryToParams, matchesQuery, parseLeadQuery } from "@/lib/lead-query";
 import type { LeadSummary } from "@/lib/lead-types";
 import { PIPELINE_ORDER, parseStatus, STATUS_META } from "@/lib/statuses";
 import { LEAD_STATUSES } from "@/lib/status-values";
@@ -14,8 +14,8 @@ import {
   formatEasternTime,
   startOfEasternDay,
 } from "@/lib/time";
-import { canAssignReps, canEditLead, canViewLead } from "@/server/lead-access";
-import { formatSse, InProcessTransport, type LeadChangeEvent, type WorkspaceEvent } from "@/server/events";
+import { canAssignReps, canEditLead, canEditOrganization, canViewLead } from "@/server/lead-access";
+import { eventForViewer, formatSse, InProcessTransport, type LeadChangeEvent, type WorkspaceEvent } from "@/server/events";
 import { areTestRoutesEnabled } from "@/server/test-routes";
 import { parseViews } from "@/components/leads/saved-views";
 
@@ -142,9 +142,27 @@ describe("list filters in the URL", () => {
     const query = { ...EMPTY_QUERY, batch: id };
     expect(parseLeadQuery(leadQueryToParams(query))).toEqual(query);
     expect(parseLeadQuery(new URLSearchParams("batch=19-dec")).batch).toBeNull();
-    const lead = { organizationName: "A", personName: null, workingEmail: null, workTab: null, phone: null, status: "new" as const, assignedRepId: null, dueDate: null };
+    const lead = { organizationName: "A", personName: null, workingEmail: null, workTab: null, phone: null, status: "new" as const, assignedRepId: null, dueDate: null, doNotCall: false };
     expect(matchesQuery({ ...lead, importBatchId: id }, query, "2026-12-19")).toBe(true);
     expect(matchesQuery({ ...lead, importBatchId: null }, query, "2026-12-19")).toBe(false);
+  });
+
+  it("Overdue leaves out closed and do-not-call leads, even a do-not-call lead moved back to an open status", () => {
+    const query = { ...EMPTY_QUERY, due: "overdue" as const };
+    const lead = { organizationName: "A", personName: null, workingEmail: null, workTab: null, phone: null, assignedRepId: null, importBatchId: null, dueDate: "2026-12-01" };
+    expect(matchesQuery({ ...lead, status: "voicemail", doNotCall: false }, query, "2026-12-19")).toBe(true);
+    expect(matchesQuery({ ...lead, status: "voicemail", doNotCall: true }, query, "2026-12-19")).toBe(false);
+    expect(matchesQuery({ ...lead, status: "not_interested", doNotCall: false }, query, "2026-12-19")).toBe(false);
+    expect(matchesQuery({ ...lead, status: "do_not_call", doNotCall: true }, query, "2026-12-19")).toBe(false);
+    expect(matchesQuery({ ...lead, status: "voicemail", doNotCall: false, dueDate: "2026-12-19" }, query, "2026-12-19")).toBe(false);
+  });
+
+  it("the Download CSV button says when the filter matches more rows than one download holds", () => {
+    expect(EXPORT_LIMIT).toBe(10_000);
+    expect(downloadLabel(0)).toBe("Download CSV");
+    expect(downloadLabel(10_000)).toBe("Download CSV");
+    expect(downloadLabel(12_345)).toBe("Download CSV (first 10,000 of 12,345 rows)");
+    expect(downloadLabel(3, 2)).toBe("Download CSV (first 2 of 3 rows)");
   });
 
   it("drops anything it doesn't recognise", () => {
@@ -169,6 +187,13 @@ describe("lead access rules", () => {
     expect(canViewLead(rep, "other")).toBe(false);
     expect(canEditLead(rep, "other")).toBe(false);
     expect(canAssignReps(rep)).toBe(false);
+  });
+  it("organization details: admins and the assigned rep edit them, not other reps and not for unassigned ones", () => {
+    expect(canEditOrganization(admin, null)).toBe(true);
+    expect(canEditOrganization(admin, "someone")).toBe(true);
+    expect(canEditOrganization(rep, "r")).toBe(true);
+    expect(canEditOrganization(rep, null)).toBe(false);
+    expect(canEditOrganization(rep, "other")).toBe(false);
   });
 });
 
@@ -206,6 +231,26 @@ describe("event bus", () => {
     bus.publish(event);
     expect(ok).toHaveBeenCalledOnce();
     spy.mockRestore();
+  });
+
+  it("an import tells each person which of its reassigned leads to hide", () => {
+    const imported = {
+      type: "leads.imported",
+      id: "e3",
+      batchId: "b1",
+      reassigned: [
+        { leadId: "l1", assignedRepId: "sehar", previousAssignedRepId: null },
+        { leadId: "l2", assignedRepId: "eman", previousAssignedRepId: null },
+      ],
+    } satisfies WorkspaceEvent;
+    expect(eventForViewer(imported, { id: "sehar", role: "rep" })).toEqual({
+      type: "leads.imported",
+      id: "e3",
+      batchId: "b1",
+      hiddenLeadIds: ["l2"],
+    });
+    expect(eventForViewer(imported, { id: "other", role: "rep" })).toMatchObject({ hiddenLeadIds: ["l1", "l2"] });
+    expect(eventForViewer(imported, { id: "admin", role: "admin" })).toMatchObject({ hiddenLeadIds: [] });
   });
 
   it("formats a server-sent event", () => {

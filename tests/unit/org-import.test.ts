@@ -229,7 +229,7 @@ describe("reading cells", () => {
     expect(domainKey("")).toBeNull();
   });
 
-  it("rows with an unreadable date, agreed time or revenue, or no name, are invalid", () => {
+  it("rows with an unreadable date or agreed time, or no name, are invalid", () => {
     const parsed = parseOrganizationsCsv(
       csvWith(
         [...ORGANIZATION_CSV_COLUMNS],
@@ -237,7 +237,6 @@ describe("reading cells", () => {
           row({ Organization: "", Phone: "6095550100" }),
           row({ Organization: "Bad due", "Due date": "soon" }),
           row({ Organization: "Bad agreed", "Agreed time (ET)": "2pm-ish" }),
-          row({ Organization: "Bad revenue", "Reported revenue (USD)": "lots" }),
           row({ Organization: "Fine", "Due date": "2026-12-20", "Agreed time (ET)": "2026-12-20 10:00" }),
         ],
       ),
@@ -246,10 +245,25 @@ describe("reading cells", () => {
       ["missing_name"],
       ["bad_due_date"],
       ["bad_agreed_time"],
-      ["bad_revenue"],
       [],
     ]);
     expect(parsed.rows[1].errors[0].message).toBe('Due date "soon" isn\'t a date (use YYYY-MM-DD)');
+  });
+
+  it("a revenue that can't be read leaves revenue empty and still imports the row (user decision)", () => {
+    const parsed = parseOrganizationsCsv(
+      csvWith(
+        [...ORGANIZATION_CSV_COLUMNS],
+        [
+          row({ Organization: "Vague revenue", "Reported revenue (USD)": "about 2M", "Tax period": "2025-06" }),
+          row({ Organization: "Both bad", "Reported revenue (USD)": "lots", "Due date": "soon" }),
+        ],
+      ),
+    );
+    expect(parsed.rows[0].errors).toEqual([]);
+    expect(parsed.rows[0].organization).toMatchObject({ name: "Vague revenue", reportedRevenueUsd: null, taxPeriod: "2025-06" });
+    // Other reasons still skip a row; the revenue isn't one of them.
+    expect(parsed.rows[1].errors.map((e) => e.code)).toEqual(["bad_due_date"]);
   });
 
   it("an EIN is optional; an odd phone is kept aside for review", () => {

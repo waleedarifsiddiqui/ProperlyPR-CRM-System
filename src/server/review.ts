@@ -1,7 +1,7 @@
 import { and, count, desc, eq, isNull, or, sql, type SQL } from "drizzle-orm";
-import { getDb } from "@/db/client";
+import { getDb, type Database } from "@/db/client";
 import { leads, organizations, reviewItems, users } from "@/db/schema";
-import { REVIEW_REASON_LABELS, type ReviewGroup } from "@/lib/import-types";
+import { REVIEW_REASON_LABELS, type ReviewGroup, type ReviewItemView } from "@/lib/import-types";
 import { isUuid } from "@/lib/lead-query";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { ForbiddenError, NotFoundError } from "./errors";
@@ -96,23 +96,74 @@ export async function listReviewItems(): Promise<{ groups: ReviewGroup[]; total:
           reason: t.reason,
           label: REVIEW_REASON_LABELS[t.reason],
           total: t.n,
-          items: rows.map((r) => ({
-            id: r.id,
-            reason: r.reason,
-            leadId: r.leadId,
-            organizationId: r.organizationId,
-            organizationName: r.organizationName,
-            assignedRepName: r.repEmail ? displayName({ name: r.repName, email: r.repEmail }) : null,
-            details: detailsFor(user, r.reason, r.details ?? {}),
-            createdAt: r.createdAt.toISOString(),
-            canResolve: canResolve(user, r.assignedRepId),
-          })),
+          items: rows.map((r) => toView(user, r)),
         };
       }),
   );
   const order = Object.keys(REVIEW_REASON_LABELS);
   groups.sort((a, b) => order.indexOf(a.reason) - order.indexOf(b.reason));
   return { groups, total: groups.reduce((n, g) => n + g.total, 0) };
+}
+
+function toView(
+  user: CurrentUser,
+  r: {
+    id: string;
+    reason: ReviewItemView["reason"];
+    leadId: string | null;
+    organizationId: string | null;
+    organizationName: string | null;
+    assignedRepId: string | null;
+    repName: string | null;
+    repEmail: string | null;
+    details: Record<string, unknown> | null;
+    createdAt: Date;
+  },
+): ReviewItemView {
+  return {
+    id: r.id,
+    reason: r.reason,
+    leadId: r.leadId,
+    organizationId: r.organizationId,
+    organizationName: r.organizationName,
+    assignedRepName: r.repEmail ? displayName({ name: r.repName, email: r.repEmail }) : null,
+    details: detailsFor(user, r.reason, r.details ?? {}),
+    createdAt: r.createdAt.toISOString(),
+    canResolve: canResolve(user, r.assignedRepId),
+  };
+}
+
+/**
+ * The unresolved items on one organization (or its leads) that this person
+ * may see, newest first, for the organization record (unit 1.5). Same rules
+ * as Review. Callers have already checked the session (`requireUser()`).
+ */
+export async function reviewItemsForOrganization(
+  db: Database,
+  user: CurrentUser,
+  organizationId: string,
+): Promise<ReviewItemView[]> {
+  const rows = await db
+    .select({
+      id: reviewItems.id,
+      reason: reviewItems.reason,
+      leadId: reviewItems.leadId,
+      organizationId: organizations.id,
+      organizationName: organizations.name,
+      assignedRepId: leads.assignedRepId,
+      repName: users.name,
+      repEmail: users.email,
+      details: reviewItems.details,
+      createdAt: reviewItems.createdAt,
+    })
+    .from(reviewItems)
+    .leftJoin(leads, eq(reviewItems.leadId, leads.id))
+    .leftJoin(organizations, eq(organizations.id, itemOrganizationId))
+    .leftJoin(users, eq(leads.assignedRepId, users.id))
+    .where(and(visibleTo(user), eq(organizations.id, organizationId)))
+    .orderBy(desc(reviewItems.createdAt), desc(reviewItems.id))
+    .limit(50);
+  return rows.map((r) => toView(user, r));
 }
 
 /** Marks one item resolved. Admins, or the rep the item's lead is assigned to. */

@@ -1,21 +1,28 @@
 "use client";
 
-import { startTransition, useCallback, useEffect, useOptimistic, useRef, useState } from "react";
-import type { LeadDetail, TimelineEntry } from "@/lib/lead-types";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import type { LeadDetail } from "@/lib/lead-types";
+import { webLink } from "@/lib/organization-record";
 import { formatPhone } from "@/lib/phone";
-import { PIPELINE_ORDER, STATUS_META, statusLabel } from "@/lib/statuses";
-import type { LeadStatus } from "@/lib/status-values";
 import { describeDue, easternDate, formatEasternTime, formatShortDate } from "@/lib/time";
 import { useFlashKey, useLeadChanges, useLeadHidden } from "@/components/workspace/live";
 import { Modal } from "@/components/workspace/modal";
 import { rememberRecent } from "@/components/workspace/recent";
-import { StatusLamp, StatusTag } from "./status";
-import { useLeadActions } from "./use-lead-actions";
+import {
+  DetailRow as Row,
+  LeadNoteForm,
+  LeadStatusControl,
+  LeadTimeline,
+  sentenceCase,
+  titleCase,
+} from "./lead-record-parts";
 
 /**
  * The lead record as a sheet over the current page: organization, contact,
  * work details, inline status change, notes and the timeline. It reloads
- * itself when the lead changes anywhere (live updates).
+ * itself when the lead changes anywhere (live updates). "Open full record"
+ * goes to the organization page (/organizations/[id]).
  *
  * Do-not-call leads get a hatched banner and no call or email links at all
  * (done rules 2 and 5): there is nothing here that could contact them.
@@ -71,7 +78,6 @@ export function LeadSlideOver({ leadId, onClose }: { leadId: string; onClose: ()
     if (event.lead.id === leadId) fetchLead();
   });
 
-
   const title = load.state === "ready" ? load.lead.organizationName : "Lead";
 
   return (
@@ -84,14 +90,24 @@ export function LeadSlideOver({ leadId, onClose }: { leadId: string; onClose: ()
       <div className="flex h-full flex-col">
         <div className="flex items-center justify-between gap-3 border-b border-ruling px-4 py-2 sm:px-5">
           <p className="text-sm text-copy">Lead</p>
-          <button
-            type="button"
-            data-autofocus
-            onClick={(event) => event.currentTarget.closest("dialog")?.close()}
-            className="min-h-11 rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash"
-          >
-            Close
-          </button>
+          <div className="flex items-center gap-2">
+            {load.state === "ready" ? (
+              <Link
+                href={`/organizations/${load.lead.organizationId}`}
+                className="inline-flex min-h-11 items-center rounded-chip px-2 text-sm font-semibold underline-offset-2 hover:underline"
+              >
+                Open full record
+              </Link>
+            ) : null}
+            <button
+              type="button"
+              data-autofocus
+              onClick={(event) => event.currentTarget.closest("dialog")?.close()}
+              className="min-h-11 rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash"
+            >
+              Close
+            </button>
+          </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {load.state === "loading" ? <SlideOverSkeleton /> : null}
@@ -121,44 +137,9 @@ export function LeadSlideOver({ leadId, onClose }: { leadId: string; onClose: ()
 }
 
 function LeadRecord({ lead, onChanged }: { lead: LeadDetail; onChanged: () => void }) {
-  const { changeStatus, addNote } = useLeadActions();
-  // The saved status from the action's reply, kept until the reloaded record
-  // (same or newer version) arrives, so the select never flips back meanwhile.
-  const [saved, setSaved] = useState<{ status: LeadStatus; version: number } | null>(null);
-  const confirmed = saved && saved.version > lead.version ? saved.status : lead.status;
-  const [status, setOptimisticStatus] = useOptimistic(confirmed);
   const flashKey = useFlashKey(lead.id);
-  const noteRef = useRef<HTMLTextAreaElement>(null);
-  const [noteBusy, setNoteBusy] = useState(false);
   const today = easternDate();
   const websiteHref = lead.website ? webLink(lead.website) : null;
-
-  function onStatusChange(to: LeadStatus) {
-    startTransition(async () => {
-      setOptimisticStatus(to);
-      const updated = await changeStatus({ ...lead, status: confirmed }, to);
-      if (updated) {
-        startTransition(() => setSaved({ status: updated.status, version: updated.version }));
-        onChanged();
-      }
-    });
-  }
-
-  async function onAddNote(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const text = noteRef.current?.value.trim() ?? "";
-    if (!text) {
-      noteRef.current?.focus();
-      return;
-    }
-    setNoteBusy(true);
-    const saved = await addNote(lead, text);
-    setNoteBusy(false);
-    if (saved) {
-      if (noteRef.current) noteRef.current.value = "";
-      onChanged();
-    }
-  }
 
   return (
     <article aria-labelledby="lead-title" className="pb-10">
@@ -189,28 +170,7 @@ function LeadRecord({ lead, onChanged }: { lead: LeadDetail; onChanged: () => vo
       ) : null}
 
       <section aria-label="Status" className="mx-4 rounded-panel bg-pad p-4 sm:mx-5">
-        <label htmlFor="lead-status" className="text-sm font-semibold">
-          Status
-        </label>
-        <div className="mt-2 flex items-center gap-2">
-          <StatusLamp status={status} className="size-3" />
-          <select
-            id="lead-status"
-            value={status}
-            disabled={!lead.canEdit}
-            onChange={(event) => onStatusChange(event.target.value as LeadStatus)}
-            className="min-h-11 w-full rounded-chip border border-ruling bg-sheet px-3 text-base font-semibold disabled:opacity-60"
-          >
-            {PIPELINE_ORDER.map((s) => (
-              <option key={s} value={s}>
-                {STATUS_META[s].label}
-              </option>
-            ))}
-          </select>
-        </div>
-        {!lead.canEdit ? (
-          <p className="mt-2 text-sm text-copy">Only the assigned rep or an admin can change this lead.</p>
-        ) : null}
+        <LeadStatusControl lead={lead} onChanged={onChanged} />
       </section>
 
       <section aria-label="Contact" className="mt-5 px-4 sm:px-5">
@@ -288,42 +248,11 @@ function LeadRecord({ lead, onChanged }: { lead: LeadDetail; onChanged: () => vo
       </section>
 
       <section aria-label="Notes" className="mt-5 px-4 sm:px-5">
-        <form onSubmit={onAddNote}>
-          <label htmlFor="lead-note" className="text-sm font-semibold text-copy">
-            Add a note
-          </label>
-          <textarea
-            id="lead-note"
-            ref={noteRef}
-            rows={3}
-            maxLength={2000}
-            disabled={!lead.canEdit}
-            placeholder="What happened on the call?"
-            className="mt-2 block w-full rounded-chip border border-ruling bg-sheet px-3 py-2 text-base placeholder:text-copy disabled:opacity-60"
-          />
-          <button
-            type="submit"
-            disabled={noteBusy || !lead.canEdit}
-            className="mt-2 min-h-11 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet disabled:opacity-60"
-          >
-            {noteBusy ? "Adding note" : "Add note"}
-          </button>
-        </form>
+        <LeadNoteForm lead={lead} onAdded={onChanged} />
       </section>
 
       <section aria-labelledby="timeline-title" className="mt-6 px-4 sm:px-5">
-        <h3 id="timeline-title" className="text-sm font-semibold text-copy">
-          Timeline
-        </h3>
-        {lead.timeline.length === 0 ? (
-          <p className="mt-2 text-sm text-copy">Nothing has happened yet.</p>
-        ) : (
-          <ol aria-label="Timeline" className="mt-3 space-y-0">
-            {lead.timeline.map((entry) => (
-              <TimelineItem key={entry.id} entry={entry} />
-            ))}
-          </ol>
-        )}
+        <LeadTimeline entries={lead.timeline} headingId="timeline-title" />
       </section>
 
       <section aria-label="Organization" className="mt-6 px-4 sm:px-5">
@@ -363,55 +292,6 @@ function LeadRecord({ lead, onChanged }: { lead: LeadDetail; onChanged: () => vo
   );
 }
 
-function Row({ term, children }: { term: string; children: React.ReactNode }) {
-  return (
-    <div className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-3 py-2.5 text-[0.9375rem]">
-      <dt className="text-copy">{term}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
-    </div>
-  );
-}
-
-function TimelineItem({ entry }: { entry: TimelineEntry }) {
-  const who = entry.actorName ?? (entry.source === "import" ? "Import" : entry.source === "justcall" ? "JustCall" : "The CRM");
-  let what: React.ReactNode;
-  if (entry.kind === "note") {
-    what = `${who} added a note`;
-  } else if (entry.kind === "assignment") {
-    what = `${who}: ${entry.note ?? "changed the rep"}`;
-  } else if (entry.fromStatus === null) {
-    what = (
-      <>
-        {who} added it as <StatusTag status={entry.toStatus} className="font-semibold" />
-      </>
-    );
-  } else {
-    what = (
-      <>
-        {who} moved it from {statusLabel(entry.fromStatus)} to{" "}
-        <StatusTag status={entry.toStatus} className="font-semibold" />
-      </>
-    );
-  }
-  const at = new Date(entry.at);
-  return (
-    <li className="relative border-l-2 border-ruling pb-4 pl-4 last:pb-0">
-      <span aria-hidden="true" className="absolute top-1.5 -left-[5px] size-2 rounded-full bg-copy" />
-      <p className="text-[0.9375rem] leading-snug">{what}</p>
-      {entry.note && entry.kind !== "assignment" ? (
-        <p className="mt-1 rounded-chip bg-pad px-3 py-2 text-[0.9375rem] leading-relaxed whitespace-pre-line">
-          {entry.note}
-        </p>
-      ) : null}
-      <p className="mt-1 text-xs text-copy">
-        <time dateTime={entry.at}>
-          {formatShortDate(easternDate(at))}, {formatEasternTime(at)} ET
-        </time>
-      </p>
-    </li>
-  );
-}
-
 function SlideOverSkeleton() {
   return (
     <div aria-busy="true" className="space-y-4 px-5 py-6">
@@ -422,29 +302,4 @@ function SlideOverSkeleton() {
       <p className="sr-only">Loading the lead</p>
     </div>
   );
-}
-
-/**
- * Websites come from imported CSVs, so only http(s) addresses become links
- * (never javascript: or data: URLs). A bare domain gets https:// added.
- */
-function webLink(website: string): string | null {
-  const candidate = /^[a-z][a-z0-9+.-]*:/i.test(website) ? website : `https://${website}`;
-  try {
-    const url = new URL(candidate);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
-/** "EXECUTIVE DIRECTOR" → "Executive director" (CSV data is often all capitals). */
-function titleCase(text: string): string {
-  return text === text.toUpperCase() ? sentenceCase(text) : text;
-}
-
-function sentenceCase(text: string): string {
-  if (text !== text.toUpperCase()) return text;
-  const lower = text.toLowerCase();
-  return lower.replace(/(^\s*|[.!?]\s+)([a-z])/g, (_, gap: string, ch: string) => gap + ch.toUpperCase());
 }

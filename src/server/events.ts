@@ -57,6 +57,19 @@ export interface LeadsImportedEvent {
   type: "leads.imported";
   id: string;
   batchId: string;
+  /**
+   * Existing leads whose rep the import changed (it only ever assigns leads
+   * nobody had). Someone who could see one before and can't now is told to
+   * hide it, like `lead.hidden` for a single change, so a stale row doesn't
+   * stay on their open table, board or slide-over (unit 1.5).
+   */
+  reassigned: ReassignedLead[];
+}
+
+export interface ReassignedLead {
+  leadId: string;
+  assignedRepId: string | null;
+  previousAssignedRepId: string | null;
 }
 
 export type WorkspaceEvent = LeadChangeEvent | UsersChangedEvent | LeadsImportedEvent;
@@ -146,11 +159,16 @@ export function subscribeToEvents(listener: EventListener): () => void {
  * else hears about it.
  *
  * Imports: everyone is told to refresh; the event carries no lead data, and
- * the refreshed lists only show what each person may see.
+ * the refreshed lists only show what each person may see. It does carry the
+ * ids of leads the import took away from this person (they could see them
+ * before, not after), so their screens drop those at once (`hiddenLeadIds`).
  */
 export function eventForViewer(event: WorkspaceEvent, viewer: Viewer): ClientEvent | null {
   if (event.type === "leads.imported") {
-    return { type: "leads.imported", id: event.id, batchId: event.batchId };
+    const hiddenLeadIds = event.reassigned
+      .filter((r) => canViewLead(viewer, r.previousAssignedRepId) && !canViewLead(viewer, r.assignedRepId))
+      .map((r) => r.leadId);
+    return { type: "leads.imported", id: event.id, batchId: event.batchId, hiddenLeadIds };
   }
   if (event.type === "users.changed") {
     const you = event.subjectId === viewer.id;

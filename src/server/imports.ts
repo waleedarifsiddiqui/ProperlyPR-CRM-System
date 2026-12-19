@@ -36,7 +36,7 @@ import {
 import { formatPhone } from "@/lib/phone";
 import { requireAdmin, type CurrentUser } from "@/server/auth";
 import { InvalidInputError } from "./errors";
-import { publishLeadsImported } from "./events";
+import { publishLeadsImported, type ReassignedLead } from "./events";
 import { applyLeadChangeInTx, displayName, type Tx } from "./leads";
 
 /**
@@ -650,11 +650,19 @@ export async function importOrganizations(input: ImportInput): Promise<ImportRes
     return writePlan(tx, user, fileName, plan);
   });
 
-  publishLeadsImported({ batchId: result.batchId });
-  return result;
+  const { reassigned, ...summary } = result;
+  publishLeadsImported({ batchId: summary.batchId, reassigned });
+  return summary;
 }
 
-async function writePlan(tx: Tx, user: CurrentUser, fileName: string, plan: Plan): Promise<ImportResult> {
+async function writePlan(
+  tx: Tx,
+  user: CurrentUser,
+  fileName: string,
+  plan: Plan,
+): Promise<ImportResult & { reassigned: ReassignedLead[] }> {
+  // Existing leads this import gives to a rep, for the live event (who must hide them).
+  const reassigned: ReassignedLead[] = [];
   const [batch] = await tx
     .insert(importBatches)
     .values({
@@ -715,6 +723,9 @@ async function writePlan(tx: Tx, user: CurrentUser, fileName: string, plan: Plan
   for (const t of plan.targets) {
     const e = t.existing;
     if (!e) continue;
+    // Lead before organization, the order every writer locks them in
+    // (applyLeadChangeInTx, the organization edit), so none can deadlock.
+    if (e.lead) await tx.select({ id: leads.id }).from(leads).where(eq(leads.id, e.lead.id)).for("update");
     const [org] = await tx.select().from(organizations).where(eq(organizations.id, e.id)).for("update").limit(1);
     const repId = repToAssign(t, org, e.lead);
     const orgSet = orgFill(t, org);
@@ -726,7 +737,8 @@ async function writePlan(tx: Tx, user: CurrentUser, fileName: string, plan: Plan
       if (repId) await tx.update(organizations).set({ assignedRepId: repId, updatedAt: now }).where(eq(organizations.id, e.id));
       leadId = addLead(t, e.id, repId ?? org.assignedRepId);
     } else {
-      await applyLeadChangeInTx(tx, user, leadId, (current) => {
+      const assigned: { to: string | null } = { to: null };
+      const outcome = await applyLeadChangeInTx(tx, user, leadId, (current) => {
         const set = leadFill(t, current);
         const assign = repToAssign(t, org, current);
         const filled = Object.keys(set).filter((k) => k !== "doNotCall").map((k) => FIELD_WORDS[k] ?? k);
@@ -738,6 +750,7 @@ async function writePlan(tx: Tx, user: CurrentUser, fileName: string, plan: Plan
           set.doNotCall ? "Marked do not call: the file says not to call them." : null,
           assign && t.rep.kind === "matched" ? `Assigned to ${displayName(t.rep.user)}.` : null,
         ].filter(Boolean);
+        assigned.to = assign;
         return {
           set: assign ? { ...set, assignedRepId: assign } : set,
           organizationRep: assign ?? undefined,
@@ -750,6 +763,9 @@ async function writePlan(tx: Tx, user: CurrentUser, fileName: string, plan: Plan
           },
         };
       });
+      if (outcome.row && assigned.to) {
+        reassigned.push({ leadId, assignedRepId: assigned.to, previousAssignedRepId: outcome.previousAssignedRepId });
+      }
     }
     reviewFor(t, e.id, leadId);
   }
@@ -807,7 +823,7 @@ async function writePlan(tx: Tx, user: CurrentUser, fileName: string, plan: Plan
   for (const part of chunks(history, CHUNK)) await tx.insert(leadStatusHistory).values(part);
   for (const part of chunks(items, CHUNK)) await tx.insert(reviewItems).values(part);
 
-  return { batchId, fileName, counts: { ...plan.counts, reviewItems: items.length }, reasons: plan.reasons };
+  return { batchId, fileName, counts: { ...plan.counts, reviewItems: items.length }, reasons: plan.reasons, reassigned };
 }
 
 // --- Batches --------------------------------------------------------------------

@@ -16,6 +16,18 @@ export type SortKey = (typeof SORT_KEYS)[number];
 
 export const PAGE_SIZE = 50;
 
+/** Download CSV writes at most this many rows (src/server/leads.ts, exportLeadsCsv). */
+export const EXPORT_LIMIT = 10_000;
+
+/**
+ * What the Download CSV button says: plain "Download CSV", or, when the filter
+ * matches more rows than one download holds, how many of them it will have.
+ */
+export function downloadLabel(downloadable: number, limit: number = EXPORT_LIMIT): string {
+  if (downloadable <= limit) return "Download CSV";
+  return `Download CSV (first ${limit.toLocaleString("en-US")} of ${downloadable.toLocaleString("en-US")} rows)`;
+}
+
 export interface LeadQuery {
   q: string;
   statuses: LeadStatus[];
@@ -108,7 +120,16 @@ export function leadQueryToParams(query: Partial<LeadQuery>): URLSearchParams {
 export function matchesQuery(
   lead: Pick<
     LeadSummary,
-    "organizationName" | "personName" | "workingEmail" | "workTab" | "phone" | "status" | "assignedRepId" | "dueDate" | "importBatchId"
+    | "organizationName"
+    | "personName"
+    | "workingEmail"
+    | "workTab"
+    | "phone"
+    | "status"
+    | "assignedRepId"
+    | "dueDate"
+    | "importBatchId"
+    | "doNotCall"
   >,
   query: LeadQuery,
   today: string,
@@ -132,7 +153,14 @@ export function matchesQuery(
   }
   switch (query.due) {
     case "overdue":
-      return Boolean(lead.dueDate && lead.dueDate < today && lead.status !== "not_interested" && lead.status !== "do_not_call");
+      // Like Today: closed and do-not-call leads aren't follow-ups, whatever their status.
+      return Boolean(
+        lead.dueDate &&
+          lead.dueDate < today &&
+          !lead.doNotCall &&
+          lead.status !== "not_interested" &&
+          lead.status !== "do_not_call",
+      );
     case "today":
       return lead.dueDate === today;
     case "week": {

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { startTransition, useCallback, useEffect, useOptimistic, useRef, useState } from "react";
 import { matchesQuery, type LeadQuery } from "@/lib/lead-query";
 import type { LeadSummary } from "@/lib/lead-types";
@@ -325,15 +326,26 @@ function BoardCard({
           {lead.organizationName}
         </button>
       </CardBody>
-      <button
-        type="button"
-        data-no-drag
-        onClick={onMove}
-        aria-label={`Move ${lead.organizationName} to another status`}
-        className="absolute right-2 bottom-2 z-10 min-h-9 rounded-chip border border-ruling bg-sheet px-2.5 text-xs font-semibold hover:border-copy"
-      >
-        Move to
-      </button>
+      <div className="absolute right-2 bottom-2 z-10 flex items-center gap-1">
+        <Link
+          href={`/organizations/${lead.organizationId}`}
+          data-no-drag
+          draggable={false}
+          aria-label={`Full record of ${lead.organizationName}`}
+          className="inline-flex min-h-9 items-center rounded-chip px-2 text-xs font-semibold text-copy underline underline-offset-2 hover:text-carbon"
+        >
+          Record
+        </Link>
+        <button
+          type="button"
+          data-no-drag
+          onClick={onMove}
+          aria-label={`Move ${lead.organizationName} to another status`}
+          className="min-h-9 rounded-chip border border-ruling bg-sheet px-2.5 text-xs font-semibold hover:border-copy"
+        >
+          Move to
+        </button>
+      </div>
     </article>
   );
 }
@@ -362,7 +374,7 @@ function CardBody({
           <span className={overdue ? "font-semibold text-stop" : "text-copy"}>{describeDue(lead.dueDate, today)}</span>
         ) : null}
       </div>
-      <p className="absolute bottom-3.5 left-3 max-w-[50%] truncate text-xs text-copy">
+      <p className="absolute bottom-3.5 left-3 max-w-[38%] truncate text-xs text-copy">
         {lead.assignedRepName ?? "Unassigned"}
       </p>
     </div>

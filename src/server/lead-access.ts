@@ -27,6 +27,17 @@ export function canEditLead(viewer: Viewer, assignedRepId: string | null): boole
   return canViewLead(viewer, assignedRepId);
 }
 
+/**
+ * Editing an organization's details and its contact (the organization record,
+ * unit 1.5): admins, and the rep the lead is assigned to. Stricter than
+ * changing a lead's status: a rep can't rewrite an unassigned organization
+ * that every rep shares.
+ */
+export function canEditOrganization(viewer: Viewer, assignedRepId: string | null): boolean {
+  if (viewer.role === "admin") return true;
+  return assignedRepId !== null && assignedRepId === viewer.id;
+}
+
 export function canAssignReps(viewer: Viewer): boolean {
   return viewer.role === "admin" || viewer.canAssignReps === true;
 }

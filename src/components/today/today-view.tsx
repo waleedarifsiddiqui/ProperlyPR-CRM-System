@@ -359,6 +359,7 @@ function ChangeLine({ change, fresh }: { change: ChangeEntry; fresh: boolean }) 
   let what: React.ReactNode;
   if (change.kind === "note") what = <>added a note to</>;
   else if (change.kind === "assignment") what = <>changed the rep of</>;
+  else if (change.kind === "edit") what = <>edited the details of</>;
   else if (change.fromStatus === null) what = <>added</>;
   else what = <>moved</>;
   return (

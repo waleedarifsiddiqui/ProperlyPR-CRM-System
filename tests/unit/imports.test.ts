@@ -257,6 +257,28 @@ describe("preview", () => {
     expect((await db().select({ id: organizations.id }).from(organizations)).length).toBe(before);
   });
 
+  it("a revenue that can't be read imports the row with revenue left empty, not as invalid (user decision)", async () => {
+    const vague = unique("Vague revenue");
+    const text = csv([
+      { Organization: vague, Phone: phone(), "Reported revenue (USD)": "about 2M", "Tax period": "2025-06", "Assigned rep": "Sehar" },
+    ]);
+    const preview = await previewOrganizationImport({ fileName: "revenue.csv", text });
+    expect(preview.counts).toMatchObject({ total: 1, clean: 1, withReview: 0, invalid: 0, created: 1, reviewItems: 0 });
+    expect(preview.reasons).toEqual([]);
+    expect(preview.rows[0]).toMatchObject({ action: "create", errors: [], reviews: [] });
+
+    const result = await importOrganizations({ fileName: "revenue.csv", text });
+    expect(result.counts).toMatchObject({ created: 1, invalid: 0, reviewItems: 0 });
+    const { org, lead } = await orgByName(vague);
+    expect(org).toMatchObject({ reportedRevenueUsd: null, taxPeriod: "2025-06", assignedRepId: sehar.id });
+    expect(await itemsFor(lead.id)).toEqual([]);
+    const skipped = await db()
+      .select()
+      .from(reviewItems)
+      .where(and(eq(reviewItems.reason, "csv_row_invalid"), sql`${reviewItems.details}->>'batchId' = ${result.batchId}`));
+    expect(skipped).toEqual([]);
+  });
+
   it("shows only the first 20 rows", async () => {
     const rows = Array.from({ length: 25 }, () => ({ Organization: unique("Many"), Phone: phone() }));
     const preview = await previewOrganizationImport({ fileName: "many.csv", text: csv(rows) });
@@ -317,6 +339,44 @@ describe("reps", () => {
       ]);
     }
     expect([samA.id, samB.id]).not.toContain((await orgByName(names.two)).lead.assignedRepId);
+  });
+});
+
+describe("an import that gives an existing lead to a rep (unit 1.5)", () => {
+  it("tells everyone who could see the lead before, and can't now, to hide it", async () => {
+    const name = unique("Reassigned by import");
+    const number = ein();
+    await importOrganizations({ fileName: "first.csv", text: csv([{ Organization: name, EIN: number, Phone: phone() }]) });
+    const { lead } = await orgByName(name);
+    expect(lead.assignedRepId).toBeNull();
+
+    const events: WorkspaceEvent[] = [];
+    const stop = subscribeToEvents((e) => events.push(e));
+    try {
+      await importOrganizations({ fileName: "second.csv", text: csv([{ Organization: name, EIN: number, "Assigned rep": "Sehar" }]) });
+    } finally {
+      stop();
+    }
+    expect((await orgByName(name)).lead.assignedRepId).toBe(sehar.id);
+    const [imported] = events.filter((e) => e.type === "leads.imported");
+    expect(imported).toMatchObject({ reassigned: [{ leadId: lead.id, assignedRepId: sehar.id, previousAssignedRepId: null }] });
+    // Eman could see it while it was unassigned: her table, board and slide-over drop it.
+    expect(eventForViewer(imported, { id: eman.id, role: "rep" })).toMatchObject({ type: "leads.imported", hiddenLeadIds: [lead.id] });
+    expect(eventForViewer(imported, { id: sehar.id, role: "rep" })).toMatchObject({ hiddenLeadIds: [] });
+    expect(eventForViewer(imported, { id: admin.id, role: "admin" })).toMatchObject({ hiddenLeadIds: [] });
+  });
+
+  it("an import that only creates new organizations hides nothing", async () => {
+    const events: WorkspaceEvent[] = [];
+    const stop = subscribeToEvents((e) => events.push(e));
+    try {
+      await importOrganizations({ fileName: "new.csv", text: csv([{ Organization: unique("Brand new"), Phone: phone(), "Assigned rep": "Eman" }]) });
+    } finally {
+      stop();
+    }
+    const [imported] = events.filter((e) => e.type === "leads.imported");
+    expect(imported).toMatchObject({ reassigned: [] });
+    expect(eventForViewer(imported, { id: sehar.id, role: "rep" })).toMatchObject({ hiddenLeadIds: [] });
   });
 });
 

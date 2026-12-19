@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { startTransition, useOptimistic, useState } from "react";
 import { resolveReviewItemAction } from "@/app/actions/review";
-import { REVIEW_REASON_HINTS, type ReviewGroup, type ReviewItemView } from "@/lib/import-types";
+import { REVIEW_REASON_HINTS, REVIEW_REASON_LABELS, type ReviewGroup, type ReviewItemView } from "@/lib/import-types";
 import { formatPhone } from "@/lib/phone";
 import { formatEasternMoment } from "@/lib/time";
 import { useToast } from "@/components/workspace/toasts";
@@ -75,6 +75,41 @@ export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: nu
   );
 }
 
+/**
+ * The open review items of one organization, on its record page (unit 1.5):
+ * the same wording and the same "Mark resolved" (and who may use it) as
+ * Review, titled by reason instead of by organization.
+ */
+export function OrganizationReviewItems({ items }: { items: ReviewItemView[] }) {
+  const [resolved, markResolved] = useOptimistic<Set<string>, string>(new Set(), (current, id) => new Set([...current, id]));
+  const [busy, setBusy] = useState<string | null>(null);
+  const toast = useToast();
+  const left = items.filter((i) => !resolved.has(i.id));
+
+  const resolve = (item: ReviewItemView) => {
+    setBusy(item.id);
+    startTransition(async () => {
+      markResolved(item.id);
+      const result = await resolveReviewItemAction(item.id);
+      setBusy(null);
+      if (!result.ok) {
+        toast({ message: result.error, tone: "error" });
+        return;
+      }
+      toast({ message: `Marked "${REVIEW_REASON_LABELS[item.reason]}" resolved.`, tone: "done" });
+    });
+  };
+
+  if (left.length === 0) return <p className="mt-2 text-sm text-copy">Nothing to review on this organization.</p>;
+  return (
+    <ul className="mt-2 divide-y divide-ruling overflow-hidden rounded-panel border border-ruling bg-sheet">
+      {left.map((item) => (
+        <ReviewRow key={item.id} item={item} busy={busy === item.id} onResolve={() => resolve(item)} onRecord />
+      ))}
+    </ul>
+  );
+}
+
 function describe(item: ReviewItemView): string {
   const d = item.details;
   switch (item.reason) {
@@ -119,18 +154,33 @@ function describe(item: ReviewItemView): string {
   }
 }
 
-function ReviewRow({ item, busy, onResolve }: { item: ReviewItemView; busy: boolean; onResolve: () => void }) {
+function ReviewRow({
+  item,
+  busy,
+  onResolve,
+  onRecord = false,
+}: {
+  item: ReviewItemView;
+  busy: boolean;
+  onResolve: () => void;
+  /** On the organization's own page: titled by reason, no links to the organization. */
+  onRecord?: boolean;
+}) {
   const { openLead } = useWorkspace();
   const d = item.details;
   const source =
     typeof d.fileName === "string"
       ? `${d.fileName}${typeof d.line === "number" ? `, row ${d.line}` : ""}`
       : null;
-  const title = item.organizationName ?? (typeof d.organization === "string" && d.organization ? d.organization : "Row without an organization name");
+  const title = onRecord
+    ? REVIEW_REASON_LABELS[item.reason]
+    : item.organizationName ?? (typeof d.organization === "string" && d.organization ? d.organization : "Row without an organization name");
   return (
     <li data-review-item={item.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0">
-        {item.leadId ? (
+        {onRecord ? (
+          <p className="font-semibold break-words">{title}</p>
+        ) : item.leadId ? (
           <button
             type="button"
             onClick={() => openLead(item.leadId!)}
@@ -149,7 +199,7 @@ function ReviewRow({ item, busy, onResolve }: { item: ReviewItemView; busy: bool
         </p>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
-        {item.leadId ? (
+        {item.leadId && !onRecord ? (
           <Link
             href={`/organizations?q=${encodeURIComponent(item.organizationName ?? "")}`}
             className="inline-flex min-h-10 items-center rounded-chip px-2 text-sm font-semibold text-copy underline-offset-2 hover:text-carbon hover:underline"

@@ -118,7 +118,8 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       key: `person-${p.id}`,
       group: "People",
       label: p.name,
-      detail: `${p.role === "admin" ? "Admin" : "Rep"}${p.status === "pending" ? ", waiting for approval" : ""}: show their leads`,
+      // listTeam returns approved people only: the ones leads can be given to.
+      detail: `${p.role === "admin" ? "Admin" : "Rep"}: show their leads`,
       run: () => {
         close();
         router.push(`/organizations?rep=${p.id}`);

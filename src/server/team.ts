@@ -1,4 +1,4 @@
-import { and, asc, ilike, ne, or } from "drizzle-orm";
+import { and, asc, eq, ilike, or } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { users } from "@/db/schema";
 import type { TeamMember } from "@/lib/lead-types";
@@ -7,8 +7,10 @@ import { displayName } from "./leads";
 
 /**
  * The team, as other signed-in users see it: names and roles for the rep
- * filter, the "Assign rep" menu and the command palette. Disabled users are
- * left out. Managing users is admin user management (roadmap 1.3).
+ * filter, the "Assign rep" menu and the command palette. Only approved users
+ * are listed: people still waiting for approval can't sign in or be given
+ * leads, and disabled ones have left (unit 1.5; 1.3 noted pending people
+ * showed up in the rep filter). Managing users is Settings → Users (1.3).
  */
 export async function listTeam(search?: string): Promise<TeamMember[]> {
   await requireUser();
@@ -19,7 +21,7 @@ export async function listTeam(search?: string): Promise<TeamMember[]> {
     .from(users)
     .where(
       and(
-        ne(users.status, "disabled"),
+        eq(users.status, "approved"),
         term ? or(ilike(users.name, `%${term}%`), ilike(users.email, `%${term}%`)) : undefined,
       ),
     )

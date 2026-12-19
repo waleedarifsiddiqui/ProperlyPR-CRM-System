@@ -41,7 +41,8 @@ export interface LeadSummary {
   updatedAt: string;
 }
 
-export type TimelineKind = "status_change" | "note" | "assignment";
+/** "edit": someone changed the organization's or contact's details (unit 1.5). */
+export type TimelineKind = "status_change" | "note" | "assignment" | "edit";
 
 export interface TimelineEntry {
   id: string;
@@ -113,6 +114,11 @@ export interface LeadPage {
   total: number;
   page: number;
   pageSize: number;
+  /**
+   * How many of the `total` matching leads Download CSV would write: every one
+   * that isn't do-not-call, before the row cap (EXPORT_LIMIT in lead-query.ts).
+   */
+  downloadable: number;
 }
 
 /** What a mutation sends back to the browser. */
@@ -131,6 +137,12 @@ export type ClientEvent =
       type: "leads.imported";
       id: string;
       batchId: string;
+      /**
+       * Leads the import gave to another rep that this person could see
+       * before and can't any more. Their screens drop them at once, the same
+       * way as for `lead.hidden` (unit 1.5).
+       */
+      hiddenLeadIds: string[];
     }
   | {
       /**

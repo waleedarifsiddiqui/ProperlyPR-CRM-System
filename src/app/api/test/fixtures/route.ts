@@ -11,7 +11,7 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * Creates one organization with one lead, so that each test works on a lead
  * of its own and parallel tests don't disturb each other.
  *
- * Body: { name, status?, dueToday?, agreedTodayAt?: "HH:MM", repEmail?, phone?, email? }
+ * Body: { name, status?, dueToday?, agreedTodayAt?: "HH:MM", repEmail?, phone?, email?, ein?, deleted? }
  */
 export async function POST(request: Request) {
   await connection();
@@ -37,7 +37,15 @@ export async function POST(request: Request) {
 
   const [org] = await db
     .insert(organizations)
-    .values({ name, industry: "Nonprofit", mailingAddress: "1 TEST ST, TRENTON, NJ 08608", assignedRepId: repId })
+    .values({
+      name,
+      industry: "Nonprofit",
+      mailingAddress: "1 TEST ST, TRENTON, NJ 08608",
+      assignedRepId: repId,
+      ein: typeof body.ein === "string" ? body.ein : null,
+      // In Trash (soft-deleted), for the organization record's Trash state.
+      deletedAt: body.deleted === true ? new Date() : null,
+    })
     .returning();
   const [lead] = await db
     .insert(leads)

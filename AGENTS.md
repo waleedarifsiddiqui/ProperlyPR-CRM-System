@@ -30,7 +30,7 @@ A CRM for the ProperlyPR sales team. Read `docs/decisions.md` (product decisions
 
 - One worker at a time. Workers share this checkout, the embedded database and port 3100.
 - Keep server-side authorization close to the data: every query that returns leads, organizations or users goes through `src/server/` functions that take the current session and enforce role (Admin/Rep) and approval status. UI hiding is never the only check.
-- Do-not-call is enforced in the server layer: any function that sends email or SMS must refuse a lead with `doNotCall = true`. This is a done rule (`docs/done/all-features.md`, rule 2).
+- Do-not-call is enforced in the server layer: any function that sends email or SMS, places or dials a call, or exports to JustCall must refuse a lead with `doNotCall = true`. These are done rules (`docs/done/all-features.md`, rules 2 and 5).
 - Every feature ships with tests. A feature without passing tests is not done (`docs/done/all-features.md`, rule 4).
 - Soft delete only: `deletedAt` on organizations and leads. "Trash" lists them; nothing is hard-deleted from the UI.
 - Workers never commit, push or deploy. The orchestrator makes one commit per unit, right after the unit passes its review gate (user decision, 2026-12-19). Push and deploy only when the user asks. Never commit `.env*` files or `.data/`.

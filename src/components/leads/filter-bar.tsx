@@ -82,7 +82,8 @@ export function FilterBar({
           summary={summarise(query.reps.map(repName))}
           options={[
             { value: "unassigned", label: "Unassigned" },
-            ...team.map((t) => ({ value: t.id, label: t.status === "pending" ? `${t.name} (pending)` : t.name })),
+            // listTeam (src/server/team.ts) returns approved people only.
+            ...team.map((t) => ({ value: t.id, label: t.name })),
           ]}
           selected={query.reps}
           onChange={(values) => set({ reps: values })}

@@ -2,7 +2,8 @@
 
 import { startTransition, useCallback, useMemo, useState } from "react";
 import { assignRepAction, bulkChangeStatusAction } from "@/app/actions/leads";
-import { leadQueryToParams, matchesQuery, type LeadQuery, type SortKey } from "@/lib/lead-query";
+import Link from "next/link";
+import { downloadLabel, EXPORT_LIMIT, leadQueryToParams, matchesQuery, type LeadQuery, type SortKey } from "@/lib/lead-query";
 import type { ImportBatchOption } from "@/lib/import-types";
 import type { LeadPage, LeadSummary, TeamMember } from "@/lib/lead-types";
 import { formatPhone } from "@/lib/phone";
@@ -95,9 +96,10 @@ export function SmartTable({
           <a
             href={`/api/leads/export${exportParams ? `?${exportParams}` : ""}`}
             download
-            className="inline-flex min-h-10 items-center rounded-chip bg-carbon px-3 text-sm font-semibold text-sheet"
+            data-download-csv
+            className="inline-flex min-h-10 items-center rounded-chip bg-carbon px-3 text-left text-sm font-semibold text-sheet"
           >
-            Download CSV
+            {downloadLabel(page.downloadable)}
           </a>
         </div>
       </div>
@@ -107,6 +109,9 @@ export function SmartTable({
           ? "No leads"
           : `${page.total} ${page.total === 1 ? "lead" : "leads"}${lastPage > 1 ? `, page ${page.page} of ${lastPage}` : ""}`}
         . Do-not-call leads are left out of downloads.
+        {page.downloadable > EXPORT_LIMIT
+          ? ` One download holds ${EXPORT_LIMIT.toLocaleString("en-US")} rows, so it will have the first ${EXPORT_LIMIT.toLocaleString("en-US")} of ${page.downloadable.toLocaleString("en-US")}; filter further to get the rest.`
+          : ""}
       </p>
 
       <div className={`mt-3 transition-opacity ${isPending ? "opacity-60" : ""}`} aria-busy={isPending}>
@@ -275,6 +280,13 @@ function LeadRow({
             </span>
           ) : null}
         </p>
+        <Link
+          href={`/organizations/${lead.organizationId}`}
+          aria-label={`Full record of ${lead.organizationName}`}
+          className="mt-0.5 inline-flex min-h-8 items-center text-sm font-semibold text-copy underline underline-offset-2 hover:text-carbon"
+        >
+          Full record
+        </Link>
       </td>
       <td className={`${cell} whitespace-nowrap`} data-cell="status">
         <StatusTag status={lead.status} />

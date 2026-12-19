@@ -38,6 +38,12 @@ type UsersListener = (event: Extract<ClientEvent, { type: "users.changed" }>) =>
 class LeadStore {
   private patches = new Map<string, LeadSummary>();
   private hidden = new Set<string>();
+  /**
+   * Organization records this tab showed as "no longer yours" (their lead was
+   * reassigned away). The page's refresh then can't load them, and the record
+   * keeps saying why instead of "not found".
+   */
+  private lostOrganizations = new Set<string>();
   /** Lead id → id of the remote event that last changed it (drives the flash). */
   private flashes = new Map<string, string>();
   private localVersions = new Map<string, number>();
@@ -87,6 +93,12 @@ class LeadStore {
     return true;
   }
 
+  /** This person may no longer see the lead (reassigned to another rep). */
+  private hide(leadId: string) {
+    this.hidden.add(leadId);
+    this.patches.delete(leadId);
+  }
+
   /**
    * This tab is about to change a lead. Its own event can arrive before the
    * Server Action replies; for a few seconds, events for the lead count as ours.
@@ -121,14 +133,15 @@ class LeadStore {
     }
     if (event.type === "leads.imported") {
       // A CSV import: nothing to patch; the caller refreshes the page's
-      // server query, which brings in the new leads.
+      // server query, which brings in the new leads. Leads it gave to another
+      // rep leave this person's screens at once, as with "lead.hidden".
+      for (const leadId of event.hiddenLeadIds ?? []) this.hide(leadId);
       this.lastRemoteAt = Date.now();
       this.notify();
       return true;
     }
     if (event.type === "lead.hidden") {
-      this.hidden.add(event.leadId);
-      this.patches.delete(event.leadId);
+      this.hide(event.leadId);
       this.notify();
       return true;
     }
@@ -157,6 +170,14 @@ class LeadStore {
   }
   isHidden(id: string) {
     return this.hidden.has(id);
+  }
+  /** Not a notify(): only read when the record's page is next rendered. */
+  setOrganizationLost(organizationId: string, lost: boolean) {
+    if (lost) this.lostOrganizations.add(organizationId);
+    else this.lostOrganizations.delete(organizationId);
+  }
+  isOrganizationLost(organizationId: string) {
+    return this.lostOrganizations.has(organizationId);
   }
   flashKey(id: string) {
     return this.flashes.get(id);
@@ -311,6 +332,31 @@ export function useLeadHidden(leadId: string): boolean {
   const store = useStore();
   useStoreVersion(store);
   return store.isHidden(leadId);
+}
+
+/**
+ * The organization record remembers, for this tab, that it was taken away
+ * (`lost`), so the "not found" the server gives on the next refresh can say
+ * "no longer yours" instead. Pass the record's id and whether it is lost now.
+ */
+export function useRememberOrganizationLost(organizationId: string, lost: boolean) {
+  const store = useStore();
+  useEffect(() => {
+    store.setOrganizationLost(organizationId, lost);
+  }, [store, organizationId, lost]);
+}
+
+/**
+ * True when this tab showed the organization's record as "no longer yours".
+ * False while hydrating a server-rendered page (a fresh load knows nothing).
+ */
+export function useOrganizationLost(organizationId: string): boolean {
+  const store = useStore();
+  return useSyncExternalStore(
+    store.subscribe,
+    () => store.isOrganizationLost(organizationId),
+    () => false,
+  );
 }
 
 /** Calls `handler` for every lead change this tab hears about. */

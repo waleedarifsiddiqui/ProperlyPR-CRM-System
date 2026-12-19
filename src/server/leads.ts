@@ -21,7 +21,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { leadStatusHistory, leads, organizations, users } from "@/db/schema";
 import { ORGANIZATION_CSV_COLUMNS, toCsv } from "@/lib/csv";
-import { isUuid, PAGE_SIZE, type LeadQuery } from "@/lib/lead-query";
+import { EXPORT_LIMIT, isUuid, PAGE_SIZE, type LeadQuery } from "@/lib/lead-query";
 import type {
   ChangeEntry,
   LeadDetail,
@@ -53,7 +53,6 @@ import { canAssignReps, canEditLead } from "./lead-access";
 const CLOSED = [...CLOSED_STATUSES];
 const NOTE_MAX = 2000;
 const BOARD_LIMIT = 500;
-const EXPORT_LIMIT = 10_000;
 const BULK_LIMIT = 200;
 
 /** The name shown for a person: their name, or the part of the email before @. */
@@ -171,7 +170,9 @@ function filtersFor(query: LeadQuery, today: string): SQL | undefined {
   }
   switch (query.due) {
     case "overdue":
-      conditions.push(lt(leads.dueDate, today), notInArray(leads.status, CLOSED));
+      // Same as Today's overdue list: open statuses only, never do-not-call
+      // (the flag outlives a later move back to an open status).
+      conditions.push(lt(leads.dueDate, today), notInArray(leads.status, CLOSED), eq(leads.doNotCall, false));
       break;
     case "today":
       conditions.push(eq(leads.dueDate, today));
@@ -213,12 +214,17 @@ export async function listLeads(query: LeadQuery, { now = new Date() }: Clock = 
   const user = await requireUser();
   const db = await getDb();
   const where = and(visibleTo(user), filtersFor(query, easternDate(now)));
-  const [{ total }] = await db
-    .select({ total: count() })
+  const [counts] = await db
+    .select({
+      total: count(),
+      // What Download CSV would write (it leaves do-not-call leads out).
+      downloadable: sql<number>`count(*) filter (where ${leads.doNotCall} = false)`.mapWith(Number),
+    })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
     .leftJoin(users, eq(leads.assignedRepId, users.id))
     .where(where);
+  const total = counts.total;
   const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const page = Math.min(query.page, lastPage);
   const rows = await summaryQuery(db)
@@ -226,7 +232,7 @@ export async function listLeads(query: LeadQuery, { now = new Date() }: Clock = 
     .orderBy(...orderFor(query))
     .limit(PAGE_SIZE)
     .offset((page - 1) * PAGE_SIZE);
-  return { rows: rows.map((r) => toSummary(r)), total, page, pageSize: PAGE_SIZE };
+  return { rows: rows.map((r) => toSummary(r)), total, page, pageSize: PAGE_SIZE, downloadable: counts.downloadable };
 }
 
 /** Every matching lead for the pipeline board (no paging, capped). */
@@ -295,6 +301,15 @@ function toTimeline(row: {
 export async function getLead(leadId: string): Promise<LeadDetail> {
   const user = await requireUser();
   const db = await getDb();
+  return loadLeadDetail(db, user, leadId);
+}
+
+/**
+ * The body of `getLead`, for callers that have already checked the session
+ * (the organization record, src/server/organizations.ts). Applies the same
+ * visibility: not deleted, and the viewer's own or unassigned for reps.
+ */
+export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: string): Promise<LeadDetail> {
   if (!isUuid(leadId)) throw new NotFoundError();
   const [row] = await db
     .select({
@@ -424,7 +439,7 @@ export async function getToday({ now = new Date() }: Clock = {}): Promise<TodayD
 
 // --- Changes ------------------------------------------------------------------
 
-interface WriteResult {
+export interface WriteResult {
   lead: LeadSummary;
   change: ChangeEntry | null;
   previousAssignedRepId: string | null;
@@ -501,7 +516,21 @@ export async function applyLeadChangeInTx(
 async function writeLeadChange(db: Database, user: CurrentUser, leadId: string, apply: LeadChange): Promise<WriteResult> {
   if (!isUuid(leadId)) throw new NotFoundError();
   const outcome = await db.transaction((tx) => applyLeadChangeInTx(tx, user, leadId, apply));
+  return publishAppliedChange(db, user, leadId, outcome);
+}
 
+/**
+ * After the transaction that ran `applyLeadChangeInTx` has committed: reads
+ * the lead as it now is and publishes the change to open screens (the second
+ * half of `writeLeadChange`). Editing an organization's details uses it after
+ * its own transaction (src/server/organizations.ts).
+ */
+export async function publishAppliedChange(
+  db: Database,
+  user: CurrentUser,
+  leadId: string,
+  outcome: Awaited<ReturnType<typeof applyLeadChangeInTx>>,
+): Promise<WriteResult> {
   const summary = await loadSummary(db, leadId);
   if (!summary) throw new NotFoundError();
   if (!outcome.row) return { lead: summary, change: null, previousAssignedRepId: outcome.previousAssignedRepId };
@@ -673,52 +702,71 @@ const EMAIL_ALLOWED_CSV = { yes: "Yes", no: "No", unknown: "Unknown" } as const;
 export async function exportLeadsCsv(
   query: LeadQuery,
   { now = new Date() }: Clock = {},
-): Promise<{ csv: string; rowCount: number; leftOutDoNotCall: number }> {
+): Promise<{
+  csv: string;
+  rowCount: number;
+  /** Rows the filter matches that could be downloaded (not do-not-call), before the cap. */
+  matchingRows: number;
+  /** True when `matchingRows` is over EXPORT_LIMIT, so only the first EXPORT_LIMIT are in the file. */
+  truncated: boolean;
+  leftOutDoNotCall: number;
+}> {
   const user = await requireUser();
   const db = await getDb();
   const where = and(visibleTo(user), filtersFor(query, easternDate(now)));
 
-  const [{ dnc }] = await db
-    .select({ dnc: count() })
-    .from(leads)
-    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-    .leftJoin(users, eq(leads.assignedRepId, users.id))
-    .where(and(where, eq(leads.doNotCall, true)));
+  // One snapshot for the counts and the rows, so the headers and the file agree
+  // even while someone else is changing leads.
+  const { dnc, matchingRows, rows } = await db.transaction(
+    async (tx) => {
+      const [counts] = await tx
+        .select({
+          dnc: sql<number>`count(*) filter (where ${leads.doNotCall} = true)`.mapWith(Number),
+          matchingRows: sql<number>`count(*) filter (where ${leads.doNotCall} = false)`.mapWith(Number),
+        })
+        .from(leads)
+        .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+        .leftJoin(users, eq(leads.assignedRepId, users.id))
+        .where(where);
 
-  const rows = await db
-    .select({
-      organization: organizations.name,
-      ein: organizations.ein,
-      personName: leads.personName,
-      contactRole: leads.contactRole,
-      phone: leads.phone,
-      workingEmail: leads.workingEmail,
-      publishedEmailCandidate: leads.publishedEmailCandidate,
-      emailAllowed: leads.emailAllowed,
-      permissionEvidence: leads.permissionEvidence,
-      website: organizations.website,
-      domain: organizations.domain,
-      mailingAddress: organizations.mailingAddress,
-      repName: users.name,
-      repEmail: users.email,
-      focusArea: organizations.focusArea,
-      mission: organizations.mission,
-      reportedRevenueUsd: organizations.reportedRevenueUsd,
-      taxPeriod: organizations.taxPeriod,
-      researchNotes: organizations.researchNotes,
-      researchSource: organizations.researchSource,
-      workTab: leads.workTab,
-      status: leads.status,
-      nextStep: leads.nextStep,
-      dueDate: leads.dueDate,
-      agreedTime: leads.agreedTime,
-    })
-    .from(leads)
-    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-    .leftJoin(users, eq(leads.assignedRepId, users.id))
-    .where(and(where, eq(leads.doNotCall, false)))
-    .orderBy(...orderFor(query))
-    .limit(EXPORT_LIMIT);
+      const rows = await tx
+        .select({
+          organization: organizations.name,
+          ein: organizations.ein,
+          personName: leads.personName,
+          contactRole: leads.contactRole,
+          phone: leads.phone,
+          workingEmail: leads.workingEmail,
+          publishedEmailCandidate: leads.publishedEmailCandidate,
+          emailAllowed: leads.emailAllowed,
+          permissionEvidence: leads.permissionEvidence,
+          website: organizations.website,
+          domain: organizations.domain,
+          mailingAddress: organizations.mailingAddress,
+          repName: users.name,
+          repEmail: users.email,
+          focusArea: organizations.focusArea,
+          mission: organizations.mission,
+          reportedRevenueUsd: organizations.reportedRevenueUsd,
+          taxPeriod: organizations.taxPeriod,
+          researchNotes: organizations.researchNotes,
+          researchSource: organizations.researchSource,
+          workTab: leads.workTab,
+          status: leads.status,
+          nextStep: leads.nextStep,
+          dueDate: leads.dueDate,
+          agreedTime: leads.agreedTime,
+        })
+        .from(leads)
+        .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+        .leftJoin(users, eq(leads.assignedRepId, users.id))
+        .where(and(where, eq(leads.doNotCall, false)))
+        .orderBy(...orderFor(query))
+        .limit(EXPORT_LIMIT);
+      return { ...counts, rows };
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
 
   const body = rows.map((r) => {
     const rep = r.repEmail ? displayName({ name: r.repName, email: r.repEmail }) : null;
@@ -749,5 +797,11 @@ export async function exportLeadsCsv(
       r.agreedTime ? formatEasternCsv(r.agreedTime) : "",
     ];
   });
-  return { csv: toCsv(ORGANIZATION_CSV_COLUMNS, body), rowCount: rows.length, leftOutDoNotCall: dnc };
+  return {
+    csv: toCsv(ORGANIZATION_CSV_COLUMNS, body),
+    rowCount: rows.length,
+    matchingRows,
+    truncated: matchingRows > EXPORT_LIMIT,
+    leftOutDoNotCall: dnc,
+  };
 }

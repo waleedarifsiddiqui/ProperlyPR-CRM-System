@@ -136,8 +136,11 @@ export { LEAD_STATUSES, type LeadStatus };
 export const leadStatus = pgEnum("lead_status", LEAD_STATUSES);
 export const emailAllowed = pgEnum("email_allowed", ["yes", "no", "unknown"]);
 export const historySource = pgEnum("history_source", ["manual", "justcall", "import"]);
-/** What a timeline entry records: a status change, a note, or a change of rep. */
-export const historyKind = pgEnum("history_kind", ["status_change", "note", "assignment"]);
+/**
+ * What a timeline entry records: a status change, a note, a change of rep, or
+ * an edit of the organization's or contact's details (unit 1.5).
+ */
+export const historyKind = pgEnum("history_kind", ["status_change", "note", "assignment", "edit"]);
 export const reviewReason = pgEnum("review_reason", [
   "rep_not_matched",
   "duplicate_phone",

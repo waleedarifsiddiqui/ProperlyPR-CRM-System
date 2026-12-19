@@ -256,13 +256,12 @@ export interface ParsedLead {
 }
 
 /** Why a row is skipped. */
-export type RowErrorCode = "missing_name" | "bad_due_date" | "bad_agreed_time" | "bad_revenue";
+export type RowErrorCode = "missing_name" | "bad_due_date" | "bad_agreed_time";
 
 export const ROW_ERROR_LABELS: Record<RowErrorCode, string> = {
   missing_name: "Organization name missing",
   bad_due_date: "Due date isn't a date",
   bad_agreed_time: "Agreed time isn't a date and time",
-  bad_revenue: "Reported revenue isn't a number",
 };
 
 export interface RowError {
@@ -308,11 +307,11 @@ export function parseRow(cells: readonly string[], mapping: ColumnMapping, line:
     });
   }
 
-  const revenueText = get("Reported revenue (USD)");
-  const revenue = parseRevenue(revenueText);
-  if (revenue === undefined) {
-    errors.push({ code: "bad_revenue", message: `Reported revenue "${revenueText}" isn't a number` });
-  }
+  // A Reported revenue that can't be read ("about 2M") doesn't skip the row:
+  // the row is imported with revenue left empty (user decision, 2026-12-19).
+  // Revenue is optional (nonprofits only), so an empty value loses nothing the
+  // CRM relies on.
+  const revenue = parseRevenue(get("Reported revenue (USD)"));
 
   const phoneText = get("Phone");
   const phone = normalizePhone(phoneText);
