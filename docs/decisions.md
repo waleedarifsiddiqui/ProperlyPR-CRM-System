@@ -40,7 +40,7 @@ Later: Meetings, Nurture.
 
 ## Open questions (do not decide these; ask the orchestrator)
 - Email sending provider: answered 2026-12-19 (Google Workspace for individual emails, Instantly for campaigns; see the second-batch decisions below).
-- Whether the CSV import's exact-key update (same EIN, or same name and domain) counts as an automatic merge under the 2026-12-19 duplicate rule.
+- (answered 2026-12-19, see the second-batch decisions) the CSV import's exact-key update stays as built.
 
 ## JustCall (decided 2026-12-19)
 - Rep matching: a JustCall call is attributed to the CRM user whose email equals the JustCall agent email. The user confirmed reps sign in to JustCall with their work addresses: "yes they use their properlypr.com emails". No per-user JustCall email field is needed; unmatched agent emails leave the call unattributed and its review item admin-only.
@@ -68,7 +68,7 @@ Orchestrator's reading (not the user's words):
 - Email: individual email from the lead record goes through the rep's own Google Workspace mailbox (Gmail API); campaigns and sequences are Instantly's job (roadmap phase 2b). Closes the "email sending provider" question.
 - File storage: the choice is delegated to the orchestrator; the pick and its reasons are in roadmap unit 3.6 and will be confirmed with the user when that unit is briefed.
 - Priority: phase 2 (JustCall) finishes before 3.1 Tasks and reminders and 3.2 Notifications; the "pull 3.1/3.2 forward" question is closed.
-- Duplicates: a potential duplicate is a Review item for a person to verify; the CRM never merges on its own. Open point for the user: the CSV import (1.4) treats a row with the same EIN, or the same name and domain, as the same organization and updates it in place (filling empty fields only). Whether that exact-key update counts as an automatic merge is for the user to say; until then it stays as built.
+- Duplicates: a potential duplicate is a Review item for a person to verify; the CRM never merges on its own. Open point for the user: the CSV import (1.4) treats a row with the same EIN, or the same name and domain, as the same organization and updates it in place (filling empty fields only). Asked 2026-12-19 after a comparison with HubSpot, Salesforce, Pipedrive, Close and Zoho (all update the existing record on an exact unique-key match and reserve "duplicate" for partial matches), the user chose option "a": keep as built. So: an exact match (same EIN, or same name and domain) updates the existing organization in place, filling empty fields only, never clearing do-not-call, never changing the rep; a partial match (same name only, same domain only, same phone, or an EIN match with a different name) is never merged and becomes a Review item (units 2.3c and 3.4).
 - Shared phone with a do-not-call lead: this settles the 1.7 open question. A hand-added or imported organization whose phone matches a do-not-call lead gets a Review item, and while that item is open the server refuses calls, Export to JustCall, email and SMS for it. Built in roadmap unit 2.3c, before Export (2.4) and click-to-call (2.6).
 - Clearing do-not-call keeps the lead's previous status (1.7 set it to New unless already open; changed in 2.3c).
 - An organization added by hand by a rep is unassigned by default; the rep can still claim it ("Assign to me"). 1.7 defaulted it to the rep adding it; changed in 2.3c.
