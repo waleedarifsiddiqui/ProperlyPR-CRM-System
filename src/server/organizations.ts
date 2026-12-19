@@ -160,13 +160,24 @@ export async function getOrganizationRecord(organizationId: string): Promise<Org
   const [lead, reviewItems, importBatch] = await Promise.all([
     first ? loadLeadDetail(db, user, first.id) : Promise.resolve(null),
     reviewItemsForOrganization(db, user, organizationId),
-    user.role === "admin" && org.importBatchId
+    // Where it came from: admins see every import; a rep sees only the ones
+    // they uploaded themselves (the batch filter's rule, src/server/imports.ts).
+    org.importBatchId
       ? db
-          .select({ id: importBatches.id, fileName: importBatches.fileName, createdAt: importBatches.createdAt })
+          .select({
+            id: importBatches.id,
+            fileName: importBatches.fileName,
+            createdAt: importBatches.createdAt,
+            uploadedById: importBatches.uploadedById,
+          })
           .from(importBatches)
           .where(eq(importBatches.id, org.importBatchId))
           .limit(1)
-          .then(([b]) => (b ? { ...b, createdAt: b.createdAt.toISOString() } : null))
+          .then(([b]) =>
+            b && (user.role === "admin" || b.uploadedById === user.id)
+              ? { id: b.id, fileName: b.fileName, createdAt: b.createdAt.toISOString() }
+              : null,
+          )
       : Promise.resolve(null),
   ]);
 
@@ -203,10 +214,9 @@ export async function getOrganizationRecord(organizationId: string): Promise<Org
  * fields the person changed, as text, so two people editing different fields
  * don't overwrite each other.
  *
- * Who: admins, and the rep the lead is assigned to (`canEditOrganization`). A
- * rep who can't see the organization gets `NotFoundError`; one who can see it
- * but isn't its rep (it is unassigned) gets `ForbiddenError`. A deleted
- * organization can't be edited.
+ * Who: admins, and reps on their own and unassigned organizations
+ * (`canEditOrganization`, widened in unit 1.6). A rep who can't see the
+ * organization gets `NotFoundError`. A deleted organization can't be edited.
  *
  * One transaction locks the lead and the organization, writes both, bumps the
  * lead's version and adds an "edit" entry to the timeline naming the fields;
@@ -239,7 +249,7 @@ export async function updateOrganizationDetails(
     if (lead && !canViewLead(user, lead.assignedRepId)) throw new NotFoundError(NOT_FOUND);
     if (org.deletedAt) throw new InvalidInputError("This organization is in Trash, so it can't be edited.");
     if (!canEditOrganization(user, lead ? lead.assignedRepId : org.assignedRepId)) {
-      throw new ForbiddenError("Only an admin or the rep this organization is assigned to can edit it.");
+      throw new ForbiddenError("This organization is assigned to another rep. Only they or an admin can edit it.");
     }
 
     // Only what really differs from what is stored now.

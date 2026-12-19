@@ -9,7 +9,7 @@ import type { LeadPage, LeadSummary, TeamMember } from "@/lib/lead-types";
 import { formatPhone } from "@/lib/phone";
 import { PIPELINE_ORDER, STATUS_META, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
-import { describeDue, easternDate, formatEasternTime } from "@/lib/time";
+import { describeDue, easternDate, formatEasternTime, formatShortDate } from "@/lib/time";
 import { useFlashKey, useLiveLeads, useLocalChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
@@ -36,8 +36,14 @@ interface Props {
   statusOptions: readonly LeadStatus[];
   /** Statuses the page always shows (Interested leads); used when no status filter is chosen. */
   lockedStatuses?: readonly LeadStatus[];
-  /** CSV imports for the batch filter (admins only). */
+  /** CSV imports for the batch filter (every import for admins, their own for a rep). */
   batches?: ImportBatchOption[];
+  /**
+   * The working columns (Interested leads, unit 1.6): next step, due date and
+   * agreed time (ET) each get a column, shown on phone cards too, and the
+   * agreed time can be sorted. The work tab column gives way to them.
+   */
+  workColumns?: boolean;
 }
 
 const SORTABLE: { key: SortKey; label: string }[] = [
@@ -47,6 +53,16 @@ const SORTABLE: { key: SortKey; label: string }[] = [
   { key: "tab", label: "Work tab" },
   { key: "due", label: "Due" },
 ];
+
+const SORT_LABELS: Record<SortKey, string> = {
+  organization: "Organization",
+  status: "Status",
+  rep: "Rep",
+  tab: "Work tab",
+  due: "Due",
+  agreed: "Agreed time",
+  updated: "Last change",
+};
 
 export function SmartTable({
   page,
@@ -60,6 +76,7 @@ export function SmartTable({
   statusOptions,
   lockedStatuses,
   batches,
+  workColumns = false,
 }: Props) {
   const { go, isPending } = useQueryNavigation(basePath);
   const effectiveQuery = useMemo(
@@ -119,7 +136,7 @@ export function SmartTable({
           <EmptyState onClear={() => go({ ...query, q: "", statuses: [], workTabs: [], reps: [], due: null, batch: null, page: 1 })} />
         ) : (
           <table className="w-full border-separate border-spacing-0 text-[0.9375rem] max-md:block">
-            <caption className="sr-only">Leads, sorted by {SORTABLE.find((s) => s.key === query.sort)?.label ?? "due date"}</caption>
+            <caption className="sr-only">Leads, sorted by {SORT_LABELS[query.sort].toLowerCase()}</caption>
             <thead className="max-md:hidden">
               <tr className="text-left text-sm text-copy">
                 <th scope="col" className="w-10 border-b border-ruling py-2 pl-3">
@@ -133,29 +150,33 @@ export function SmartTable({
                     className="size-4 accent-carbon"
                   />
                 </th>
-                {SORTABLE.map((col) => (
-                  <th
-                    key={col.key}
-                    scope="col"
-                    aria-sort={query.sort === col.key ? (query.dir === "asc" ? "ascending" : "descending") : "none"}
-                    className={[
-                      "border-b border-ruling py-1 font-normal",
-                      col.key === "tab" ? "max-lg:hidden" : "",
-                    ].join(" ")}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => sortBy(col.key)}
-                      className="inline-flex min-h-9 items-center gap-1 rounded-chip px-2 hover:bg-wash hover:text-carbon"
-                    >
-                      {col.label}
-                      <SortMark active={query.sort === col.key} dir={query.dir} />
-                    </button>
-                  </th>
-                ))}
-                <th scope="col" className="border-b border-ruling px-2 py-2 font-normal max-xl:hidden">
-                  Next step
-                </th>
+                {workColumns ? (
+                  <>
+                    <SortHeader sortKey="organization" query={query} onSort={sortBy} />
+                    <SortHeader sortKey="status" query={query} onSort={sortBy} />
+                    <SortHeader sortKey="rep" query={query} onSort={sortBy} />
+                    <th scope="col" className="border-b border-ruling px-2 py-2 font-normal">
+                      Next step
+                    </th>
+                    <SortHeader sortKey="due" query={query} onSort={sortBy} />
+                    <SortHeader sortKey="agreed" query={query} onSort={sortBy} label="Agreed time (ET)" />
+                  </>
+                ) : (
+                  <>
+                    {SORTABLE.map((col) => (
+                      <SortHeader
+                        key={col.key}
+                        sortKey={col.key}
+                        query={query}
+                        onSort={sortBy}
+                        className={col.key === "tab" ? "max-lg:hidden" : ""}
+                      />
+                    ))}
+                    <th scope="col" className="border-b border-ruling px-2 py-2 font-normal max-xl:hidden">
+                      Next step
+                    </th>
+                  </>
+                )}
                 <th scope="col" className="border-b border-ruling px-2 py-2 font-normal max-xl:hidden">
                   Phone
                 </th>
@@ -167,6 +188,7 @@ export function SmartTable({
                   key={lead.id}
                   lead={lead}
                   today={today}
+                  workColumns={workColumns}
                   selected={selected.has(lead.id)}
                   onSelect={(on) =>
                     setSelected((current) => {
@@ -220,6 +242,38 @@ export function SmartTable({
   );
 }
 
+function SortHeader({
+  sortKey,
+  query,
+  onSort,
+  label = SORT_LABELS[sortKey],
+  className = "",
+}: {
+  sortKey: SortKey;
+  query: LeadQuery;
+  onSort: (key: SortKey) => void;
+  label?: string;
+  className?: string;
+}) {
+  const active = query.sort === sortKey;
+  return (
+    <th
+      scope="col"
+      aria-sort={active ? (query.dir === "asc" ? "ascending" : "descending") : "none"}
+      className={`border-b border-ruling py-1 font-normal ${className}`}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        className="inline-flex min-h-9 items-center gap-1 rounded-chip px-2 text-left hover:bg-wash hover:text-carbon"
+      >
+        {label}
+        <SortMark active={active} dir={query.dir} />
+      </button>
+    </th>
+  );
+}
+
 function SortMark({ active, dir }: { active: boolean; dir: "asc" | "desc" }) {
   return (
     <svg aria-hidden="true" viewBox="0 0 12 12" className={`size-3 ${active ? "text-carbon" : "opacity-30"}`} fill="currentColor">
@@ -231,11 +285,13 @@ function SortMark({ active, dir }: { active: boolean; dir: "asc" | "desc" }) {
 function LeadRow({
   lead,
   today,
+  workColumns,
   selected,
   onSelect,
 }: {
   lead: LeadSummary;
   today: string;
+  workColumns: boolean;
   selected: boolean;
   onSelect: (on: boolean) => void;
 }) {
@@ -294,19 +350,57 @@ function LeadRow({
       <td className={`${cell} max-md:text-right max-md:text-sm max-md:text-copy`}>
         {lead.assignedRepName ?? <span className="text-copy">Unassigned</span>}
       </td>
-      <td className={`${cell} max-lg:hidden`}>{lead.workTab ?? <span className="text-copy">None</span>}</td>
-      <td className={`${cell} whitespace-nowrap max-md:text-sm`}>
-        {agreedToday ? (
-          <span className="font-semibold">{formatEasternTime(lead.agreedTime!)} ET</span>
-        ) : lead.dueDate ? (
-          <span className={overdue ? "font-semibold text-stop" : ""}>{describeDue(lead.dueDate, today)}</span>
-        ) : (
-          <span className="text-copy">No due date</span>
-        )}
-      </td>
-      <td className={`${cell} max-w-56 max-xl:hidden`}>
-        <span className="line-clamp-2">{lead.nextStep ?? ""}</span>
-      </td>
+      {workColumns ? (
+        <>
+          <td className={`${cell} max-md:col-span-2 max-md:text-sm md:max-w-64`} data-cell="next-step">
+            <span className="text-copy md:hidden">Next step: </span>
+            {lead.nextStep ? (
+              <span className="break-words md:line-clamp-3">{lead.nextStep}</span>
+            ) : (
+              <span className="text-copy">None set</span>
+            )}
+          </td>
+          <td className={`${cell} max-md:text-sm md:whitespace-nowrap`} data-cell="due">
+            <span className="text-copy md:hidden">Due </span>
+            {lead.dueDate ? (
+              <span className={overdue ? "font-semibold text-stop" : ""}>
+                {describeDue(lead.dueDate, today)}
+                {describeDue(lead.dueDate, today) !== formatShortDate(lead.dueDate)
+                  ? ` (${formatShortDate(lead.dueDate)})`
+                  : ""}
+              </span>
+            ) : (
+              <span className="text-copy">No due date</span>
+            )}
+          </td>
+          <td className={`${cell} max-md:text-right max-md:text-sm md:whitespace-nowrap`} data-cell="agreed">
+            {lead.agreedTime ? (
+              <span className={agreedToday ? "font-semibold" : ""}>
+                <span className="text-copy md:hidden">Agreed </span>
+                {formatShortDate(easternDate(new Date(lead.agreedTime)))}, {formatEasternTime(lead.agreedTime)} ET
+              </span>
+            ) : (
+              <span className="text-copy">No agreed time</span>
+            )}
+          </td>
+        </>
+      ) : (
+        <>
+          <td className={`${cell} max-lg:hidden`}>{lead.workTab ?? <span className="text-copy">None</span>}</td>
+          <td className={`${cell} whitespace-nowrap max-md:text-sm`}>
+            {agreedToday ? (
+              <span className="font-semibold">{formatEasternTime(lead.agreedTime!)} ET</span>
+            ) : lead.dueDate ? (
+              <span className={overdue ? "font-semibold text-stop" : ""}>{describeDue(lead.dueDate, today)}</span>
+            ) : (
+              <span className="text-copy">No due date</span>
+            )}
+          </td>
+          <td className={`${cell} max-w-56 max-xl:hidden`}>
+            <span className="line-clamp-2">{lead.nextStep ?? ""}</span>
+          </td>
+        </>
+      )}
       <td className={`${cell} whitespace-nowrap tabular-nums max-xl:hidden`}>
         {lead.doNotCall ? null : formatPhone(lead.phone)}
       </td>

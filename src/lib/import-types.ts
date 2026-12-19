@@ -29,7 +29,7 @@ export type ImportRowAction =
 export interface ImportCounts {
   /** Rows under the header that have anything in them. */
   total: number;
-  /** Organizations that import (new or updated) with nothing to review. */
+  /** Organizations that import (new or updated) with nothing to review. Not `otherReps`. */
   clean: number;
   /** Organizations that import with at least one review item. */
   withReview: number;
@@ -39,7 +39,7 @@ export interface ImportCounts {
   merged: number;
   /** New organizations. */
   created: number;
-  /** Organizations already in the CRM (matched by EIN, or by name and domain). */
+  /** Organizations already in the CRM (matched by EIN, or by name and domain), not counting `otherReps`. */
   updated: number;
   /** Of `updated`, those with no empty field the file could fill. */
   unchanged: number;
@@ -50,6 +50,20 @@ export interface ImportCounts {
    * skipped row marks do not call (the rest of the row isn't used).
    */
   doNotCallOnly: number;
+  /**
+   * A rep's import only: organizations already in the CRM that belong to
+   * another rep. They are left as they are, except for do not call. Always 0
+   * for admins.
+   */
+  otherReps: number;
+  /** Of `otherReps`, those the file marks do not call (they weren't already). */
+  otherRepsDoNotCall: number;
+  /**
+   * A rep's import only: organizations the file gives to another rep (new
+   * ones, or unassigned ones already in the CRM). They leave the importer's
+   * lists. Always 0 for admins.
+   */
+  assignedToOthers: number;
 }
 
 /** One line of "why" in the preview: `Rep "Sahar" not matched ×12`. */
@@ -65,6 +79,11 @@ export interface ImportPreviewRow {
   organization: string;
   /** For "update": the organization it matched. For "merge": the line it was folded into. */
   matchedName: string | null;
+  /**
+   * For "update" in a rep's import: the organization belongs to another rep,
+   * so it is left as it is (only do not call applies). `matchedName` is null.
+   */
+  otherRep: boolean;
   mergedIntoLine: number | null;
   ein: string | null;
   /** Ten digits, or null. */
@@ -87,7 +106,7 @@ export interface ImportPreviewRow {
   dueDate: string | null;
   /** ISO instant. */
   agreedTime: string | null;
-  /** Review items this row creates, in words. */
+  /** Review items this row creates, in words (for a rep, a shared phone gives a count, not names). */
   reviews: string[];
   /** Why the row is skipped (action "skip"). */
   errors: string[];

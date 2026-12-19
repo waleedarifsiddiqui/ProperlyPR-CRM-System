@@ -15,31 +15,47 @@ import { useLeadActions } from "./use-lead-actions";
  * status change or a note behaves the same in both places.
  */
 
-type StatusLead = Pick<LeadSummary, "id" | "organizationName" | "status" | "version"> & { canEdit: boolean };
+type StatusLead = Pick<LeadSummary, "id" | "organizationName" | "status" | "version"> & {
+  canEdit: boolean;
+  /** Admins, and reps on their own and unassigned leads: may mark it do not call (unit 1.6). */
+  canEditWork?: boolean;
+};
 
 /**
  * The status select. Changes save at once (with a toast and Undo); the select
  * shows the new status while saving and rolls back if the change is refused.
+ *
+ * Below it (unit 1.6): "Change status with a note", which saves the new status
+ * and a note as one timeline entry, and "Mark do not call", which asks first
+ * and then sets the status and the sticky flag.
  */
 export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onChanged?: () => void }) {
-  const { changeStatus } = useLeadActions();
+  const { changeStatus, markDoNotCall } = useLeadActions();
   const id = useId();
   // The saved status from the action's reply, kept until the reloaded record
   // (same or newer version) arrives, so the select never flips back meanwhile.
   const [saved, setSaved] = useState<{ status: LeadStatus; version: number } | null>(null);
   const confirmed = saved && saved.version > lead.version ? saved.status : lead.status;
   const [status, setOptimisticStatus] = useOptimistic(confirmed);
+  const [panel, setPanel] = useState<"none" | "note" | "dnc">("none");
 
-  function onStatusChange(to: LeadStatus) {
-    startTransition(async () => {
-      setOptimisticStatus(to);
-      const updated = await changeStatus({ ...lead, status: confirmed }, to);
-      if (updated) {
-        startTransition(() => setSaved({ status: updated.status, version: updated.version }));
-        onChanged?.();
-      }
+  /** Runs a status change with the optimistic select; resolves to whether it saved. */
+  function run(to: LeadStatus, save: () => Promise<LeadSummary | null>): Promise<boolean> {
+    return new Promise((resolve) => {
+      startTransition(async () => {
+        setOptimisticStatus(to);
+        const updated = await save();
+        if (updated) {
+          startTransition(() => setSaved({ status: updated.status, version: updated.version }));
+          onChanged?.();
+        }
+        resolve(Boolean(updated));
+      });
     });
   }
+
+  const current = { ...lead, status: confirmed };
+  const canMarkDnc = Boolean(lead.canEditWork) && status !== "do_not_call";
 
   return (
     <>
@@ -51,8 +67,11 @@ export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onCha
         <select
           id={id}
           value={status}
-          disabled={!lead.canEdit}
-          onChange={(event) => onStatusChange(event.target.value as LeadStatus)}
+          disabled={!lead.canEdit || panel !== "none"}
+          onChange={(event) => {
+            const to = event.target.value as LeadStatus;
+            void run(to, () => changeStatus(current, to));
+          }}
           className="min-h-11 w-full rounded-chip border border-ruling bg-sheet px-3 text-base font-semibold disabled:opacity-60"
         >
           {PIPELINE_ORDER.map((s) => (
@@ -63,9 +82,201 @@ export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onCha
         </select>
       </div>
       {!lead.canEdit ? (
-        <p className="mt-2 text-sm text-copy">Only the assigned rep or an admin can change this lead.</p>
-      ) : null}
+        <p className="mt-2 text-sm text-copy">This lead belongs to another rep. Only they or an admin can change it.</p>
+      ) : panel === "none" ? (
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+          <button
+            type="button"
+            onClick={() => setPanel("note")}
+            className="min-h-10 text-sm font-semibold underline underline-offset-2 hover:text-copy"
+          >
+            Change status with a note
+          </button>
+          {canMarkDnc ? (
+            <button
+              type="button"
+              onClick={() => setPanel("dnc")}
+              className="min-h-10 text-sm font-semibold text-stop underline underline-offset-2"
+            >
+              Mark do not call
+            </button>
+          ) : null}
+        </div>
+      ) : panel === "note" ? (
+        <StatusWithNoteForm
+          current={confirmed}
+          onCancel={() => setPanel("none")}
+          onSave={async (to, note) => {
+            const ok = await run(to, () => changeStatus(current, to, { note }));
+            if (ok) setPanel("none");
+          }}
+        />
+      ) : (
+        <DoNotCallConfirm
+          name={lead.organizationName}
+          onCancel={() => setPanel("none")}
+          onConfirm={async (note) => {
+            const ok = await run("do_not_call", () => markDoNotCall(current, note));
+            if (ok) setPanel("none");
+          }}
+        />
+      )}
     </>
+  );
+}
+
+/**
+ * The new status and a note, saved together: the timeline shows the note as
+ * part of the status change, not as a separate note.
+ */
+function StatusWithNoteForm({
+  current,
+  onSave,
+  onCancel,
+}: {
+  current: LeadStatus;
+  onSave: (to: LeadStatus, note: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const id = useId();
+  const [to, setTo] = useState<LeadStatus | "">("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!to) {
+      setProblem("Choose the new status.");
+      return;
+    }
+    setProblem(null);
+    setBusy(true);
+    await onSave(to, note);
+    setBusy(false);
+  }
+
+  return (
+    <form onSubmit={onSubmit} aria-label="Change status with a note" className="mt-3 space-y-3" noValidate>
+      {problem ? (
+        <p role="alert" className="text-sm font-semibold text-stop">
+          {problem}
+        </p>
+      ) : null}
+      <div>
+        <label htmlFor={`${id}-status`} className="text-sm font-semibold">
+          New status
+        </label>
+        <select
+          id={`${id}-status`}
+          value={to}
+          onChange={(event) => setTo(event.target.value as LeadStatus | "")}
+          className="mt-1 min-h-11 w-full rounded-chip border border-ruling bg-sheet px-3 text-base"
+        >
+          <option value="">Choose a status</option>
+          {PIPELINE_ORDER.filter((s) => s !== current).map((s) => (
+            <option key={s} value={s}>
+              {STATUS_META[s].label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label htmlFor={`${id}-note`} className="text-sm font-semibold">
+          Note with the change
+        </label>
+        <textarea
+          id={`${id}-note`}
+          rows={3}
+          maxLength={2000}
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          placeholder="What happened on the call?"
+          className="mt-1 block w-full rounded-chip border border-ruling bg-sheet px-3 py-2 text-base placeholder:text-copy"
+        />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="submit"
+          disabled={busy}
+          className="min-h-11 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet disabled:opacity-60"
+        >
+          {busy ? "Saving" : "Save status and note"}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onCancel}
+          className="min-h-11 rounded-chip border border-ruling bg-sheet px-4 text-sm font-semibold hover:border-copy disabled:opacity-60"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * The confirmation before "Mark do not call": what it does, that it can't be
+ * undone from here, and an optional reason saved with the change.
+ */
+function DoNotCallConfirm({
+  name,
+  onConfirm,
+  onCancel,
+}: {
+  name: string;
+  onConfirm: (note: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const id = useId();
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <div role="group" aria-labelledby={`${id}-title`} className="mt-3 rounded-panel border border-stop bg-sheet p-3">
+      <p id={`${id}-title`} className="font-bold break-words text-stop">
+        Mark {name} do not call?
+      </p>
+      <p className="mt-1 text-sm leading-relaxed">
+        The status becomes Do not call and the lead is flagged for good: the CRM won&apos;t call, text, email or export it to
+        JustCall, even if its status changes later. Undo puts the status back but keeps the flag.
+      </p>
+      <label htmlFor={`${id}-note`} className="mt-3 block text-sm font-semibold">
+        Reason (optional)
+      </label>
+      <textarea
+        id={`${id}-note`}
+        rows={2}
+        maxLength={2000}
+        value={note}
+        onChange={(event) => setNote(event.target.value)}
+        placeholder="e.g. Asked us not to call again"
+        className="mt-1 block w-full rounded-chip border border-ruling bg-sheet px-3 py-2 text-base placeholder:text-copy"
+      />
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            await onConfirm(note);
+            setBusy(false);
+          }}
+          className="min-h-11 rounded-chip bg-stop px-4 text-sm font-semibold text-sheet disabled:opacity-60"
+        >
+          {busy ? "Marking" : "Mark do not call"}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onCancel}
+          className="min-h-11 rounded-chip border border-ruling bg-sheet px-4 text-sm font-semibold hover:border-copy disabled:opacity-60"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -192,6 +403,47 @@ export function DetailRow({ term, children }: { term: string; children: React.Re
       <dt className="text-copy">{term}</dt>
       <dd className="min-w-0 break-words">{children}</dd>
     </div>
+  );
+}
+
+/**
+ * The Rep row's value: the rep's name, or "Unassigned" with "Assign to me"
+ * (unit 1.6) when the viewer may take the lead. Claiming needs no "Can assign
+ * reps" permission; the server refuses it if someone took the lead first.
+ */
+export function LeadRepValue({
+  lead,
+  onChanged,
+}: {
+  lead: Pick<LeadSummary, "id" | "organizationName" | "status" | "assignedRepId" | "assignedRepName"> & {
+    canClaim?: boolean;
+  };
+  onChanged?: () => void;
+}) {
+  const { claim } = useLeadActions();
+  const [busy, setBusy] = useState(false);
+  if (lead.assignedRepId !== null) return <>{lead.assignedRepName ?? "A teammate"}</>;
+  return (
+    <span className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-copy">Unassigned</span>
+      {lead.canClaim ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            startTransition(async () => {
+              const updated = await claim(lead);
+              setBusy(false);
+              if (updated) onChanged?.();
+            });
+          }}
+          className="inline-flex min-h-10 items-center rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash disabled:opacity-60"
+        >
+          {busy ? "Assigning…" : "Assign to me"}
+        </button>
+      ) : null}
+    </span>
   );
 }
 

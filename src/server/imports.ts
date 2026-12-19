@@ -34,14 +34,34 @@ import {
   type TeamCandidate,
 } from "@/lib/org-import";
 import { formatPhone } from "@/lib/phone";
-import { requireAdmin, type CurrentUser } from "@/server/auth";
+import { requireUser, type CurrentUser } from "@/server/auth";
 import { InvalidInputError } from "./errors";
 import { publishLeadsImported, type ReassignedLead } from "./events";
+import { canEditLead, type Viewer } from "./lead-access";
 import { applyLeadChangeInTx, displayName, type Tx } from "./leads";
 
 /**
- * CSV import of organizations (unit 1.4). Admins only: every exported function
- * starts with `requireAdmin()`.
+ * CSV import of organizations (unit 1.4). Every approved user may import
+ * (user decision 2026-12-19, unit 1.6): every exported function starts with
+ * `requireUser()`, which refuses anyone not signed in and approved.
+ *
+ * What a rep's import may touch follows the leads' rules (lead-access.ts):
+ *  - New organizations are created and assigned to whichever rep the file
+ *    names, as for an admin. Those given to another rep leave the importer's
+ *    lists; the result says how many (`assignedToOthers`).
+ *  - An organization already in the CRM that is the importer's own or
+ *    unassigned is filled in (and, if unassigned, given to the rep the file
+ *    names), as for an admin.
+ *  - One that belongs to another rep is left as it is (`otherRep`): no field
+ *    is filled in, no rep is assigned, no review item is added. Only a "do
+ *    not call" in the file still marks it (done rules 2 and 5), through
+ *    `applyLeadChangeInTx`'s `doNotCallOnly` change. The preview doesn't show
+ *    its name in the CRM, and a shared phone is described by a count, not by
+ *    other organizations' names.
+ *  - Review items follow Review's own visibility rules (src/server/review.ts).
+ *
+ * Batches: admins see every import in the batch filter; a rep sees the ones
+ * they uploaded (`listImportBatches`).
  *
  * Pipeline (docs/architecture.md, "CSV import"):
  *  1. Parse (src/lib/org-import.ts): map headers, read each row; unreadable
@@ -105,6 +125,11 @@ interface Target {
   repName: string;
   invalidPhone: string | null;
   existing: ExistingOrg | null;
+  /**
+   * `existing` belongs to another rep and the importer isn't an admin: it is
+   * left as it is, except that a "do not call" in the file still marks it.
+   */
+  otherRep: boolean;
   rep: RepMatch;
   reviews: ReviewPlan[];
 }
@@ -263,7 +288,11 @@ const repLabel = (repName: string, rep: RepMatch) =>
     : `Rep "${repName}" not matched`;
 
 /** Works out what the file will do, without writing anything. */
-async function planImport(db: Reader, text: string, opts: { team: TeamCandidate[] }): Promise<Plan & { parsed: ReturnType<typeof parseOrganizationsCsv> }> {
+async function planImport(
+  db: Reader,
+  text: string,
+  opts: { team: TeamCandidate[]; viewer: Viewer },
+): Promise<Plan & { parsed: ReturnType<typeof parseOrganizationsCsv> }> {
   const parsed = parseOrganizationsCsv(text);
   const actions: Plan["actions"] = new Map();
   const targets: Target[] = [];
@@ -301,6 +330,7 @@ async function planImport(db: Reader, text: string, opts: { team: TeamCandidate[
       repName: row.repName,
       invalidPhone: row.invalidPhone,
       existing: null,
+      otherRep: false,
       rep: { kind: "none" },
       reviews: [],
     };
@@ -322,6 +352,10 @@ async function planImport(db: Reader, text: string, opts: { team: TeamCandidate[
     const match = existingIndex.find(target.org);
     if (match) {
       target.existing = match;
+      // Another rep's organization (by its rep or its lead's): a rep's import
+      // leaves it as it is, apart from do not call.
+      target.otherRep =
+        !canEditLead(opts.viewer, match.assignedRepId) || !canEditLead(opts.viewer, match.lead?.assignedRepId ?? null);
       actions.set(target.line, { action: "update", target });
     }
   }
@@ -362,6 +396,7 @@ async function planImport(db: Reader, text: string, opts: { team: TeamCandidate[
 
   // 4. Reps.
   for (const target of targets) {
+    if (target.otherRep) continue;
     target.rep = matchRep(target.repName, opts.team);
     const unassigned = !target.existing || (!target.existing.assignedRepId && !target.existing.lead?.assignedRepId);
     if (target.rep.kind === "unmatched" && unassigned && !alreadyOpen(target, "rep_not_matched")) {
@@ -374,8 +409,9 @@ async function planImport(db: Reader, text: string, opts: { team: TeamCandidate[
   }
 
   // 5. Phones. The phone the lead ends up with: the CRM's if it had one, else the file's.
-  const finalPhone = (t: Target) => t.existing?.lead?.phone ?? t.lead.phone;
-  const phoneIsNew = (t: Target) => Boolean(t.lead.phone) && !t.existing?.lead?.phone;
+  const finalPhone = (t: Target) => (t.otherRep ? (t.existing?.lead?.phone ?? null) : (t.existing?.lead?.phone ?? t.lead.phone));
+  // Another rep's organization keeps its own phone (or none): the file's isn't written.
+  const phoneIsNew = (t: Target) => !t.otherRep && Boolean(t.lead.phone) && !t.existing?.lead?.phone;
   const inFile = new Map<string, Target[]>();
   for (const t of targets) {
     const phone = finalPhone(t);
@@ -393,6 +429,7 @@ async function planImport(db: Reader, text: string, opts: { team: TeamCandidate[
     for (const r of rows) inCrm.set(r.phone!, [...(inCrm.get(r.phone!) ?? []), r]);
   }
   for (const target of targets) {
+    if (target.otherRep) continue;
     const phone = finalPhone(target);
     if (!phone) {
       if (!alreadyOpen(target, "missing_phone")) {
@@ -438,18 +475,33 @@ async function planImport(db: Reader, text: string, opts: { team: TeamCandidate[
   for (const row of invalid) for (const e of row.errors) bump("csv_row_invalid", ROW_ERROR_LABELS[e.code]);
 
   const withReview = targets.filter((t) => t.reviews.length).length;
-  const updated = targets.filter((t) => t.existing);
+  const otherReps = targets.filter((t) => t.otherRep);
+  const updated = targets.filter((t) => t.existing && !t.otherRep);
+  const created = targets.filter((t) => !t.existing);
+  // Rows a rep's import gives to someone else: they leave the importer's lists.
+  const goesTo = (t: Target) =>
+    t.existing ? repToAssign(t, t.existing, t.existing.lead) : t.rep.kind === "matched" ? t.rep.user.id : null;
+  const assignedToOthers =
+    opts.viewer.role === "admin"
+      ? 0
+      : [...created, ...updated].filter((t) => {
+          const to = goesTo(t);
+          return to !== null && to !== opts.viewer.id;
+        }).length;
   const counts: ImportCounts = {
     total: parsed.rows.length,
-    clean: targets.length - withReview,
+    clean: targets.length - otherReps.length - withReview,
     withReview,
     invalid: invalid.length,
     merged: parsed.rows.length - invalid.length - targets.length,
-    created: targets.length - updated.length,
+    created: created.length,
     updated: updated.length,
     unchanged: updated.filter((t) => !hasChanges(t)).length,
     reviewItems: targets.reduce((n, t) => n + t.reviews.length, 0) + invalid.length,
     doNotCallOnly: dncOnly.filter((d) => !d.existing.lead!.doNotCall).length,
+    otherReps: otherReps.length,
+    otherRepsDoNotCall: otherReps.filter((t) => t.lead.doNotCall && t.existing?.lead && !t.existing.lead.doNotCall).length,
+    assignedToOthers,
   };
   return {
     parsed,
@@ -555,16 +607,22 @@ function hasChanges(t: Target): boolean {
 
 // --- Preview --------------------------------------------------------------------
 
-function previewRow(row: ParsedRow, plan: Plan, team: TeamCandidate[]): ImportPreviewRow {
+function previewRow(row: ParsedRow, plan: Plan, team: TeamCandidate[], viewer: Viewer): ImportPreviewRow {
   const entry = plan.actions.get(row.line) ?? { action: "skip" as const, target: null };
   const t = entry.target;
   const rep = matchRep(row.repName, team);
   const own = entry.action === "create" || entry.action === "update";
+  const otherRep = Boolean(own && t?.otherRep);
+  // Reps learn how many other organizations share a phone, never which (as in Review).
+  const sharedWith = (details: Record<string, unknown>) =>
+    viewer.role === "admin" ? describeOthers(details) : describeCount(details);
   return {
     line: row.line,
     action: entry.action,
     organization: row.organization.name,
-    matchedName: entry.action === "update" ? t?.existing?.name ?? null : null,
+    // Another rep's organization isn't named: the importer can't open it.
+    matchedName: entry.action === "update" && !otherRep ? t?.existing?.name ?? null : null,
+    otherRep,
     mergedIntoLine: entry.action === "merge" ? t?.line ?? null : null,
     ein: row.organization.ein,
     phone: row.lead.phone,
@@ -579,7 +637,7 @@ function previewRow(row: ParsedRow, plan: Plan, team: TeamCandidate[]): ImportPr
     nextStep: row.lead.nextStep,
     dueDate: row.lead.dueDate,
     agreedTime: row.lead.agreedTime ? row.lead.agreedTime.toISOString() : null,
-    reviews: own && t ? t.reviews.map((r) => (r.reason === "duplicate_phone" ? `${formatPhone(String(r.details.phone))} is also on ${describeOthers(r.details)}` : r.label)) : [],
+    reviews: own && t ? t.reviews.map((r) => (r.reason === "duplicate_phone" ? `${formatPhone(String(r.details.phone))} is also on ${sharedWith(r.details)}` : r.label)) : [],
     errors: row.errors.map((e) => e.message),
   };
 }
@@ -591,17 +649,23 @@ function describeOthers(details: Record<string, unknown>): string {
   return total > 2 ? `${shown} and ${total - 2} more` : shown;
 }
 
+function describeCount(details: Record<string, unknown>): string {
+  const names = (details.organizations as string[] | undefined) ?? [];
+  const total = Number(details.otherCount ?? names.length);
+  return total === 1 ? "1 other organization" : `${total} other organizations`;
+}
+
 /**
  * Reads the file and reports what importing it would do: counts, reasons for
  * review items, the column mapping and the first rows as they'd be stored.
  * Writes nothing.
  */
 export async function previewOrganizationImport(input: ImportInput): Promise<ImportPreview> {
-  await requireAdmin();
+  const user = await requireUser();
   const db = await getDb();
   checkSize(input.text);
   const team = await loadTeam(db);
-  const plan = await planImport(db, input.text, { team });
+  const plan = await planImport(db, input.text, { team, viewer: user });
   const { mapping, blocked } = plan.parsed;
   return {
     fileName: cleanFileName(input.fileName),
@@ -614,7 +678,7 @@ export async function previewOrganizationImport(input: ImportInput): Promise<Imp
     blocked,
     counts: plan.counts,
     reasons: plan.reasons,
-    rows: plan.rows.slice(0, PREVIEW_ROW_LIMIT).map((row) => previewRow(row, plan, team)),
+    rows: plan.rows.slice(0, PREVIEW_ROW_LIMIT).map((row) => previewRow(row, plan, team, user)),
   };
 }
 
@@ -634,7 +698,7 @@ function importNote(fileName: string, t: Target): string {
  * failure leaves nothing behind). Refuses a file that can't be imported.
  */
 export async function importOrganizations(input: ImportInput): Promise<ImportResult> {
-  const user = await requireAdmin();
+  const user = await requireUser();
   const db = await getDb();
   checkSize(input.text);
   const fileName = cleanFileName(input.fileName);
@@ -642,10 +706,16 @@ export async function importOrganizations(input: ImportInput): Promise<ImportRes
   const result = await db.transaction(async (tx) => {
     await tx.execute(IMPORT_LOCK);
     const team = await loadTeam(tx);
-    const plan = await planImport(tx, input.text, { team });
+    const plan = await planImport(tx, input.text, { team, viewer: user });
     if (plan.parsed.blocked) throw new InvalidInputError(plan.parsed.blocked);
     if (plan.targets.length === 0 && plan.counts.doNotCallOnly === 0) {
       throw new InvalidInputError("None of the rows can be imported. Fix the rows listed in the preview and try again.");
+    }
+    const { created, updated, doNotCallOnly, otherRepsDoNotCall } = plan.counts;
+    if (created + updated + doNotCallOnly + otherRepsDoNotCall === 0) {
+      throw new InvalidInputError(
+        "Every organization in this file already belongs to another rep, so there is nothing for you to import. An admin can import it.",
+      );
     }
     return writePlan(tx, user, fileName, plan);
   });
@@ -723,6 +793,32 @@ async function writePlan(
   for (const t of plan.targets) {
     const e = t.existing;
     if (!e) continue;
+    if (t.otherRep) {
+      // Another rep's organization: only "do not call" from the file applies
+      // (done rules 2 and 5); nothing else of the row is written.
+      if (t.lead.doNotCall && e.lead) {
+        await applyLeadChangeInTx(
+          tx,
+          user,
+          e.lead.id,
+          (current) =>
+            current.doNotCall
+              ? { set: {}, history: null }
+              : {
+                  set: { doNotCall: true },
+                  history: {
+                    kind: "note",
+                    fromStatus: current.status,
+                    toStatus: current.status,
+                    source: "import",
+                    note: `Marked do not call from ${fileName} (row ${t.line}): the file says not to call them. Nothing else in the row was used.`,
+                  },
+                },
+          { doNotCallOnly: true },
+        );
+      }
+      continue;
+    }
     // Lead before organization, the order every writer locks them in
     // (applyLeadChangeInTx, the organization edit), so none can deadlock.
     if (e.lead) await tx.select({ id: leads.id }).from(leads).where(eq(leads.id, e.lead.id)).for("update");
@@ -796,6 +892,8 @@ async function writePlan(
               note: `Marked do not call from ${fileName} (row ${row.line}): the file says not to call them. The rest of the row wasn't imported: ${row.errors.map((e) => e.message).join("; ")}.`,
             },
           },
+      // Allowed on any lead, another rep's too: it only protects people.
+      { doNotCallOnly: true },
     );
   }
 
@@ -828,9 +926,13 @@ async function writePlan(
 
 // --- Batches --------------------------------------------------------------------
 
-/** Recent imports for the batch filter on Organizations, plus `includeId` if it's older. */
+/**
+ * Recent imports for the batch filter on Organizations, plus `includeId` if
+ * it's older. Admins get every import; a rep gets only the ones they uploaded
+ * themselves (other people's file names and dates aren't theirs to see).
+ */
 export async function listImportBatches(includeId?: string | null): Promise<ImportBatchOption[]> {
-  await requireAdmin();
+  const user = await requireUser();
   const db = await getDb();
   const columns = {
     id: importBatches.id,
@@ -839,9 +941,16 @@ export async function listImportBatches(includeId?: string | null): Promise<Impo
     rowCount: importBatches.rowCount,
     importedCount: importBatches.importedCount,
   };
-  const rows = await db.select(columns).from(importBatches).orderBy(desc(importBatches.createdAt)).limit(20);
+  const mine = user.role === "admin" ? undefined : eq(importBatches.uploadedById, user.id);
+  const rows = await db.select(columns).from(importBatches).where(mine).orderBy(desc(importBatches.createdAt)).limit(20);
   if (includeId && isUuid(includeId) && !rows.some((r) => r.id === includeId)) {
-    rows.push(...(await db.select(columns).from(importBatches).where(eq(importBatches.id, includeId)).limit(1)));
+    rows.push(
+      ...(await db
+        .select(columns)
+        .from(importBatches)
+        .where(and(eq(importBatches.id, includeId), mine))
+        .limit(1)),
+    );
   }
   return rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() }));
 }

@@ -116,13 +116,14 @@ beforeEach(() => {
   signedInAs(admin);
 });
 
-describe("admins only", () => {
-  it("refuses a rep on every import function, and saves nothing", async () => {
+describe("who may import", () => {
+  it("every approved user, reps included (unit 1.6): a rep's preview works and saves nothing", async () => {
     signedInAs(sehar);
-    const input = { fileName: "organizations.csv", text: SAMPLE };
-    await expect(previewOrganizationImport(input)).rejects.toBeInstanceOf(ForbiddenError);
-    await expect(importOrganizations(input)).rejects.toBeInstanceOf(ForbiddenError);
-    await expect(listImportBatches()).rejects.toBeInstanceOf(ForbiddenError);
+    const preview = await previewOrganizationImport({ fileName: "organizations.csv", text: SAMPLE });
+    expect(preview.counts).toMatchObject({ total: 6, created: 6, otherReps: 0 });
+    // Four of the six rows name Sehar, two name Eman: those two would leave her lists.
+    expect(preview.counts.assignedToOthers).toBe(2);
+    expect(await listImportBatches()).toEqual([]);
     const [{ count }] = (await db().execute<{ count: number }>(sql`select count(*)::int as count from import_batches`)).rows;
     expect(count).toBe(0);
   });
@@ -930,5 +931,178 @@ describe("Review", () => {
     const forSehar = shared((await listReviewItems()).groups).details;
     expect(forSehar).toMatchObject({ phone: number, organizations: [], otherCount: 1 });
     expect(JSON.stringify(forSehar)).not.toContain(theirs);
+  });
+});
+
+describe("a rep's import (unit 1.6)", () => {
+  it("creates organizations for whichever rep the file names; those given to others leave the rep's lists", async () => {
+    const own = unique("Rep import own");
+    const open = unique("Rep import open");
+    const others = unique("Rep import others");
+    signedInAs(sehar);
+    const text = csv([
+      { Organization: own, Phone: phone(), "Assigned rep": "Sehar" },
+      { Organization: open, Phone: "" },
+      { Organization: others, Phone: phone(), "Assigned rep": "Eman" },
+    ]);
+    const preview = await previewOrganizationImport({ fileName: "rep.csv", text });
+    expect(preview.counts).toMatchObject({ created: 3, updated: 0, otherReps: 0, assignedToOthers: 1 });
+
+    const result = await importOrganizations({ fileName: "rep.csv", text });
+    expect(result.counts).toMatchObject({ created: 3, assignedToOthers: 1 });
+    expect((await orgByName(own)).lead.assignedRepId).toBe(sehar.id);
+    expect((await orgByName(open)).lead.assignedRepId).toBeNull();
+    expect((await orgByName(others)).lead.assignedRepId).toBe(eman.id);
+
+    const [batch] = await db().select().from(importBatches).where(eq(importBatches.id, result.batchId));
+    expect(batch).toMatchObject({ uploadedById: sehar.id, importedCount: 3 });
+    const [entry] = await db().select().from(leadStatusHistory).where(eq(leadStatusHistory.leadId, (await orgByName(own)).lead.id));
+    expect(entry).toMatchObject({ source: "import", changedById: sehar.id });
+
+    // Her batch filter: the two she can see; Eman's row isn't on her list.
+    const page = await listLeads({ ...EMPTY_QUERY, batch: result.batchId });
+    expect(page.rows.map((r) => r.organizationName).sort()).toEqual([own, open].sort());
+    // The missing-phone item on the unassigned one is in her Review.
+    const listed = (await listReviewItems()).groups.flatMap((g) => g.items.map((i) => i.organizationName));
+    expect(listed).toContain(open);
+  });
+
+  it("fills in her own and unassigned organizations, and leaves another rep's alone except for do not call", async () => {
+    const mineEin = ein();
+    const openEin = ein();
+    const theirsEin = ein();
+    const mine = unique("Rep fill mine");
+    const open = unique("Rep fill open");
+    const theirs = unique("Rep fill theirs");
+    const theirsPhone = phone();
+    // An admin's earlier import.
+    await importOrganizations({
+      fileName: "admin.csv",
+      text: csv([
+        { Organization: mine, EIN: mineEin, Phone: phone(), "Assigned rep": "Sehar" },
+        { Organization: open, EIN: openEin, Phone: phone() },
+        { Organization: theirs, EIN: theirsEin, Phone: theirsPhone, "Assigned rep": "Eman" },
+      ]),
+    });
+    const theirsBefore = await orgByName(theirs);
+
+    signedInAs(sehar);
+    const text = csv([
+      { Organization: mine, EIN: mineEin, "Mailing address": "1 Mine St" },
+      { Organization: open, EIN: openEin, "Mailing address": "2 Open St", "Assigned rep": "Eman" },
+      {
+        Organization: `${theirs} renamed`,
+        EIN: theirsEin,
+        "Mailing address": "3 Theirs St",
+        "Person name": "Not Eman's contact",
+        "Assigned rep": "Sehar",
+        Status: "Do not call",
+      },
+    ]);
+    const preview = await previewOrganizationImport({ fileName: "fill.csv", text });
+    expect(preview.counts).toMatchObject({ created: 0, updated: 2, otherReps: 1, otherRepsDoNotCall: 1, assignedToOthers: 1 });
+    const theirsRow = preview.rows.find((r) => r.line === 4)!;
+    // Matched, but not named: the name in the CRM isn't hers to read.
+    expect(theirsRow).toMatchObject({ action: "update", otherRep: true, matchedName: null, doNotCall: true });
+    expect(preview.rows.find((r) => r.line === 2)).toMatchObject({ otherRep: false, matchedName: mine });
+
+    const events: WorkspaceEvent[] = [];
+    const stop = subscribeToEvents((e) => events.push(e));
+    try {
+      await importOrganizations({ fileName: "fill.csv", text });
+    } finally {
+      stop();
+    }
+    expect((await orgByName(mine)).org.mailingAddress).toBe("1 Mine St");
+    const openAfter = await orgByName(open);
+    expect(openAfter.org.mailingAddress).toBe("2 Open St");
+    // The file gave the unassigned one to Eman: it leaves Sehar's screens.
+    expect(openAfter.lead.assignedRepId).toBe(eman.id);
+    const [imported] = events.filter((e) => e.type === "leads.imported");
+    expect(eventForViewer(imported, { id: sehar.id, role: "rep" })).toMatchObject({ hiddenLeadIds: [openAfter.lead.id] });
+
+    // Eman's organization: no field filled, no rep change, no review item, but do not call.
+    const theirsAfter = await orgByName(theirs);
+    expect(theirsAfter.org).toMatchObject({ name: theirs, mailingAddress: null, assignedRepId: eman.id });
+    expect(theirsAfter.lead).toMatchObject({
+      personName: theirsBefore.lead.personName,
+      assignedRepId: eman.id,
+      status: "new",
+      doNotCall: true,
+      version: theirsBefore.lead.version + 1,
+    });
+    const history = await db()
+      .select()
+      .from(leadStatusHistory)
+      .where(eq(leadStatusHistory.leadId, theirsAfter.lead.id))
+      .orderBy(asc(leadStatusHistory.createdAt));
+    expect(history.at(-1)).toMatchObject({ kind: "note", source: "import", changedById: sehar.id });
+    expect(history.at(-1)?.note).toContain("Marked do not call from fill.csv (row 4)");
+    expect(await itemsFor(theirsAfter.lead.id)).toEqual([]);
+  });
+
+  it("a skipped row that says do not call still marks another rep's organization", async () => {
+    const theirsEin = ein();
+    const theirs = unique("Rep skipped theirs");
+    await importOrganizations({ fileName: "admin.csv", text: csv([{ Organization: theirs, EIN: theirsEin, Phone: phone(), "Assigned rep": "Eman" }]) });
+    signedInAs(sehar);
+    // No name: skipped, but its EIN finds Eman's organization.
+    const text = csv([
+      { Organization: "", EIN: theirsEin, Status: "Do not call" },
+      { Organization: unique("Rep skipped new"), Phone: phone() },
+    ]);
+    await importOrganizations({ fileName: "skip.csv", text });
+    expect((await orgByName(theirs)).lead).toMatchObject({ doNotCall: true, assignedRepId: eman.id });
+  });
+
+  it("a file of only other reps' organizations has nothing for her to import", async () => {
+    const theirsEin = ein();
+    const theirs = unique("Rep nothing theirs");
+    await importOrganizations({ fileName: "admin.csv", text: csv([{ Organization: theirs, EIN: theirsEin, Phone: phone(), "Assigned rep": "Eman" }]) });
+    signedInAs(sehar);
+    const text = csv([{ Organization: theirs, EIN: theirsEin, "Mailing address": "Somewhere" }]);
+    const preview = await previewOrganizationImport({ fileName: "nothing.csv", text });
+    expect(preview.counts).toMatchObject({ created: 0, updated: 0, otherReps: 1, otherRepsDoNotCall: 0 });
+    await expect(importOrganizations({ fileName: "nothing.csv", text })).rejects.toThrow(/already belongs to another rep/);
+    expect((await orgByName(theirs)).org.mailingAddress).toBeNull();
+  });
+
+  it("the preview tells a rep how many organizations share a phone, never which; an admin sees the names", async () => {
+    const number = phone();
+    const theirs = unique("Rep phone theirs");
+    await importOrganizations({ fileName: "admin.csv", text: csv([{ Organization: theirs, Phone: number, "Assigned rep": "Eman" }]) });
+    const text = csv([{ Organization: unique("Rep phone mine"), Phone: number, "Assigned rep": "Sehar" }]);
+
+    const forAdmin = await previewOrganizationImport({ fileName: "p.csv", text });
+    expect(forAdmin.rows[0].reviews.join(" ")).toContain(theirs);
+    signedInAs(sehar);
+    const forRep = await previewOrganizationImport({ fileName: "p.csv", text });
+    expect(forRep.rows[0].reviews).toHaveLength(1);
+    expect(forRep.rows[0].reviews[0]).toMatch(/is also on 1 other organization$/);
+    expect(JSON.stringify(forRep)).not.toContain(theirs);
+  });
+
+  it("the batch filter: a rep sees only her own imports; admins see every import", async () => {
+    signedInAs(sehar);
+    const mineResult = await importOrganizations({ fileName: "sehar-own.csv", text: csv([{ Organization: unique("Rep batch"), Phone: phone() }]) });
+    signedInAs(admin);
+    const adminResult = await importOrganizations({ fileName: "admin-own.csv", text: csv([{ Organization: unique("Admin batch"), Phone: phone() }]) });
+
+    const all = (await listImportBatches()).map((b) => b.id);
+    expect(all).toEqual(expect.arrayContaining([mineResult.batchId, adminResult.batchId]));
+
+    signedInAs(sehar);
+    const hers = await listImportBatches(adminResult.batchId);
+    expect(hers.map((b) => b.id)).toContain(mineResult.batchId);
+    // Not even when asked for by id.
+    expect(hers.map((b) => b.id)).not.toContain(adminResult.batchId);
+    const uploaders = await db()
+      .select({ by: importBatches.uploadedById })
+      .from(importBatches)
+      .where(inArray(importBatches.id, hers.map((b) => b.id)));
+    expect(new Set(uploaders.map((u) => u.by))).toEqual(new Set([sehar.id]));
+
+    signedInAs(eman);
+    expect((await listImportBatches()).map((b) => b.id)).not.toContain(mineResult.batchId);
   });
 });

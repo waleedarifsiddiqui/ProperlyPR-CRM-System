@@ -62,7 +62,11 @@ function useHydrated(): boolean {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
-export function ImportWizard() {
+/**
+ * `isAdmin` only changes wording (what a rep will and won't see afterwards);
+ * what an import may do is decided on the server.
+ */
+export function ImportWizard({ isAdmin = true }: { isAdmin?: boolean }) {
   const [step, setStep] = useState<Step>({ name: "choose", error: null });
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
@@ -162,7 +166,7 @@ export function ImportWizard() {
         />
       ) : null}
 
-      {step.name === "done" ? <ResultPanel result={step.result} onStartOver={startOver} /> : null}
+      {step.name === "done" ? <ResultPanel result={step.result} isAdmin={isAdmin} onStartOver={startOver} /> : null}
     </div>
   );
 }
@@ -187,6 +191,21 @@ function CountRows({ counts, done = false }: { counts: ImportCounts; done?: bool
     rows.push([
       done ? "Already in the CRM: marked do not call by a skipped row" : "Already in the CRM: will be marked do not call by a skipped row",
       counts.doNotCallOnly,
+    ]);
+  }
+  if (counts.otherReps) {
+    rows.push([
+      done ? "Another rep's organization: left as it was" : "Another rep's organization: left as it is",
+      counts.otherReps,
+      counts.otherRepsDoNotCall
+        ? `${counts.otherRepsDoNotCall} ${done ? "marked" : "will be marked"} do not call`
+        : undefined,
+    ]);
+  }
+  if (counts.assignedToOthers) {
+    rows.push([
+      done ? "Assigned to other reps: no longer on your lists" : "Will be assigned to other reps: they leave your lists",
+      counts.assignedToOthers,
     ]);
   }
   return (
@@ -236,10 +255,12 @@ function PreviewPanel({
 }) {
   const { counts, columns } = preview;
   const importable = counts.created + counts.updated;
-  // A file whose only effect is do not call from skipped rows can still be imported.
+  // Do not call from skipped rows, or onto another rep's organization.
+  const dncOnly = counts.doNotCallOnly + counts.otherRepsDoNotCall;
+  // A file whose only effect is do not call can still be imported.
   const action =
-    importable === 0 && counts.doNotCallOnly > 0
-      ? `Mark ${plural(counts.doNotCallOnly, "organization")} do not call`
+    importable === 0 && dncOnly > 0
+      ? `Mark ${plural(dncOnly, "organization")} do not call`
       : `Import ${plural(importable, "organization")}`;
   return (
     <section aria-labelledby="preview-heading" aria-busy={busy} className="mt-4 rounded-panel bg-sheet p-4 sm:p-5">
@@ -253,8 +274,11 @@ function PreviewPanel({
       ) : (
         <p className="mt-1 max-w-[65ch] text-[0.9375rem] leading-relaxed text-copy">
           Nothing is saved yet. The file has {plural(counts.created, "new organization")}, and{" "}
-          {counts.updated.toLocaleString("en-US")} that {counts.updated === 1 ? "is" : "are"} already in the CRM. Every
-          new lead starts as New.
+          {counts.updated.toLocaleString("en-US")} that {counts.updated === 1 ? "is" : "are"} already in the CRM.
+          {counts.otherReps
+            ? ` ${plural(counts.otherReps, "organization belongs", "organizations belong")} to another rep and ${counts.otherReps === 1 ? "is" : "are"} left as ${counts.otherReps === 1 ? "it is" : "they are"}.`
+            : ""}{" "}
+          Every new lead starts as New.
         </p>
       )}
 
@@ -276,7 +300,7 @@ function PreviewPanel({
         <button
           type="button"
           onClick={onImport}
-          disabled={busy || Boolean(preview.blocked) || importable + counts.doNotCallOnly === 0}
+          disabled={busy || Boolean(preview.blocked) || importable + dncOnly === 0}
           className="min-h-11 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet hover:bg-focus disabled:opacity-50"
         >
           {busy ? "Importing…" : action}
@@ -361,6 +385,12 @@ function PreviewRowCard({ row }: { row: ImportPreviewRow }) {
       {row.action === "update" && row.matchedName ? (
         <p className="mt-1 text-copy">Fills in empty fields of {row.matchedName}.</p>
       ) : null}
+      {row.otherRep ? (
+        <p className="mt-1 text-copy" data-other-rep>
+          Belongs to another rep, so it is left as it is.
+          {row.doNotCall ? " The file says do not call, so it is still marked do not call." : ""}
+        </p>
+      ) : null}
       {row.action === "merge" && row.mergedIntoLine ? (
         <p className="mt-1 text-copy">Folded into row {row.mergedIntoLine}.</p>
       ) : null}
@@ -379,6 +409,12 @@ function PreviewRowCard({ row }: { row: ImportPreviewRow }) {
             </li>
           ) : null}
         </ul>
+      ) : row.otherRep ? (
+        row.doNotCall ? (
+          <p className="mt-2">
+            <DoNotCallMark />
+          </p>
+        ) : null
       ) : (
         <dl className="mt-2 space-y-1">
           {detail(
@@ -417,12 +453,32 @@ function PreviewRowCard({ row }: { row: ImportPreviewRow }) {
 
 // --- Result ---------------------------------------------------------------------
 
-function ResultPanel({ result, onStartOver }: { result: ImportResult; onStartOver: () => void }) {
+function ResultPanel({
+  result,
+  isAdmin,
+  onStartOver,
+}: {
+  result: ImportResult;
+  isAdmin: boolean;
+  onStartOver: () => void;
+}) {
   const { counts } = result;
   const parts = [
     counts.created ? `added ${plural(counts.created, "new organization")}` : null,
     counts.updated ? `matched ${plural(counts.updated, "organization")} already in the CRM` : null,
     counts.doNotCallOnly ? `marked ${plural(counts.doNotCallOnly, "organization")} do not call from skipped rows` : null,
+    counts.otherRepsDoNotCall
+      ? `marked ${plural(counts.otherRepsDoNotCall, "organization")} of other reps do not call`
+      : null,
+  ].filter(Boolean);
+  // What a rep's lists won't show afterwards, said plainly.
+  const repNotes = [
+    counts.assignedToOthers
+      ? `${plural(counts.assignedToOthers, "organization was", "organizations were")} assigned to other reps, so ${counts.assignedToOthers === 1 ? "it isn't" : "they aren't"} on your lists.`
+      : null,
+    counts.otherReps
+      ? `${plural(counts.otherReps, "organization already belongs", "organizations already belong")} to another rep and ${counts.otherReps === 1 ? "was" : "were"} left as ${counts.otherReps === 1 ? "it was" : "they were"}.`
+      : null,
   ].filter(Boolean);
   return (
     <section aria-labelledby="result-heading" className="mt-4 rounded-panel bg-sheet p-4 sm:p-5">
@@ -434,6 +490,17 @@ function ResultPanel({ result, onStartOver }: { result: ImportResult; onStartOve
         {counts.invalid ? ` ${plural(counts.invalid, "row was", "rows were")} skipped.` : ""}{" "}
         {counts.reviewItems ? `${plural(counts.reviewItems, "item")} to review.` : "Nothing to review."}
       </p>
+      {repNotes.length ? (
+        <p className="mt-2 max-w-[65ch] text-[0.9375rem] leading-relaxed" data-testid="import-rep-notes">
+          {repNotes.join(" ")}
+        </p>
+      ) : null}
+      {!isAdmin && counts.reviewItems ? (
+        <p className="mt-2 max-w-[65ch] text-sm leading-relaxed text-copy">
+          Review shows you the items on your own and unassigned leads. Skipped rows and items on other reps&apos; leads
+          are for admins.
+        </p>
+      ) : null}
       <div className="mt-4">
         <CountRows counts={counts} done />
         <Reasons reasons={result.reasons} title="Review items created" />

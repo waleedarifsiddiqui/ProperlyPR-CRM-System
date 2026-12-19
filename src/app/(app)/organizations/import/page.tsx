@@ -13,9 +13,14 @@ export const metadata: Metadata = {
 const DESCRIPTION =
   "Add organizations from a CSV with the columns of the organizations sheet. You'll see what the file will do before anything is saved. Every imported lead starts as New, and importing never calls, texts or emails anyone.";
 
+const REP_NOTE =
+  "Rows the file gives to another rep go to them and leave your lists. Organizations that already belong to another rep are left as they are, except that a do-not-call in the file still marks them.";
+
 /**
- * CSV import (unit 1.4). Admins only: a rep sees an "Admins only" page, and
- * POST /api/imports and the server functions behind it check again.
+ * CSV import (unit 1.4). Every approved user (admins and reps, user decision
+ * 2026-12-19, unit 1.6); `requireUser()` here, and POST /api/imports and the
+ * server functions behind it check again. A rep's import follows the leads'
+ * rules (src/server/imports.ts), and the page says what that means for them.
  */
 export default function ImportPage() {
   return (
@@ -29,13 +34,18 @@ export default function ImportPage() {
 
 async function ImportContent() {
   const user = await requireUser();
-  if (user.role !== "admin") return <AdminsOnly />;
+  const admin = user.role === "admin";
   return (
     <>
       <Breadcrumb />
       <PageHeader title="Import organizations" description={DESCRIPTION} />
+      {admin ? null : (
+        <p className="mt-2 max-w-[65ch] text-[0.9375rem] leading-relaxed text-copy" data-testid="rep-import-note">
+          {REP_NOTE}
+        </p>
+      )}
       <div className="mt-6">
-        <ImportWizard />
+        <ImportWizard isAdmin={admin} />
       </div>
     </>
   );
@@ -48,33 +58,6 @@ function Breadcrumb() {
         Organizations
       </Link>
     </nav>
-  );
-}
-
-function AdminsOnly() {
-  return (
-    <>
-      <Breadcrumb />
-      <PageHeader title="Import organizations" />
-      <section
-        aria-labelledby="admins-only"
-        className="mt-6 max-w-[65ch] rounded-panel border border-dashed border-ruling bg-sheet px-5 py-6"
-      >
-        <h2 id="admins-only" className="text-lg font-bold">
-          Admins only
-        </h2>
-        <p className="mt-1 text-[0.9375rem] leading-relaxed text-copy">
-          Only admins can import organizations. If you have a file that should be in the CRM, send it to one of the
-          admins.
-        </p>
-        <Link
-          href="/organizations"
-          className="mt-4 inline-flex min-h-11 items-center rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet hover:bg-focus"
-        >
-          Back to Organizations
-        </Link>
-      </section>
-    </>
   );
 }
 

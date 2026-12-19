@@ -6,8 +6,17 @@ import { batchLabel } from "@/lib/import-types";
 import type { LeadDetail } from "@/lib/lead-types";
 import { webLink, type OrganizationRecord } from "@/lib/organization-record";
 import { formatPhone } from "@/lib/phone";
-import { describeDue, easternDate, formatEasternMoment, formatEasternTime, formatShortDate } from "@/lib/time";
-import { DetailRow as Row, LeadNoteForm, LeadStatusControl, LeadTimeline, sentenceCase, titleCase } from "@/components/leads/lead-record-parts";
+import { formatEasternMoment } from "@/lib/time";
+import {
+  DetailRow as Row,
+  LeadNoteForm,
+  LeadRepValue,
+  LeadStatusControl,
+  LeadTimeline,
+  sentenceCase,
+  titleCase,
+} from "@/components/leads/lead-record-parts";
+import { LeadWork } from "@/components/leads/lead-work";
 import { OrganizationReviewItems } from "@/components/review/review-list";
 import {
   useFlashKey,
@@ -21,8 +30,9 @@ import { OrganizationEditForm } from "./organization-edit-form";
 /**
  * The organization record (/organizations/[id], unit 1.5): every field from
  * the CSV, the lead's status (the same control as the slide-over), its work
- * details, open review items, where it was imported from (admins), notes and
- * the timeline. Admins and the lead's assigned rep can edit the details.
+ * details, open review items, where it was imported from (admins, and the rep
+ * who imported it), notes and the timeline. Admins, and reps on their own and unassigned leads, can edit the
+ * details; anyone can take an unassigned lead with "Assign to me".
  *
  * Live: the lead is read through the live store, so a status or rep change
  * made anywhere shows here at once, and the page's server data refreshes a
@@ -52,7 +62,6 @@ function ReadyRecord({ record }: { record: Extract<OrganizationRecord, { state: 
   const lead: LeadDetail | null = record.lead && liveSummary ? { ...record.lead, ...liveSummary } : record.lead;
   const org = record.organization;
   const name = lead?.organizationName ?? org.name;
-  const today = easternDate();
 
   return (
     <article aria-labelledby="organization-title" data-organization-record={org.id}>
@@ -109,40 +118,31 @@ function ReadyRecord({ record }: { record: Extract<OrganizationRecord, { state: 
                 <div className="rounded-panel bg-pad p-4">
                   <LeadStatusControl lead={lead} />
                 </div>
-                <dl className="mt-3 divide-y divide-ruling">
-                  <Row term="Do not call">
-                    {lead.doNotCall ? (
-                      <span className="font-semibold text-stop">Yes, never contact them</span>
-                    ) : (
-                      "No"
-                    )}
-                  </Row>
-                  <Row term="Rep">{lead.assignedRepName ?? <span className="text-copy">Unassigned</span>}</Row>
-                  <Row term="Next step">{lead.nextStep ?? <span className="text-copy">None set</span>}</Row>
-                  <Row term="Due">
-                    {lead.dueDate ? (
-                      <span className={lead.dueDate < today && !lead.doNotCall ? "font-semibold text-stop" : ""}>
-                        {describeDue(lead.dueDate, today)}
-                        {describeDue(lead.dueDate, today) !== formatShortDate(lead.dueDate)
-                          ? ` (${formatShortDate(lead.dueDate)})`
-                          : ""}
-                      </span>
-                    ) : (
-                      <span className="text-copy">No due date</span>
-                    )}
-                  </Row>
-                  <Row term="Agreed time">
-                    {lead.agreedTime ? (
-                      `${formatShortDate(easternDate(new Date(lead.agreedTime)))}, ${formatEasternTime(lead.agreedTime)} ET`
-                    ) : (
-                      <span className="text-copy">None agreed</span>
-                    )}
-                  </Row>
-                  <Row term="Work tab">{lead.workTab ?? <span className="text-copy">None</span>}</Row>
-                  <Row term="Status in CSV">
-                    {lead.importedStatus ?? <span className="text-copy">Not imported from a file</span>}
-                  </Row>
-                </dl>
+                <div className="mt-3">
+                  <LeadWork
+                    lead={lead}
+                    heading={<h2 className="text-sm font-semibold text-copy">Work</h2>}
+                    before={
+                      <>
+                        <Row term="Do not call">
+                          {lead.doNotCall ? (
+                            <span className="font-semibold text-stop">Yes, never contact them</span>
+                          ) : (
+                            "No"
+                          )}
+                        </Row>
+                        <Row term="Rep">
+                          <LeadRepValue lead={lead} />
+                        </Row>
+                      </>
+                    }
+                    after={
+                      <Row term="Status in CSV">
+                        {lead.importedStatus ?? <span className="text-copy">Not imported from a file</span>}
+                      </Row>
+                    }
+                  />
+                </div>
               </>
             ) : (
               <p className="text-[0.9375rem]">

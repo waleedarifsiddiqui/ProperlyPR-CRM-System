@@ -79,7 +79,8 @@ Running it again changes nothing (every row has a fixed id). It refuses to run w
 
 - **Today** is the day in Eastern time: who to call next, agreed call-back times on a day rail, what is due, overdue follow-ups and what changed today.
 - **Organizations** has a table (sort, filter, search, saved views, bulk status and rep changes, Download CSV of the current filter) and a board (`?view=board`): drag a card to another column on a computer, or use **Move to** on a phone. **Interested leads** is the same table limited to Interested and Meeting booked.
-- Click any lead to open it in a slide-over: change its status, add a note, see its timeline. Do-not-call leads show a banner and have no call or email links, and are left out of CSV downloads.
+- Click any lead to open it in a slide-over: change its status (with a note if you like), add a note, edit its next step, due date, agreed time (Eastern) and work tab, mark it do not call, and see its timeline. **Open full record** shows the same controls with every field of the organization. Do-not-call leads show a banner and have no call or email links, and are left out of CSV downloads.
+- **What a rep can do.** Reps see their own leads and unassigned ones, and can work all of them: status, notes, do not call, editing the organization and the working fields, and importing CSVs. **Assign to me** on an unassigned lead takes it. Giving a lead to someone else or taking one from another rep needs an admin, or the "Can assign reps" permission. Clearing do-not-call and managing users are for admins.
 - Changes made by anyone appear on everyone's screens within a second, without a refresh. Every change shows a toast with **Undo**.
 - **Appearance** (in the account area) switches between the system theme, light and dark.
 
@@ -99,7 +100,7 @@ Keyboard shortcuts (press `?` in the app to see them):
 
 ## Importing organizations
 
-Admins import a CSV from **Organizations > Import CSV** (`/organizations/import`). Reps who open it see "Admins only".
+Admins and reps import a CSV from **Organizations > Import CSV** (`/organizations/import`).
 
 1. **Choose a file.** A CSV with the columns of the organizations sheet (see `docs/samples/organizations.csv`): Organization, EIN, Person name, Contact role, Phone, …, Status, Next step, Due date, Agreed time (ET). Column names are matched ignoring case and spaces, the order doesn't matter, and only Organization is required; other columns are ignored. Up to 10 MB (a few thousand rows is fine). A file from **Download CSV** imports as it is.
 2. **Check the preview.** Nothing is saved yet. It shows how many rows import cleanly, how many import with something to review (and why: a rep name that matches nobody, no phone, a phone another organization also has), how many organizations are already in the CRM, and which rows are skipped and why (no organization name, a date that can't be read). Below that, the first 20 rows as they will be stored.
@@ -110,6 +111,7 @@ What to expect:
 - **Every imported lead starts as New.** The file's Status is kept on the lead for reference ("Status in CSV" in the slide-over). A Status (or Work tab) that mentions "Do not call", "Don't call", "No call-back" or "DNC" anywhere in it marks the lead do-not-call, so the CRM never calls, texts, emails or exports it.
 - **Reps** are matched by first name to an approved user ("sehar" finds Sehar). If nobody or more than one person has that first name, the organization stays unassigned and appears in Review.
 - **Organizations already in the CRM** (same EIN, or same name and domain) aren't added twice: the import only fills in their empty fields and never changes a status or a rep that is already set.
+- **When a rep imports**, the file still assigns each row to whichever rep it names. Rows given to another rep go to them and leave the importer's lists; the preview and the result say how many. Organizations that already belong to another rep are left exactly as they are, except that a "do not call" in the file still marks them. The "Imported …" chip lists a rep's own imports (admins see every import).
 - Importing never contacts anyone.
 
 **Review** (`/review`) lists what needs a person, grouped by reason. Click an organization to open its lead, fix it, then **Mark resolved** (admins, or the rep the lead is assigned to).

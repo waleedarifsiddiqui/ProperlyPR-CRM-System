@@ -18,7 +18,8 @@ import { useToast } from "@/components/workspace/toasts";
 /**
  * Editing an organization's details and its contact, on the organization
  * record. Sends only the fields that changed; the server checks the person
- * may edit (admins and the lead's assigned rep) and validates every value.
+ * may edit (admins, and reps on their own and unassigned leads) and validates
+ * every value.
  */
 
 const GROUPS: { legend: string; hint?: string; fields: OrganizationField[]; needsLead?: boolean }[] = [

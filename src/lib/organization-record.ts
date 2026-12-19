@@ -53,9 +53,9 @@ export type OrganizationRecord =
       lead: LeadDetail | null;
       /** Unresolved review items on this organization or its lead that the viewer may see. */
       reviewItems: ReviewItemView[];
-      /** The CSV import that created it (admins only; null for reps or when not imported). */
+      /** The CSV import that created it (admins, and the rep who imported it; otherwise null). */
       importBatch: OrganizationImportSource | null;
-      /** Whether the viewer may edit the details: admins and the lead's assigned rep. */
+      /** Whether the viewer may edit the details: admins, and reps on their own and unassigned leads. */
       canEdit: boolean;
     };
 

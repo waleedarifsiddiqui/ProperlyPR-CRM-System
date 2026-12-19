@@ -51,7 +51,7 @@ export function FilterBar({
   team: TeamMember[];
   statusOptions: readonly LeadStatus[];
   showStatus?: boolean;
-  /** CSV imports to filter by (admins only; leave out to hide the chip). */
+  /** CSV imports to filter by (every import for admins, their own for a rep; leave out to hide the chip). */
   batches?: ImportBatchOption[];
 }) {
   const set = (patch: Partial<LeadQuery>) => onChange({ ...query, ...patch, page: 1 });

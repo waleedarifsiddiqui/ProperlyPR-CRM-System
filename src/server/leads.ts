@@ -30,13 +30,21 @@ import type {
   TimelineEntry,
   TodayData,
 } from "@/lib/lead-types";
+import {
+  describeLeadWorkEdit,
+  LEAD_WORK_FIELD_NAMES,
+  parseLeadWorkEdit,
+  workValueDiffers,
+  type LeadWorkChanges,
+  type LeadWorkField,
+} from "@/lib/lead-work";
 import { CLOSED_STATUSES, isLeadStatus, PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange } from "./events";
-import { canAssignReps, canEditLead } from "./lead-access";
+import { canAssignReps, canClaimLead, canEditLead, canEditLeadWork } from "./lead-access";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -199,6 +207,7 @@ function orderFor(query: LeadQuery): SQL[] {
     rep: sql`coalesce(${users.name}, ${users.email}) ${dir} nulls last`,
     tab: sql`${leads.workTab} ${dir} nulls last`,
     due: sql`${leads.dueDate} ${dir} nulls last`,
+    agreed: sql`${leads.agreedTime} ${dir} nulls last`,
     updated: sql`${leads.updatedAt} ${dir}`,
   };
   return [primary[query.sort], asc(organizations.name), asc(leads.id)];
@@ -364,6 +373,8 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     importedStatus: row.importedStatus,
     timeline: history.map(toTimeline),
     canEdit: canEditLead(user, row.assignedRepId),
+    canEditWork: canEditLeadWork(user, row.assignedRepId),
+    canClaim: canClaimLead(user, row.assignedRepId),
     canAssign: canAssignReps(user),
   };
 }
@@ -467,6 +478,15 @@ export async function applyLeadChangeInTx(
   user: CurrentUser,
   leadId: string,
   change: LeadChange,
+  options: {
+    /**
+     * Only for the CSV import: a file may say not to call an organization
+     * that belongs to another rep. Setting the flag only protects people
+     * (done rules 2 and 5), so it is allowed on any lead, and the change may
+     * then set nothing but `doNotCall` (anything else throws).
+     */
+    doNotCallOnly?: boolean;
+  } = {},
 ): Promise<{ previousAssignedRepId: string | null; row: typeof leadStatusHistory.$inferSelect | null }> {
   if (!isUuid(leadId)) throw new NotFoundError();
   const [current] = await tx
@@ -478,11 +498,14 @@ export async function applyLeadChangeInTx(
     .limit(1);
   if (!current || current.lead.deletedAt || current.orgDeletedAt) throw new NotFoundError();
   const lead = current.lead;
-  if (!canEditLead(user, lead.assignedRepId)) {
+  if (!options.doNotCallOnly && !canEditLead(user, lead.assignedRepId)) {
     throw new ForbiddenError("This lead is assigned to another rep. Only they or an admin can change it.");
   }
 
   const { set, history, organizationRep } = change(lead);
+  if (options.doNotCallOnly && (organizationRep !== undefined || Object.keys(set).some((k) => k !== "doNotCall"))) {
+    throw new Error("A do-not-call-only change may only set doNotCall.");
+  }
   if (!history) return { previousAssignedRepId: lead.assignedRepId, row: null };
 
   await tx
@@ -567,7 +590,15 @@ async function changeStatusAs(
 ): Promise<LeadSummary> {
   if (!isLeadStatus(toStatus)) throw new InvalidInputError("Choose one of the listed statuses.");
   const result = await writeLeadChange(db, user, leadId, (lead) => {
-    if (lead.status === toStatus && !note) return { set: {}, history: null };
+    if (lead.status === toStatus) {
+      // The status it already has: nothing to change. A note sent with it is
+      // kept as a plain note, not a "moved it from X to X" entry.
+      if (!note) return { set: {}, history: null };
+      return {
+        set: {},
+        history: { kind: "note", fromStatus: lead.status, toStatus: lead.status, note, source: "manual" },
+      };
+    }
     return {
       set: {
         status: toStatus,
@@ -583,7 +614,9 @@ async function changeStatusAs(
 /**
  * Changes a lead's status and records it in the timeline. Choosing "Do not
  * call" also sets the lead's do-not-call flag, which no later status change
- * clears. Choosing the status it already has (without a note) changes nothing.
+ * clears. An optional note is saved on the same timeline row, so the timeline
+ * shows it as part of the change (unit 1.6). Choosing the status it already
+ * has changes nothing; with a note, the note is added as a plain note.
  */
 export async function changeLeadStatus(
   leadId: string,
@@ -630,6 +663,87 @@ export async function addLeadNote(leadId: string, note: string): Promise<LeadSum
     set: {},
     history: { kind: "note", fromStatus: lead.status, toStatus: lead.status, note: text, source: "manual" },
   }));
+  return result.lead;
+}
+
+/**
+ * Saves an edit of a lead's working fields: next step, due date, agreed time
+ * (Eastern wall-clock text, stored as an instant) and work tab (unit 1.6).
+ * `changes` holds only the fields the person changed, as text; an empty value
+ * clears the field. Two people editing different fields don't overwrite each
+ * other.
+ *
+ * Who: admins, and reps on their own and unassigned leads (`canEditLeadWork`).
+ * A rep who can't see the lead gets `NotFoundError` or `ForbiddenError` from
+ * `applyLeadChangeInTx`, like any other change.
+ *
+ * Writes only what really differs, bumps the version and adds one "edit"
+ * entry to the timeline naming the fields and their new values, then
+ * publishes `lead.changed`, so open tables, boards, Today and records update.
+ * Nothing here contacts the lead, so it is allowed on a do-not-call lead, and
+ * the flag stays as it is.
+ */
+export async function updateLeadWork(
+  leadId: string,
+  changes: Partial<Record<LeadWorkField, string>>,
+): Promise<{ changed: LeadWorkField[]; lead: LeadSummary }> {
+  const user = await requireUser();
+  const db = await getDb();
+  const parsed = parseLeadWorkEdit(changes);
+  if (!parsed.ok) throw new InvalidInputError(parsed.error);
+
+  let changed: LeadWorkField[] = [];
+  const result = await writeLeadChange(db, user, leadId, (lead) => {
+    if (!canEditLeadWork(user, lead.assignedRepId)) {
+      throw new ForbiddenError("This lead is assigned to another rep. Only they or an admin can change its next step, dates and work tab.");
+    }
+    const differs: LeadWorkChanges = {};
+    for (const field of LEAD_WORK_FIELD_NAMES) {
+      if (!(field in parsed.changes)) continue;
+      const next = parsed.changes[field] ?? null;
+      if (workValueDiffers(field, lead[field] ?? null, next)) Object.assign(differs, { [field]: next });
+    }
+    changed = LEAD_WORK_FIELD_NAMES.filter((f) => f in differs);
+    if (!changed.length) return { set: {}, history: null };
+    return {
+      set: differs,
+      history: {
+        kind: "edit",
+        fromStatus: lead.status,
+        toStatus: lead.status,
+        source: "manual",
+        note: describeLeadWorkEdit(differs),
+      },
+    };
+  });
+  return { changed, lead: result.lead };
+}
+
+/**
+ * "Mark do not call" on the lead record (unit 1.6): sets the status to Do not
+ * call and the sticky do-not-call flag in one change, with an optional note
+ * on the same timeline row. From then on nothing in the CRM may call, text,
+ * email or export the lead to JustCall (done rules 2 and 5); a later status
+ * change, including Undo, keeps the flag (`applyLeadChangeInTx` never clears
+ * it). Clearing the flag is not possible here (unit 1.7 decides who may).
+ *
+ * Who: admins, and reps on their own and unassigned leads (`canEditLeadWork`).
+ * A lead that already has the status Do not call is left as it is.
+ */
+export async function markLeadDoNotCall(leadId: string, note?: string | null): Promise<LeadSummary> {
+  const user = await requireUser();
+  const db = await getDb();
+  const text = cleanNote(note);
+  const result = await writeLeadChange(db, user, leadId, (lead) => {
+    if (!canEditLeadWork(user, lead.assignedRepId)) {
+      throw new ForbiddenError("This lead is assigned to another rep. Only they or an admin can mark it do not call.");
+    }
+    if (lead.status === "do_not_call") return { set: {}, history: null };
+    return {
+      set: { status: "do_not_call", doNotCall: true },
+      history: { kind: "status_change", fromStatus: lead.status, toStatus: "do_not_call", note: text, source: "manual" },
+    };
+  });
   return result.lead;
 }
 
@@ -686,6 +800,41 @@ export async function assignRep(leadIds: string[], repId: string | null): Promis
     }
   }
   return updated;
+}
+
+/**
+ * "Assign to me" (unit 1.6): any approved user takes an unassigned lead (and
+ * its organization) for themselves, without the "Can assign reps" permission
+ * (`canClaimLead`). The same change as an assignment: the same "Assigned to"
+ * timeline row and the same `lead.changed` event, whose
+ * `previousAssignedRepId` of null tells every other rep's screens to hide the
+ * lead (`eventForViewer` sends them `lead.hidden`).
+ *
+ * A lead that already has a rep is refused (that is reassigning, which needs
+ * `canAssignReps`); one already theirs is left as it is.
+ */
+export async function claimLead(leadId: string): Promise<LeadSummary> {
+  const user = await requireUser();
+  const db = await getDb();
+  const name = displayName(user);
+  const result = await writeLeadChange(db, user, leadId, (lead) => {
+    if (lead.assignedRepId === user.id) return { set: {}, history: null };
+    if (!canClaimLead(user, lead.assignedRepId)) {
+      throw new ForbiddenError("This lead already has a rep. Only an admin, or someone allowed to assign reps, can reassign it.");
+    }
+    return {
+      set: { assignedRepId: user.id },
+      organizationRep: user.id,
+      history: {
+        kind: "assignment",
+        fromStatus: lead.status,
+        toStatus: lead.status,
+        note: `Assigned to ${name}`,
+        source: "manual",
+      },
+    };
+  });
+  return result.lead;
 }
 
 // --- Download CSV ---------------------------------------------------------------

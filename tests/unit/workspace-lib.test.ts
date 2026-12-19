@@ -188,11 +188,11 @@ describe("lead access rules", () => {
     expect(canEditLead(rep, "other")).toBe(false);
     expect(canAssignReps(rep)).toBe(false);
   });
-  it("organization details: admins and the assigned rep edit them, not other reps and not for unassigned ones", () => {
+  it("organization details: admins, and reps on their own and unassigned ones (unit 1.6), not another rep's", () => {
     expect(canEditOrganization(admin, null)).toBe(true);
     expect(canEditOrganization(admin, "someone")).toBe(true);
     expect(canEditOrganization(rep, "r")).toBe(true);
-    expect(canEditOrganization(rep, null)).toBe(false);
+    expect(canEditOrganization(rep, null)).toBe(true);
     expect(canEditOrganization(rep, "other")).toBe(false);
   });
 });

@@ -15,8 +15,13 @@ import { expectNoHorizontalOverflow, signInAs, signInAsAdmin } from "./helpers/a
 
 type Fixture = { leadId: string; organizationId: string; name: string };
 
+/**
+ * Letters only after "E2E": the search also matches phone numbers on any three
+ * digits in the text, so a suffix with digits (with the 2 of "E2E", "00" makes
+ * "200") could match a seeded lead's phone and put it first in the palette.
+ */
 function uniqueName(testInfo: TestInfo, label: string): string {
-  const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
+  const suffix = Array.from({ length: 10 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
   return `E2E ${label} ${testInfo.project.name} ${suffix}`;
 }
 
@@ -185,8 +190,8 @@ test.describe("done rule 2: dragging a lead between columns saves it", () => {
     await expectNoHorizontalOverflow(page);
 
     await page.reload();
-    // Choose the column only once the page is hydrated, or React resets the select.
-    await waitForLive(page);
+    // No waiting for hydration here: the board keeps its column select
+    // disabled until it is hydrated, and selectOption waits for it to be enabled.
     await page.locator("#board-column").selectOption("voicemail");
     const moved = page.locator(`section[data-column="voicemail"] [data-lead-card="${lead.leadId}"]`);
     await expect(moved).toBeVisible();

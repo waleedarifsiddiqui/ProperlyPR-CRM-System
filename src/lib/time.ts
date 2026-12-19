@@ -124,6 +124,19 @@ export function formatShortDate(date: string): string {
   return shortDateFormatter.format(new Date(Date.UTC(y, m - 1, d)));
 }
 
+const longDateFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
+/** "Dec 19, 2026" for a YYYY-MM-DD date. */
+export function formatLongDate(date: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return longDateFormatter.format(new Date(Date.UTC(y, m - 1, d)));
+}
+
 /**
  * How a due date reads relative to today: "Today", "Tomorrow", "Yesterday",
  * "3 days overdue", "In 4 days", or the date itself further out.

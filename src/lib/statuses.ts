@@ -81,7 +81,11 @@ export const ALL_STATUSES: readonly LeadStatus[] = LEAD_STATUSES;
 /** Statuses that need no more follow-up calls. */
 export const CLOSED_STATUSES: ReadonlySet<LeadStatus> = new Set(["not_interested", "do_not_call"]);
 
-/** The Interested leads section shows these. */
+/**
+ * The Interested leads section shows these. Not the whole "engaged" group:
+ * Requested more info and Email requested are left out (kept as built in
+ * 1.2b; see docs/architecture.md, "Interested leads").
+ */
 export const INTERESTED_STATUSES: readonly LeadStatus[] = ["interested", "meeting_booked"];
 
 export function statusLabel(status: LeadStatus): string {

@@ -52,12 +52,11 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
   const query = parseLeadQuery(params);
   const view = params.view === "board" ? "board" : "table";
   const today = easternDate();
-  const admin = user.role === "admin";
   const [workTabs, team, batches] = await Promise.all([
     listWorkTabs(),
     listTeam(),
-    // The import filter is for admins, who run the imports.
-    admin ? listImportBatches(query.batch) : Promise.resolve(undefined),
+    // The import filter: every import for admins, a rep's own imports for a rep.
+    listImportBatches(query.batch),
   ]);
   const header = (
     <PageHeader
@@ -65,14 +64,13 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
       description={DESCRIPTION}
       actions={
         <>
-          {admin ? (
-            <Link
-              href="/organizations/import"
-              className="inline-flex min-h-10 items-center rounded-chip border border-ruling bg-sheet px-3 text-sm font-semibold hover:border-copy"
-            >
-              Import CSV
-            </Link>
-          ) : null}
+          {/* Every approved user may import (user decision 2026-12-19). */}
+          <Link
+            href="/organizations/import"
+            className="inline-flex min-h-10 items-center rounded-chip border border-ruling bg-sheet px-3 text-sm font-semibold hover:border-copy"
+          >
+            Import CSV
+          </Link>
           <ViewSwitch view={view} params={listParams(params)} />
         </>
       }

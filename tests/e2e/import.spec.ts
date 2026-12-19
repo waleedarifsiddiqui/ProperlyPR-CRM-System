@@ -187,29 +187,90 @@ test.describe("CSV import", () => {
     expect((await response.json()).error).toMatch(/larger than 10 MB/);
   });
 
-  test("a rep gets “Admins only”, no Import CSV link, and a 403 from the import endpoint", async ({ browser }) => {
+  test("a rep imports a file (unit 1.6): rows for other reps leave her lists, another rep's organization is only marked do not call", async ({
+    page,
+    browser,
+  }, testInfo) => {
+    const suffix = uniqueSuffix(testInfo);
+    const randomPhone = () => `862${String(Math.floor(Math.random() * 9_000_000) + 1_000_000)}`;
+    const ein = String(Math.floor(Math.random() * 900_000_000) + 100_000_000);
+
+    // Eman's organization, already in the CRM.
+    await signInAsAdmin(page);
+    const fixture = await page.request.post("/api/test/fixtures", {
+      data: { name: `Emans own ${suffix}`, repEmail: "eman@properlypr.com", ein },
+    });
+    expect(fixture.ok()).toBe(true);
+    const theirs = (await fixture.json()) as { leadId: string; name: string };
+
+    const mine = `Repfile mine ${suffix}`;
+    const open = `Repfile open ${suffix}`;
+    const forEman = `Repfile eman ${suffix}`;
+    const columns = ["Organization", "EIN", "Phone", "Assigned rep", "Status", "Mailing address"];
+    const csv = toCsv(columns, [
+      [mine, "", randomPhone(), "Sehar", "Cold calls", ""],
+      [open, "", randomPhone(), "", "", ""],
+      [forEman, "", randomPhone(), "Eman", "", ""],
+      [`Renamed in the file ${suffix}`, ein, randomPhone(), "Sehar", "Do not call", "1 Somewhere St"],
+    ]);
+
     const rep = await browser.newContext();
     try {
-      const page = await rep.newPage();
-      await signInAs(page, "sehar@properlypr.com");
-      await expect(page).toHaveURL(/\/today$/);
-      await page.goto("/organizations");
-      await expect(page.getByRole("heading", { level: 1, name: "Organizations" })).toBeVisible();
-      await expect(page.getByRole("link", { name: "Import CSV" })).toHaveCount(0);
-      await page.goto("/organizations/import");
-      await expect(page.getByRole("heading", { name: "Admins only" })).toBeVisible();
-      await expect(page.getByLabel("CSV file", { exact: true })).toHaveCount(0);
-      await expectNoHorizontalOverflow(page);
-      const response = await page.request.post("/api/imports?step=import&name=organizations.csv", {
-        headers: { "Content-Type": "text/csv" },
-        data: readFileSync(SAMPLE_PATH),
-      });
-      expect(response.status()).toBe(403);
-      await page.goto("/review");
-      await expect(page.getByRole("heading", { level: 1, name: "Review" })).toBeVisible();
-      await expectNoHorizontalOverflow(page);
+      const repPage = await rep.newPage();
+      await signInAs(repPage, "sehar@properlypr.com");
+      await expect(repPage).toHaveURL(/\/today$/);
+
+      // Step 1: the Import CSV link is there for reps too.
+      await repPage.goto("/organizations");
+      await repPage.getByRole("link", { name: "Import CSV" }).click();
+      await expect(repPage).toHaveURL(/\/organizations\/import$/);
+      await expect(repPage.getByRole("heading", { level: 1, name: "Import organizations" })).toBeVisible();
+      await expect(repPage.getByTestId("rep-import-note")).toContainText("leave your lists");
+      await expect(repPage.getByLabel("CSV file", { exact: true })).toBeEnabled();
+      await expectNoHorizontalOverflow(repPage);
+
+      // Step 2: the preview says what happens to other reps' rows.
+      await repPage
+        .getByLabel("CSV file", { exact: true })
+        .setInputFiles({ name: "my-leads.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+      await expect(repPage.getByRole("heading", { name: "Preview of my-leads.csv" })).toBeVisible();
+      await expect(countRow(repPage, "Rows in the file")).toHaveText("4");
+      await expect(countRow(repPage, "Will be assigned to other reps: they leave your lists")).toHaveText("1");
+      await expect(countRow(repPage, "Another rep's organization: left as it is")).toContainText("1 will be marked do not call");
+      const theirsCard = repPage.locator('[data-preview-line="5"]');
+      await expect(theirsCard).toContainText("Belongs to another rep, so it is left as it is.");
+      await expect(theirsCard).toContainText("still marked do not call");
+      // The other rep's organization isn't named.
+      await expect(repPage.getByText(theirs.name)).toHaveCount(0);
+      await expectNoHorizontalOverflow(repPage);
+
+      // Step 3: import.
+      await repPage.getByRole("button", { name: "Import 3 organizations" }).click();
+      await expect(repPage.getByRole("heading", { name: "Import finished" })).toBeVisible();
+      await expect(repPage.getByRole("status").filter({ hasText: "added 3 new organizations" })).toBeVisible();
+      const notes = repPage.getByTestId("import-rep-notes");
+      await expect(notes).toContainText("1 organization was assigned to other reps, so it isn't on your lists.");
+      await expect(notes).toContainText("1 organization already belongs to another rep and was left as it was.");
+      await expectNoHorizontalOverflow(repPage);
+
+      // Her batch: her own and the unassigned one; Eman's row isn't on her list.
+      await repPage.getByRole("link", { name: "View imported" }).click();
+      await expect(repPage).toHaveURL(/\/organizations\?batch=[0-9a-f-]{36}$/);
+      await expect(repPage.getByRole("button", { name: /^Imported .+ ET$/ })).toBeVisible();
+      await expect(repPage.getByRole("button", { name: mine, exact: true })).toBeVisible();
+      await expect(repPage.getByRole("button", { name: open, exact: true })).toBeVisible();
+      await expect(repPage.getByRole("button", { name: forEman, exact: true })).toHaveCount(0);
+      await expectNoHorizontalOverflow(repPage);
     } finally {
       await rep.close();
     }
+
+    // As an admin: Eman's lead got the do-not-call flag and kept its rep and name.
+    const detail = await (await page.request.get(`/api/leads/${theirs.leadId}`)).json();
+    // (The test sign-in renames a rep after their address, so match either spelling.)
+    expect(detail).toMatchObject({ doNotCall: true, assignedRepName: expect.stringMatching(/^eman$/i), organizationName: theirs.name });
+    // The row for Eman went to her.
+    await page.goto(`/organizations?q=${encodeURIComponent(forEman)}`);
+    await expect(page.locator("[data-lead-row]").filter({ hasText: forEman })).toContainText(/eman/i);
   });
 });

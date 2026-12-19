@@ -13,9 +13,11 @@ import { importOrganizations, previewOrganizationImport } from "@/server/imports
  * uploads in a Route Handler"). A route handler rather than a Server Action
  * because Server Action bodies are limited to 1 MB.
  *
- * Admins only: 401 when signed out, 403 for a rep; the server functions run
- * `requireAdmin()` again. A request from another site is refused (the browser
- * sends Origin on cross-site POSTs).
+ * Every approved user (admins and reps, user decision 2026-12-19): 401 when
+ * signed out, pending or disabled; the server functions run `requireUser()`
+ * again and apply what a rep's import may touch (src/server/imports.ts). A
+ * request from another site is refused (the browser sends Origin on
+ * cross-site POSTs).
  */
 
 const TOO_LARGE = "The file is larger than 10 MB. Split it into smaller files and import them one at a time.";
@@ -62,7 +64,6 @@ export async function POST(request: NextRequest) {
   if (!sameOrigin(request)) return jsonError("Imports can only be started from the CRM itself.", 403);
   const auth = await apiUser();
   if ("response" in auth) return auth.response;
-  if (auth.user.role !== "admin") return jsonError("Only admins can import organizations.", 403);
 
   const step = request.nextUrl.searchParams.get("step");
   if (step !== "preview" && step !== "import") return jsonError("Unknown import step.", 400);

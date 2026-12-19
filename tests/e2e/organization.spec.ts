@@ -165,7 +165,7 @@ test("an admin edits the details; bad values are refused with a message; the edi
   await expect(page.getByRole("region", { name: "Contact", exact: true })).toContainText("(609) 555-0177");
 });
 
-test("reps: the assigned rep may edit, an unassigned organization is read-only, another rep's is not found", async ({
+test("reps: their own and unassigned organizations are editable (unit 1.6), another rep's is not found", async ({
   browser,
 }, testInfo) => {
   const rep = await browser.newContext();
@@ -185,9 +185,16 @@ test("reps: the assigned rep may edit, an unassigned organization is read-only, 
     await page.goto(`/organizations/${open.organizationId}`);
     await expect(page.getByRole("heading", { level: 1, name: open.name })).toBeVisible();
     await expect(page.getByRole("combobox", { name: "Status" })).toBeEnabled();
-    await expect(page.getByRole("button", { name: "Edit details" })).toHaveCount(0);
-    // The import batch line is for admins.
-    await expect(page.getByRole("region", { name: "Import" })).toHaveCount(0);
+    await waitForLive(page);
+    await page.getByRole("button", { name: "Edit details" }).click();
+    const form = page.getByRole("form", { name: "Edit details" });
+    await form.getByLabel("Person name", { exact: true }).fill("Robin Shared");
+    await form.getByRole("button", { name: "Save changes" }).click();
+    await expect(toasts(page)).toContainText(`Saved changes to ${open.name}.`);
+    await expect(page.locator("[data-organization-record] header")).toContainText("Robin Shared");
+    // Editing doesn't take the lead: it stays unassigned.
+    await expect(page.getByRole("region", { name: "Status and work" })).toContainText("Unassigned");
+    await expectNoHorizontalOverflow(page);
 
     await page.goto(`/organizations/${theirs.organizationId}`);
     await expect(page.getByRole("heading", { level: 1, name: "Organization not found" })).toBeVisible();

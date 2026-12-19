@@ -11,7 +11,7 @@ import type { LeadStatus } from "./status-values";
 export const DUE_FILTERS = ["overdue", "today", "week", "none"] as const;
 export type DueFilter = (typeof DUE_FILTERS)[number];
 
-export const SORT_KEYS = ["organization", "status", "rep", "tab", "due", "updated"] as const;
+export const SORT_KEYS = ["organization", "status", "rep", "tab", "due", "agreed", "updated"] as const;
 export type SortKey = (typeof SORT_KEYS)[number];
 
 export const PAGE_SIZE = 50;

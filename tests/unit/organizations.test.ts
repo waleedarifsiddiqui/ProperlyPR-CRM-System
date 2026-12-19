@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { importBatches, leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
 import { seedDatabase } from "@/db/seed-data";
@@ -6,7 +6,7 @@ import { parseCsv } from "@/lib/csv";
 import { EMPTY_QUERY, type LeadQuery } from "@/lib/lead-query";
 import { describeFields, parseOrganizationEdit } from "@/lib/organization-record";
 import { easternDate } from "@/lib/time";
-import { ForbiddenError, InvalidInputError, NotFoundError } from "@/server/errors";
+import { InvalidInputError, NotFoundError } from "@/server/errors";
 import { eventForViewer, subscribeToEvents, type WorkspaceEvent } from "@/server/events";
 import { assignRep, changeLeadStatus, exportLeadsCsv, listBoardLeads, listLeads } from "@/server/leads";
 import { getOrganizationRecord, updateOrganizationDetails } from "@/server/organizations";
@@ -107,14 +107,16 @@ describe("the organization record", () => {
     expect(record.canEdit).toBe(true);
   });
 
-  it("lets the assigned rep see and edit it; an unassigned one is visible but not editable by reps", async () => {
+  it("lets a rep see and edit their own and unassigned organizations (unit 1.6), and offers the claim only on unassigned", async () => {
     const mine = await makeOrg({ repId: sehar.id });
     const open = await makeOrg();
     session.user = sehar;
     const own = await getOrganizationRecord(mine.org.id);
     expect(own.state === "ready" && own.canEdit).toBe(true);
+    expect(own.state === "ready" && own.lead?.canClaim).toBe(false);
     const shared = await getOrganizationRecord(open.org.id);
-    expect(shared.state === "ready" && shared.canEdit).toBe(false);
+    expect(shared.state === "ready" && shared.canEdit).toBe(true);
+    expect(shared.state === "ready" && shared.lead?.canClaim).toBe(true);
   });
 
   it("answers not found for another rep's organization, a missing id and a bad id", async () => {
@@ -145,7 +147,7 @@ describe("the organization record", () => {
     await expect(updateOrganizationDetails(mine.org.id, { name: "Back again" })).rejects.toBeInstanceOf(InvalidInputError);
   });
 
-  it("lists the organization's open review items with the Review rules, and the import it came from for admins only", async () => {
+  it("lists the organization's open review items with the Review rules, and the import it came from for admins and the rep who imported it", async () => {
     const { org, lead } = await makeOrg({ repId: sehar.id });
     const [batch] = await db().insert(importBatches).values({ fileName: "orgs.csv", uploadedById: admin.id }).returning();
     await db().update(organizations).set({ importBatchId: batch.id }).where(eq(organizations.id, org.id));
@@ -165,7 +167,15 @@ describe("the organization record", () => {
     if (forRep.state !== "ready") throw new Error("expected ready");
     // Same as Review: the assigned rep may resolve it, and never sees the other organizations' names.
     expect(forRep.reviewItems[0]).toMatchObject({ canResolve: true, details: { organizations: [], otherCount: 1 } });
+    // An admin's import: not the rep's to see.
     expect(forRep.importBatch).toBeNull();
+
+    // The rep's own import: they see where it came from.
+    const [own] = await db().insert(importBatches).values({ fileName: "mine.csv", uploadedById: sehar.id }).returning();
+    await db().update(organizations).set({ importBatchId: own.id }).where(eq(organizations.id, org.id));
+    const fromOwn = await getOrganizationRecord(org.id);
+    if (fromOwn.state !== "ready") throw new Error("expected ready");
+    expect(fromOwn.importBatch).toMatchObject({ id: own.id, fileName: "mine.csv" });
   });
 });
 
@@ -211,17 +221,28 @@ describe("editing an organization", () => {
     }
   });
 
-  it("the assigned rep may edit; a rep may not edit an unassigned or another rep's organization", async () => {
+  it("a rep may edit their own and unassigned organizations (unit 1.6), not another rep's", async () => {
     const mine = await makeOrg({ repId: sehar.id });
     const open = await makeOrg();
     const theirs = await makeOrg({ repId: eman.id });
     session.user = sehar;
     await updateOrganizationDetails(mine.org.id, { researchNotes: "Board meets on Tuesdays." });
     expect((await db().select().from(organizations).where(eq(organizations.id, mine.org.id)))[0].researchNotes).toBe("Board meets on Tuesdays.");
-    await expect(updateOrganizationDetails(open.org.id, { name: "Mine now" })).rejects.toBeInstanceOf(ForbiddenError);
+    // Unassigned: editable, and it stays unassigned.
+    await updateOrganizationDetails(open.org.id, { researchNotes: "Shared lead, notes by Sehar." });
+    const [openOrg] = await db().select().from(organizations).where(eq(organizations.id, open.org.id));
+    expect(openOrg).toMatchObject({ researchNotes: "Shared lead, notes by Sehar.", assignedRepId: null });
     await expect(updateOrganizationDetails(theirs.org.id, { name: "Mine now" })).rejects.toBeInstanceOf(NotFoundError);
-    const names = await db().select({ name: organizations.name }).from(organizations).where(sql`${organizations.id} in (${open.org.id}, ${theirs.org.id})`);
-    expect(names.map((r) => r.name)).not.toContain("Mine now");
+    const [theirOrg] = await db().select().from(organizations).where(eq(organizations.id, theirs.org.id));
+    expect(theirOrg.name).not.toBe("Mine now");
+  });
+
+  it("refuses a rep whose unassigned organization was taken by another rep meanwhile", async () => {
+    const { org, lead } = await makeOrg();
+    // The organization row still says unassigned; the lead (the one that counts) went to Eman.
+    await db().update(leads).set({ assignedRepId: eman.id }).where(eq(leads.id, lead.id));
+    session.user = sehar;
+    await expect(updateOrganizationDetails(org.id, { name: "Mine now" })).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it("refuses values that don't fit, and unknown fields, and changes nothing", async () => {

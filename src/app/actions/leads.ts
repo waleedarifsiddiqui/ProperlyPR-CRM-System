@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import type { ActionResult, LeadSummary } from "@/lib/lead-types";
+import type { LeadWorkField } from "@/lib/lead-work";
 import type { LeadStatus } from "@/lib/status-values";
 import { isExpectedError } from "@/server/errors";
 import {
@@ -10,6 +11,9 @@ import {
   assignRep,
   bulkChangeLeadStatus,
   changeLeadStatus,
+  claimLead,
+  markLeadDoNotCall,
+  updateLeadWork,
 } from "@/server/leads";
 
 /**
@@ -55,6 +59,24 @@ export async function bulkChangeStatusAction(
 
 export async function addNoteAction(leadId: string, note: string): Promise<ActionResult<LeadSummary>> {
   return run(() => addLeadNote(leadId, note));
+}
+
+/** Next step, due date, agreed time and work tab (admins; reps on their own and unassigned leads). */
+export async function updateLeadWorkAction(
+  leadId: string,
+  changes: Partial<Record<LeadWorkField, string>>,
+): Promise<ActionResult<{ changed: LeadWorkField[]; lead: LeadSummary }>> {
+  return run(() => updateLeadWork(leadId, changes));
+}
+
+/** Status Do not call plus the sticky flag (admins; reps on their own and unassigned leads). */
+export async function markDoNotCallAction(leadId: string, note?: string): Promise<ActionResult<LeadSummary>> {
+  return run(() => markLeadDoNotCall(leadId, note));
+}
+
+/** "Assign to me": take an unassigned lead (any approved user). */
+export async function claimLeadAction(leadId: string): Promise<ActionResult<LeadSummary>> {
+  return run(() => claimLead(leadId));
 }
 
 export async function assignRepAction(

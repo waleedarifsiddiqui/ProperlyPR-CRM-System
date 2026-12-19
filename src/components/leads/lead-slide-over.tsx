@@ -5,18 +5,19 @@ import { useCallback, useEffect, useState } from "react";
 import type { LeadDetail } from "@/lib/lead-types";
 import { webLink } from "@/lib/organization-record";
 import { formatPhone } from "@/lib/phone";
-import { describeDue, easternDate, formatEasternTime, formatShortDate } from "@/lib/time";
 import { useFlashKey, useLeadChanges, useLeadHidden } from "@/components/workspace/live";
 import { Modal } from "@/components/workspace/modal";
 import { rememberRecent } from "@/components/workspace/recent";
 import {
   DetailRow as Row,
   LeadNoteForm,
+  LeadRepValue,
   LeadStatusControl,
   LeadTimeline,
   sentenceCase,
   titleCase,
 } from "./lead-record-parts";
+import { LeadWork } from "./lead-work";
 
 /**
  * The lead record as a sheet over the current page: organization, contact,
@@ -138,7 +139,6 @@ export function LeadSlideOver({ leadId, onClose }: { leadId: string; onClose: ()
 
 function LeadRecord({ lead, onChanged }: { lead: LeadDetail; onChanged: () => void }) {
   const flashKey = useFlashKey(lead.id);
-  const today = easternDate();
   const websiteHref = lead.website ? webLink(lead.website) : null;
 
   return (
@@ -220,31 +220,16 @@ function LeadRecord({ lead, onChanged }: { lead: LeadDetail; onChanged: () => vo
       </section>
 
       <section aria-label="Work" className="mt-5 px-4 sm:px-5">
-        <h3 className="text-sm font-semibold text-copy">Work</h3>
-        <dl className="mt-2 divide-y divide-ruling border-y border-ruling">
-          <Row term="Next step">{lead.nextStep ?? <span className="text-copy">None set</span>}</Row>
-          <Row term="Due">
-            {lead.dueDate ? (
-              <span className={lead.dueDate < today && !lead.doNotCall ? "font-semibold text-stop" : ""}>
-                {describeDue(lead.dueDate, today)}
-                {describeDue(lead.dueDate, today) !== formatShortDate(lead.dueDate)
-                  ? ` (${formatShortDate(lead.dueDate)})`
-                  : ""}
-              </span>
-            ) : (
-              <span className="text-copy">No due date</span>
-            )}
-          </Row>
-          <Row term="Agreed time">
-            {lead.agreedTime ? (
-              `${formatShortDate(easternDate(new Date(lead.agreedTime)))}, ${formatEasternTime(lead.agreedTime)} ET`
-            ) : (
-              <span className="text-copy">None agreed</span>
-            )}
-          </Row>
-          <Row term="Work tab">{lead.workTab ?? <span className="text-copy">None</span>}</Row>
-          <Row term="Rep">{lead.assignedRepName ?? <span className="text-copy">Unassigned</span>}</Row>
-        </dl>
+        <LeadWork
+          lead={lead}
+          heading={<h3 className="text-sm font-semibold text-copy">Work</h3>}
+          after={
+            <Row term="Rep">
+              <LeadRepValue lead={lead} onChanged={onChanged} />
+            </Row>
+          }
+          onSaved={onChanged}
+        />
       </section>
 
       <section aria-label="Notes" className="mt-5 px-4 sm:px-5">

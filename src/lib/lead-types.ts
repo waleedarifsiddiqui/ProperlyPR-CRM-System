@@ -71,7 +71,15 @@ export interface LeadDetail extends LeadSummary {
   timeline: TimelineEntry[];
   /** Whether the viewer may change status and add notes. */
   canEdit: boolean;
-  /** Whether the viewer may change the rep (admins). */
+  /**
+   * Whether the viewer may edit the working fields (next step, due date,
+   * agreed time, work tab) and mark the lead do not call: admins, and reps on
+   * their own and unassigned leads (unit 1.6).
+   */
+  canEditWork: boolean;
+  /** Whether the viewer may take this lead for themselves: it has no rep ("Assign to me", unit 1.6). */
+  canClaim: boolean;
+  /** Whether the viewer may change the rep (admins, and reps allowed to assign reps). */
   canAssign: boolean;
 }
 

@@ -18,7 +18,8 @@ export const metadata: Metadata = {
   description: section.description,
 };
 
-const DESCRIPTION = "Leads that are interested or have a meeting booked, with their next step and due date.";
+const DESCRIPTION =
+  "Leads that are interested or have a meeting booked, with their next step, due date and agreed time. Search, filter, sort and download them like Organizations.";
 
 export default function InterestedLeadsPage({ searchParams }: PageProps<"/interested">) {
   return (
@@ -33,7 +34,9 @@ export default function InterestedLeadsPage({ searchParams }: PageProps<"/intere
 async function InterestedContent({ searchParams }: Pick<PageProps<"/interested">, "searchParams">) {
   const user = await requireUser();
   const parsed = parseLeadQuery(await searchParams);
-  // Only Interested and Meeting booked, whatever the URL asks for.
+  // Only the statuses in INTERESTED_STATUSES (Interested and Meeting booked),
+  // whatever the URL asks for. Visibility is the leads' rule (listLeads):
+  // reps see their own and unassigned leads, admins all.
   const chosen = parsed.statuses.filter((s) => INTERESTED_STATUSES.includes(s));
   const query = { ...parsed, statuses: chosen };
   const [page, workTabs, team] = await Promise.all([
@@ -55,6 +58,7 @@ async function InterestedContent({ searchParams }: Pick<PageProps<"/interested">
         userId={user.id}
         statusOptions={INTERESTED_STATUSES}
         lockedStatuses={INTERESTED_STATUSES}
+        workColumns
       />
     </>
   );
