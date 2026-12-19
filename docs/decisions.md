@@ -48,7 +48,20 @@ Later: Meetings, Nurture.
 - The JustCall API key and secret live in the developer's `.env` (`JUSTCALL_API_KEY`, `JUSTCALL_API_SECRET`) and go to Railway only when unit 2.4 needs them; the webhook secret (`JUSTCALL_WEBHOOK_SECRET`) is issued when the webhook URL is registered after unit 2.1. Values are never written into the repo or chat.
 
 - Missed inbound calls (decided 2026-12-19; the user answered "yes" to the orchestrator's proposed rule after the JustCall call log showed about 140 unanswered inbound calls to the Main Line in one week): outbound calls and answered inbound calls that match no lead create a Review item (as built in 2.1); missed or unanswered inbound calls that match no lead are stored and shown in the Calls section (with a "Missed" filter so someone can call back) but create no Review item; a missed inbound call that matches a lead gets a timeline entry "Missed call from …" on that lead.
-- Disposition codes are namespaced by JustCall list ("ProperlyPR Sales: No Answer"); the mapping strips the list prefix. Observed codes: "ProperlyPR Sales: No Answer" → No answer, "ProperlyPR Sales: Not Interested" → Not interested, "ProperlyPR Sales: Connected - Follow-Up" → open (user to choose: Interested, Requested more info, or a new status), "Pipedrive: Call" → no status. The full "ProperlyPR Sales" list is still to come from the user.
+- Disposition codes are namespaced by JustCall list ("ProperlyPR Sales: No Answer"); the mapping strips the list prefix. The full list (user's screenshot of JustCall Settings → Call Dispositions, 2026-12-19) and the mapping, decided 2026-12-19 (the four marked * were the orchestrator's recommended options, picked by the user from a four-way choice):
+  - No Answer → No answer
+  - Voicemail Left → Voicemail
+  - Callback Requested → Requested more info *
+  - Connected - Follow-Up → Requested more info *
+  - Interested / Qualified → Interested
+  - Appointment Booked → Meeting booked
+  - Not Interested → Not interested
+  - Wrong / Bad Number → Not connected, plus a "wrong number" Review item so someone fixes or removes the phone *
+  - DNC Request → Do not call (sets the do-not-call flag; only an admin can clear it)
+  - Disqualified → Not interested *
+  - Email Requested → Email requested
+  - Pipedrive: Call → no status change, timeline note only
+  Any code not in this list → no status change, timeline note only (as built in 2.1).
 
 ## Decisions of 2026-12-19, second batch (user's words)
 
