@@ -24,7 +24,9 @@ What gets built, in what order. Phases come from `decisions.md`. Each unit is bu
 | --- | --- | --- |
 | 2.1 | JustCall webhook: verify signature, store calls (migration 0007), match phone to lead, disposition → status via `src/lib/justcall-dispositions.ts`, status history with `source: justcall`, live update without refresh; unmatched and multi-match calls create Review items (the Review UI for them is 2.2) | done (PASS WITH NOTES, 2026-12-19; awaiting a real JustCall delivery on staging) |
 | 2.2 | Unmatched and multi-match calls in Review for admins and the agent's rep: call details (phone, agent, time, duration, disposition, notes, recording link), "Attach to lead" (search, or pick among the candidates), "Add organization from this call" (1.7 form with the phone prefilled), "Wrong number", resolve; attaching applies the call's disposition like a live match; call-aware titles in the Review list | done (PASS WITH NOTES, 2026-12-19) |
-| 2.3 | Calls tab; transcripts, AI notes and recordings on the lead | todo |
+| 2.3 | Calls section (`/calls`: list with search, rep / date / outcome filters, Download CSV; reps see their own calls and calls on their leads, admins all) and a Calls panel on the lead record and slide-over; recording link, transcript and AI notes stored from JustCall's AI-report webhook event (fetched through the API only if the event does not carry them); do-not-call leads never get a call button | doing |
+| 2.3b | Dispositions and missed calls (decisions.md, JustCall): map the team's real "ProperlyPR Sales: …" codes with the list prefix stripped (waits for the user's full list and the "Connected - Follow-Up" choice); missed or unanswered inbound calls that match no lead go to Calls with a "Missed" filter and create no Review item; a missed inbound call on a matched lead gets a "Missed call from …" timeline entry | todo |
+| 2.3c | Record rules from the user's second-batch decisions of 2026-12-19 (decisions.md): clearing do-not-call keeps the lead's previous status; an organization a rep adds by hand is unassigned by default; hand-added organizations go through the import's duplicate and validation checks and their issues become Review items; an organization whose phone matches a do-not-call lead gets a Review item and the server refuses calls, Export to JustCall, email and SMS for it until the item is resolved (settles the 1.7 open question). Must land before 2.4 and 2.6 | todo |
 | 2.4 | Export to JustCall (refused for do-not-call leads, done rule 5) | todo |
 | 2.5 | Secure N8N endpoint for pushing notes | todo |
 | 2.6 | Click-to-call / Sales Dialer from the record and Today through JustCall (refused for do-not-call leads, done rule 5); moved up from Later | todo |
@@ -45,9 +47,9 @@ Instantly.ai does the sending (sequences, mailbox rotation, warm-up); the CRM de
 | 3.1 | Tasks and reminders: a task list per rep (call back, send info, custom), due dates, overdue on Today, in-app notification bell; email reminders once phase 5 picks a provider | todo |
 | 3.2 | Notifications: lead assigned to you, mention, overdue follow-up, review item on your lead; in-app first, email/push later | todo |
 | 3.3 | Lead assignment rules: round-robin and by work tab/industry, applied on import and to unassigned leads; admins configure, reps see the result | todo |
-| 3.4 | Duplicate detection and merge for records added or edited by hand (admins merge, done rule: do-not-call survives a merge); tags/labels on organizations | todo |
+| 3.4 | Duplicate detection for records edited by hand (hand-add and import checks come from 1.4 and 2.3c): potential duplicates become Review items for a person to verify, never merged automatically (user decision 2026-12-19); the only merge is a manual admin action from the Review item, with do-not-call surviving it; tags/labels on organizations | todo |
 | 3.5 | Comments with @mentions on a record, with a notification to the mentioned user | todo |
-| 3.6 | Files and attachments on a record (storage provider: open question) | todo |
+| 3.6 | Files and attachments on a record. Storage: the user left the choice to the orchestrator (2026-12-19: "determine and implement a secure, reliable and cost-effective file storage solution"). Orchestrator's pick, to confirm when 3.6 is briefed: private S3-compatible object storage (Cloudflare R2 first: no egress fees and a free 10 GB tier; a Railway bucket if one bill matters more), uploads through the server with type and size limits, short-lived signed download links, file metadata in Postgres, files soft-deleted with their record | todo |
 
 ## Phase 4: Reporting
 
@@ -64,10 +66,10 @@ Instantly.ai does the sending (sequences, mailbox rotation, warm-up); the CRM de
 | # | Unit | Status |
 | --- | --- | --- |
 | 5.1 | Emails due and Sales inbox | todo |
-| 5.2 | Email from the lead record with history, templates and snippets (provider: open question) | todo |
+| 5.2 | Email from the lead record with history, templates and snippets, sent from the rep's own Google Workspace mailbox through the Gmail API (user decision 2026-12-19: "Google Workspace for individual emails") | todo |
 | 5.3 | Twilio SMS from the lead record with history | todo |
 | 5.4 | Two-way Gmail sync (replies land on the record) and open/click tracking | todo |
-| 5.5 | Sequences / cadences: multi-step follow-up across email, SMS and call tasks that stop on reply; absorbs Nurture (~90-day follow-up); refused for do-not-call leads (done rules 2 and 5) | todo |
+| 5.5 | Sequences / cadences: automated email campaigns run in Instantly (phase 2b, user decision 2026-12-19), so this unit covers SMS and call-task cadences and the stop-on-reply rule across both; absorbs Nurture (~90-day follow-up); refused for do-not-call leads (done rules 2 and 5) | todo |
 | 5.6 | Meetings: Google Calendar sync and booking links; meetings on the record and Today | todo |
 
 ## Phase 6: Platform
@@ -83,19 +85,17 @@ Instantly.ai does the sending (sequences, mailbox rotation, warm-up); the CRM de
 
 Lead scoring / AI prioritisation, web forms for inbound leads, custom fields and custom statuses, native mobile app with push, power/predictive dialer (JustCall provides these; the CRM would only export lists).
 
-Ordering note: phases 3–6 are the orchestrator's suggested order (2026-12-19). Phase numbering before this date: Reporting was phase 3 and Messaging phase 4; `decisions.md` still says "phase 4" for the email provider question, which is now phase 5. The user can reorder; 3.1 and 3.2 could be pulled forward after phase 2 if reminders matter more than reporting.
+Ordering note: phases 3–6 are the orchestrator's suggested order (2026-12-19). Phase numbering before this date: Reporting was phase 3 and Messaging phase 4; `decisions.md` still says "phase 4" for the email provider question, which is now phase 5. User decision 2026-12-19: "Complete the JustCall integration before implementing tasks, reminders and notifications", so 3.1 and 3.2 wait for phase 2.
 
 ## Open questions for the user
 
-- Email sending provider (phase 5).
-- File storage provider for attachments (3.6).
-- Whether to pull 3.1 Tasks/reminders and 3.2 Notifications forward, ahead of phase 2 JustCall.
 - CSV import (1.4): re-importing a Download CSV into the same CRM adds a second copy of any organization that has neither EIN nor domain, because the dedupe rule is "same EIN, or same name and domain". Acceptable, or should name alone match when both EIN and domain are empty?
-- Add organization (1.7, reviewer note left unfixed): a hand-added lead whose phone matches a do-not-call lead gets a plain duplicate warning and "Add anyway" goes ahead; no Review item is created and the warning does not say the match is do-not-call (the CSV import does create a `duplicate_phone` Review item). Must be settled before click-to-call (2.6) or Export to JustCall (2.4). Options: (a) the new lead inherits do-not-call; (b) it gets a `duplicate_phone` Review item like the import (orchestrator's recommendation); (c) the warning says the match is do-not-call, which reveals a little about another rep's record.
-- Instantly.ai (phase 2b): whether it replaces the built-in templates, sequences and Gmail sync planned as 5.1–5.3 (orchestrator recommends yes: Instantly already is those, and it answers the open "email provider" question); whether the account's plan includes webhooks; whether replies should come from Instantly's mailboxes or the reps' own Google Workspace addresses; which status a real reply sets (Email requested or Interested).
-- Worker's judgement calls in 1.7, to confirm or change: clearing do-not-call on a Not interested lead sets it to New, like the other closed statuses; a rep without "Can assign reps" cannot add an organization as unassigned (it is always theirs); bulk restore from Trash is admin-only; hand-added organizations create no Review items (tied to the item above).
+- CSV import and the duplicate rule of 2026-12-19 ("Flag potential duplicate organizations and move them to the Review section for manual verification. Do not automatically merge them."): the import updates an organization in place when a row has the same EIN, or the same name and domain (filling empty fields only). Does that exact-key update count as an automatic merge, so it should become a Review item instead? Until the user says, it stays as built.
+- Instantly.ai (phase 2b): whether the account's plan includes webhooks; whether replies should come from Instantly's mailboxes or the reps' own Google Workspace addresses (the user's 2026-12-19 email decision points to Google Workspace for individual email); which status a real reply sets (Email requested or Interested).
+- JustCall (2.3b): the full "ProperlyPR Sales" disposition list, and what "Connected - Follow-Up" maps to (Interested, Requested more info, or a new status).
+- Worker's judgement calls from 1.8, 2.1 and 2.2 (listed in their notes below) still to confirm or change.
 
-Answered: unreadable Revenue → import the row with revenue blank (2026-12-19, see `decisions.md`; implemented in 1.5).
+Answered (2026-12-19, see `decisions.md`): unreadable Revenue → import the row with revenue blank (built in 1.5). Email provider → Google Workspace for individual emails, Instantly for campaigns (5.2, 5.4, phase 2b). File storage → the orchestrator picks (3.6). 3.1/3.2 stay after phase 2 ("Complete the JustCall integration before implementing tasks, reminders and notifications"). Shared phone with a do-not-call lead → Review item and no outreach until resolved (2.3c). Clearing do-not-call keeps the previous status (2.3c; 1.7 reset to New). A rep's hand-added organization is unassigned by default (2.3c; 1.7 gave it to the rep). Hand-added organizations get the import's checks and Review items (2.3c). Bulk restore admin-only, reps restore their own one at a time (confirmed as built in 1.7). Duplicates are flagged for Review, never merged automatically (3.4 reworded).
 
 ## Notes from completed units
 

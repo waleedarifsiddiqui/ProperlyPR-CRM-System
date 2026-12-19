@@ -39,12 +39,41 @@ Today, Overview, Organizations, Interested leads, Calls, Sales Analytics, Sales 
 Later: Meetings, Nurture.
 
 ## Open questions (do not decide these; ask the orchestrator)
-- Email sending provider (phase 4).
+- Email sending provider: answered 2026-12-19 (Google Workspace for individual emails, Instantly for campaigns; see the second-batch decisions below).
+- Whether the CSV import's exact-key update (same EIN, or same name and domain) counts as an automatic merge under the 2026-12-19 duplicate rule.
 
 ## JustCall (decided 2026-12-19)
 - Rep matching: a JustCall call is attributed to the CRM user whose email equals the JustCall agent email. The user confirmed reps sign in to JustCall with their work addresses: "yes they use their properlypr.com emails". No per-user JustCall email field is needed; unmatched agent emails leave the call unattributed and its review item admin-only.
+- Confirmed again 2026-12-19 after the first live delivery showed the user's own JustCall login (hunza@) differing from their CRM login (social@): "each person's JustCall login email must equal their CRM sign-in email". No mapping field will be built; people whose addresses differ sign in to the CRM with the JustCall address or change the JustCall login.
 - The JustCall API key and secret live in the developer's `.env` (`JUSTCALL_API_KEY`, `JUSTCALL_API_SECRET`) and go to Railway only when unit 2.4 needs them; the webhook secret (`JUSTCALL_WEBHOOK_SECRET`) is issued when the webhook URL is registered after unit 2.1. Values are never written into the repo or chat.
 
+- Missed inbound calls (decided 2026-12-19; the user answered "yes" to the orchestrator's proposed rule after the JustCall call log showed about 140 unanswered inbound calls to the Main Line in one week): outbound calls and answered inbound calls that match no lead create a Review item (as built in 2.1); missed or unanswered inbound calls that match no lead are stored and shown in the Calls section (with a "Missed" filter so someone can call back) but create no Review item; a missed inbound call that matches a lead gets a timeline entry "Missed call from …" on that lead.
+- Disposition codes are namespaced by JustCall list ("ProperlyPR Sales: No Answer"); the mapping strips the list prefix. Observed codes: "ProperlyPR Sales: No Answer" → No answer, "ProperlyPR Sales: Not Interested" → Not interested, "ProperlyPR Sales: Connected - Follow-Up" → open (user to choose: Interested, Requested more info, or a new status), "Pipedrive: Call" → no status. The full "ProperlyPR Sales" list is still to come from the user.
+
+## Decisions of 2026-12-19, second batch (user's words)
+
+The user sent these as one message ("Please proceed based on the following decisions"). Each bullet is the user's text verbatim; the orchestrator's reading follows the list.
+
+- Email Provider: Use Google Workspace for individual emails and Instantly for automated email campaigns.
+- File Storage: Please determine and implement a secure, reliable and cost-effective file storage solution.
+- Development Priority: Complete the JustCall integration before implementing tasks, reminders and notifications.
+- Duplicate Organizations: Flag potential duplicate organizations and move them to the Review section for manual verification. Do not automatically merge them.
+- Duplicate Do Not Call Numbers: Move organizations with matching Do Not Call numbers to the Review section. Prevent outreach until the issue has been resolved.
+- Removing Do Not Call: When an administrator removes a Do Not Call restriction, retain the lead's previous status rather than resetting it to New.
+- Manually Created Leads: Organizations manually created by sales representatives should remain unassigned by default.
+- Restoring Deleted Records: Bulk restoration should remain admin-only. Sales representatives should still be able to individually restore records they deleted themselves.
+- Reviewing Manually Added Leads: Manually added organizations should undergo the same duplicate detection and data validation checks as organizations imported through spreadsheets. Any identified issues should appear in the Review section.
+
+Orchestrator's reading (not the user's words):
+- Email: individual email from the lead record goes through the rep's own Google Workspace mailbox (Gmail API); campaigns and sequences are Instantly's job (roadmap phase 2b). Closes the "email sending provider" question.
+- File storage: the choice is delegated to the orchestrator; the pick and its reasons are in roadmap unit 3.6 and will be confirmed with the user when that unit is briefed.
+- Priority: phase 2 (JustCall) finishes before 3.1 Tasks and reminders and 3.2 Notifications; the "pull 3.1/3.2 forward" question is closed.
+- Duplicates: a potential duplicate is a Review item for a person to verify; the CRM never merges on its own. Open point for the user: the CSV import (1.4) treats a row with the same EIN, or the same name and domain, as the same organization and updates it in place (filling empty fields only). Whether that exact-key update counts as an automatic merge is for the user to say; until then it stays as built.
+- Shared phone with a do-not-call lead: this settles the 1.7 open question. A hand-added or imported organization whose phone matches a do-not-call lead gets a Review item, and while that item is open the server refuses calls, Export to JustCall, email and SMS for it. Built in roadmap unit 2.3c, before Export (2.4) and click-to-call (2.6).
+- Clearing do-not-call keeps the lead's previous status (1.7 set it to New unless already open; changed in 2.3c).
+- An organization added by hand by a rep is unassigned by default; the rep can still claim it ("Assign to me"). 1.7 defaulted it to the rep adding it; changed in 2.3c.
+- Restore: already as built in 1.7 (reps restore their own deletions one at a time; bulk restore is admin-only). No change.
+- Hand-added organizations run the import's duplicate and validation checks and their issues become Review items (1.7 only warned; changed in 2.3c).
 ## Permissions (decided 2026-12-19)
 The user: "I want to make sure that sales rep have the ability to upload spreadsheets delete and etc not just admins" and "look at other crms and see what a sales rep can and cant do with it and do that for me"; approved the matrix below ("yes"). Modelled on HubSpot, Pipedrive, Close, Zoho and Salesforce: a rep works their own and unassigned records, can create and import, deletes single records but not in bulk, cannot move records between owners, and never touches users, settings or compliance flags.
 
@@ -69,5 +98,8 @@ Admins only:
 - Users, approvals, roles, settings, integrations and API keys.
 
 Nobody from the UI: permanent deletion (soft delete only).
+
+Confirmed 2026-12-19 (second batch): bulk restore stays admin-only and reps restore their own deletions one record at a time; organizations a rep adds by hand are unassigned by default.
+
 ## Hosting
 - Decided 2026-12-19: team test site on Vercel (account waleedarifsiddiquis-projects, auto-deploy from GitHub master) with Postgres on Railway (ProperlyPR workspace). See architecture.md, Database in each environment. Long-term hosting still open.
