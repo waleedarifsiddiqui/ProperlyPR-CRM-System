@@ -16,10 +16,23 @@ import { displayName } from "./leads";
  * rows that weren't imported) are for admins. Items on deleted organizations
  * or leads are left out.
  *
- * Who resolves: an admin, or the rep the lead is assigned to.
+ * Calls that matched no lead, or several (`unmatched_call`, `multi_match_call`,
+ * created by the JustCall webhook, unit 2.1), have no lead. They are for
+ * admins and for the rep who made or took the call: `details.agentUserId` is
+ * the CRM user whose email is the JustCall agent's (null for an unknown agent,
+ * whose items are admins' only). User decision 2026-12-19: "unmatched calls go
+ * for an admin and rep to sort out."
+ *
+ * Who resolves: an admin, or the rep the lead is assigned to; for those call
+ * items, an admin or that rep.
  */
 
 const PER_REASON = 100;
+
+/** Review reasons for a call with no single lead (unit 2.1). */
+export const CALL_REVIEW_REASONS = ["unmatched_call", "multi_match_call"] as const;
+
+const callReasonList = sql.raw(CALL_REVIEW_REASONS.map((r) => `'${r}'`).join(", "));
 
 function visibleTo(user: CurrentUser): SQL {
   const notDeleted = and(
@@ -30,22 +43,53 @@ function visibleTo(user: CurrentUser): SQL {
   return and(
     isNull(reviewItems.resolvedAt),
     notDeleted,
-    sql`${reviewItems.leadId} is not null`,
-    or(isNull(leads.assignedRepId), eq(leads.assignedRepId, user.id)),
+    or(
+      and(
+        sql`${reviewItems.leadId} is not null`,
+        or(isNull(leads.assignedRepId), eq(leads.assignedRepId, user.id)),
+      ),
+      and(
+        isNull(reviewItems.leadId),
+        sql`${reviewItems.reason} in (${callReasonList})`,
+        sql`${reviewItems.details} ->> 'agentUserId' = ${user.id}`,
+      ),
+    ),
   )!;
 }
 
-function canResolve(user: CurrentUser, assignedRepId: string | null): boolean {
-  return user.role === "admin" || (assignedRepId !== null && assignedRepId === user.id);
+function isCallAgentItem(user: CurrentUser, item: { leadId: string | null; reason: string; details: Record<string, unknown> | null }): boolean {
+  return (
+    item.leadId === null &&
+    (CALL_REVIEW_REASONS as readonly string[]).includes(item.reason) &&
+    typeof item.details?.agentUserId === "string" &&
+    item.details.agentUserId === user.id
+  );
+}
+
+function canResolve(
+  user: CurrentUser,
+  assignedRepId: string | null,
+  item: { leadId: string | null; reason: string; details: Record<string, unknown> | null },
+): boolean {
+  return user.role === "admin" || (assignedRepId !== null && assignedRepId === user.id) || isCallAgentItem(user, item);
 }
 
 /**
  * What a person may read of an item's details. A shared-phone item names the
  * other organizations with that number, which may be another rep's; reps get
- * only how many there are, never their names.
+ * only how many there are, never their names. A call that matched several
+ * leads lists them by id for admins; a rep gets how many there were, since
+ * some may be another rep's (the Review screen for calls is unit 2.2).
  */
 function detailsFor(user: CurrentUser, reason: string, details: Record<string, unknown>): Record<string, unknown> {
-  if (user.role === "admin" || reason !== "duplicate_phone") return details;
+  if (user.role === "admin") return details;
+  if (reason === "multi_match_call") {
+    const ids = Array.isArray(details.candidateLeadIds) ? details.candidateLeadIds : [];
+    const { candidateLeadIds: _hidden, ...rest } = details;
+    void _hidden;
+    return { ...rest, candidateLeadIds: [], candidateCount: Number(details.candidateCount ?? ids.length) };
+  }
+  if (reason !== "duplicate_phone") return details;
   const names = Array.isArray(details.organizations) ? details.organizations : [];
   const { organizations: _hidden, ...rest } = details;
   void _hidden;
@@ -152,7 +196,7 @@ function toView(
     assignedRepName: r.repEmail ? displayName({ name: r.repName, email: r.repEmail }) : null,
     details: detailsFor(user, r.reason, r.details ?? {}),
     createdAt: r.createdAt.toISOString(),
-    canResolve: canResolve(user, r.assignedRepId),
+    canResolve: canResolve(user, r.assignedRepId, r),
   };
 }
 
@@ -201,6 +245,8 @@ export async function resolveReviewItem(itemId: string): Promise<{ id: string }>
         id: reviewItems.id,
         resolvedAt: reviewItems.resolvedAt,
         leadId: reviewItems.leadId,
+        reason: reviewItems.reason,
+        details: reviewItems.details,
         assignedRepId: leads.assignedRepId,
         leadDeletedAt: leads.deletedAt,
         organizationDeletedAt: organizations.deletedAt,
@@ -213,8 +259,12 @@ export async function resolveReviewItem(itemId: string): Promise<{ id: string }>
       .limit(1);
     // Items on deleted organizations or leads aren't on Review, so they can't be resolved either.
     if (!item || item.resolvedAt || item.leadDeletedAt || item.organizationDeletedAt) throw new NotFoundError(gone);
-    if (!canResolve(user, item.assignedRepId)) {
-      throw new ForbiddenError("Only an admin or the rep this lead is assigned to can resolve it.");
+    if (!canResolve(user, item.assignedRepId, item)) {
+      throw new ForbiddenError(
+        item.leadId
+          ? "Only an admin or the rep this lead is assigned to can resolve it."
+          : "Only an admin, or the rep who made or took this call, can resolve it.",
+      );
     }
     await tx
       .update(reviewItems)

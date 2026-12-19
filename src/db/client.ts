@@ -99,6 +99,39 @@ export interface DatabaseHandle {
   close(): Promise<void>;
 }
 
+export interface PoolErrorLog {
+  warn(message: string): void;
+}
+
+/**
+ * The `pg` Pool's "error" listener. An idle connection in the pool can die
+ * (Postgres restarts, a proxy drops it); `pg` then removes it and opens a new
+ * one on the next query, but emits "error" on the pool, and with no listener
+ * Node treats that as an uncaught exception. This logs it instead, once per
+ * burst: further errors within `quietMs` are only counted, and the next
+ * message says how many there were.
+ */
+export function poolErrorLogger(
+  log: PoolErrorLog = console,
+  { quietMs = 60_000, now = Date.now }: { quietMs?: number; now?: () => number } = {},
+): (error: Error) => void {
+  let lastLoggedAt = -Infinity;
+  let suppressed = 0;
+  return (error) => {
+    const at = now();
+    if (at - lastLoggedAt < quietMs) {
+      suppressed++;
+      return;
+    }
+    const more = suppressed ? ` (${suppressed} more since the last message)` : "";
+    suppressed = 0;
+    lastLoggedAt = at;
+    log.warn(
+      `Database: an idle Postgres connection failed and was dropped; the pool opens a new one on the next query${more}. ${error?.message ?? String(error)}`,
+    );
+  };
+}
+
 export function createDatabase(
   config: DriverConfig = resolveDriverConfig(),
 ): DatabaseHandle {
@@ -108,6 +141,7 @@ export function createDatabase(
       // Fail instead of waiting forever when the host can't be reached.
       connectionTimeoutMillis: 10_000,
     });
+    pool.on("error", poolErrorLogger());
     const db = drizzleNodePg({ client: pool, schema });
     return {
       db,

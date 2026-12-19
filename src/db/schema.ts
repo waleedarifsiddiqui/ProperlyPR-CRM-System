@@ -12,6 +12,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
@@ -331,6 +332,101 @@ export const reviewItems = pgTable(
     index("review_items_lead_idx").on(table.leadId),
   ],
 );
+
+// --- JustCall (phase 2, unit 2.1; docs/architecture.md, "JustCall") ---------
+
+/**
+ * One call JustCall told us about (webhook, src/server/justcall.ts), keyed by
+ * JustCall's own call id within its product: JustCall calls (`call.*` events)
+ * and Sales Dialer calls (`sd.*` events) are numbered separately, so the key
+ * is the pair. Created by whichever event arrives first (JustCall doesn't
+ * promise order): "call completed" fills in the call, "call updated" carries
+ * the disposition and notes.
+ */
+export const calls = pgTable(
+  "calls",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** `justcall` or `sales_dialer`: which product's numbering `justcallCallId` is in. */
+    source: text("source").notNull(),
+    /** JustCall's call id (`data.id`, or `data.call_id` for Sales Dialer), as text. */
+    justcallCallId: text("justcall_call_id").notNull(),
+    callSid: text("call_sid"),
+    /** `incoming` or `outgoing`; null until the call-completed event arrives. */
+    direction: text("direction"),
+    /** The other party's number as JustCall sent it (e.g. "16095200900"). */
+    contactNumberRaw: text("contact_number_raw"),
+    /** The same number as ten US digits, like `leads.phone`; null when it isn't a US number. */
+    contactPhone: text("contact_phone"),
+    /** The ProperlyPR JustCall number (or Sales Dialer number) used. */
+    justcallNumber: text("justcall_number"),
+    agentEmail: text("agent_email"),
+    agentName: text("agent_name"),
+    /** The CRM user whose email is the agent's; null for an unknown agent. */
+    agentUserId: uuid("agent_user_id").references(() => users.id, { onDelete: "set null" }),
+    /**
+     * `pending` (the call-completed event hasn't arrived, so there is no
+     * number to match yet), `matched` (exactly one lead), `unmatched` or
+     * `multiple` (a Review item was created).
+     */
+    matchStatus: text("match_status").notNull().default("pending"),
+    /** The lead the number matched (exactly one, not in Trash). */
+    leadId: uuid("lead_id").references(() => leads.id, { onDelete: "set null" }),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    durationSeconds: integer("duration_seconds"),
+    /** The disposition the agent set in JustCall, as written there. */
+    disposition: text("disposition"),
+    notes: text("notes"),
+    recordingUrl: text("recording_url"),
+    /** JustCall's request time of the event that last set disposition or notes (out-of-order guard). */
+    dispositionEventAt: timestamp("disposition_event_at", { withTimezone: true }),
+    /** The disposition already applied to the lead (so a repeat never applies it twice). */
+    handledDisposition: text("handled_disposition"),
+    /** The notes already written to the lead's timeline. */
+    timelineNotes: text("timeline_notes"),
+    /** The `data` object of each event type, latest per type, for debugging and the Calls tab. */
+    rawPayload: jsonb("raw_payload").$type<Record<string, unknown>>().notNull().default({}),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("calls_source_call_id_idx").on(table.source, table.justcallCallId),
+    index("calls_lead_idx").on(table.leadId, table.startedAt),
+    index("calls_contact_phone_idx").on(table.contactPhone),
+    index("calls_agent_user_idx").on(table.agentUserId),
+    check("calls_source_known", sql`${table.source} IN ('justcall', 'sales_dialer')`),
+    check("calls_match_status_known", sql`${table.matchStatus} IN ('pending', 'matched', 'unmatched', 'multiple')`),
+    check("calls_contact_phone_ten_digits", sql`${table.contactPhone} IS NULL OR ${table.contactPhone} ~ '^[0-9]{10}$'`),
+  ],
+);
+
+/**
+ * Every JustCall webhook delivery we accepted, by JustCall's `request_id`:
+ * a retried delivery finds its row and is answered without doing anything
+ * again. Written in the same transaction as the work, so a delivery that
+ * failed half-way leaves no row and JustCall's retry does it again.
+ */
+export const justcallWebhookEvents = pgTable(
+  "justcall_webhook_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    requestId: text("request_id").notNull().unique(),
+    eventType: text("event_type").notNull(),
+    justcallCallId: text("justcall_call_id"),
+    callId: uuid("call_id").references(() => calls.id, { onDelete: "set null" }),
+    /** `processed` or `ignored`. */
+    outcome: text("outcome").notNull(),
+    /** What it did, in words, for troubleshooting. */
+    detail: text("detail"),
+    /** `x-justcall-request-timestamp`. */
+    eventAt: timestamp("event_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [index("justcall_webhook_events_created_idx").on(table.createdAt)],
+);
+
+export type Call = typeof calls.$inferSelect;
+export type JustCallWebhookEvent = typeof justcallWebhookEvents.$inferSelect;
 
 export type Organization = typeof organizations.$inferSelect;
 export type NewOrganization = typeof organizations.$inferInsert;

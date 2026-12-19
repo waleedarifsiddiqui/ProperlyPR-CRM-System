@@ -339,6 +339,7 @@ export async function getToday({ now = new Date() }: Clock = {}): Promise<TodayD
         fromStatus: leadStatusHistory.fromStatus,
         toStatus: leadStatusHistory.toStatus,
         note: leadStatusHistory.note,
+        source: leadStatusHistory.source,
         createdAt: leadStatusHistory.createdAt,
         actorName: actors.name,
         actorEmail: actors.email,
@@ -367,6 +368,7 @@ export async function getToday({ now = new Date() }: Clock = {}): Promise<TodayD
         toStatus: c.toStatus,
         note: c.note,
         actorName: c.actorEmail ? displayName({ name: c.actorName, email: c.actorEmail }) : null,
+        source: c.source,
         at: c.createdAt.toISOString(),
       }),
     ),
@@ -391,16 +393,38 @@ export type LeadChange = (current: typeof leads.$inferSelect) => {
 };
 
 /**
+ * A change made by an integration rather than a person (unit 2.1): JustCall's
+ * webhook, authenticated by its signature, not by a session. Its timeline rows
+ * have no `changedById` and `source: "justcall"`, and the timeline shows
+ * "JustCall" as the author. It may change any lead's status and notes (the
+ * rep set the disposition in JustCall), but it can never clear do-not-call:
+ * `clearDoNotCall` is refused for it like for any non-admin.
+ */
+export interface SystemActor {
+  system: "justcall";
+}
+
+export const JUSTCALL_ACTOR: SystemActor = Object.freeze({ system: "justcall" });
+
+/** A person (signed in, approved) or an integration. */
+export type Actor = CurrentUser | SystemActor;
+
+export function isSystemActor(actor: Actor): actor is SystemActor {
+  return "system" in actor;
+}
+
+/**
  * The body of `writeLeadChange`, inside a transaction the caller owns: locks
  * the lead, checks the user may change it, applies `change`, bumps the
  * version and writes one timeline row. Publishing is left to the caller,
  * after its commit. The CSV import uses this to fill in existing leads inside
- * its own transaction (src/server/imports.ts); everything else goes through
- * `writeLeadChange`.
+ * its own transaction (src/server/imports.ts), and so does the JustCall
+ * webhook (src/server/justcall.ts, as `JUSTCALL_ACTOR`); everything else goes
+ * through `writeLeadChange`.
  */
 export async function applyLeadChangeInTx(
   tx: Tx,
-  user: CurrentUser,
+  user: Actor,
   leadId: string,
   change: LeadChange,
   options: {
@@ -420,7 +444,8 @@ export async function applyLeadChangeInTx(
   } = {},
 ): Promise<{ previousAssignedRepId: string | null; row: typeof leadStatusHistory.$inferSelect | null }> {
   if (!isUuid(leadId)) throw new NotFoundError();
-  if (options.clearDoNotCall && user.role !== "admin") {
+  const system = isSystemActor(user);
+  if (options.clearDoNotCall && (system || user.role !== "admin")) {
     throw new ForbiddenError("Only admins can clear do not call.");
   }
   const [current] = await tx
@@ -432,7 +457,8 @@ export async function applyLeadChangeInTx(
     .limit(1);
   if (!current || current.lead.deletedAt || current.orgDeletedAt) throw new NotFoundError();
   const lead = current.lead;
-  if (!options.doNotCallOnly && !canEditLead(user, lead.assignedRepId)) {
+  // An integration acts for the rep who made the call; it has no session to check.
+  if (!system && !options.doNotCallOnly && !canEditLead(user, lead.assignedRepId)) {
     throw new ForbiddenError("This lead is assigned to another rep. Only they or an admin can change it.");
   }
 
@@ -463,7 +489,13 @@ export async function applyLeadChangeInTx(
   const [row] = await tx
     .insert(leadStatusHistory)
     // The entry that turns the flag on is the one the Do Not Call section reads.
-    .values({ ...history, leadId, changedById: user.id, marksDoNotCall: !lead.doNotCall && doNotCall })
+    .values({
+      ...history,
+      ...(system ? { source: user.system } : {}),
+      leadId,
+      changedById: system ? null : user.id,
+      marksDoNotCall: !lead.doNotCall && doNotCall,
+    })
     .returning();
   return { previousAssignedRepId: lead.assignedRepId, row };
 }
@@ -493,7 +525,7 @@ export async function writeLeadChange(
  */
 export async function publishAppliedChange(
   db: Database,
-  user: CurrentUser,
+  user: Actor,
   leadId: string,
   outcome: Awaited<ReturnType<typeof applyLeadChangeInTx>>,
   {
@@ -519,7 +551,9 @@ export async function publishAppliedChange(
     fromStatus: outcome.row.fromStatus,
     toStatus: outcome.row.toStatus,
     note: outcome.row.note,
-    actorName: displayName(user),
+    // An integration's change has no author; screens show its source ("JustCall").
+    actorName: isSystemActor(user) ? null : displayName(user),
+    source: outcome.row.source,
     at: outcome.row.createdAt.toISOString(),
   };
   publishLeadChange({

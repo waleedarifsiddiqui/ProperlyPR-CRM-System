@@ -64,6 +64,17 @@ Before the first `npm run test:e2e`, install the browser once: `npx playwright i
 
 Changes show on everyone's open screens without a reload. With `DATABASE_URL` set, each server instance listens on Postgres (`LISTEN/NOTIFY`), so this works with several instances; without it (the embedded database) one process delivers them itself. Nothing to configure. `LIVE_TRANSPORT=inprocess` turns the Postgres part off for debugging a single instance. Details in `docs/architecture.md`, "Live updates".
 
+### JustCall webhook
+
+When a rep sets a disposition on a call in JustCall, JustCall posts it to `POST /api/justcall/webhook`, and the lead with that phone number moves to the matching status on every open screen, with no reload. Calls whose number is on no lead, or on several, are listed in **Review** for admins and for the rep who made the call. Which disposition sets which status is in `src/lib/justcall-dispositions.ts` (edit that list to match the team's dispositions in JustCall).
+
+Two environment variables:
+
+- `JUSTCALL_WEBHOOK_SECRET`: the **API Secret** of the team's JustCall API key (JustCall: profile icon → APIs and Webhooks). JustCall signs every delivery with it. Without it the webhook answers 503 to everything.
+- `JUSTCALL_WEBHOOK_URL`: the exact URL registered in JustCall, e.g. `https://crm.properlypr.com/api/justcall/webhook`. It is part of what JustCall signs. If unset, the URL in the delivery is used.
+
+How to register the webhook in JustCall, and which events to subscribe to: `docs/deployment.md`, "JustCall webhook". How it works: `docs/architecture.md`, "JustCall". Locally there is nothing to set up; the tests sign deliveries themselves.
+
 ## Database
 
 | Command | What it does |

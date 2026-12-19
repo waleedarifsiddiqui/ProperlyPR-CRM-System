@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { E2E_ADMIN_EMAIL } from "./tests/e2e/helpers/accounts";
+import { E2E_ADMIN_EMAIL, E2E_JUSTCALL_SECRET, E2E_JUSTCALL_WEBHOOK_URL } from "./tests/e2e/helpers/accounts";
 
 /** Signs the test server's session cookies. Test-only; not a real secret. */
 const E2E_AUTH_SECRET = "e2e-only-secret-not-used-anywhere-else-0123456789";
@@ -69,6 +69,9 @@ export default defineConfig({
       E2E_TEST_ROUTES: "1",
       AUTH_SECRET: E2E_AUTH_SECRET,
       INITIAL_ADMIN_EMAILS: E2E_ADMIN_EMAIL,
+      // The JustCall webhook (unit 2.1): tests sign deliveries with these.
+      JUSTCALL_WEBHOOK_SECRET: E2E_JUSTCALL_SECRET,
+      JUSTCALL_WEBHOOK_URL: E2E_JUSTCALL_WEBHOOK_URL,
     },
   },
 });

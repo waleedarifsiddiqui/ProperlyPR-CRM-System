@@ -4,8 +4,8 @@ How the CRM is hosted and how a change gets from a developer's machine to the te
 
 ## Status
 
-- 2026-12-19: the app was uploaded to Railway and is being tested by the team at the production URL, https://crm-app-production-574b7b26.up.railway.app. Google sign-in works there. The database holds mock data from `npm run db:seed`; it will be wiped and replaced with the real CSV import before the team starts working in it.
-- `crm.properlypr.com` is attached to the production service on Railway but not live: the DNS records at Bluehost are still to be added (see Custom domain).
+- 2026-12-19: the app runs on Railway. Production is https://crm.properlypr.com (Phase 1 complete, released the same evening; Google sign-in confirmed there); the Railway-generated URL https://crm-app-production-574b7b26.up.railway.app still answers but sign-in redirects to the custom domain. The database holds mock data from `npm run db:seed`; it will be wiped (`npm run db:wipe`) and replaced with the real CSV import before the team starts working in it.
+- `crm.properlypr.com` went live on 2026-12-19: DNS records added at Bluehost, ownership verified by Railway, certificate issued (Let's Encrypt), production `AUTH_URL` set to `https://crm.properlypr.com`.
 - The earlier Vercel test site (`properlypr-crm-gold.vercel.app`) is still up and will be retired once the team has moved to the Railway URL.
 
 ## Where it runs
@@ -15,7 +15,7 @@ Railway project **ProperlyPR CRM database** (workspace "ProperlyPR's Projects", 
 | | production | staging |
 | --- | --- | --- |
 | Git branch | `master` | `staging` |
-| App URL | https://crm-app-production-574b7b26.up.railway.app (later https://crm.properlypr.com) | https://crm-app-staging-5b952540.up.railway.app |
+| App URL | https://crm.properlypr.com (also https://crm-app-production-574b7b26.up.railway.app) | https://crm-app-staging-5b952540.up.railway.app |
 | Database | Postgres 18, own data | Postgres 18, own data, seeded with mock data |
 
 - **crm-app**: the Next.js app, built from the GitHub repo `waleedarifsiddiqui/ProperlyPR-CRM-System` with Railpack. Every push to the environment's branch builds and deploys it. Before each deploy Railway runs `npx tsx src/db/migrate.ts` (the pre-deploy command), so the database schema is always migrated before new code serves traffic. Health check: `GET /api/health`, 120 s timeout; restart on failure up to 5 times.
@@ -24,6 +24,8 @@ Railway project **ProperlyPR CRM database** (workspace "ProperlyPR's Projects", 
 ## Environment variables (names only)
 
 Set per environment on `crm-app`: `DATABASE_URL` (reference to the Postgres service), `AUTH_SECRET`, `AUTH_URL`, `AUTH_TRUST_HOST=true`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `INITIAL_ADMIN_EMAILS`, `NODE_ENV=production`.
+
+JustCall (unit 2.1, see "JustCall webhook"): `JUSTCALL_WEBHOOK_SECRET` (the JustCall API Secret; without it the webhook answers 503) and `JUSTCALL_WEBHOOK_URL` (that environment's webhook URL, exactly as registered in JustCall).
 
 Optional: `LIVE_TRANSPORT=inprocess` turns off live updates across instances (see "Live updates across instances"); leave it unset.
 
@@ -52,11 +54,13 @@ Railway issues the TLS certificate once the records are visible. Then set produc
 
 ## Running migrations or the seed against a hosted database
 
-From the repo, with the Railway CLI logged in and linked to the project:
+From the repo, with the Railway CLI logged in and linked to the project, typed in cmd.exe:
 
 ```
 railway run --environment staging --service Postgres -- powershell -NoProfile -Command "$env:DATABASE_URL=$env:DATABASE_PUBLIC_URL; npm run db:migrate; npm run db:seed"
 ```
+
+Not in Git Bash: inside double quotes it replaces `$env` with an empty value, so `DATABASE_URL` is never set. From PowerShell, put the text after `-Command` in single quotes instead (an outer PowerShell would otherwise replace `$env:…` before the inner one runs).
 
 The seed refuses to run with `NODE_ENV=production` and is for staging only. Production is migrated by the pre-deploy command; it is never seeded with mock data once real data is in.
 
@@ -66,7 +70,7 @@ Production holds mock data from the seed until the team starts with the real spr
 
 1. Make sure nobody is working in the CRM (open screens keep showing the old rows until they reload).
 
-   The commands below use the same form as the migrate and seed command above. Type them in cmd.exe or Git Bash: the text after `-Command` is in double quotes, and an outer PowerShell would replace `$env:…` in it before the inner one runs (in an outer PowerShell, put that text in single quotes instead). These exact commands haven't been run against Railway yet. Whatever the shell, read the first line the script prints (the database) before using the flag.
+   The commands below use the same form as the migrate and seed command above. Type them in cmd.exe, or in PowerShell with the text after `-Command` in single quotes instead of double quotes (an outer PowerShell would replace `$env:…` in double quotes before the inner one runs). Not in Git Bash, which replaces `$env` inside double quotes with an empty value, so `DATABASE_URL` would never be set. These exact commands haven't been run against Railway yet. Whatever the shell, read the first line the script prints (the database) before using the flag.
 2. Look first. Without the flag it deletes nothing; it prints the database and how many rows per table it would delete, and exits with code 1:
 
    ```
@@ -106,6 +110,39 @@ railway run --environment staging --service Postgres -- powershell -NoProfile -C
 
 It prints the database first (`Postgres (<host>:<port>/railway)`), then one `PASS` or `FAIL` line per check and `All N checks passed.`
 
+## JustCall webhook
+
+Since unit 2.1, JustCall tells the CRM about calls: when a rep sets a disposition in JustCall, the lead with that phone number moves to the matching status on every open screen. How it works is in `docs/architecture.md`, "JustCall".
+
+**1. Set the variables on `crm-app`** (per environment, with the Railway CLI or the dashboard; values never in the repo):
+
+| Variable | staging | production |
+| --- | --- | --- |
+| `JUSTCALL_WEBHOOK_SECRET` | the JustCall API Secret | the same API Secret |
+| `JUSTCALL_WEBHOOK_URL` | `https://crm-app-staging-5b952540.up.railway.app/api/justcall/webhook` | `https://crm.properlypr.com/api/justcall/webhook` |
+
+The secret is the **API Secret** of the team's JustCall API key: in JustCall, profile icon (top right) → **APIs and Webhooks** → the API key and secret (an admin of the JustCall account can see or create it). JustCall signs every webhook delivery with that secret; it is not a separate "webhook secret". Without `JUSTCALL_WEBHOOK_SECRET` the webhook answers 503 to everything (logged once per instance). `JUSTCALL_WEBHOOK_URL` must be exactly the URL saved in JustCall (same scheme, host and path, no trailing slash), because JustCall signs it; if it is unset, the URL in each delivery is used.
+
+Set the variables and let the deploy finish **before** saving the URL in JustCall: JustCall checks the URL when it is saved, and the app must answer.
+
+**2. Register the webhook in JustCall** (needs the Team plan or above; Sales Dialer events need Pro or above): profile icon → **APIs and Webhooks** → **Webhook Settings**. Add the environment's URL from the table to these events:
+
+- **Call completed in JustCall** (`call.completed`): stores the call and matches its number to a lead.
+- **Call updated in JustCall** (`call.updated`): carries the disposition and notes the rep sets after the call. This is the one that changes the status.
+- If the team uses Sales Dialer: **Call completed in Sales Dialer** (`sd.call_completed`) and **Call updated in Sales Dialer** (`sd.call_updated`).
+
+Use one URL per environment; staging and production are separate JustCall registrations, so a call reaches only the environments registered for it. Any other event sent to the URL is answered 200 and ignored.
+
+**3. Check it.** Make a test call to a number that is on a lead, set a disposition (e.g. "Interested"), and watch the lead's status change on an open Organizations table. A number on no lead shows up in **Review** under "Calls that matched no lead". JustCall's **Monitoring Logs** (APIs and Webhooks → Monitoring Logs → v2 webhooks) show each delivery and the CRM's answer; the app logs every refused delivery with the reason (`JustCall webhook: refused …`).
+
+**What the answers mean.** 200: done, or a repeat of a delivery already handled (nothing done twice), or JustCall's URL validation. 401: signature missing or wrong, or its timestamp more than 5 minutes from the server's clock (check the secret and `JUSTCALL_WEBHOOK_URL`; the log line says which). 503: `JUSTCALL_WEBHOOK_SECRET` not set. 500: processing failed and nothing was saved; JustCall retries 500/502/503/504 up to 5 times, 30–90 s apart, and the retry is processed normally. JustCall warns by email and then blacklists a URL that fails too often, so fix 401s promptly.
+
+**Migration.** 2.1 adds `drizzle/0007_calls.sql`: two new tables, `calls` and `justcall_webhook_events`, and nothing else. The previous release ignores them, so a rollback of the app needs nothing.
+
 ## Known limits
 
 - Live updates sent by other instances while an instance is reconnecting to Postgres are missed by that instance's open screens; they catch up on their next change or refresh.
+- JustCall's signature covers the secret, the URL, the event type and the timestamp, not the body. A delivery is accepted only with the right secret and within 5 minutes of its timestamp, and each `request_id` is processed once, but someone who captured a signed delivery's headers could reuse them with another body of the same type within those 5 minutes. Deliveries travel over HTTPS, so that needs the headers to leak first.
+- The timestamp JustCall signs (`2024-03-21 17:08:22` in its docs) has no time zone; it is read as UTC. If real deliveries are all refused as stale, the log line shows by how many seconds, which reveals the zone; verify on staging with the first real delivery.
+- JustCall's docs don't say whether a retried delivery gets a new timestamp. If it keeps the first one, retries later than 5 minutes after the first attempt (JustCall retries up to 5 times, 30–90 s apart) are refused as stale. Worth checking with one retry on staging (e.g. briefly unset `JUSTCALL_WEBHOOK_SECRET` so the first attempt gets 503).
+- `justcall_webhook_events` keeps one row per delivery and nothing deletes them yet; a clean-up of old rows can come later.

@@ -1,9 +1,10 @@
 import { sql } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   DEV_DATA_DIR,
   createDatabase,
   getDb,
+  poolErrorLogger,
   resolveDriverConfig,
 } from "@/db/client";
 
@@ -61,6 +62,45 @@ describe("resolveDriverConfig", () => {
 
   it("refuses to fall back to an embedded database in production", () => {
     expect(() => resolveDriverConfig({ NODE_ENV: "production" })).toThrow(/DATABASE_URL/);
+  });
+});
+
+describe("the Postgres pool's error listener (unit 2.1)", () => {
+  it("is installed, so an idle connection dying is logged instead of crashing the process", async () => {
+    // Nothing connects: a pg Pool only opens connections on the first query.
+    const handle = createDatabase({ driver: "pg", connectionString: "postgres://u:p@127.0.0.1:1/none" });
+    try {
+      const pool = (handle.db as unknown as { $client: import("pg").Pool }).$client;
+      expect(pool.listenerCount("error")).toBe(1);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        // With no listener, EventEmitter would throw this as an uncaught error.
+        expect(() => pool.emit("error", new Error("terminating connection due to administrator command"))).not.toThrow();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("terminating connection due to administrator command"));
+      } finally {
+        warn.mockRestore();
+      }
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it("logs once per burst and counts what it left out", () => {
+    const lines: string[] = [];
+    let clock = 0;
+    const onError = poolErrorLogger({ warn: (m) => lines.push(m) }, { quietMs: 60_000, now: () => clock });
+    onError(new Error("first"));
+    clock = 1_000;
+    onError(new Error("second"));
+    clock = 30_000;
+    onError(new Error("third"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/first$/);
+    clock = 61_000;
+    onError(new Error("fourth"));
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain("(2 more since the last message)");
+    expect(lines[1]).toMatch(/fourth$/);
   });
 });
 

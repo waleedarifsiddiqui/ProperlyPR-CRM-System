@@ -16,7 +16,7 @@ A CRM for the ProperlyPR sales team, replacing a broken older CRM. Organizations
 - Roles: Admin and Rep. First admins (decided 2026-12-19): waleed@properlypr.com, hunza@properlypr.com, social@properlypr.com. They are set in the INITIAL_ADMIN_EMAILS env var and become approved admins on first sign-in. Admins can add admins, add/remove users and change permissions.
 
 ## Organizations and leads
-- One lead per organization for now, but the data model must allow an organization to have several leads later.
+- One lead per organization for now, but the data model must allow an organization to have several leads.
 - Organizations are imported by CSV, then assigned to reps ("change assigned rep"). Decided 2026-12-19: "every imported lead starts as New". The CSV's Status, Work tab and Next step columns are kept on the record for reference, but the lead's status is always New after import. Workflow: Organizations tab → assign reps → move to first call. Decided 2026-12-19: "import the row with revenue left blank": a CSV row whose Reported revenue value can't be read is imported with revenue empty, not skipped.
 - Sample CSVs from the user are in `docs/samples/`. Organizations CSV columns: Organization, EIN, Person name, Contact role, Phone, Working email, Published email candidate, Email allowed?, Permission evidence, Website, Domain, Mailing address, Assigned rep, Focus area, Mission / programs, Reported revenue (USD), Tax period, Research notes, Research source, Work tab, Status, Next step, Due date, Agreed time (ET). The interested-leads CSV has the same columns. Assigned rep is a first name (match to a user; flag if no match). Dates are YYYY-MM-DD. Phones are 10-digit US numbers, sometimes blank. The same phone number can belong to several organizations.
 
@@ -40,6 +40,10 @@ Later: Meetings, Nurture.
 
 ## Open questions (do not decide these; ask the orchestrator)
 - Email sending provider (phase 4).
+
+## JustCall (decided 2026-12-19)
+- Rep matching: a JustCall call is attributed to the CRM user whose email equals the JustCall agent email. The user confirmed reps sign in to JustCall with their work addresses: "yes they use their properlypr.com emails". No per-user JustCall email field is needed; unmatched agent emails leave the call unattributed and its review item admin-only.
+- The JustCall API key and secret live in the developer's `.env` (`JUSTCALL_API_KEY`, `JUSTCALL_API_SECRET`) and go to Railway only when unit 2.4 needs them; the webhook secret (`JUSTCALL_WEBHOOK_SECRET`) is issued when the webhook URL is registered after unit 2.1. Values are never written into the repo or chat.
 
 ## Permissions (decided 2026-12-19)
 The user: "I want to make sure that sales rep have the ability to upload spreadsheets delete and etc not just admins" and "look at other crms and see what a sales rep can and cant do with it and do that for me"; approved the matrix below ("yes"). Modelled on HubSpot, Pipedrive, Close, Zoho and Salesforce: a rep works their own and unassigned records, can create and import, deletes single records but not in bulk, cannot move records between owners, and never touches users, settings or compliance flags.

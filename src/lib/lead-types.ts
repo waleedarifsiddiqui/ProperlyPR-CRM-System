@@ -97,6 +97,8 @@ export interface ChangeEntry {
   toStatus: LeadStatus;
   note: string | null;
   actorName: string | null;
+  /** Where the change came from (unit 2.1): `justcall` for the JustCall webhook, whose changes have no author. */
+  source?: "manual" | "justcall" | "import";
   at: string;
 }
 

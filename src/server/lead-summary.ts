@@ -130,6 +130,7 @@ export async function loadChangeEntry(
       fromStatus: leadStatusHistory.fromStatus,
       toStatus: leadStatusHistory.toStatus,
       note: leadStatusHistory.note,
+      source: leadStatusHistory.source,
       createdAt: leadStatusHistory.createdAt,
       actorName: actors.name,
       actorEmail: actors.email,
@@ -148,6 +149,7 @@ export async function loadChangeEntry(
     toStatus: row.toStatus,
     note: row.note,
     actorName: row.actorEmail ? displayName({ name: row.actorName, email: row.actorEmail }) : null,
+    source: row.source,
     at: row.createdAt.toISOString(),
   };
 }
