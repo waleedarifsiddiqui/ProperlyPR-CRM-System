@@ -10,18 +10,18 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 | --- | --- | --- |
 | Address-level email suppression: an address that unsubscribed on one lead does not mark a lead added later with the same address. 2.8 refuses adding such an address to a campaign; the lead itself is not marked. Every email channel (2.9 replies, 2.10 Gmail) must run the address check. | 2.7 | later unit (user: "fo the full addressl level suppression late") |
 | Removing a lead from an Instantly campaign from the CRM. | 2.8 | later |
-| A limit on how often "Check Instantly" can be pressed (Instantly allows 20 `GET /emails` a minute; today 1–2 requests per press, a 429 is waited out). A cooldown is a new refusal rule, so the user decides. | 2.9 | user to decide |
+| A limit on how often "Check Instantly" can be pressed (Instantly allows 20 `GET /emails` a minute; today 1–2 requests per press, a 429 is waited out). User 2026-12-21: "add cooldown for sure". | 2.9 | unit 2.13 |
 | Matching a delivered reply to Instantly's listed copy more robustly (on `timestamp_created` or the reply's own id, and checking that the delivery's `email_id` isn't the campaign email's), showing why Reply is hidden for an address mismatch, paging long conversations (over 200 emails) from the newest. Staging step 3 of "Replies from Instantly" settles what `email_id` is. | 2.9 | after the staging check |
 | Editing an organization can create a duplicate name or EIN with no Review item (phone-vs-DNC is covered since 2.3c). | 1.5 | 3.4 duplicates |
 | "Add a note" after drag-and-drop on the board. | 1.6, 1.8 | 3.x |
 | Polling fallback for Instantly events if webhooks ever stop (the account is on Hyper Growth, so webhooks are used). | 2.7 | only if needed |
-| Not built on purpose: Sales Dialer campaigns, syncing changes back from JustCall, deleting or tagging the JustCall contact when a lead is trashed or marked do-not-call (an exported DNC lead stays a JustCall contact). | 2.4 | Later |
+| Not built on purpose: Sales Dialer campaigns, syncing changes back from JustCall. Removing the JustCall contact when a lead is trashed or marked do-not-call: user 2026-12-21 "yes". | 2.4 | 2.12 (contact removal); the rest later |
 | Storing the dialer's `call_sid` on the timeline row (needs a migration) so a webhook can be tied to the exact click. | 2.6b | with a later JustCall unit |
 | Unsubscribe removes leads from campaigns by deleting the Instantly lead, not through Instantly's block list (the key has no block-list scope); may lose the Unibox thread. | 2.7 | revisit in 2.9 |
 | Instantly campaigns are read live, never cached, capped at 1,000. | 2.8 | if the list grows |
 | Single emails from the CRM (2.10) refuse an address that is do-not-email on another lead or unsubscribed through Instantly, the same way 2.8 does, until address-level suppression is decided. | 2.10 | with the suppression unit |
 | Lifting an address-level unsubscribe: an address Instantly reported unsubscribing before any lead had it stays refused for good, and clearing do not email on one lead doesn't lift it while another lead with the address is still marked; needs a new admin action. | 2.8 | with the suppression unit |
-| Taking a lead out of an Instantly campaign automatically when it is marked do not call, paused, do not email, set to Email allowed No, given another working email or trashed (today: a red warning on the record; remove it in Instantly by hand). | 2.8 | user to decide; 2.9 or later |
+| Taking a lead out of an Instantly campaign automatically when it is marked do not call, paused, do not email, set to Email allowed No, given another working email or trashed (today: a red warning on the record; remove it in Instantly by hand). User 2026-12-21: "yes". | 2.8 | unit 2.12 |
 | Closing a campaign row on unsubscribe publishes no live event; an open record keeps the campaign line until its next refresh. | 2.8 | with a removal timeline row |
 | `justcall_webhook_events`, `n8n_push_log` and `instantly_webhook_events` are never cleaned up. | 2.1, 2.5, 2.7 | housekeeping unit |
 | Full address-level matching of Instantly events uses `btrim` (spaces only), not all whitespace. | 2.7 | trivial, with the suppression unit |
@@ -115,8 +115,8 @@ Checked against documentation and the test fakes only. Staging checks for the us
 
 - CSV re-import of a Download CSV adds a second copy of any organization with neither EIN nor domain. Accept, or should name alone match when both are empty? (1.4)
 - The worker's judgement calls listed in each unit note from 1.8 onwards (each unit's "Judgement calls to confirm").
-- From 2.1: a rep calling an unassigned lead does not claim it; a call to a do-not-call lead gets a note, not a Review item.
-- Proposed 2026-12-21, not yet decided: **2.10b**, one Email entry point where the rep chooses "from my Google Workspace mailbox" or "through an Instantly campaign" (today they are two buttons on the record); and a one-click "Use as working email" next to the published email candidate (today a rep copies it into Edit by hand, since the CRM never sends to the candidate).
+- From 2.1, answered 2026-12-21: a call claims an unassigned lead ("sure but do give the option to unassign to the admin if not already present") and a call to a do-not-call lead also raises a Review item ("yes") → unit 2.11.
+- Answered 2026-12-21: 2.10b (one Email entry point) not built, "that might get confusing or someone in a hurry might click on instantly instead of workspace so two buttons"; "Use as working email": "yes" → unit 2.13.
 
 ## Fixed since
 

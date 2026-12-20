@@ -107,6 +107,18 @@ Orchestrator's reading: the `mailto:` links (unit 1.5) do not enforce the 2026-1
 - Restore: already as built in 1.7 (reps restore their own deletions one at a time; bulk restore is admin-only). No change.
 - Hand-added organizations run the import's duplicate and validation checks and their issues become Review items (1.7 only warned; changed in 2.3c).
 - Confirmed after 2.3c (user, 2026-12-20: "both are fine as is"): Download CSV keeps including leads whose outreach is paused by a `dnc_phone` item (only do-not-call leads are left out; a download is not an export to JustCall), and a rep cannot resolve Review items on an organization they added unassigned (the 1.4 rule stays: admins or the assigned rep; the rep can "Assign to me" first or use "Mark do not call").
+## Phase 2 open questions, answered 2026-12-21 (user's words in quotes)
+
+Saved verbatim in `docs/done/phase2-followups.md` (rules for units 2.11 to 2.13).
+
+- A rep's call to an unassigned lead claims it: "sure but do give the option to unassign to the admin if not already present" (2.11; the bulk bar already has "Nobody (unassign)", the record and slide-over must too).
+- A call to a do-not-call lead raises a Review item as well as the note: "yes" (2.11).
+- A lead marked do-not-call, paused or trashed after export or campaign add is removed from JustCall and from the Instantly campaign automatically: "yes" (2.12).
+- Stop-reply detection as built: "yes". Do-not-email does not block calls: "sure".
+- "Check Instantly" cooldown: "add cooldown for sure" (2.13).
+- One Email entry point with a Google / Instantly choice: "that might get confusing or someone in a hurry might click on instantly instead of workspace so two buttons" (not built; two buttons stay).
+- One-click "Use as working email": "yes" (2.13).
+
 ## Permissions (decided 2026-12-19)
 The user: "I want to make sure that sales rep have the ability to upload spreadsheets delete and etc not just admins" and "look at other crms and see what a sales rep can and cant do with it and do that for me"; approved the matrix below ("yes"). Modelled on HubSpot, Pipedrive, Close, Zoho and Salesforce: a rep works their own and unassigned records, can create and import, deletes single records but not in bulk, cannot move records between owners, and never touches users, settings or compliance flags.
 
