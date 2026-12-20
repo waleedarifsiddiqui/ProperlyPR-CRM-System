@@ -71,6 +71,7 @@ async function makeLead(
     dueDate?: string | null;
     agreedTime?: Date | null;
     workTab?: string | null;
+    phone?: string;
   } = {},
 ) {
   // "test 1 lead" is not part of "test 11 lead", so a search finds one.
@@ -85,7 +86,7 @@ async function makeLead(
     .values({
       organizationId: org.id,
       personName: "Pat Doe",
-      phone: "6095550142",
+      phone: values.phone ?? "6095550142",
       workingEmail: "pat@example.org",
       status,
       doNotCall: values.doNotCall ?? status === "do_not_call",
@@ -402,7 +403,9 @@ describe("a status change with a note", () => {
 
 describe("markLeadDoNotCall", () => {
   it("sets the status and the flag in one change with the reason on the timeline, and publishes it", async () => {
-    const { lead } = await makeLead({ repId: sehar.id, status: "interested" });
+    // A number of its own: the other test leads share 6095550142, and marking
+    // this one would pause them too (unit 2.4b), each with its own event.
+    const { lead } = await makeLead({ repId: sehar.id, status: "interested", phone: "6095559911" });
     session.user = sehar;
     const { result, events } = await capture(() => markLeadDoNotCall(lead.id, "Asked us never to call again"));
     expect(result).toMatchObject({ status: "do_not_call", doNotCall: true, version: lead.version + 1 });

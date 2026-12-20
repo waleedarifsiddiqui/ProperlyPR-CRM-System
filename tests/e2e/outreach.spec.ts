@@ -172,6 +172,88 @@ test("'Mark do not call' on the Review item settles it in one click", async ({ p
   await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
 });
 
+test("marking a lead do not call pauses another rep's lead with the same number, live and on Review (unit 2.4b)", async ({
+  page,
+  browser,
+}, testInfo) => {
+  test.setTimeout(150_000);
+  const repEmail = await createRep(page, testInfo, "sharer");
+  const ownerEmail = await createRep(page, testInfo, "marked");
+  const phone = randomPhone();
+  const marked = await createLead(page, { name: uniqueName(testInfo, "Marked"), status: "interested", repEmail: ownerEmail, phone });
+  const sharer = await createLead(page, { name: uniqueName(testInfo, "Sharer"), status: "interested", repEmail, phone });
+
+  // The rep has the other lead's record open: it can be called.
+  await signInAs(page, repEmail);
+  await expect(page).toHaveURL(/\/today$/);
+  await page.goto(`/organizations/${sharer.organizationId}`);
+  await expect(page.getByRole("heading", { level: 1, name: sharer.name })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Call", exact: true })).toBeVisible();
+  await expect(page.locator('[data-live-state="live"]').first()).toBeAttached();
+
+  // An admin marks the first lead do not call, elsewhere.
+  const admin = await adminContext(browser);
+  try {
+    await admin.page.goto(`/organizations/${marked.organizationId}`);
+    await expect(admin.page.locator('[data-live-state="live"]').first()).toBeAttached();
+    const confirm = admin.page.getByRole("group", { name: `Mark ${marked.name} do not call?` });
+    await expect(async () => {
+      await admin.page.getByRole("button", { name: "Mark do not call" }).click();
+      await expect(confirm).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
+    await confirm.getByRole("button", { name: "Mark do not call" }).click();
+    await expect(toasts(admin.page)).toContainText(`Marked ${marked.name} do not call.`);
+
+    // Without a reload, the rep's record loses its Call button and says why.
+    const paused = page.getByRole("note", { name: "Outreach paused" });
+    await expect(paused).toContainText("Outreach paused: phone matches a do-not-call lead, see Review");
+    await expect(page.locator(contactLinks)).toHaveCount(0);
+    await expect(page.getByRole("list", { name: "Timeline" })).toContainText(
+      "Outreach paused: this phone is also the number of another lead that was just marked do not call.",
+    );
+    await expect(page.getByText(marked.name)).toHaveCount(0);
+    await expectNoHorizontalOverflow(page);
+
+    // The record's own Review item is titled by the mark, without the other rep's organization.
+    await page.reload();
+    const needsReview = page.getByRole("region", { name: "Needs review" });
+    await expect(needsReview).toContainText(/Phone matches a lead assigned to another rep, marked do not call (today|yesterday) at \d{1,2}:\d{2} [AP]M ET/);
+    await expect(needsReview).toContainText(`Both have ${formatted(phone)}. Outreach to this lead is paused until this is resolved.`);
+    await expect(page.getByText(marked.name)).toHaveCount(0);
+    await expectNoHorizontalOverflow(page);
+
+    // The rep's Review: the same, with "Mark resolved" (it is their lead).
+    await page.goto("/review?reason=dnc_phone");
+    const group = page.locator('[data-review-group="dnc_phone"]');
+    const row = group.locator("li", { has: page.getByRole("button", { name: sharer.name, exact: true }) });
+    await expect(row.locator("[data-dnc-mark]")).toHaveText(
+      /^Phone matches a lead assigned to another rep, marked do not call (today|yesterday) at \d{1,2}:\d{2} [AP]M ET$/,
+    );
+    await expect(page.getByText(marked.name)).toHaveCount(0);
+    await expectNoHorizontalOverflow(page);
+
+    // The admin's Review names the marked lead and who marked it.
+    await admin.page.goto("/review?reason=dnc_phone");
+    const adminRow = admin.page
+      .locator('[data-review-group="dnc_phone"] li')
+      .filter({ has: admin.page.getByRole("button", { name: sharer.name, exact: true }) });
+    await expect(adminRow.locator("[data-dnc-mark]")).toHaveText(
+      new RegExp(`^Phone matches ${marked.name}, marked do not call (today|yesterday) at \\d{1,2}:\\d{2} [AP]M ET by \\S+`),
+    );
+    await expectNoHorizontalOverflow(admin.page);
+  } finally {
+    await admin.close();
+  }
+
+  // The rep resolves it after checking the number: the Call button is back.
+  const group = page.locator('[data-review-group="dnc_phone"]');
+  await group.getByRole("button", { name: `Mark resolved: ${sharer.name}` }).click();
+  await expect(toasts(page)).toContainText(`Marked ${sharer.name} resolved.`);
+  await page.goto(`/organizations/${sharer.organizationId}`);
+  await expect(page.getByRole("note", { name: "Outreach paused" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Call", exact: true })).toBeVisible();
+});
+
 test("clearing do not call gives the lead the status it had before", async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   await signInAsAdmin(page);

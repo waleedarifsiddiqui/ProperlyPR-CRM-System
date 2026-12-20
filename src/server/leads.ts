@@ -46,6 +46,7 @@ import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange } from "./events";
 import { displayName, loadSummary, summaryColumns, summaryQuery, toSummary } from "./lead-summary";
 import { canAssignReps, canClaimLead, canEditLead, canEditLeadWork } from "./lead-access";
+import { pauseLeadsSharingPhone, type PausedLead } from "./outreach";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -413,6 +414,19 @@ export function isSystemActor(actor: Actor): actor is SystemActor {
   return "system" in actor;
 }
 
+/** What `applyLeadChangeInTx` did, for `publishAppliedChange` after the commit. */
+export interface AppliedLeadChange {
+  previousAssignedRepId: string | null;
+  /** The timeline row written, or null when the change changed nothing. */
+  row: typeof leadStatusHistory.$inferSelect | null;
+  /**
+   * Unit 2.4b: other leads with the same phone that this change paused,
+   * because it marked the lead do not call (src/server/outreach.ts,
+   * `pauseLeadsSharingPhone`). Each gets its own `lead.changed`.
+   */
+  paused?: PausedLead[];
+}
+
 /**
  * The body of `writeLeadChange`, inside a transaction the caller owns: locks
  * the lead, checks the user may change it, applies `change`, bumps the
@@ -421,6 +435,11 @@ export function isSystemActor(actor: Actor): actor is SystemActor {
  * its own transaction (src/server/imports.ts), and so does the JustCall
  * webhook (src/server/justcall.ts, as `JUSTCALL_ACTOR`); everything else goes
  * through `writeLeadChange`.
+ *
+ * The change that turns the do-not-call flag on (from any path) also resolves
+ * the lead's own open `dnc_phone` items (unit 2.3c) and pauses every other
+ * lead outside Trash with the same phone (unit 2.4b, `pauseLeadsSharingPhone`):
+ * those come back in `paused` for the caller to publish.
  */
 export async function applyLeadChangeInTx(
   tx: Tx,
@@ -442,14 +461,14 @@ export async function applyLeadChangeInTx(
      */
     clearDoNotCall?: boolean;
   } = {},
-): Promise<{ previousAssignedRepId: string | null; row: typeof leadStatusHistory.$inferSelect | null }> {
+): Promise<AppliedLeadChange> {
   if (!isUuid(leadId)) throw new NotFoundError();
   const system = isSystemActor(user);
   if (options.clearDoNotCall && (system || user.role !== "admin")) {
     throw new ForbiddenError("Only admins can clear do not call.");
   }
   const [current] = await tx
-    .select({ lead: leads, orgDeletedAt: organizations.deletedAt })
+    .select({ lead: leads, orgDeletedAt: organizations.deletedAt, orgName: organizations.name })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
     .where(eq(leads.id, leadId))
@@ -506,6 +525,20 @@ export async function applyLeadChangeInTx(
       .update(reviewItems)
       .set({ resolvedAt: now, resolvedById: system ? null : user.id, updatedAt: now })
       .where(and(eq(reviewItems.leadId, leadId), eq(reviewItems.reason, "dnc_phone"), isNull(reviewItems.resolvedAt)));
+    // Unit 2.4b: every other lead with this phone (outside Trash, not do not
+    // call itself) is paused until a person resolves its own Review item, so
+    // nothing calls or exports the number under another lead's name.
+    const paused = await pauseLeadsSharingPhone(tx, {
+      leadId,
+      organizationId: lead.organizationId,
+      organizationName: current.orgName,
+      phone: set.phone !== undefined ? set.phone : lead.phone,
+      markedById: system ? null : user.id,
+      markedByName: system ? "JustCall" : (displayName(user) ?? "Someone"),
+      via: row.source,
+      at: row.createdAt,
+    });
+    if (paused.length) return { previousAssignedRepId: lead.assignedRepId, row, paused };
   }
   return { previousAssignedRepId: lead.assignedRepId, row };
 }
@@ -537,7 +570,7 @@ export async function publishAppliedChange(
   db: Database,
   user: Actor,
   leadId: string,
-  outcome: Awaited<ReturnType<typeof applyLeadChangeInTx>>,
+  outcome: AppliedLeadChange,
   {
     trashed = false,
   }: {
@@ -572,6 +605,16 @@ export async function publishAppliedChange(
     previousAssignedRepId: outcome.previousAssignedRepId,
     ...(trashed ? { trashed: true } : {}),
   });
+  // Unit 2.4b: the leads this change paused, so their open screens hide Call
+  // and Export at once. Their pause is saved either way; a lead that can't be
+  // published (moved to Trash since the commit) only misses the live update.
+  for (const paused of outcome.paused ?? []) {
+    try {
+      await publishAppliedChange(db, user, paused.leadId, { previousAssignedRepId: paused.previousAssignedRepId, row: paused.row });
+    } catch (error) {
+      console.error(`The pause on lead ${paused.leadId} was saved but couldn't be published live.`, error);
+    }
+  }
   return { lead: summary, change, previousAssignedRepId: outcome.previousAssignedRepId };
 }
 

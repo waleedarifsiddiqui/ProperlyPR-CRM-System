@@ -1,6 +1,6 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { leadStatusHistory, leads, organizations, reviewItems } from "@/db/schema";
+import { importBatches, leadStatusHistory, leads, organizations, reviewItems } from "@/db/schema";
 import { seedDatabase, seedId } from "@/db/seed-data";
 import { ORGANIZATION_CSV_COLUMNS, toCsv } from "@/lib/csv";
 import type { LeadStatus } from "@/lib/status-values";
@@ -10,6 +10,7 @@ import { eventForViewer, subscribeToEvents, type LeadChangeEvent, type Workspace
 import { importOrganizations, previewOrganizationImport } from "@/server/imports";
 import {
   applyLeadChangeInTx,
+  bulkChangeLeadStatus,
   changeLeadStatus,
   getLead,
   JUSTCALL_ACTOR,
@@ -504,5 +505,283 @@ describe("a phone that matches a do-not-call lead", () => {
       .where(and(eq(reviewItems.id, seedId("review:dnc_phone:shared"))));
     expect(item).toMatchObject({ reason: "dnc_phone", resolvedAt: null });
     expect((await getLead(item.leadId!)).outreachBlock).toBe("dnc_phone_review");
+  });
+});
+
+// --- Unit 2.4b: a do-not-call mark pauses the leads already sharing the phone ---------------
+
+async function openDncItems(leadId: string) {
+  return (await itemsOf(leadId)).filter((i) => i.reason === "dnc_phone" && !i.resolvedAt);
+}
+
+describe("marking a lead do not call pauses the other leads with its phone (unit 2.4b)", () => {
+  it("gives every other lead outside Trash with the number one dnc_phone item, a timeline note, a version bump and a live event", async () => {
+    const number = phone();
+    const marked = await makeOrg({ repId: sehar.id, phone: number });
+    const emans = await makeOrg({ repId: eman.id, phone: number });
+    const unassigned = await makeOrg({ phone: number });
+    const alreadyDnc = await makeOrg({ status: "do_not_call", phone: number });
+    const trashed = await makeOrg({ phone: number });
+    await trashOrganization(trashed.org.id);
+    const other = await makeOrg({ phone: phone() });
+    // Already paused (its phone was set to a do-not-call lead's number earlier): no second item.
+    const prior = await makeOrg({ phone: number });
+    const [priorItem] = await db()
+      .insert(reviewItems)
+      .values({ leadId: prior.lead.id, organizationId: prior.org.id, reason: "dnc_phone", details: { phone: number } })
+      .returning();
+    const versionsBefore = new Map<string, number>();
+    for (const o of [alreadyDnc, trashed, other]) versionsBefore.set(o.org.id, (await leadOf(o.org.id)).version);
+
+    session.user = sehar;
+    const { result, events } = await capture(() => markLeadDoNotCall(marked.lead.id, "Asked us never to call this number"));
+    expect(result).toMatchObject({ doNotCall: true, outreachBlock: "do_not_call" });
+    session.user = admin;
+
+    for (const paused of [emans, unassigned]) {
+      const items = await openDncItems(paused.lead.id);
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ organizationId: paused.org.id, resolvedAt: null });
+      // 2.3c's shape, plus which lead was marked, by whom and when.
+      expect(items[0].details).toEqual({
+        phone: number,
+        organizations: [marked.name],
+        otherCount: 1,
+        doNotCallCount: 1,
+        source: "dnc_propagation",
+        markedLeadId: marked.lead.id,
+        markedOrganizationId: marked.org.id,
+        markedById: sehar.id,
+        markedByName: "Sehar",
+        markedVia: "manual",
+        markedAt: expect.any(String),
+      });
+      const row = await leadOf(paused.org.id);
+      expect(row).toMatchObject({ version: paused.lead.version + 1, doNotCall: false, status: "new" });
+      const [entry] = await historyOf(paused.lead.id);
+      expect(entry).toMatchObject({ kind: "note", source: "manual", changedById: sehar.id, fromStatus: "new", toStatus: "new" });
+      // The note names no other lead (another rep's may read it).
+      expect(entry.note).toContain("Outreach paused");
+      expect(entry.note).not.toContain(marked.name);
+      await expect(db().transaction((tx) => assertOutreachAllowed(tx, paused.lead.id))).rejects.toBeInstanceOf(OutreachPausedError);
+      expect((await getLead(paused.lead.id)).outreachBlock).toBe("dnc_phone_review");
+    }
+    expect(await openDncItems(prior.lead.id)).toEqual([expect.objectContaining({ id: priorItem.id })]);
+    expect((await leadOf(prior.org.id)).version).toBe(prior.lead.version);
+    for (const untouched of [alreadyDnc, trashed, other]) {
+      expect(await itemsOf(untouched.lead.id)).toHaveLength(0);
+      expect((await leadOf(untouched.org.id)).version).toBe(versionsBefore.get(untouched.org.id));
+    }
+    expect(Object.fromEntries(await outreachBlocks(db(), [emans.lead.id, unassigned.lead.id, other.lead.id]))).toEqual({
+      [emans.lead.id]: "dnc_phone_review",
+      [unassigned.lead.id]: "dnc_phone_review",
+    });
+
+    // One event for the mark, one for each paused lead; each goes only to people who may see that lead.
+    expect(events.map((e) => (e as LeadChangeEvent).lead.id).sort()).toEqual([marked.lead.id, emans.lead.id, unassigned.lead.id].sort());
+    const forEman = events.map((e) => eventForViewer(e, eman)).filter(Boolean) as LeadChangeEvent[];
+    expect(forEman.find((e) => e.lead.id === emans.lead.id)).toMatchObject({
+      type: "lead.changed",
+      lead: { outreachBlock: "dnc_phone_review" },
+      change: { kind: "note", actorName: "Sehar" },
+    });
+    expect(forEman.some((e) => e.lead.id === marked.lead.id)).toBe(false);
+    expect(eventForViewer(events.find((e) => (e as LeadChangeEvent).lead.id === emans.lead.id)!, sehar)).toBeNull();
+
+    // Nothing more when the lead is already do not call.
+    session.user = sehar;
+    await markLeadDoNotCall(marked.lead.id);
+    await changeLeadStatus(marked.lead.id, "not_interested");
+    expect(await openDncItems(emans.lead.id)).toHaveLength(1);
+  });
+
+  it("names the marked lead and who marked it only to people who may see it", async () => {
+    const number = phone();
+    const marked = await makeOrg({ repId: sehar.id, phone: number });
+    const emans = await makeOrg({ repId: eman.id, phone: number });
+    const unassigned = await makeOrg({ phone: number });
+    session.user = sehar;
+    await markLeadDoNotCall(marked.lead.id);
+    const [emansItem] = await openDncItems(emans.lead.id);
+    const [unassignedItem] = await openDncItems(unassigned.lead.id);
+
+    session.user = admin;
+    const adminView = (await listReviewItems({ reason: "dnc_phone" })).groups[0].items.find((i) => i.id === emansItem.id)!;
+    expect(adminView.dncMark).toMatchObject({
+      visible: true,
+      name: marked.name,
+      leadId: marked.lead.id,
+      byName: "Sehar",
+      via: "manual",
+      day: "today",
+    });
+    expect(adminView.details).toMatchObject({ markedLeadId: marked.lead.id, markedByName: "Sehar" });
+    const record = await getOrganizationRecord(emans.org.id);
+    expect(record.state === "ready" && record.reviewItems[0].dncMark).toMatchObject({ visible: true, name: marked.name });
+
+    // Eman's lead was paused by Sehar's: no name, no id, no one who marked it.
+    session.user = eman;
+    const emanList = await listReviewItems({ reason: "dnc_phone" });
+    const emanView = emanList.groups[0].items.find((i) => i.id === emansItem.id)!;
+    expect(emanView.dncMark).toEqual({
+      visible: false,
+      name: null,
+      leadId: null,
+      byName: null,
+      via: "manual",
+      at: expect.any(String),
+      day: "today",
+    });
+    expect(emanView.matches).toEqual([{ visible: false, organizationId: null, leadId: null, name: null, reasons: [] }]);
+    const emanJson = JSON.stringify(emanList);
+    expect(emanJson).not.toContain(marked.name);
+    expect(emanJson).not.toContain(marked.lead.id);
+    expect(emanJson).not.toContain(marked.org.id);
+    // Nor who marked it (other items' own details may name their authors).
+    expect(JSON.stringify(emanView)).not.toContain(sehar.id);
+    expect(JSON.stringify(emanView)).not.toContain("Sehar");
+    expect(emanView.canResolve).toBe(true);
+
+    // Sehar may see her own lead, so the unassigned lead's item names it.
+    session.user = sehar;
+    const seharView = (await listReviewItems({ reason: "dnc_phone" })).groups[0].items.find((i) => i.id === unassignedItem.id)!;
+    expect(seharView.dncMark).toMatchObject({ visible: true, name: marked.name, byName: "Sehar" });
+    expect(seharView.canMarkDoNotCall).toBe(true);
+    // Sehar can't see Eman's lead, so she doesn't see its item.
+    expect(JSON.stringify(await listReviewItems({ reason: "dnc_phone" }))).not.toContain(emansItem.id);
+  });
+
+  it("clearing the marked lead's flag doesn't lift the pause; resolving each item does", async () => {
+    const number = phone();
+    const marked = await makeOrg({ phone: number });
+    const paused = await makeOrg({ repId: sehar.id, phone: number });
+    await markLeadDoNotCall(marked.lead.id);
+    await clearDoNotCall(marked.lead.id, "Marked on the wrong record");
+    expect((await leadOf(marked.org.id)).doNotCall).toBe(false);
+    const [item] = await openDncItems(paused.lead.id);
+    expect(item).toBeDefined();
+    await expect(assertOutreachAllowed(db(), paused.lead.id)).rejects.toBeInstanceOf(OutreachPausedError);
+    // Review says no do-not-call lead has the number now; the mark is still named.
+    const view = (await listReviewItems({ reason: "dnc_phone" })).groups[0].items.find((i) => i.id === item.id)!;
+    expect(view.matches).toEqual([]);
+    expect(view.dncMark).toMatchObject({ visible: true, name: marked.name });
+
+    session.user = sehar;
+    await resolveReviewItem(item.id);
+    await expect(assertOutreachAllowed(db(), paused.lead.id)).resolves.toBeUndefined();
+    const [entry] = await historyOf(paused.lead.id);
+    expect(entry.note).toContain("Outreach is no longer paused");
+  });
+
+  it("happens on every path that sets the flag: status change, bulk change, CSV import (existing and new rows) and Review's one click", async () => {
+    // The status select.
+    const viaStatus = phone();
+    const a = await makeOrg({ phone: viaStatus });
+    const aShare = await makeOrg({ phone: viaStatus });
+    await changeLeadStatus(a.lead.id, "do_not_call");
+    expect(await openDncItems(aShare.lead.id)).toHaveLength(1);
+
+    // The bulk bar: two marked leads sharing one number with a third.
+    const viaBulk = phone();
+    const b1 = await makeOrg({ phone: viaBulk });
+    const b2 = await makeOrg({ phone: viaBulk });
+    const bShare = await makeOrg({ phone: viaBulk });
+    const bulk = await bulkChangeLeadStatus([b1.lead.id, b2.lead.id], "do_not_call");
+    expect(bulk.refused).toEqual([]);
+    expect(await openDncItems(bShare.lead.id)).toHaveLength(1);
+    // b2 was paused by b1's mark, then marked itself: its own item is resolved.
+    expect(await openDncItems(b2.lead.id)).toHaveLength(0);
+
+    // A CSV row that says do not call, for an organization already in the CRM (the importer's own, and another rep's).
+    const viaImport = phone();
+    const own = await makeOrg({ ein: "771234570", phone: viaImport });
+    const ownShare = await makeOrg({ repId: eman.id, phone: viaImport });
+    const othersNumber = phone();
+    const emans = await makeOrg({ repId: eman.id, ein: "771234571", phone: othersNumber });
+    const emansShare = await makeOrg({ repId: eman.id, phone: othersNumber });
+    session.user = sehar;
+    await importOrganizations({
+      fileName: "dnc.csv",
+      text: csv([
+        { Organization: own.name, EIN: "77-1234570", Status: "DNC" },
+        { Organization: emans.name, EIN: "77-1234571", Status: "DNC" },
+      ]),
+    });
+    expect((await leadOf(own.org.id)).doNotCall).toBe(true);
+    expect((await leadOf(emans.org.id)).doNotCall).toBe(true);
+    for (const share of [ownShare, emansShare]) {
+      const [item] = await openDncItems(share.lead.id);
+      expect(item.details).toMatchObject({ source: "dnc_propagation", markedVia: "import", markedByName: "Sehar" });
+      const [entry] = await historyOf(share.lead.id);
+      expect(entry).toMatchObject({ source: "import", changedById: sehar.id });
+    }
+
+    // A new row that says do not call pauses the CRM's lead with its number.
+    const viaNewRow = phone();
+    const crmLead = await makeOrg({ phone: viaNewRow });
+    const newName = tag("Outreachnewdncrow");
+    session.user = admin;
+    await importOrganizations({ fileName: "new.csv", text: csv([{ Organization: newName, Phone: viaNewRow, Status: "Do not call" }]) });
+    const [crmItem] = await openDncItems(crmLead.lead.id);
+    expect(crmItem.details).toMatchObject({ organizations: [newName], markedVia: "import", markedByName: "Waleed" });
+    await expect(assertOutreachAllowed(db(), crmLead.lead.id)).rejects.toBeInstanceOf(OutreachPausedError);
+
+    // "Mark do not call" on a paused lead's Review item: its item is settled, and a third lead with the number is paused.
+    const viaReview = phone();
+    const first = await makeOrg({ phone: viaReview });
+    const second = await makeOrg({ phone: viaReview });
+    const third = await makeOrg({ phone: viaReview });
+    await markLeadDoNotCall(first.lead.id);
+    expect(await openDncItems(second.lead.id)).toHaveLength(1);
+    expect(await openDncItems(third.lead.id)).toHaveLength(1);
+    await markLeadDoNotCall(second.lead.id, "Its phone is also the number of a do-not-call lead (marked from Review).");
+    expect(await openDncItems(second.lead.id)).toHaveLength(0);
+    // Already paused by the first mark: still one item.
+    expect(await openDncItems(third.lead.id)).toHaveLength(1);
+  });
+
+  it("gives a lead one item when the same import sets its phone and marks the other lead", async () => {
+    const number = phone();
+    const marked = await makeOrg({ ein: "771234580", phone: number });
+    const gettingPhone = await makeOrg({ ein: "771234581", phone: null });
+    // The row that gives the phone comes first, so the mark finds it already set.
+    const result = await importOrganizations({
+      fileName: "both-ways.csv",
+      text: csv([
+        { Organization: gettingPhone.name, EIN: "77-1234581", Phone: number },
+        { Organization: marked.name, EIN: "77-1234580", Status: "DNC" },
+      ]),
+    });
+    expect((await leadOf(gettingPhone.org.id)).phone).toBe(number);
+    expect(await openDncItems(gettingPhone.lead.id)).toHaveLength(1);
+    // The import's own item was dropped, so its result and batch don't count it.
+    const [batch] = await db().select().from(importBatches).where(eq(importBatches.id, result.batchId));
+    expect(batch.reviewCount).toBe(result.counts.reviewItems);
+    const written = (await db().select().from(reviewItems).where(eq(reviewItems.reason, "dnc_phone"))).filter(
+      (i) => (i.details as { batchId?: string }).batchId === result.batchId,
+    );
+    expect(written).toHaveLength(0);
+    expect(result.reasons.find((r) => r.reason === "dnc_phone")).toBeUndefined();
+    await expect(assertOutreachAllowed(db(), gettingPhone.lead.id)).rejects.toBeInstanceOf(OutreachPausedError);
+  });
+
+  it("pauses a few dozen leads sharing the number in one quick change", async () => {
+    const number = phone();
+    const marked = await makeOrg({ phone: number });
+    const shares = [];
+    for (let i = 0; i < 40; i++) shares.push(await makeOrg({ phone: number, repId: i % 2 ? sehar.id : null }));
+    const started = performance.now();
+    const { events } = await capture(() => markLeadDoNotCall(marked.lead.id));
+    const took = performance.now() - started;
+    expect(took).toBeLessThan(5_000);
+    const items = await db()
+      .select()
+      .from(reviewItems)
+      .where(and(eq(reviewItems.reason, "dnc_phone"), inArray(reviewItems.leadId, shares.map((s) => s.lead.id))));
+    expect(items).toHaveLength(40);
+    expect(new Set(items.map((i) => i.leadId)).size).toBe(40);
+    expect(events).toHaveLength(41);
+    const blocks = await outreachBlocks(db(), shares.map((s) => s.lead.id));
+    expect([...blocks.values()].every((b) => b === "dnc_phone_review")).toBe(true);
   });
 });

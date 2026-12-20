@@ -397,6 +397,47 @@ describe("\"DNC Request\" (JustCall may set the flag, never clear it)", () => {
     expect((await storedLead(lead.id)).doNotCall).toBe(true);
   });
 
+  it("unit 2.4b: pauses the other leads with the lead's phone, with JustCall as the author, and tells their open screens", async () => {
+    const { lead, id } = await matchedCall();
+    // Added after the call was matched, so the call stays on the first lead.
+    const sharer = await makeLead({ phone: lead.phone, repId: eman.id });
+    const alreadyDnc = await makeLead({ phone: lead.phone, status: "do_not_call" });
+    await expect(assertOutreachAllowed(db(), sharer.lead.id)).resolves.toBeUndefined();
+
+    const { events } = await capture(() => deliver(callUpdatedBody(URL_, { id, disposition: "ProperlyPR Sales: DNC Request" })));
+    expect(await storedLead(lead.id)).toMatchObject({ doNotCall: true });
+    await expect(assertOutreachAllowed(db(), sharer.lead.id)).rejects.toThrow("paused");
+    const [item] = await db().select().from(reviewItems).where(eq(reviewItems.leadId, sharer.lead.id));
+    expect(item).toMatchObject({ reason: "dnc_phone", resolvedAt: null });
+    expect(item.details).toMatchObject({
+      phone: lead.phone,
+      doNotCallCount: 1,
+      source: "dnc_propagation",
+      markedLeadId: lead.id,
+      markedById: null,
+      markedByName: "JustCall",
+      markedVia: "justcall",
+    });
+    const [note] = await historyOf(sharer.lead.id);
+    expect(note).toMatchObject({ kind: "note", source: "justcall", changedById: null });
+    expect(note.note).toContain("Outreach paused");
+    expect((await storedLead(sharer.lead.id)).version).toBe(sharer.lead.version + 1);
+    // A do-not-call lead with the number gets nothing.
+    expect(await db().select().from(reviewItems).where(eq(reviewItems.leadId, alreadyDnc.lead.id))).toHaveLength(0);
+    const forEman = events.map((e) => eventForViewer(e, eman)).filter(Boolean) as LeadChangeEvent[];
+    expect(forEman.find((e) => e.lead.id === sharer.lead.id)).toMatchObject({
+      type: "lead.changed",
+      lead: { outreachBlock: "dnc_phone_review" },
+      change: { kind: "note", actorName: null, source: "justcall" },
+    });
+
+    session.user = eman;
+    const view = (await listReviewItems({ reason: "dnc_phone" })).groups[0].items.find((i) => i.id === item.id)!;
+    // The marked lead is Sehar's: Eman gets no name, no id and no one who marked it.
+    expect(view.dncMark).toMatchObject({ visible: false, name: null, leadId: null, byName: null, via: "justcall", day: "today" });
+    expect(JSON.stringify(view)).not.toContain(lead.id);
+  });
+
   it("a call to a paused lead still records its disposition, and the pause stays", async () => {
     const { lead, org, id } = await matchedCall();
     await db().insert(reviewItems).values({ organizationId: org.id, leadId: lead.id, reason: "dnc_phone", details: { phone: lead.phone } });

@@ -1,10 +1,11 @@
 import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
-import { leads, organizations, reviewItems } from "@/db/schema";
+import { leadStatusHistory, leads, organizations, reviewItems } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
-import { outreachBlock, type OutreachBlock } from "@/lib/outreach";
+import { DNC_PROPAGATION_SOURCE, outreachBlock, type OutreachBlock } from "@/lib/outreach";
 import { DoNotCallError, NotFoundError, OutreachPausedError } from "./errors";
 import type { Tx } from "./leads";
+import { sharedPhoneReview } from "./record-checks";
 
 /**
  * The one server-side guard for outreach (unit 2.3c; done rules 2 and 5).
@@ -19,6 +20,10 @@ import type { Tx } from "./leads";
  *    kind of DoNotCallError.
  * Only resolving the item (Review's "Mark resolved") lifts the second; marking
  * the lead do not call resolves it too, and then the first applies.
+ *
+ * The item comes when a lead's phone is set to a do-not-call lead's number
+ * (hand-add, import, phone edit; unit 2.3c), or when another lead with the
+ * same number is marked do not call (`pauseLeadsSharingPhone`, unit 2.4b).
  *
  * The lead summary carries the same answer as `outreachBlock` (read with one
  * `exists` in src/server/lead-summary.ts) so screens can hide the Call and
@@ -151,4 +156,128 @@ export async function hasOpenDncPhoneItem(reader: Reader, leadId: string): Promi
     .where(and(eq(reviewItems.leadId, leadId), eq(reviewItems.reason, DNC_PHONE_REASON), isNull(reviewItems.resolvedAt)))
     .limit(1);
   return Boolean(row);
+}
+
+/** The timeline note on a lead paused by another lead's do-not-call mark. It names no other lead. */
+export const PAUSED_BY_MARK_NOTE =
+  "Outreach paused: this phone is also the number of another lead that was just marked do not call. Nothing in the CRM will call, text, email or export this lead to JustCall until the Review item is resolved.";
+
+/** A lead `pauseLeadsSharingPhone` paused: what its caller publishes after the commit. */
+export interface PausedLead {
+  leadId: string;
+  previousAssignedRepId: string | null;
+  row: typeof leadStatusHistory.$inferSelect;
+}
+
+/** The lead that was just marked do not call, and who marked it. */
+export interface DoNotCallMark {
+  leadId: string;
+  organizationId: string;
+  organizationName: string;
+  /** Its phone after the change (10 digits), or null. */
+  phone: string | null;
+  /** The person who marked it; null for JustCall. */
+  markedById: string | null;
+  /** Their name, or "JustCall". */
+  markedByName: string;
+  /** Where the mark came from, as on the timeline. */
+  via: "manual" | "import" | "justcall";
+  at: Date;
+}
+
+/**
+ * Unit 2.4b (user decision 2026-12-20, option "a"): a lead was just marked do
+ * not call, so every other lead outside Trash with the same phone that isn't
+ * do not call itself is paused the 2.3c way: a `dnc_phone` Review item (the
+ * same details as 2.3c's, plus `source: "dnc_propagation"` and who marked
+ * which lead when), a timeline note, and a version bump. A lead that already
+ * has an open `dnc_phone` item is already paused and is left alone.
+ *
+ * Runs inside the transaction that turned the flag on, which already holds
+ * the marked lead's row lock; the shared leads are locked `FOR UPDATE` here
+ * (in id order), then their items are written: lead → review item, the order
+ * every writer uses. The work is a fixed number of statements however many
+ * leads share the number. The caller publishes `lead.changed` for each
+ * returned lead after its commit (`publishAppliedChange` does it for
+ * `applyLeadChangeInTx`'s callers; a CSV import's `leads.imported` refreshes
+ * every screen instead).
+ *
+ * Clearing the flag later doesn't undo any of this: each item pauses its lead
+ * until someone resolves it.
+ */
+export async function pauseLeadsSharingPhone(tx: Tx, mark: DoNotCallMark): Promise<PausedLead[]> {
+  if (!mark.phone) return [];
+  const sharers = await tx
+    .select({ id: leads.id, organizationId: leads.organizationId, status: leads.status, assignedRepId: leads.assignedRepId })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .where(
+      and(
+        eq(leads.phone, mark.phone),
+        ne(leads.id, mark.leadId),
+        eq(leads.doNotCall, false),
+        isNull(leads.deletedAt),
+        isNull(organizations.deletedAt),
+      ),
+    )
+    .orderBy(asc(leads.id))
+    .for("update", { of: leads });
+  if (!sharers.length) return [];
+
+  const open = await tx
+    .select({ leadId: reviewItems.leadId })
+    .from(reviewItems)
+    .where(
+      and(
+        inArray(
+          reviewItems.leadId,
+          sharers.map((s) => s.id),
+        ),
+        eq(reviewItems.reason, DNC_PHONE_REASON),
+        isNull(reviewItems.resolvedAt),
+      ),
+    );
+  const alreadyPaused = new Set(open.map((o) => o.leadId));
+  const toPause = sharers.filter((s) => !alreadyPaused.has(s.id));
+  if (!toPause.length) return [];
+
+  const plan = sharedPhoneReview(mark.phone, [{ name: mark.organizationName, doNotCall: true }], { selfDoNotCall: false })!;
+  await tx.insert(reviewItems).values(
+    toPause.map((s) => ({
+      organizationId: s.organizationId,
+      leadId: s.id,
+      reason: plan.reason,
+      details: {
+        ...plan.details,
+        source: DNC_PROPAGATION_SOURCE,
+        markedLeadId: mark.leadId,
+        markedOrganizationId: mark.organizationId,
+        markedById: mark.markedById,
+        markedByName: mark.markedByName,
+        markedVia: mark.via,
+        markedAt: mark.at.toISOString(),
+      },
+    })),
+  );
+  const ids = toPause.map((s) => s.id);
+  await tx
+    .update(leads)
+    .set({ version: sql`${leads.version} + 1`, updatedAt: new Date() })
+    .where(inArray(leads.id, ids));
+  const rows = await tx
+    .insert(leadStatusHistory)
+    .values(
+      toPause.map((s) => ({
+        leadId: s.id,
+        kind: "note" as const,
+        fromStatus: s.status,
+        toStatus: s.status,
+        source: mark.via,
+        changedById: mark.markedById,
+        note: PAUSED_BY_MARK_NOTE,
+      })),
+    )
+    .returning();
+  const rowByLead = new Map(rows.map((r) => [r.leadId, r]));
+  return toPause.map((s) => ({ leadId: s.id, previousAssignedRepId: s.assignedRepId, row: rowByLead.get(s.id)! }));
 }

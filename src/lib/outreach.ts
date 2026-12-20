@@ -8,8 +8,9 @@
  * - `dnc_phone_review`: the lead's phone is also the number of a do-not-call
  *   lead, and the Review item saying so (`dnc_phone`) is still open (user
  *   decision 2026-12-19: "Prevent outreach until the issue has been
- *   resolved"). Resolving the item, or marking this lead do not call too,
- *   ends it.
+ *   resolved"). It is created when the phone is set to that number, or when
+ *   the other lead is marked do not call later (unit 2.4b). Resolving the
+ *   item, or marking this lead do not call too, ends it.
  */
 export type OutreachBlock = "do_not_call" | "dnc_phone_review";
 
@@ -21,6 +22,13 @@ export function outreachBlock(lead: { doNotCall: boolean; dncPhoneReviewOpen: bo
 
 /** The Review list that holds the items behind `dnc_phone_review`. */
 export const DNC_PHONE_REVIEW_HREF = "/review?reason=dnc_phone";
+
+/**
+ * `details.source` of a `dnc_phone` item created because another lead with
+ * the same phone was marked do not call (unit 2.4b), not because this lead's
+ * phone was set.
+ */
+export const DNC_PROPAGATION_SOURCE = "dnc_propagation";
 
 export const OUTREACH_BLOCK_TEXT: Record<OutreachBlock, { title: string; body: string }> = {
   do_not_call: {

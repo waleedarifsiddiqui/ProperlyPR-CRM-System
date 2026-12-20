@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { easternDate, easternInstant } from "../../src/lib/time";
 import { expectNoHorizontalOverflow, signInAs } from "./helpers/auth";
 
 /**
@@ -33,6 +34,20 @@ function randomPhone(): string {
 
 function formatted(phone: string): string {
   return `(${phone.slice(0, 3)}) ${phone.slice(3, 6)}-${phone.slice(6)}`;
+}
+
+/**
+ * Today's Next up is the first agreed time today no more than 15 minutes
+ * before the browser's clock. The test rep also sees unassigned leads (the
+ * seed's agreed times run 9:30 AM to 5:30 PM ET; other specs add unassigned
+ * fixtures at 00:05 and 15:30), so with the real clock the test lead's 23:59
+ * slot is only Next up late in the day. The browser's clock starts at 11:50 PM
+ * ET today instead and runs on from there, so 23:59 is the next agreed time
+ * at whatever hour the suite runs. The server's data and the ordering are
+ * untouched.
+ */
+async function clockBeforeTestLead(page: Page) {
+  await page.clock.install({ time: easternInstant(easternDate(), 23, 50) });
 }
 
 async function createLead(
@@ -117,6 +132,7 @@ test("Call on Today's Next up, the record and the slide-over opens JustCall with
   });
   const noPhone = await createLead(page, { name: `${tag} Nophone ${testInfo.project.name}`, repEmail, phone: null });
 
+  await clockBeforeTestLead(page);
   await signInAs(page, repEmail);
   await expect(page).toHaveURL(/\/today$/);
 
@@ -184,6 +200,7 @@ test("do-not-call and paused leads have no Call button anywhere, and nothing is 
     review: { reason: "dnc_phone" },
   });
 
+  await clockBeforeTestLead(page);
   await signInAs(page, repEmail);
   await expect(page).toHaveURL(/\/today$/);
 

@@ -184,6 +184,29 @@ export interface ReviewItemView {
    * leads), which also resolves the item.
    */
   canMarkDoNotCall?: boolean;
+  /**
+   * Unit 2.4b, `dnc_phone`: set when the item was created because another
+   * lead with the same phone was marked do not call (not because this lead's
+   * phone was set). Built per person on the server: another rep's lead is
+   * never named to a rep.
+   */
+  dncMark?: DncMarkView;
+}
+
+/** The do-not-call mark behind a propagated `dnc_phone` item (unit 2.4b). */
+export interface DncMarkView {
+  /** False when the marked lead is another rep's, for a rep (whether or not it is in Trash now). */
+  visible: boolean;
+  /** The marked lead's organization, when visible. */
+  name: string | null;
+  leadId: string | null;
+  /** Who marked it ("JustCall" for a DNC Request), when visible. */
+  byName: string | null;
+  via: "manual" | "import" | "justcall";
+  /** ISO instant of the mark. */
+  at: string;
+  /** "today" or "yesterday" in US Eastern when the list was read, else null (then show the date). */
+  day: "today" | "yesterday" | null;
 }
 
 /** An organization a Review item points at (unit 2.3c). */

@@ -39,6 +39,7 @@ import { InvalidInputError } from "./errors";
 import { publishLeadsImported, type ReassignedLead } from "./events";
 import { canEditLead, type Viewer } from "./lead-access";
 import { applyLeadChangeInTx, displayName, type Tx } from "./leads";
+import { pauseLeadsSharingPhone } from "./outreach";
 import { missingPhoneReview, sharedPhoneReview, type PhoneSharer, type ReviewPlan } from "./record-checks";
 
 /**
@@ -82,7 +83,10 @@ import { missingPhoneReview, sharedPhoneReview, type PhoneSharer, type ReviewPla
  *     organizations and leads (status New, a timeline row with source
  *     `import`), filled-in fields of existing leads (through
  *     `applyLeadChangeInTx`, so they get a version bump and a timeline row
- *     too) and review items. Then one `leads.imported` event for open screens.
+ *     too) and review items. A lead the file marks do not call, new or
+ *     existing, pauses the other leads in the CRM with its phone (unit 2.4b,
+ *     `pauseLeadsSharingPhone`). Then one `leads.imported` event for open
+ *     screens.
  *
  * Importing never contacts anyone: no call, text or email is sent.
  */
@@ -918,17 +922,63 @@ async function writePlan(
     });
   }
 
+  // Unit 2.4b: a lead this file marked do not call (above, through
+  // applyLeadChangeInTx) has already paused the other leads with its phone,
+  // perhaps one this file also gives a `dnc_phone` item. One open item per lead.
+  const plannedDncPhone = [...new Set(items.filter((i) => i.reason === "dnc_phone" && i.leadId).map((i) => i.leadId!))];
+  const alreadyPaused = new Set<string>();
+  for (const part of chunks(plannedDncPhone, LOOKUP_CHUNK)) {
+    const open = await tx
+      .select({ leadId: reviewItems.leadId })
+      .from(reviewItems)
+      .where(and(inArray(reviewItems.leadId, part), eq(reviewItems.reason, "dnc_phone"), isNull(reviewItems.resolvedAt)));
+    for (const o of open) alreadyPaused.add(o.leadId!);
+  }
+  const toInsert = items.filter((i) => !(i.reason === "dnc_phone" && i.leadId && alreadyPaused.has(i.leadId)));
+
   for (const part of chunks(newOrgs, CHUNK)) await tx.insert(organizations).values(part);
   for (const part of chunks(newLeads, CHUNK)) await tx.insert(leads).values(part);
   for (const part of chunks(history, CHUNK)) await tx.insert(leadStatusHistory).values(part);
-  for (const part of chunks(items, CHUNK)) await tx.insert(reviewItems).values(part);
+  for (const part of chunks(toInsert, CHUNK)) await tx.insert(reviewItems).values(part);
+  if (toInsert.length !== items.length) {
+    await tx
+      .update(importBatches)
+      .set({ reviewCount: plan.counts.reviewItems - (items.length - toInsert.length) })
+      .where(eq(importBatches.id, batchId));
+  }
+
+  // Unit 2.4b: a new lead the file says not to call pauses the leads already
+  // in the CRM with its phone, as marking one does (the file's own rows with
+  // that phone have their `dnc_phone` item from the plan already). Open
+  // screens pick the pauses up with the `leads.imported` refresh.
+  const orgNames = new Map(newOrgs.map((o) => [o.id!, o.name]));
+  for (const lead of newLeads) {
+    if (!lead.doNotCall || !lead.phone) continue;
+    await pauseLeadsSharingPhone(tx, {
+      leadId: lead.id!,
+      organizationId: lead.organizationId,
+      organizationName: orgNames.get(lead.organizationId) ?? "",
+      phone: lead.phone,
+      markedById: user.id,
+      markedByName: displayName(user) ?? "Someone",
+      via: "import",
+      at: now,
+    });
+  }
   // Kept on the batch so another server instance can rebuild the live event
   // from the batch id alone (NOTIFY payloads are capped at 8000 bytes; unit 1.10).
   if (reassigned.length) {
     await tx.update(importBatches).set({ reassigned }).where(eq(importBatches.id, batchId));
   }
 
-  return { batchId, fileName, counts: { ...plan.counts, reviewItems: items.length }, reasons: plan.reasons, reassigned };
+  // The `dnc_phone` items dropped above (already paused) leave the reasons' counts too.
+  const dropped = items.length - toInsert.length;
+  const reasons = dropped
+    ? plan.reasons
+        .map((r) => (r.reason === "dnc_phone" ? { ...r, count: r.count - dropped } : r))
+        .filter((r) => r.count > 0)
+    : plan.reasons;
+  return { batchId, fileName, counts: { ...plan.counts, reviewItems: toInsert.length }, reasons, reassigned };
 }
 
 // --- Batches --------------------------------------------------------------------

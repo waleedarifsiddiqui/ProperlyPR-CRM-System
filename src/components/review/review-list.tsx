@@ -4,10 +4,16 @@ import Link from "next/link";
 import { startTransition, useOptimistic, useState } from "react";
 import { markDoNotCallAction } from "@/app/actions/leads";
 import { resolveReviewItemAction } from "@/app/actions/review";
-import { REVIEW_REASON_HINTS, REVIEW_REASON_LABELS, type ReviewGroup, type ReviewItemView } from "@/lib/import-types";
+import {
+  REVIEW_REASON_HINTS,
+  REVIEW_REASON_LABELS,
+  type DncMarkView,
+  type ReviewGroup,
+  type ReviewItemView,
+} from "@/lib/import-types";
 import { callNumberLabel } from "@/lib/call-review";
 import { formatPhone } from "@/lib/phone";
-import { formatEasternMoment } from "@/lib/time";
+import { formatEasternMoment, formatEasternTime } from "@/lib/time";
 import { useLocalChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
@@ -219,6 +225,14 @@ function describeDncPhone(item: ReviewItemView): string {
   const phone = formatPhone(String(item.details.phone ?? ""));
   const matches = item.matches ?? [];
   const paused = "Outreach to this lead is paused until this is resolved.";
+  if (item.dncMark) {
+    // Unit 2.4b: on Review the headline says which mark caused it; on the
+    // record it is the title, so the sentence doesn't repeat it.
+    const now = matches.length
+      ? `Both have ${phone}.`
+      : `No do-not-call lead has ${phone} now (cleared or moved to Trash), but the item stays until someone resolves it.`;
+    return `${now} ${paused}`;
+  }
   if (!matches.length) {
     return `${phone} was the number of a do-not-call lead, but none has it now (cleared or moved to Trash). ${paused}`;
   }
@@ -231,6 +245,24 @@ function describeDncPhone(item: ReviewItemView): string {
     : null;
   const who = [named.length ? `${named.join(", ")} (do not call)` : null, hidden].filter(Boolean).join(" and ");
   return `${phone} is also the number of ${who}. ${paused}`;
+}
+
+/**
+ * Unit 2.4b: "Phone matches Red Bank Free Clinic, marked do not call today at
+ * 2:58 PM ET by Waleed". Another rep's lead is "a lead assigned to another
+ * rep", with no name and no one who marked it (the server sends neither).
+ */
+function dncMarkHeadline(mark: DncMarkView): string {
+  const who = mark.visible && mark.name ? mark.name : "a lead assigned to another rep";
+  const when = mark.day ? `${mark.day} at ${formatEasternTime(mark.at)} ET` : `on ${formatEasternMoment(mark.at)}`;
+  const by = mark.byName
+    ? mark.via === "import"
+      ? ` by ${mark.byName} in a CSV import`
+      : ` by ${mark.byName}`
+    : mark.via === "justcall"
+      ? " by JustCall"
+      : "";
+  return `Phone matches ${who}, marked do not call ${when}${by}`;
 }
 
 /** Where an item came from: the import's file and row, or who added or edited it by hand (unit 2.3c). */
@@ -266,7 +298,9 @@ function ReviewRow({
   const title = wrongNumber
     ? `Wrong number reported by JustCall for ${callNumberLabel(typeof d.phone === "string" ? d.phone : null)}`
     : onRecord
-    ? REVIEW_REASON_LABELS[item.reason]
+    ? item.dncMark
+      ? dncMarkHeadline(item.dncMark)
+      : REVIEW_REASON_LABELS[item.reason]
     : item.organizationName ??
       (typeof d.organization === "string" && d.organization
         ? d.organization
@@ -306,6 +340,11 @@ function ReviewRow({
         {item.reason === "dnc_phone" ? (
           <p className="mt-1 inline-block rounded-chip border border-stop px-2 py-0.5 text-xs font-bold text-stop">
             Outreach paused
+          </p>
+        ) : null}
+        {item.dncMark && !onRecord ? (
+          <p data-dnc-mark className="mt-1 text-[0.9375rem] font-semibold break-words">
+            {dncMarkHeadline(item.dncMark)}
           </p>
         ) : null}
         <p className="mt-0.5 text-[0.9375rem] break-words">{describe(item)}</p>

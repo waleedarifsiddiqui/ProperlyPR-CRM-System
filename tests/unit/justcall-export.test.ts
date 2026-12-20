@@ -9,6 +9,8 @@ import { InvalidInputError, NotConfiguredError } from "@/server/errors";
 import { eventForViewer, subscribeToEvents, type WorkspaceEvent } from "@/server/events";
 import { exportLeadsToJustCall, JUSTCALL_EXPORT_TIME_BUDGET_MS, justCallContactFor } from "@/server/justcall-export";
 import { getLead, listLeads, markLeadDoNotCall } from "@/server/leads";
+import { clearDoNotCall } from "@/server/do-not-call";
+import { resolveReviewItem } from "@/server/review";
 import { toEnvelope } from "@/server/events-postgres";
 import { rehydrateEvent } from "@/server/live-transport";
 import { createFakeJustCall } from "../helpers/fake-justcall";
@@ -246,6 +248,39 @@ describe("do-not-call and paused leads are never sent to JustCall (done rules 2 
     const again = await exportAs([lead.id]);
     expect(again.items[0]).toMatchObject({ outcome: "skipped", reason: "do_not_call" });
     expect(fake.requests).toHaveLength(0);
+  });
+
+  it("unit 2.4b: once another lead with the same phone is marked do not call, the lead is refused until its Review item is resolved", async () => {
+    const number = phone();
+    const marked = await makeLead({ repId: sehar.id, phone: number });
+    const sharer = await makeLead({ repId: eman.id, phone: number });
+    // Before the mark it is an ordinary lead and goes to JustCall.
+    expect((await exportAs([sharer.lead.id])).items[0].outcome).toBe("exported");
+
+    session.user = sehar;
+    await markLeadDoNotCall(marked.lead.id, "Asked us never to call this number");
+    fake.requests.length = 0;
+
+    session.user = eman;
+    const refused = await exportAs([sharer.lead.id]);
+    expect(refused).toMatchObject({ exported: 0, updated: 0, skipped: 1 });
+    expect(refused.items[0]).toMatchObject({ leadId: sharer.lead.id, outcome: "skipped", reason: "paused" });
+    // The guard under the lead's lock refuses it too, without the selection's pre-check.
+    precheck.blind = true;
+    session.user = admin;
+    expect((await exportAs([sharer.lead.id, marked.lead.id])).items.map((i) => i.reason)).toEqual(["paused", "do_not_call"]);
+    precheck.blind = false;
+    expect(fake.requests).toHaveLength(0);
+    expect(fake.requestsAbout(number)).toHaveLength(0);
+    expect((await historyOf(sharer.lead.id)).filter((h) => h.kind === "justcall_export")).toHaveLength(1);
+
+    // Clearing the marked lead's flag doesn't lift the pause; resolving the item does.
+    await clearDoNotCall(marked.lead.id, "Marked on the wrong record");
+    expect((await exportAs([sharer.lead.id])).items[0]).toMatchObject({ outcome: "skipped", reason: "paused" });
+    expect(fake.requests).toHaveLength(0);
+    const [item] = await db().select().from(reviewItems).where(eq(reviewItems.leadId, sharer.lead.id));
+    await resolveReviewItem(item.id);
+    expect((await exportAs([sharer.lead.id])).items[0].outcome).toBe("updated");
   });
 });
 

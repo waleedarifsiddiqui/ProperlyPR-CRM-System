@@ -3,12 +3,15 @@ import { getDb, type Database } from "@/db/client";
 import { leads, organizations, reviewItems, users } from "@/db/schema";
 import {
   REVIEW_REASON_LABELS,
+  type DncMarkView,
   type ReviewGroup,
   type ReviewItemView,
   type ReviewMatchView,
   type ReviewReason,
 } from "@/lib/import-types";
 import { isUuid } from "@/lib/lead-query";
+import { DNC_PROPAGATION_SOURCE } from "@/lib/outreach";
+import { addDays, easternDate } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { CALL_REVIEW_REASONS, isCallAgentItem, isCallReviewReason, loadCallViews } from "./call-review";
 import { ForbiddenError, NotFoundError } from "./errors";
@@ -101,8 +104,21 @@ function detailsFor(user: CurrentUser, reason: string, details: Record<string, u
   }
   if (reason !== "duplicate_phone" && reason !== "dnc_phone") return details;
   const names = Array.isArray(details.organizations) ? details.organizations : [];
-  const { organizations: _hidden, ...rest } = details;
+  // Unit 2.4b: which lead was marked do not call, and by whom, goes out as
+  // `ReviewItemView.dncMark`, redacted per person.
+  const {
+    organizations: _hidden,
+    markedLeadId: _lead,
+    markedOrganizationId: _org,
+    markedById: _by,
+    markedByName: _byName,
+    ...rest
+  } = details;
   void _hidden;
+  void _lead;
+  void _org;
+  void _by;
+  void _byName;
   return { ...rest, organizations: [], otherCount: Number(details.otherCount ?? names.length) };
 }
 
@@ -212,6 +228,60 @@ async function loadMatchViews(db: Database, user: CurrentUser, rows: ItemRow[]):
   return out;
 }
 
+/**
+ * Unit 2.4b: for `dnc_phone` items created because another lead with the
+ * same phone was marked do not call, that lead and who marked it, as this
+ * person may see them. A rep never learns another rep's organization or who
+ * marked it.
+ */
+async function loadDncMarkViews(
+  db: Database,
+  user: CurrentUser,
+  rows: ItemRow[],
+  now: Date = new Date(),
+): Promise<Map<string, DncMarkView>> {
+  const out = new Map<string, DncMarkView>();
+  const marked = rows.filter(
+    (r) =>
+      r.reason === DNC_PHONE_REASON &&
+      r.details?.source === DNC_PROPAGATION_SOURCE &&
+      typeof r.details.markedLeadId === "string" &&
+      isUuid(r.details.markedLeadId),
+  );
+  if (!marked.length) return out;
+  const found = await db
+    .select({
+      leadId: leads.id,
+      assignedRepId: leads.assignedRepId,
+      name: organizations.name,
+    })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .where(inArray(leads.id, [...new Set(marked.map((r) => String(r.details!.markedLeadId)))]));
+  const byId = new Map(found.map((f) => [f.leadId, f]));
+  const today = easternDate(now);
+  for (const r of marked) {
+    const d = r.details!;
+    const lead = byId.get(String(d.markedLeadId));
+    // The leads' rule, whether or not it is in Trash now: another rep's lead
+    // is never named to a rep.
+    const visible = Boolean(lead && canViewLead(user, lead.assignedRepId));
+    const at = typeof d.markedAt === "string" && !Number.isNaN(Date.parse(d.markedAt)) ? d.markedAt : r.createdAt.toISOString();
+    const markedDay = easternDate(new Date(at));
+    const via = d.markedVia === "import" || d.markedVia === "justcall" ? d.markedVia : "manual";
+    out.set(r.id, {
+      visible,
+      name: visible ? lead!.name : null,
+      leadId: visible ? lead!.leadId : null,
+      byName: visible && typeof d.markedByName === "string" ? d.markedByName : null,
+      via,
+      at,
+      day: markedDay === today ? "today" : markedDay === addDays(today, -1) ? "yesterday" : null,
+    });
+  }
+  return out;
+}
+
 /** The organization of an item: its own, or its lead's. */
 const itemOrganizationId = sql`coalesce(${reviewItems.organizationId}, ${leads.organizationId})`;
 
@@ -266,13 +336,17 @@ export async function listReviewItems(filter: { reason?: ReviewReason | null } =
           .orderBy(desc(reviewItems.createdAt), sql`${organizations.name} asc nulls last`, desc(reviewItems.id))
           .limit(PER_REASON);
         // Calls with no single lead show the call itself (unit 2.2).
-        const [callViews, matchViews] = await Promise.all([loadCallViews(db, user, rows), loadMatchViews(db, user, rows)]);
+        const [callViews, matchViews, markViews] = await Promise.all([
+          loadCallViews(db, user, rows),
+          loadMatchViews(db, user, rows),
+          loadDncMarkViews(db, user, rows),
+        ]);
         return {
           reason: t.reason,
           label: REVIEW_REASON_LABELS[t.reason],
           total: t.n,
           items: rows.map((r) => {
-            const view = toView(user, r, matchViews.get(r.id));
+            const view = toView(user, r, matchViews.get(r.id), markViews.get(r.id));
             return isCallReviewReason(r.reason) ? { ...view, call: callViews.get(r.id) ?? null } : view;
           }),
         };
@@ -296,7 +370,7 @@ const itemColumns = {
   createdAt: reviewItems.createdAt,
 };
 
-function toView(user: CurrentUser, r: ItemRow, matches?: ReviewMatchView[]): ReviewItemView {
+function toView(user: CurrentUser, r: ItemRow, matches?: ReviewMatchView[], dncMark?: DncMarkView): ReviewItemView {
   const view: ReviewItemView = {
     id: r.id,
     reason: r.reason,
@@ -309,6 +383,7 @@ function toView(user: CurrentUser, r: ItemRow, matches?: ReviewMatchView[]): Rev
     canResolve: canResolve(user, r.assignedRepId, r),
   };
   if (matches) view.matches = matches;
+  if (dncMark) view.dncMark = dncMark;
   if (r.reason === "dnc_phone" && r.leadId) {
     // "Mark do not call" from the item: the record's own rule (unit 1.6).
     view.canMarkDoNotCall = !r.leadDoNotCall && canEditLeadWork(user, r.assignedRepId);
@@ -335,8 +410,8 @@ export async function reviewItemsForOrganization(
     .where(and(visibleTo(user), eq(organizations.id, organizationId)))
     .orderBy(desc(reviewItems.createdAt), desc(reviewItems.id))
     .limit(50);
-  const matchViews = await loadMatchViews(db, user, rows);
-  return rows.map((r) => toView(user, r, matchViews.get(r.id)));
+  const [matchViews, markViews] = await Promise.all([loadMatchViews(db, user, rows), loadDncMarkViews(db, user, rows)]);
+  return rows.map((r) => toView(user, r, matchViews.get(r.id), markViews.get(r.id)));
 }
 
 /**

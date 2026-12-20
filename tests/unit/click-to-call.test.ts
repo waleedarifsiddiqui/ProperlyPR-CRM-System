@@ -10,7 +10,10 @@ import type { LeadStatus } from "@/lib/status-values";
 import { DoNotCallError, InvalidInputError, NotFoundError, OutreachPausedError } from "@/server/errors";
 import { eventForViewer, subscribeToEvents, type WorkspaceEvent } from "@/server/events";
 import { dialBases, startJustCallCall } from "@/server/click-to-call";
+import { assertOutreachAllowed } from "@/server/outreach";
 import { getLead, markLeadDoNotCall } from "@/server/leads";
+import { clearDoNotCall } from "@/server/do-not-call";
+import { resolveReviewItem } from "@/server/review";
 import { toEnvelope } from "@/server/events-postgres";
 import { rehydrateEvent } from "@/server/live-transport";
 import { setupTestDb } from "../helpers/db";
@@ -229,6 +232,36 @@ describe("do-not-call and paused leads are refused on the server (done rules 2 a
     await markLeadDoNotCall(lead.id, "Asked us to stop calling");
     await expect(startJustCallCall(lead.id)).rejects.toBeInstanceOf(DoNotCallError);
     expect(await callRows(lead.id)).toHaveLength(1);
+  });
+
+  it("unit 2.4b: once another lead with the same phone is marked do not call, the lead is refused until its Review item is resolved", async () => {
+    const number = phone();
+    const marked = await makeLead({ repId: sehar.id, phone: number });
+    const sharer = await makeLead({ repId: eman.id, phone: number });
+    // Before the mark nothing stands in its way.
+    await expect(db().transaction((tx) => assertOutreachAllowed(tx, sharer.lead.id))).resolves.toBeUndefined();
+
+    session.user = sehar;
+    await markLeadDoNotCall(marked.lead.id, "Asked us never to call this number");
+
+    // Refused for its rep and for an admin, through the function and the Server Action.
+    session.user = eman;
+    const error = await expectRefused(sharer.lead.id, () => startJustCallCall(sharer.lead.id), OutreachPausedError);
+    expect(error.message).toContain("Outreach to this lead is paused");
+    const direct = await startJustCallCallAction(sharer.lead.id);
+    expect(direct).toEqual({ ok: false, error: error.message });
+    expect(JSON.stringify(direct)).not.toMatch(/justcall\.io|justcall:\/\/|\+1/);
+    session.user = admin;
+    await expectRefused(sharer.lead.id, () => startJustCallCall(sharer.lead.id), OutreachPausedError);
+    await expectRefused(marked.lead.id, () => startJustCallCall(marked.lead.id), DoNotCallError);
+    expect(await callRows(sharer.lead.id)).toHaveLength(0);
+
+    // Clearing the marked lead's flag doesn't lift the pause; resolving the item does.
+    await clearDoNotCall(marked.lead.id, "Marked on the wrong record");
+    await expectRefused(sharer.lead.id, () => startJustCallCall(sharer.lead.id), OutreachPausedError);
+    const [item] = await db().select().from(reviewItems).where(eq(reviewItems.leadId, sharer.lead.id));
+    await resolveReviewItem(item.id);
+    expect((await startJustCallCall(sharer.lead.id)).webDialerUrl).toBe(`https://app.justcall.io/dialer?numbers=+1${number}`);
   });
 
   it("runs the guard inside the transaction that locks the lead, before anything is written", async () => {
