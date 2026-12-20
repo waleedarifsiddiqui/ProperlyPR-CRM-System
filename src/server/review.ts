@@ -232,7 +232,9 @@ async function loadMatchViews(db: Database, user: CurrentUser, rows: ItemRow[]):
  * Unit 2.4b: for `dnc_phone` items created because another lead with the
  * same phone was marked do not call, that lead and who marked it, as this
  * person may see them. A rep never learns another rep's organization or who
- * marked it.
+ * marked it. Unit 2.4d: the same for items created because a lead that was
+ * already do not call was given the phone (`cause: "phone_change"`), and who
+ * gave it.
  */
 async function loadDncMarkViews(
   db: Database,
@@ -268,13 +270,15 @@ async function loadDncMarkViews(
     const visible = Boolean(lead && canViewLead(user, lead.assignedRepId));
     const at = typeof d.markedAt === "string" && !Number.isNaN(Date.parse(d.markedAt)) ? d.markedAt : r.createdAt.toISOString();
     const markedDay = easternDate(new Date(at));
-    const via = d.markedVia === "import" || d.markedVia === "justcall" ? d.markedVia : "manual";
+    const via = d.markedVia === "import" || d.markedVia === "justcall" || d.markedVia === "n8n" ? d.markedVia : "manual";
     out.set(r.id, {
       visible,
       name: visible ? lead!.name : null,
       leadId: visible ? lead!.leadId : null,
       byName: visible && typeof d.markedByName === "string" ? d.markedByName : null,
       via,
+      // Unit 2.4d; items from before it have no `cause` and came from a mark.
+      cause: d.cause === "phone_change" ? "phone_change" : "mark",
       at,
       day: markedDay === today ? "today" : markedDay === addDays(today, -1) ? "yesterday" : null,
     });

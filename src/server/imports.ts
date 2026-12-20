@@ -86,7 +86,9 @@ import { missingPhoneReview, sharedPhoneReview, type PhoneSharer, type ReviewPla
  *     `applyLeadChangeInTx`, so they get a version bump and a timeline row
  *     too) and review items. A lead the file marks do not call, new or
  *     existing, pauses the other leads in the CRM with its phone (unit 2.4b,
- *     `pauseLeadsSharingPhone`). Then one `leads.imported` event for open
+ *     `pauseLeadsSharingPhone`), and so does a lead that is already do not
+ *     call whose empty phone the file fills in (unit 2.4d, inside
+ *     `applyLeadChangeInTx`). Then one `leads.imported` event for open
  *     screens.
  *
  * Importing never contacts anyone: no call, text or email is sent.
@@ -1112,7 +1114,8 @@ async function writePlan(
 
   // Unit 2.4b: a lead this file marked do not call (above, through
   // applyLeadChangeInTx) has already paused the other leads with its phone,
-  // perhaps one this file also gives a `dnc_phone` item. One open item per lead.
+  // perhaps one this file also gives a `dnc_phone` item; so has a do-not-call
+  // lead whose empty phone this file filled in (unit 2.4d). One open item per lead.
   const plannedDncPhone = [...new Set(items.filter((i) => i.reason === "dnc_phone" && i.leadId).map((i) => i.leadId!))];
   const alreadyPaused = new Set<string>();
   for (const part of chunks(plannedDncPhone, LOOKUP_CHUNK)) {

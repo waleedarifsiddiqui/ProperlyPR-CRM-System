@@ -737,6 +737,73 @@ describe("fill: empty fields only, with the import's phone checks (rule 4)", () 
     await expect(assertOutreachAllowed(db(), paused.id)).rejects.toBeInstanceOf(OutreachPausedError);
   });
 
+  it("unit 2.4d: filling a do-not-call lead's empty phone pauses the other leads with that number, as N8N's change (rules 4 and 7)", async () => {
+    const number = phone();
+    const { org, lead } = await makeOrg({ status: "do_not_call", doNotCall: true, phone: null });
+    const { lead: sharer, org: sharerOrg } = await makeOrg({ repId: sehar.id, phone: number });
+    const { lead: alreadyPaused, org: alreadyPausedOrg } = await makeOrg({ phone: number });
+    const [priorItem] = await db()
+      .insert(reviewItems)
+      .values({ leadId: alreadyPaused.id, organizationId: alreadyPausedOrg.id, reason: "dnc_phone", details: { phone: number } })
+      .returning();
+    const { lead: trashed, org: trashedOrg } = await makeOrg({ phone: number });
+    await trashOrganization(trashedOrg.id);
+
+    const { result: res, events } = await capture(() => push({ kind: "fill", organization: { id: org.id }, fields: { phone: number } }));
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, result: { filled: ["phone"] } });
+    // The do-not-call lead got the phone and stays do not call.
+    expect(await leadById(lead.id)).toMatchObject({ phone: number, doNotCall: true, status: "do_not_call" });
+    await expect(assertOutreachAllowed(db(), lead.id)).rejects.toBeInstanceOf(DoNotCallError);
+
+    const open = (id: string) => itemsOf(id).then((items) => items.filter((i) => i.reason === "dnc_phone" && !i.resolvedAt));
+    const [item] = await open(sharer.id);
+    expect(item).toMatchObject({ organizationId: sharerOrg.id });
+    expect(item.details).toMatchObject({
+      source: "dnc_propagation",
+      cause: "phone_change",
+      phone: number,
+      markedLeadId: lead.id,
+      markedOrganizationId: org.id,
+      markedById: null,
+      markedByName: "N8N (Prospect research)",
+      markedVia: "n8n",
+    });
+    // The paused lead's timeline note is N8N's (rule 7).
+    const [entry] = await historyOf(sharer.id);
+    expect(entry).toMatchObject({ kind: "note", source: "n8n", changedById: null, actorLabel: "N8N (Prospect research)" });
+    expect(entry.note).toContain("this phone was just added to another lead that is marked do not call");
+    const detail = await getLead(sharer.id);
+    expect(detail.timeline[0]).toMatchObject({ actorName: "N8N (Prospect research)", source: "n8n", kind: "note" });
+    await expect(assertOutreachAllowed(db(), sharer.id)).rejects.toBeInstanceOf(OutreachPausedError);
+    expect((await leadById(sharer.id)).version).toBe(sharer.version + 1);
+    // Already paused: still its one item; in Trash: nothing.
+    expect(await open(alreadyPaused.id)).toEqual([expect.objectContaining({ id: priorItem.id })]);
+    expect(await itemsOf(trashed.id)).toHaveLength(0);
+    // Open screens refresh on the import's event.
+    expect(events.filter((e) => e.type === "leads.imported")).toHaveLength(1);
+  });
+
+  it("unit 2.4d: an organization message that matches a do-not-call lead's organization and fills its phone pauses the others too", async () => {
+    const number = phone();
+    const orgEin = ein();
+    const { org, lead } = await makeOrg({ status: "do_not_call", doNotCall: true, phone: null, ein: orgEin });
+    const { lead: sharer } = await makeOrg({ phone: number });
+    const res = await push({ kind: "organization", fields: { name: tag("Renamed by research"), ein: orgEin, phone: number } });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, organizationId: org.id, result: { action: "updated", filled: expect.arrayContaining(["phone"]) } });
+    expect(await leadById(lead.id)).toMatchObject({ phone: number, doNotCall: true });
+    const [item] = (await itemsOf(sharer.id)).filter((i) => i.reason === "dnc_phone" && !i.resolvedAt);
+    expect(item.details).toMatchObject({
+      cause: "phone_change",
+      markedLeadId: lead.id,
+      markedVia: "n8n",
+      markedById: null,
+      markedByName: "N8N (Prospect research)",
+    });
+    await expect(assertOutreachAllowed(db(), sharer.id)).rejects.toBeInstanceOf(OutreachPausedError);
+  });
+
   it("reports an unreadable phone and adds the import's missing-phone item when the lead has none", async () => {
     const { org, lead } = await makeOrg();
     const res = await push({ kind: "fill", organization: { id: org.id }, fields: { phone: "+44 20 7946 0000" } });

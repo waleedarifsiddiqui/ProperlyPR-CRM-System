@@ -186,24 +186,27 @@ export interface ReviewItemView {
   canMarkDoNotCall?: boolean;
   /**
    * Unit 2.4b, `dnc_phone`: set when the item was created because another
-   * lead with the same phone was marked do not call (not because this lead's
-   * phone was set). Built per person on the server: another rep's lead is
-   * never named to a rep.
+   * lead with the same phone was marked do not call, or (unit 2.4d) because a
+   * lead that is already do not call was given this phone (not because this
+   * lead's phone was set). Built per person on the server: another rep's lead
+   * is never named to a rep.
    */
   dncMark?: DncMarkView;
 }
 
-/** The do-not-call mark behind a propagated `dnc_phone` item (unit 2.4b). */
+/** The do-not-call lead behind a propagated `dnc_phone` item (units 2.4b and 2.4d). */
 export interface DncMarkView {
-  /** False when the marked lead is another rep's, for a rep (whether or not it is in Trash now). */
+  /** False when the do-not-call lead is another rep's, for a rep (whether or not it is in Trash now). */
   visible: boolean;
-  /** The marked lead's organization, when visible. */
+  /** The do-not-call lead's organization, when visible. */
   name: string | null;
   leadId: string | null;
-  /** Who marked it ("JustCall" for a DNC Request), when visible. */
+  /** Who marked it or gave it the phone ("JustCall", "N8N (workflow)"), when visible. */
   byName: string | null;
-  via: "manual" | "import" | "justcall";
-  /** ISO instant of the mark. */
+  via: "manual" | "import" | "justcall" | "n8n";
+  /** `mark`: it was marked do not call (2.4b). `phone_change`: already do not call, it was given this phone (2.4d). */
+  cause: "mark" | "phone_change";
+  /** ISO instant of the mark or the phone change. */
   at: string;
   /** "today" or "yesterday" in US Eastern when the list was read, else null (then show the date). */
   day: "today" | "yesterday" | null;

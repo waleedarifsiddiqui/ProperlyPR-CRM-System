@@ -246,7 +246,10 @@ export async function getOrganizationRecord(organizationId: string): Promise<Org
  * Editing contact details never contacts anyone, so it is allowed on a
  * do-not-call lead, and it can't clear the do-not-call flag. A new phone that
  * is a do-not-call lead's number adds a `dnc_phone` Review item (unit 2.3c),
- * which pauses outreach to this lead until it is resolved.
+ * which pauses outreach to this lead until it is resolved. The other way
+ * round, a new phone on a lead that is do not call pauses every other lead
+ * with that number (unit 2.4d, inside `applyLeadChangeInTx`); those come back
+ * in `applied.paused` and `publishAppliedChange` tells their open screens.
  */
 export async function updateOrganizationDetails(
   organizationId: string,

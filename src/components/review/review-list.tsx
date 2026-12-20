@@ -253,9 +253,14 @@ function describeDncPhone(item: ReviewItemView): string {
  * Unit 2.4b: "Phone matches Red Bank Free Clinic, marked do not call today at
  * 2:58 PM ET by Waleed". Another rep's lead is "a lead assigned to another
  * rep", with no name and no one who marked it (the server sends neither).
+ *
+ * Unit 2.4d, a do-not-call lead given this phone: "Phone matches Red Bank
+ * Free Clinic, a do-not-call lead given this number today at 2:58 PM ET by
+ * Waleed"; for another rep's lead, "Phone matches a do-not-call lead assigned
+ * to another rep, given this number today at 2:58 PM ET".
  */
 function dncMarkHeadline(mark: DncMarkView): string {
-  const who = mark.visible && mark.name ? mark.name : "a lead assigned to another rep";
+  const visible = Boolean(mark.visible && mark.name);
   const when = mark.day ? `${mark.day} at ${formatEasternTime(mark.at)} ET` : `on ${formatEasternMoment(mark.at)}`;
   const by = mark.byName
     ? mark.via === "import"
@@ -264,6 +269,12 @@ function dncMarkHeadline(mark: DncMarkView): string {
     : mark.via === "justcall"
       ? " by JustCall"
       : "";
+  if (mark.cause === "phone_change") {
+    return visible
+      ? `Phone matches ${mark.name}, a do-not-call lead given this number ${when}${by}`
+      : `Phone matches a do-not-call lead assigned to another rep, given this number ${when}${by}`;
+  }
+  const who = visible ? mark.name : "a lead assigned to another rep";
   return `Phone matches ${who}, marked do not call ${when}${by}`;
 }
 

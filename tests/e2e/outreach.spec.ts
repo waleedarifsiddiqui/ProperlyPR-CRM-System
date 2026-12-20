@@ -13,6 +13,9 @@ import { expectNoHorizontalOverflow, signInAs, signInAsAdmin } from "./helpers/a
  *   without a reload.
  * - "Mark do not call" on the Review item settles it in one click.
  * - Clearing do not call gives the lead the status it had before.
+ * - Unit 2.4b: marking a lead do not call pauses another rep's lead with the
+ *   same number on its open record; unit 2.4d: so does an admin giving a lead
+ *   that is already do not call that number on the record.
  *
  * Each test makes its own reps (POST /api/test/users) and leads (POST
  * /api/test/fixtures).
@@ -248,6 +251,102 @@ test("marking a lead do not call pauses another rep's lead with the same number,
   // The rep resolves it after checking the number: the Call button is back.
   const group = page.locator('[data-review-group="dnc_phone"]');
   await group.getByRole("button", { name: `Mark resolved: ${sharer.name}` }).click();
+  await expect(toasts(page)).toContainText(`Marked ${sharer.name} resolved.`);
+  await page.goto(`/organizations/${sharer.organizationId}`);
+  await expect(page.getByRole("note", { name: "Outreach paused" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Call", exact: true })).toBeVisible();
+});
+
+test("giving a do-not-call lead another rep's lead's number pauses that lead, live and on Review (unit 2.4d)", async ({
+  page,
+  browser,
+}, testInfo) => {
+  test.setTimeout(150_000);
+  // Short labels: the rep's name (from the address) shows on /interested, which other tests check for width.
+  const repEmail = await createRep(page, testInfo, "pshare");
+  const ownerEmail = await createRep(page, testInfo, "dncown");
+  const phone = randomPhone();
+  const dnc = await createLead(page, {
+    name: uniqueName(testInfo, "Dncedited"),
+    status: "do_not_call",
+    repEmail: ownerEmail,
+    phone: randomPhone(),
+  });
+  const sharer = await createLead(page, { name: uniqueName(testInfo, "Phonesharer"), status: "interested", repEmail, phone });
+
+  // The rep has their lead's record open: it can be called.
+  await signInAs(page, repEmail);
+  await expect(page).toHaveURL(/\/today$/);
+  await page.goto(`/organizations/${sharer.organizationId}`);
+  await expect(page.getByRole("heading", { level: 1, name: sharer.name })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Call", exact: true })).toBeVisible();
+  await expect(page.locator('[data-live-state="live"]').first()).toBeAttached();
+
+  // An admin, elsewhere, edits the do-not-call lead's phone to the rep's lead's number.
+  const admin = await adminContext(browser);
+  try {
+    await admin.page.goto(`/organizations/${dnc.organizationId}`);
+    await expect(admin.page.getByRole("heading", { level: 1, name: dnc.name })).toBeVisible();
+    await expect(admin.page.locator('[data-live-state="live"]').first()).toBeAttached();
+    await admin.page.getByRole("button", { name: "Edit details" }).click();
+    const form = admin.page.getByRole("form", { name: "Edit details" });
+    await form.getByLabel("Phone", { exact: true }).fill(formatted(phone));
+    await expectNoHorizontalOverflow(admin.page);
+    await form.getByRole("button", { name: "Save changes" }).click();
+    await expect(toasts(admin.page)).toContainText(`Saved changes to ${dnc.name}.`);
+    await expect(admin.page.getByRole("region", { name: "Contact", exact: true })).toContainText(formatted(phone));
+    await expectNoHorizontalOverflow(admin.page);
+
+    // Without a reload, the rep's record loses its Call button and says why.
+    const paused = page.getByRole("note", { name: "Outreach paused" });
+    await expect(paused).toContainText("Outreach paused: phone matches a do-not-call lead, see Review");
+    await expect(page.locator(contactLinks)).toHaveCount(0);
+    await expect(page.getByRole("list", { name: "Timeline" })).toContainText(
+      "Outreach paused: this phone was just added to another lead that is marked do not call.",
+    );
+    await expect(page.getByText(dnc.name)).toHaveCount(0);
+    await expectNoHorizontalOverflow(page);
+
+    // The record's own Review item says what happened, without the other rep's organization or who did it.
+    await page.reload();
+    const needsReview = page.getByRole("region", { name: "Needs review" });
+    await expect(needsReview).toContainText(
+      /Phone matches a do-not-call lead assigned to another rep, given this number (today|yesterday) at \d{1,2}:\d{2} [AP]M ET/,
+    );
+    await expect(needsReview).toContainText(`Both have ${formatted(phone)}. Outreach to this lead is paused until this is resolved.`);
+    await expect(page.locator(contactLinks)).toHaveCount(0);
+    await expect(page.getByText(dnc.name)).toHaveCount(0);
+    await expectNoHorizontalOverflow(page);
+
+    // The rep's Review: the same line, nothing more.
+    await page.goto("/review?reason=dnc_phone");
+    const row = page
+      .locator('[data-review-group="dnc_phone"] li')
+      .filter({ has: page.getByRole("button", { name: sharer.name, exact: true }) });
+    await expect(row.locator("[data-dnc-mark]")).toHaveText(
+      /^Phone matches a do-not-call lead assigned to another rep, given this number (today|yesterday) at \d{1,2}:\d{2} [AP]M ET$/,
+    );
+    await expect(page.getByText(dnc.name)).toHaveCount(0);
+    await expectNoHorizontalOverflow(page);
+
+    // The admin's Review names the do-not-call lead and who gave it the number.
+    await admin.page.goto("/review?reason=dnc_phone");
+    const adminRow = admin.page
+      .locator('[data-review-group="dnc_phone"] li')
+      .filter({ has: admin.page.getByRole("button", { name: sharer.name, exact: true }) });
+    await expect(adminRow.locator("[data-dnc-mark]")).toHaveText(
+      new RegExp(`^Phone matches ${dnc.name}, a do-not-call lead given this number (today|yesterday) at \\d{1,2}:\\d{2} [AP]M ET by \\S+`),
+    );
+    await expectNoHorizontalOverflow(admin.page);
+  } finally {
+    await admin.close();
+  }
+
+  // The rep resolves it after checking the number: the Call button is back.
+  await page
+    .locator('[data-review-group="dnc_phone"]')
+    .getByRole("button", { name: `Mark resolved: ${sharer.name}` })
+    .click();
   await expect(toasts(page)).toContainText(`Marked ${sharer.name} resolved.`);
   await page.goto(`/organizations/${sharer.organizationId}`);
   await expect(page.getByRole("note", { name: "Outreach paused" })).toHaveCount(0);

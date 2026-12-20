@@ -457,7 +457,8 @@ export interface AppliedLeadChange {
   row: typeof leadStatusHistory.$inferSelect | null;
   /**
    * Unit 2.4b: other leads with the same phone that this change paused,
-   * because it marked the lead do not call (src/server/outreach.ts,
+   * because it marked the lead do not call, or (unit 2.4d) gave a lead that
+   * is already do not call a new phone (src/server/outreach.ts,
    * `pauseLeadsSharingPhone`). Each gets its own `lead.changed`.
    */
   paused?: PausedLead[];
@@ -474,8 +475,9 @@ export interface AppliedLeadChange {
  *
  * The change that turns the do-not-call flag on (from any path) also resolves
  * the lead's own open `dnc_phone` items (unit 2.3c) and pauses every other
- * lead outside Trash with the same phone (unit 2.4b, `pauseLeadsSharingPhone`):
- * those come back in `paused` for the caller to publish.
+ * lead outside Trash with the same phone (unit 2.4b, `pauseLeadsSharingPhone`);
+ * so does a change that gives a lead that is already do not call a new phone
+ * (unit 2.4d): those come back in `paused` for the caller to publish.
  */
 export async function applyLeadChangeInTx(
   tx: Tx,
@@ -565,7 +567,8 @@ export async function applyLeadChangeInTx(
       marksDoNotCall: !lead.doNotCall && doNotCall,
     })
     .returning();
-  if (!lead.doNotCall && doNotCall) {
+  const markedNow = !lead.doNotCall && doNotCall;
+  if (markedNow) {
     // Unit 2.3c: a lead paused because its phone is a do-not-call lead's
     // number is now do not call itself, which settles that question; the flag
     // keeps it from being contacted from here on (src/server/outreach.ts).
@@ -574,9 +577,17 @@ export async function applyLeadChangeInTx(
       .update(reviewItems)
       .set({ resolvedAt: now, resolvedById: system ? null : user.id, updatedAt: now })
       .where(and(eq(reviewItems.leadId, leadId), eq(reviewItems.reason, "dnc_phone"), isNull(reviewItems.resolvedAt)));
-    // Unit 2.4b: every other lead with this phone (outside Trash, not do not
-    // call itself) is paused until a person resolves its own Review item, so
-    // nothing calls or exports the number under another lead's name.
+  }
+  // Unit 2.4d (user decision 2026-12-20, option "b"): a lead that was already
+  // do not call and stays so, given a new phone by any path (the record's
+  // Edit, a CSV import or N8N filling an empty phone). Its own open
+  // `dnc_phone` item, if any, is left as it is.
+  const phoneGiven = lead.doNotCall && doNotCall && typeof set.phone === "string" && set.phone !== lead.phone;
+  if (markedNow || phoneGiven) {
+    // Unit 2.4b (and 2.4d): every other lead with this phone (outside Trash,
+    // not do not call itself) is paused until a person resolves its own
+    // Review item, so nothing calls or exports the number under another
+    // lead's name.
     const paused = await pauseLeadsSharingPhone(tx, {
       leadId,
       organizationId: lead.organizationId,
@@ -585,7 +596,9 @@ export async function applyLeadChangeInTx(
       markedById: system ? null : user.id,
       markedByName: system ? systemActorLabel(user) : (displayName(user) ?? "Someone"),
       // N8N can't turn the flag on (refused above); JustCall and people can.
-      via: row.source === "n8n" ? "manual" : row.source,
+      // N8N can give a do-not-call lead a phone (an empty one, done rule n8n.md 4).
+      via: markedNow && row.source === "n8n" ? "manual" : row.source,
+      cause: markedNow ? "mark" : "phone_change",
       at: row.createdAt,
     });
     if (paused.length) return { previousAssignedRepId: lead.assignedRepId, row, paused };

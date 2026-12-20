@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { leadStatusHistory, leads, organizations, reviewItems } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
-import { DNC_PROPAGATION_SOURCE, outreachBlock, type OutreachBlock } from "@/lib/outreach";
+import { DNC_PROPAGATION_SOURCE, outreachBlock, type DncPropagationCause, type OutreachBlock } from "@/lib/outreach";
 import { DoNotCallError, NotFoundError, OutreachPausedError } from "./errors";
 import type { Tx } from "./leads";
 import { sharedPhoneReview } from "./record-checks";
@@ -22,8 +22,10 @@ import { sharedPhoneReview } from "./record-checks";
  * the lead do not call resolves it too, and then the first applies.
  *
  * The item comes when a lead's phone is set to a do-not-call lead's number
- * (hand-add, import, phone edit; unit 2.3c), or when another lead with the
- * same number is marked do not call (`pauseLeadsSharingPhone`, unit 2.4b).
+ * (hand-add, import, phone edit; unit 2.3c), when another lead with the
+ * same number is marked do not call (`pauseLeadsSharingPhone`, unit 2.4b), or
+ * when a lead that is already do not call is given this lead's number (the
+ * same function, unit 2.4d).
  *
  * The lead summary carries the same answer as `outreachBlock` (read with one
  * `exists` in src/server/lead-summary.ts) so screens can hide the Call and
@@ -162,6 +164,13 @@ export async function hasOpenDncPhoneItem(reader: Reader, leadId: string): Promi
 export const PAUSED_BY_MARK_NOTE =
   "Outreach paused: this phone is also the number of another lead that was just marked do not call. Nothing in the CRM will call, text, email or export this lead to JustCall until the Review item is resolved.";
 
+/**
+ * Unit 2.4d: the timeline note on a lead paused because a lead that is
+ * already do not call was just given its number. It names no other lead.
+ */
+export const PAUSED_BY_PHONE_CHANGE_NOTE =
+  "Outreach paused: this phone was just added to another lead that is marked do not call. Nothing in the CRM will call, text, email or export this lead to JustCall until the Review item is resolved.";
+
 /** A lead `pauseLeadsSharingPhone` paused: what its caller publishes after the commit. */
 export interface PausedLead {
   leadId: string;
@@ -169,19 +178,25 @@ export interface PausedLead {
   row: typeof leadStatusHistory.$inferSelect;
 }
 
-/** The lead that was just marked do not call, and who marked it. */
+/**
+ * The do-not-call lead whose phone the other leads share, and the change
+ * that set it off: it was just marked do not call (unit 2.4b), or, already do
+ * not call, it was just given this phone (unit 2.4d).
+ */
 export interface DoNotCallMark {
   leadId: string;
   organizationId: string;
   organizationName: string;
   /** Its phone after the change (10 digits), or null. */
   phone: string | null;
-  /** The person who marked it; null for JustCall. */
+  /** The person who made the change; null for JustCall and N8N. */
   markedById: string | null;
-  /** Their name, or "JustCall". */
+  /** Their name, "JustCall", or "N8N (workflow name)". */
   markedByName: string;
-  /** Where the mark came from, as on the timeline. */
-  via: "manual" | "import" | "justcall";
+  /** Where the change came from, as on the timeline (N8N only ever gives a phone; it can't mark). */
+  via: "manual" | "import" | "justcall" | "n8n";
+  /** What happened to the do-not-call lead. Default `mark`. */
+  cause?: DncPropagationCause;
   at: Date;
 }
 
@@ -204,9 +219,18 @@ export interface DoNotCallMark {
  *
  * Clearing the flag later doesn't undo any of this: each item pauses its lead
  * until someone resolves it.
+ *
+ * Unit 2.4d (user decision 2026-12-20, option "b"): the same happens when a
+ * lead that is already do not call gets a new phone by any path
+ * (`applyLeadChangeInTx` calls this with `cause: "phone_change"`): the item's
+ * details then say `cause: "phone_change"`, `markedAt` is when the phone was
+ * changed and `markedVia` the path that changed it, and the timeline note is
+ * `PAUSED_BY_PHONE_CHANGE_NOTE`. An N8N change is written as N8N's
+ * (`source: "n8n"`, the workflow's label as the author; done rule n8n.md 7).
  */
 export async function pauseLeadsSharingPhone(tx: Tx, mark: DoNotCallMark): Promise<PausedLead[]> {
   if (!mark.phone) return [];
+  const cause: DncPropagationCause = mark.cause ?? "mark";
   const sharers = await tx
     .select({ id: leads.id, organizationId: leads.organizationId, status: leads.status, assignedRepId: leads.assignedRepId })
     .from(leads)
@@ -256,6 +280,7 @@ export async function pauseLeadsSharingPhone(tx: Tx, mark: DoNotCallMark): Promi
         markedByName: mark.markedByName,
         markedVia: mark.via,
         markedAt: mark.at.toISOString(),
+        ...(cause === "phone_change" ? { cause } : {}),
       },
     })),
   );
@@ -274,7 +299,8 @@ export async function pauseLeadsSharingPhone(tx: Tx, mark: DoNotCallMark): Promi
         toStatus: s.status,
         source: mark.via,
         changedById: mark.markedById,
-        note: PAUSED_BY_MARK_NOTE,
+        actorLabel: mark.via === "n8n" ? mark.markedByName : null,
+        note: cause === "phone_change" ? PAUSED_BY_PHONE_CHANGE_NOTE : PAUSED_BY_MARK_NOTE,
       })),
     )
     .returning();

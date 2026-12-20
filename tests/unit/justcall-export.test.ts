@@ -12,6 +12,7 @@ import type { JustCallNote } from "@/server/justcall-api";
 import { getLead, listLeads, markLeadDoNotCall } from "@/server/leads";
 import { clearDoNotCall } from "@/server/do-not-call";
 import { resolveReviewItem } from "@/server/review";
+import { updateOrganizationDetails } from "@/server/organizations";
 import { toEnvelope } from "@/server/events-postgres";
 import { rehydrateEvent } from "@/server/live-transport";
 import { createFakeJustCall } from "../helpers/fake-justcall";
@@ -280,6 +281,39 @@ describe("do-not-call and paused leads are never sent to JustCall (done rules 2 
     expect((await exportAs([sharer.lead.id])).items[0]).toMatchObject({ outcome: "skipped", reason: "paused" });
     expect(fake.requests).toHaveLength(0);
     const [item] = await db().select().from(reviewItems).where(eq(reviewItems.leadId, sharer.lead.id));
+    await resolveReviewItem(item.id);
+    expect((await exportAs([sharer.lead.id])).items[0].outcome).toBe("updated");
+  });
+
+  it("unit 2.4d: once a do-not-call lead is given the same phone, the lead is refused until its Review item is resolved", async () => {
+    const number = phone();
+    const dnc = await makeLead({ repId: sehar.id, status: "do_not_call", phone: phone() });
+    const sharer = await makeLead({ repId: eman.id, phone: number });
+    // Before the phone change it is an ordinary lead and goes to JustCall.
+    session.user = eman;
+    expect((await exportAs([sharer.lead.id])).items[0].outcome).toBe("exported");
+
+    // Sehar gives her do-not-call lead that number on the record.
+    session.user = sehar;
+    await updateOrganizationDetails(dnc.org.id, { phone: number });
+    fake.requests.length = 0;
+
+    session.user = eman;
+    const refused = await exportAs([sharer.lead.id]);
+    expect(refused).toMatchObject({ exported: 0, updated: 0, skipped: 1 });
+    expect(refused.items[0]).toMatchObject({ leadId: sharer.lead.id, outcome: "skipped", reason: "paused" });
+    // The guard under the lead's lock refuses it too, without the selection's pre-check.
+    precheck.blind = true;
+    session.user = admin;
+    expect((await exportAs([sharer.lead.id, dnc.lead.id])).items.map((i) => i.reason)).toEqual(["paused", "do_not_call"]);
+    precheck.blind = false;
+    expect(fake.requests).toHaveLength(0);
+    expect(fake.requestsAbout(number)).toHaveLength(0);
+    expect((await historyOf(sharer.lead.id)).filter((h) => h.kind === "justcall_export")).toHaveLength(1);
+
+    // Resolving the item lifts it.
+    const [item] = await db().select().from(reviewItems).where(eq(reviewItems.leadId, sharer.lead.id));
+    expect(item.details).toMatchObject({ cause: "phone_change", markedLeadId: dnc.lead.id });
     await resolveReviewItem(item.id);
     expect((await exportAs([sharer.lead.id])).items[0].outcome).toBe("updated");
   });

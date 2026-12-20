@@ -14,6 +14,7 @@ import { assertOutreachAllowed } from "@/server/outreach";
 import { getLead, markLeadDoNotCall } from "@/server/leads";
 import { clearDoNotCall } from "@/server/do-not-call";
 import { resolveReviewItem } from "@/server/review";
+import { updateOrganizationDetails } from "@/server/organizations";
 import { toEnvelope } from "@/server/events-postgres";
 import { rehydrateEvent } from "@/server/live-transport";
 import { setupTestDb } from "../helpers/db";
@@ -260,6 +261,35 @@ describe("do-not-call and paused leads are refused on the server (done rules 2 a
     await clearDoNotCall(marked.lead.id, "Marked on the wrong record");
     await expectRefused(sharer.lead.id, () => startJustCallCall(sharer.lead.id), OutreachPausedError);
     const [item] = await db().select().from(reviewItems).where(eq(reviewItems.leadId, sharer.lead.id));
+    await resolveReviewItem(item.id);
+    expect((await startJustCallCall(sharer.lead.id)).webDialerUrl).toBe(`https://app.justcall.io/dialer?numbers=+1${number}`);
+  });
+
+  it("unit 2.4d: once a do-not-call lead is given the same phone, the lead is refused until its Review item is resolved", async () => {
+    const number = phone();
+    const dnc = await makeLead({ repId: sehar.id, status: "do_not_call", phone: null });
+    const sharer = await makeLead({ repId: eman.id, phone: number });
+    await expect(db().transaction((tx) => assertOutreachAllowed(tx, sharer.lead.id))).resolves.toBeUndefined();
+
+    // Sehar gives her do-not-call lead that number on the record.
+    session.user = sehar;
+    await updateOrganizationDetails(dnc.org.id, { phone: number });
+
+    // Refused for its rep and for an admin, through the function and the Server Action.
+    session.user = eman;
+    const error = await expectRefused(sharer.lead.id, () => startJustCallCall(sharer.lead.id), OutreachPausedError);
+    expect(error.message).toContain("Outreach to this lead is paused");
+    const direct = await startJustCallCallAction(sharer.lead.id);
+    expect(direct).toEqual({ ok: false, error: error.message });
+    expect(JSON.stringify(direct)).not.toMatch(/justcall\.io|justcall:\/\/|\+1/);
+    session.user = admin;
+    await expectRefused(sharer.lead.id, () => startJustCallCall(sharer.lead.id), OutreachPausedError);
+    await expectRefused(dnc.lead.id, () => startJustCallCall(dnc.lead.id), DoNotCallError);
+    expect(await callRows(sharer.lead.id)).toHaveLength(0);
+
+    // Resolving the item lifts it.
+    const [item] = await db().select().from(reviewItems).where(eq(reviewItems.leadId, sharer.lead.id));
+    expect(item.details).toMatchObject({ cause: "phone_change", markedLeadId: dnc.lead.id });
     await resolveReviewItem(item.id);
     expect((await startJustCallCall(sharer.lead.id)).webDialerUrl).toBe(`https://app.justcall.io/dialer?numbers=+1${number}`);
   });

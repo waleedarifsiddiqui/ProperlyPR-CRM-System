@@ -102,7 +102,7 @@ Adds an organization exactly as a row of a CSV import would: status **New**, **n
 
 ### `fill`: fill in empty fields
 
-Fills in fields of an existing organization **that are still empty**. A field that already has a value (perhaps one a rep typed) is left exactly as it is, and the answer lists it under `skipped`. A phone or email goes through the same checks as an import, so a phone shared with another organization or with a do-not-call lead goes on Review.
+Fills in fields of an existing organization **that are still empty**. A field that already has a value (perhaps one a rep typed) is left exactly as it is, and the answer lists it under `skipped`. A phone or email goes through the same checks as an import, so a phone shared with another organization or with a do-not-call lead goes on Review. A phone filled in on a do-not-call lead pauses outreach to every other lead with that number until someone resolves it on Review (the pause is N8N's change on their timelines).
 
 A fill is refused (409, nothing saved) if it would give the organization an EIN that another organization in the CRM already has, or a domain that would make its name and domain the same as another's: the two would then look like one. The answer's `fields` says which. Leave that field out, or check you named the right organization.
 
