@@ -256,7 +256,7 @@ test("Do Not Call lists who marked each lead and why with plain-text contacts; o
   await expect(item).toContainText("Asked not to be called again.");
   await expect(item).toContainText(/Marked .+ ET/);
   // Contact details are data here, never actions (done rules 2 and 5).
-  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"], a[href^="sms:"]')).toHaveCount(0);
+  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"], a[href^="sms:"], [data-email-compose]')).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
 
   await item.getByRole("button", { name: `Clear do not call: ${lead.name}` }).click();

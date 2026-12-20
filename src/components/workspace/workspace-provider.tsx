@@ -3,6 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { DialerDockProvider } from "@/components/dialer/dialer-dock";
+import { EmailComposerProvider } from "@/components/email/email-composer";
 import { LeadSlideOver } from "@/components/leads/lead-slide-over";
 import { CommandPalette } from "./command-palette";
 import { LiveProvider } from "./live";
@@ -14,7 +15,8 @@ import { ToastProvider } from "./toasts";
  * lead slide-over (opened from the board, the table, Today or the palette,
  * without leaving the page; its id is in the URL as ?lead=), the command
  * palette, the shortcuts sheet, toasts, the JustCall dialer dock on computers
- * (unit 2.6b, src/components/dialer/dialer-dock.tsx) and the keyboard shortcuts:
+ * (unit 2.6b, src/components/dialer/dialer-dock.tsx), the email compose panel
+ * (unit 2.10, src/components/email/email-composer.tsx) and the keyboard shortcuts:
  *
  *   Ctrl/Cmd+K or /   search
  *   g then t / o / i / b   Today / Organizations / Interested leads / the board
@@ -133,14 +135,17 @@ export function WorkspaceProvider({
       <LiveProvider>
         {/* The JustCall dock lives here, in the shell, so a call survives moving between pages. */}
         <DialerDockProvider testDialer={testDialer}>
-          <WorkspaceContext.Provider value={value}>
-            {children}
-            <Suspense fallback={null}>
-              <SlideOverHost onClose={closeLead} />
-            </Suspense>
-            {paletteOpen ? <CommandPalette onClose={() => setPaletteOpen(false)} /> : null}
-            {shortcutsOpen ? <ShortcutsSheet onClose={() => setShortcutsOpen(false)} /> : null}
-          </WorkspaceContext.Provider>
+          {/* The email compose panel (unit 2.10) lives here too, so a draft survives moving between pages. */}
+          <EmailComposerProvider>
+            <WorkspaceContext.Provider value={value}>
+              {children}
+              <Suspense fallback={null}>
+                <SlideOverHost onClose={closeLead} />
+              </Suspense>
+              {paletteOpen ? <CommandPalette onClose={() => setPaletteOpen(false)} /> : null}
+              {shortcutsOpen ? <ShortcutsSheet onClose={() => setShortcutsOpen(false)} /> : null}
+            </WorkspaceContext.Provider>
+          </EmailComposerProvider>
         </DialerDockProvider>
       </LiveProvider>
     </ToastProvider>

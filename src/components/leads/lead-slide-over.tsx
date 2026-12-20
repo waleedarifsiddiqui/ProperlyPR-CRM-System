@@ -20,6 +20,7 @@ import {
   titleCase,
 } from "./lead-record-parts";
 import { CallButton } from "./click-to-call";
+import { EmailButton } from "@/components/email/email-button";
 import { DoNotEmailValue } from "./do-not-email";
 import { InstantlyCampaignValue } from "./instantly-campaign";
 import { JustCallValue } from "./justcall-export";
@@ -37,7 +38,9 @@ import { OutreachBanner } from "./outreach-banner";
  * do leads whose outreach is paused because their phone matches a do-not-call
  * lead (`outreachBlock`, unit 2.3c), with a link to Review. "Call" goes
  * through JustCall and the server's checks (unit 2.6, `CallButton`). A lead
- * marked do not email (unit 2.7) has no email link, and says why.
+ * marked do not email (unit 2.7) has no Email button, and says why. "Email"
+ * opens the CRM's own compose panel (unit 2.10, `EmailButton`); there is no
+ * mailto: link.
  */
 
 type Load =
@@ -210,14 +213,8 @@ function LeadRecord({
             {lead.workingEmail ? (
               <span className="flex flex-wrap items-center justify-between gap-2">
                 <span className="break-all">{lead.workingEmail}</span>
-                {lead.outreachBlock || lead.emailAllowed === "no" || lead.doNotEmail ? null : (
-                  <a
-                    href={`mailto:${lead.workingEmail}`}
-                    className="inline-flex min-h-10 items-center rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash"
-                  >
-                    Email
-                  </a>
-                )}
+                {/* Unit 2.10: the CRM's own compose panel (the rep's Gmail); none for leads that may not be emailed. */}
+                <EmailButton lead={lead} />
               </span>
             ) : (
               <span className="text-copy">None</span>

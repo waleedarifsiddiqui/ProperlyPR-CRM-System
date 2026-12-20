@@ -168,6 +168,9 @@ export const historyKind = pgEnum("history_kind", [
   // Unit 2.8 (migration `0016`): someone added the lead to an Instantly campaign from the CRM.
   // The note's first line says which campaign ("Added to Instantly campaign “Spring outreach”").
   "instantly_campaign_add",
+  // Unit 2.10 (migration `0017`): someone sent an email to the lead from the CRM through their own
+  // Google Workspace mailbox (Gmail API). The note's first line is the subject; `lead_emails` has the rest.
+  "email_sent",
 ]);
 /**
  * Why a record is on Review. Unit 2.3c (migration `0010`) adds
@@ -770,6 +773,81 @@ export const leadCampaigns = pgTable(
   ],
 );
 
+/**
+ * Unit 2.10: a rep's permission for the CRM to send email from their own
+ * Google Workspace mailbox (the `gmail.send` scope, granted once, the first
+ * time they send; docs/done/email.md rule 5). One row per person. The tokens
+ * are encrypted at rest (AES-256-GCM with a key derived from `AUTH_SECRET`,
+ * src/server/token-crypto.ts) and bound to the user's id, so neither the
+ * database alone nor a row copied to another user gives a usable token.
+ * `googleEmail` is the account Google confirmed when the permission was
+ * given, which must be the address the person signs in with. Disconnecting
+ * deletes the row (and revokes the permission at Google).
+ */
+export const gmailConnections = pgTable(
+  "gmail_connections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    /** The Google account that gave the permission (lowercase; always the user's own address). */
+    googleEmail: text("google_email").notNull(),
+    /** Google's stable id for that account (the ID token's `sub`). */
+    googleSub: text("google_sub").notNull(),
+    /** The scopes Google granted, space-separated, as it returned them. */
+    scope: text("scope").notNull(),
+    /** The refresh token, encrypted (`v1.<iv>.<ciphertext>.<tag>`). */
+    refreshTokenEnc: text("refresh_token_enc").notNull(),
+    /** The latest access token, encrypted, and when it expires; refreshed when it has. */
+    accessTokenEnc: text("access_token_enc"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
+    connectedAt: timestamp("connected_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSentAt: timestamp("last_sent_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("gmail_connections_user_unique").on(table.userId),
+    // Defence in depth for done rules email.md 2 and all-features.md 1.
+    check(
+      "gmail_connections_email_properlypr",
+      sql`${table.googleEmail} = lower(${table.googleEmail}) AND ${table.googleEmail} LIKE ${sql.raw(`'%@${ALLOWED_EMAIL_DOMAIN}'`)}`,
+    ),
+  ],
+);
+
+/**
+ * Unit 2.10: an email sent to a lead from the CRM through the sender's own
+ * Gmail (docs/done/email.md rule 4). The timeline row (`email_sent`) says who,
+ * when and the subject; this keeps Gmail's ids for replies later (unit 2.9
+ * and after). The body isn't kept: the copy is in the sender's Sent folder.
+ */
+export const leadEmails = pgTable(
+  "lead_emails",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    /** The `email_sent` timeline row. */
+    historyId: uuid("history_id").references((): AnyPgColumn => leadStatusHistory.id, { onDelete: "set null" }),
+    sentById: uuid("sent_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    fromEmail: text("from_email").notNull(),
+    toEmail: text("to_email").notNull(),
+    subject: text("subject").notNull(),
+    gmailMessageId: text("gmail_message_id").notNull(),
+    gmailThreadId: text("gmail_thread_id"),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+    ...timestamps,
+  },
+  (table) => [
+    index("lead_emails_lead_idx").on(table.leadId, table.sentAt),
+    index("lead_emails_thread_idx").on(table.gmailThreadId),
+  ],
+);
+
+export type GmailConnection = typeof gmailConnections.$inferSelect;
+export type LeadEmail = typeof leadEmails.$inferSelect;
 export type InstantlyCampaignRep = typeof instantlyCampaignReps.$inferSelect;
 export type LeadCampaign = typeof leadCampaigns.$inferSelect;
 export type InstantlyWebhook = typeof instantlyWebhooks.$inferSelect;

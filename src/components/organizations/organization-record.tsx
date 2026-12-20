@@ -18,6 +18,7 @@ import {
   titleCase,
 } from "@/components/leads/lead-record-parts";
 import { CallButton } from "@/components/leads/click-to-call";
+import { EmailButton } from "@/components/email/email-button";
 import { DoNotEmailValue } from "@/components/leads/do-not-email";
 import { InstantlyCampaignValue } from "@/components/leads/instantly-campaign";
 import { JustCallValue } from "@/components/leads/justcall-export";
@@ -51,12 +52,14 @@ import { OrganizationEditForm } from "./organization-edit-form";
  * stale, editable copy.
  *
  * Do-not-call (done rules 2 and 5): a hatched banner, and the phone and email
- * are plain text, with no Call button or mailto: link. The same while
+ * are plain text, with no Call or Email button. The same while
  * outreach is paused because the phone matches a do-not-call lead (unit
  * 2.3c), with a link to Review. "Call" goes through JustCall and the server's
  * checks (unit 2.6, `CallButton`); the number stays as plain text beside it.
- * A lead marked do not email (unit 2.7, Instantly) has no mailto: link and
- * says why; calls are not affected.
+ * A lead marked do not email (unit 2.7, Instantly) has no Email button and
+ * says why; calls are not affected. "Email" opens the CRM's own compose
+ * panel and sends from the rep's Gmail (unit 2.10, `EmailButton`); there is
+ * no mailto: link anywhere.
  */
 export function OrganizationRecordView({ record, calls = null }: { record: OrganizationRecord; calls?: LeadCalls | null }) {
   if (record.state === "trash") {
@@ -283,14 +286,8 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
                   <span className="break-all" data-contact="email">
                     {lead.workingEmail}
                   </span>
-                  {lead.outreachBlock || lead.emailAllowed === "no" || lead.doNotEmail ? null : (
-                    <a
-                      href={`mailto:${lead.workingEmail}`}
-                      className="inline-flex min-h-10 items-center rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash"
-                    >
-                      Email
-                    </a>
-                  )}
+                  {/* Unit 2.10: the CRM's own compose panel (the rep's Gmail); none for leads that may not be emailed. */}
+                  <EmailButton lead={lead} />
                 </span>
               ) : (
                 none

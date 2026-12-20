@@ -35,6 +35,17 @@ export const E2E_INSTANTLY_API_KEY = "e2e-instantly-api-key";
 export const E2E_INSTANTLY_API_BASE_URL = "http://localhost:3100/api/test/instantly";
 
 /**
+ * Email from the CRM (unit 2.10) on the e2e server: a test-only OAuth client,
+ * and Google (consent, tokens, Gmail send) replaced by the fake at
+ * /api/test/google (never accounts.google.com or gmail.googleapis.com,
+ * whatever the developer's .env holds). Sign-in in the e2e run is the test
+ * stub, so these never reach Google's sign-in either.
+ */
+export const E2E_GOOGLE_CLIENT_ID = "e2e-google-client-id.apps.googleusercontent.com";
+export const E2E_GOOGLE_CLIENT_SECRET = "e2e-google-client-secret";
+export const E2E_GOOGLE_API_BASE_URL = "http://localhost:3100/api/test/google";
+
+/**
  * A properlypr.com address that is not an initial admin, so it signs up as a
  * pending rep. Unique per test project and run so parallel tests don't share it.
  */

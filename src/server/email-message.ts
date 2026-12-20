@@ -1,0 +1,132 @@
+/**
+ * The email the CRM hands to Gmail (unit 2.10): an RFC 5322 (2822) message,
+ * plain text in UTF-8, base64url-encoded as Gmail's `users.messages.send`
+ * wants it in `raw` (https://developers.google.com/gmail/api/guides/sending).
+ *
+ * Only what the compose panel has: From (the sender's own address), To (the
+ * lead's working email), Subject, Date and the body. No attachments, no HTML,
+ * no other headers. Gmail adds the Message-ID and files a copy in the
+ * sender's Sent folder.
+ *
+ * Header injection: names and the subject are put on one line (every
+ * control character, CR and LF included, becomes a space) and non-ASCII text
+ * is written as RFC 2047 encoded words; addresses must be plain
+ * `local@domain` addresses or the message isn't built at all.
+ */
+
+export interface OutgoingEmail {
+  fromName: string | null;
+  fromEmail: string;
+  toName: string | null;
+  toEmail: string;
+  subject: string;
+  /** Plain text; any line endings. */
+  body: string;
+  /** For tests; defaults to now. */
+  date?: Date;
+}
+
+/** Thrown when an address can't go into a message (it isn't a plain email address). */
+export class InvalidAddressError extends Error {
+  constructor(readonly which: "from" | "to") {
+    super(
+      which === "to"
+        ? "The lead's working email doesn't look like an email address. Fix it on the record first."
+        : "Your address can't be used to send.",
+    );
+    this.name = "InvalidAddressError";
+  }
+}
+
+const ADDRESS =
+  /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+
+/** Whether `value` is a plain `local@domain` address the CRM will write into a header. */
+export function isPlainAddress(value: string): boolean {
+  return value.length <= 254 && ADDRESS.test(value) && !value.includes("..");
+}
+
+/** One line: control characters (CR, LF, tab, ...) become spaces, runs of spaces one space. */
+function oneLine(text: string): string {
+  return text
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
+
+/**
+ * RFC 2047 encoded words (`=?UTF-8?B?...?=`), each at most 75 characters,
+ * never splitting a character's bytes between two words; joined by folding
+ * whitespace.
+ */
+export function encodedWords(text: string): string {
+  const words: string[] = [];
+  let chunk = "";
+  // 45 bytes of UTF-8 make 60 base64 characters: "=?UTF-8?B?" + 60 + "?=" is 72.
+  for (const char of text) {
+    if (Buffer.byteLength(chunk + char, "utf8") > 45) {
+      words.push(chunk);
+      chunk = "";
+    }
+    chunk += char;
+  }
+  if (chunk) words.push(chunk);
+  return words.map((w) => `=?UTF-8?B?${Buffer.from(w, "utf8").toString("base64")}?=`).join("\r\n ");
+}
+
+/** A header value that is free text (the subject). */
+function headerText(text: string): string {
+  const line = oneLine(text);
+  return PRINTABLE_ASCII.test(line) ? line : encodedWords(line);
+}
+
+/** `Name <address>`, or just `<address>` with no name. */
+function mailbox(name: string | null, address: string, which: "from" | "to"): string {
+  const clean = address.trim();
+  if (!isPlainAddress(clean)) throw new InvalidAddressError(which);
+  const display = oneLine(name ?? "").slice(0, 100);
+  if (!display) return `<${clean}>`;
+  const shown = PRINTABLE_ASCII.test(display) ? `"${display.replace(/["\\]/g, "\\$&")}"` : encodedWords(display);
+  return `${shown} <${clean}>`;
+}
+
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** RFC 5322 date in UTC: "Sun, 20 Dec 2026 21:44:47 +0000". */
+export function rfc5322Date(date: Date): string {
+  return `${DAYS[date.getUTCDay()]}, ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()} ${two(
+    date.getUTCHours(),
+  )}:${two(date.getUTCMinutes())}:${two(date.getUTCSeconds())} +0000`;
+}
+
+/** Base64 lines of at most 76 characters (RFC 2045). */
+function base64Lines(text: string): string {
+  const encoded = Buffer.from(text, "utf8").toString("base64");
+  const lines: string[] = [];
+  for (let i = 0; i < encoded.length; i += 76) lines.push(encoded.slice(i, i + 76));
+  return lines.join("\r\n");
+}
+
+/** The whole message, CRLF line endings. */
+export function buildMessage(email: OutgoingEmail): string {
+  const body = email.body.replace(/\r\n?/g, "\n").replace(/\n/g, "\r\n");
+  const headers = [
+    `From: ${mailbox(email.fromName, email.fromEmail, "from")}`,
+    `To: ${mailbox(email.toName, email.toEmail, "to")}`,
+    `Subject: ${headerText(email.subject)}`,
+    `Date: ${rfc5322Date(email.date ?? new Date())}`,
+    "MIME-Version: 1.0",
+    'Content-Type: text/plain; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+  ];
+  return `${headers.join("\r\n")}\r\n\r\n${base64Lines(body)}\r\n`;
+}
+
+/** Base64url without padding, as Gmail's `raw` field takes it. */
+export function toBase64Url(message: string): string {
+  return Buffer.from(message, "utf8").toString("base64url");
+}

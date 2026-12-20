@@ -218,7 +218,7 @@ test("a do-not-call record has no call or email links; a deleted one shows it is
   const contact = page.getByRole("region", { name: "Contact", exact: true });
   await expect(contact).toContainText("(609) 555-0100");
   await expect(contact).toContainText("contact@example.org");
-  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"], a[href^="sms:"], [data-click-to-call]')).toHaveCount(0);
+  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"], a[href^="sms:"], [data-click-to-call], [data-email-compose]')).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
 
   const trashed = await createLead(page, { name: uniqueName(testInfo, "Trashed"), deleted: true });

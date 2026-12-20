@@ -1,5 +1,19 @@
+import type { NextRequest } from "next/server";
 import { handlers } from "@/server/auth";
+import { isGmailConnectCallback } from "@/server/gmail-connect";
+import { handleGmailConnectCallback } from "@/server/gmail-connect-route";
 
 // Auth.js routes: /api/auth/signin, /api/auth/callback/google (the redirect URI
 // registered with Google), /api/auth/session, /api/auth/signout, ...
-export const { GET, POST } = handlers;
+//
+// Unit 2.10: Google's return from "Connect Gmail" (the extra gmail.send
+// permission) comes to the same registered redirect URI. Its `state` starts
+// with `gmail.`, which Auth.js never uses; those requests go to
+// src/server/gmail-connect.ts and never reach Auth.js. Everything else is
+// Auth.js's, unchanged.
+export async function GET(request: NextRequest) {
+  if (isGmailConnectCallback(request.nextUrl)) return handleGmailConnectCallback(request);
+  return handlers.GET(request);
+}
+
+export const { POST } = handlers;

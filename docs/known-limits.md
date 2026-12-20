@@ -9,7 +9,6 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 | Item | From | Where it goes |
 | --- | --- | --- |
 | Address-level email suppression: an address that unsubscribed on one lead does not mark a lead added later with the same address. 2.8 refuses adding such an address to a campaign; the lead itself is not marked. Every email channel (2.9 replies, 2.10 Gmail) must run the address check. | 2.7 | later unit (user: "fo the full addressl level suppression late") |
-| In-app email instead of `mailto:` links (which hand the address to whatever mail program the browser has, bypassing the Google Workspace rule). | 1.5, 2.3 | unit 2.10 |
 | Removing a lead from an Instantly campaign from the CRM. | 2.8 | 2.9 or later |
 | Editing an organization can create a duplicate name or EIN with no Review item (phone-vs-DNC is covered since 2.3c). | 1.5 | 3.4 duplicates |
 | "Add a note" after drag-and-drop on the board. | 1.6, 1.8 | 3.x |
@@ -18,6 +17,7 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 | Storing the dialer's `call_sid` on the timeline row (needs a migration) so a webhook can be tied to the exact click. | 2.6b | with a later JustCall unit |
 | Unsubscribe removes leads from campaigns by deleting the Instantly lead, not through Instantly's block list (the key has no block-list scope); may lose the Unibox thread. | 2.7 | revisit in 2.9 |
 | Instantly campaigns are read live, never cached, capped at 1,000. | 2.8 | if the list grows |
+| Single emails from the CRM (2.10) refuse an address that is do-not-email on another lead or unsubscribed through Instantly, the same way 2.8 does, until address-level suppression is decided. | 2.10 | with the suppression unit |
 | Lifting an address-level unsubscribe: an address Instantly reported unsubscribing before any lead had it stays refused for good, and clearing do not email on one lead doesn't lift it while another lead with the address is still marked; needs a new admin action. | 2.8 | with the suppression unit |
 | Taking a lead out of an Instantly campaign automatically when it is marked do not call, paused, do not email, set to Email allowed No, given another working email or trashed (today: a red warning on the record; remove it in Instantly by hand). | 2.8 | user to decide; 2.9 or later |
 | Closing a campaign row on unsubscribe publishes no live event; an open record keeps the campaign line until its next refresh. | 2.8 | with a removal timeline row |
@@ -67,6 +67,10 @@ Same-instant races (two people acting on the same number within the same second)
 | Another lead with the same address marked do not email at the same instant as an add to a campaign is not locked by it, so the add can go through; the unsubscribe follow-up later removes the address from every campaign. | 2.8 |
 | Instantly accepts a lead and the CRM's transaction then fails: the two disagree until the next add, which records "Found in Instantly campaign …". | 2.8 |
 | Instantly is called inside the lead's transaction, so the row lock is held through timeouts and rate-limit waits; this is what stops a mark made meanwhile from slipping past the check. | 2.8 |
+| Gmail accepts the message but the CRM's commit then fails: the email went out with no timeline row. | 2.10 |
+| Gmail is called inside the lead's transaction (row lock held up to 15 s); on a timeout nothing is recorded and the rep is told to check Sent before resending, since Gmail may still have sent it. | 2.10 |
+| A Google grant issued on a connect that ends in `failed`, `no_send_scope` or `no_refresh` is not revoked; the rep sees it under their Google account's third-party access. | 2.10 |
+| Rotating `AUTH_SECRET` makes every stored Gmail permission unreadable; each rep connects again on their next send. | 2.10 |
 
 ## UI and layout
 
@@ -74,6 +78,7 @@ Same-instant races (two people acting on the same number within the same second)
 | --- | --- |
 | `/interested`'s Rep column does not wrap a long name with no spaces; long unbroken words in an organization name make the page about 25 px too wide at 1366 px. Real names are short, so it has not shown in use. | 2.4d, 2.7 |
 | Rows written in one transaction share a timestamp, so a call's do-not-call note and its disposition row can show in either order. | 2.2 |
+| The Interested table overflows sideways on desktop when a rep's display name is one long unbroken string (same fragility as the organization-name and Rep-column cases). | 2.10 |
 
 ## Not verified against the real service
 
@@ -87,6 +92,7 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | Instantly: the custom Authorization header sent on every delivery; real payload fields and timestamp format; `reply_text` line breaks; whether a "stop" reply also arrives as `lead_unsubscribed`; the retry policy; `leads/list` with `contacts` matching by address; what `DELETE /leads/{id}` removes; `/leads/add` counts for a lead already in the campaign; `custom_variables` accepted as sent; `website` taking a bare domain; the campaign list returning every status. | 2.7, 2.8 |
 | Real Postgres: advisory locks, `FOR UPDATE` order and deadlocks under concurrent load; multi-instance live delivery of paused-lead events; `live:smoke` against staging; a Server Action on one instance reaching another. Migrations 0001–0015 have applied cleanly on staging. | 1.10, 2.4b, 2.4d |
 | A real Excel Windows-1252 CSV file; `db:wipe` against real Postgres. | 1.4, 1.8 |
+| Google and Gmail: the real consent screen wording, a real refresh token, delivery, the copy in Sent, revocation, real error shapes, the Workspace admin's third-party app policy; dark mode and the 640–1023 px panel layering not checked by eye. | 2.10 |
 | Instantly add: `/leads/add` counts for a lead already in the campaign; whether the `custom_variables` keys are accepted; `website` as a bare domain; whether the campaign list returns campaigns of every status. (`campaigns:read` on the key was verified by the orchestrator on 2026-12-20.) | 2.8 |
 
 ## Tooling
@@ -97,6 +103,7 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | Next's `agentRules` / `agentUpgrade` are off. | 1.1 |
 | The e2e stub sign-in renames users to their address's local part, so tests create their own reps. | 1.6 |
 | Ctrl+C in `npm run test:watch` through the Vitest launcher is unverified. | 2.4d |
+| The `next dev` badge covers the phone compose panel's Send button in e2e runs; the spec clicks the button's left edge (no badge in production). | 2.10 |
 
 ## Open questions still waiting for the user
 
@@ -115,4 +122,5 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | Flaky export e2e test (`history.back()` racing the next navigation). | 2.4c |
 | Time-of-day flake in the click-to-call e2e test. | 2.4b |
 | Chrome pop-up window for calls replaced by the in-app dialer dock. | 2.6b |
+| `mailto:` links (any mail program, any account) replaced by in-app email from the rep's own Google Workspace mailbox. | 2.10 |
 | Common "stop" replies with footers or signatures not recognised. | 2.7 (second pass) |

@@ -1,0 +1,56 @@
+"use client";
+
+import { useRef } from "react";
+import type { LeadSummary } from "@/lib/lead-types";
+import { useEmailComposer } from "./email-composer";
+
+/**
+ * "Email" on the organization record and the lead slide-over (unit 2.10). It
+ * replaces the `mailto:` links of earlier units (docs/done/email.md rule 1):
+ * it opens the CRM's own compose panel (src/components/email/email-composer.tsx)
+ * and nothing outside the CRM.
+ *
+ * Not shown for a lead with no working email, one that may not be contacted
+ * (do not call, paused), one marked do not email or whose Email allowed is
+ * No, or one the viewer can't change. That is for people: the server refuses
+ * all of those anyway (src/server/email.ts).
+ *
+ * Pressed in the slide-over (a modal dialog, which would cover the docked
+ * panel and make it unusable), the slide-over closes first, as Call does for
+ * the JustCall dock.
+ */
+
+type EmailLead = Pick<LeadSummary, "id" | "organizationName" | "personName" | "workingEmail" | "outreachBlock" | "emailAllowed" | "doNotEmail"> & {
+  canEdit?: boolean;
+};
+
+export function EmailButton({ lead, className = "" }: { lead: EmailLead; className?: string }) {
+  const composer = useEmailComposer();
+  const ref = useRef<HTMLButtonElement>(null);
+  const email = lead.workingEmail?.trim();
+  if (!composer || !email || lead.outreachBlock || lead.emailAllowed === "no" || lead.doNotEmail || lead.canEdit === false) return null;
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      data-email-compose={lead.id}
+      onClick={() => {
+        ref.current?.closest("dialog")?.close();
+        composer.open({
+          leadId: lead.id,
+          organizationName: lead.organizationName,
+          toName: lead.personName?.trim() || null,
+          toEmail: email,
+        });
+      }}
+      className={`inline-flex min-h-10 items-center gap-2 rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash ${className}`}
+    >
+      <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+        <rect x="2" y="3.5" width="12" height="9" rx="1.5" />
+        <path d="m2.5 4.5 5.5 4.3 5.5-4.3" />
+      </svg>
+      Email
+    </button>
+  );
+}

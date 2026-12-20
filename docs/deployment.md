@@ -39,6 +39,29 @@ Values are copied from the developer's `.env` with the Railway CLI (`railway var
 
 The OAuth client must list one redirect URI per environment: `https://<app url>/api/auth/callback/google` for the production URL, the staging URL and `crm.properlypr.com`. Only `@properlypr.com` accounts can sign in; a new account waits as "pending" until an admin approves it.
 
+### Gmail send permission (unit 2.10)
+
+Email from the CRM (docs/architecture.md, "Email from the CRM (unit 2.10)") uses the same OAuth client and the same redirect URIs as sign-in: the Gmail permission trip comes back to `/api/auth/callback/google`, so no redirect URI has to be added. Prerequisites in Google Cloud, on the project that owns the OAuth client:
+
+1. The **Gmail API** is enabled (APIs & Services → Library → Gmail API → Enable).
+2. The OAuth consent screen is **Internal** (only properlypr.com accounts) and lists the scope `https://www.googleapis.com/auth/gmail.send` under Data access. No other Gmail scope is used.
+3. In the Workspace admin console, the third-party app access policy doesn't block the CRM's OAuth client from Gmail (Security → Access and data control → API controls). If it does, reps see Google's "access blocked" page on the permission screen.
+
+No new environment variable. The stored Google tokens are encrypted with a key derived from `AUTH_SECRET` (HKDF-SHA256, AES-256-GCM), so changing `AUTH_SECRET` makes every stored Gmail permission unreadable: each rep is asked to connect Google again on their next send, and nothing else breaks. `AUTH_URL` must be set (it already must be for sign-in): the permission trip builds its return address from it.
+
+`GOOGLE_API_BASE_URL` is for the automated tests only (it points the CRM at the fake Google under `/api/test/google`) and is ignored unless test routes are enabled. Never set it on Railway.
+
+Checking it on staging (use a lead whose working email is a mailbox you can read):
+
+1. Open the lead's record and press **Email**. The compose panel opens with From your properlypr.com address ("Gmail not connected") and To the lead's working email. Write a subject and message and press **Connect Google**.
+2. Google shows its permission screen once, for your signed-in account, asking to "Send email on your behalf". Allow it. You come back to the same page, the panel reopens with what you wrote and says Gmail is connected.
+3. Press **Send**. "Email sent to <address> from your Gmail." shows, the timeline gets "Email sent by <you>: “<subject>”" without a refresh (check in a second window too), and the email arrives in the lead's mailbox from your address. A copy is in your Gmail **Sent** folder.
+4. Send a second email: no Google screen this time.
+5. On the permission screen in step 2, choosing another Google account (a personal Gmail, or a colleague's) is refused with "That wasn't the Google account you signed in to the CRM with…", nothing is stored, and the CRM gives back Google's grant for that account (unless that account has connected its own Gmail to the CRM). Try it once.
+6. Settings → Users (admin) shows "Gmail connected <date>" for you. Settings → Sending email → Disconnect Gmail: the CRM no longer appears at myaccount.google.com/permissions, and the next send asks for permission again.
+7. Remove the CRM's access at myaccount.google.com/permissions without disconnecting in the CRM, then send: the panel says Google no longer lets the CRM send and offers "Connect Google again"; nothing is added to the timeline.
+8. Mark a test lead do not email: its record has no Email button. If the compose panel was already open on it, Send is refused with the do-not-email message.
+
 ## Release flow
 
 1. Every unit of work is committed on `staging` and pushed. Railway deploys it to the staging URL within about two minutes. The team checks it there against staging data.
@@ -231,3 +254,6 @@ Add to Instantly campaign (unit 2.8; needs `campaigns:read` on the key), checkin
 - Add to Instantly campaign (unit 2.8) only adds. A lead marked do not call, paused, marked do not email by hand, set to Email allowed No, given another working email or moved to Trash after it was added stays in the Instantly campaign, and Instantly keeps emailing it (the old address, if the working email changed); only an unsubscribe reported by Instantly takes it out. The record says so in red under the campaign; remove it in Instantly by hand.
 - An address that unsubscribed stays refused for campaigns while any lead with it (Trash included) is do not email, and for good if Instantly reported the unsubscribe before any lead had it (the Review item counts, open or resolved). Clearing do not email on one lead doesn't lift it while another lead with the address is still marked, and the CRM has no way to lift an address-only unsubscribe; that would need a new admin action.
 - What JustCall does with an update's empty `last_name` or `email`, and whether a contact created "for all agents" is one contact or one per agent, are not documented and were not tried against the real account (only read-only requests were); check them with the staging steps above. An update's note is **added** to the contact's notes (seen live, 2026-12-20); unit 2.4c sends one only when the contact's newest note says something else. That an update with no note leaves the notes alone, and the order JustCall lists notes in, are checked by step 3 above.
+- Email from the CRM (unit 2.10) was built and tested against a fake Google only; the real permission screen, Gmail's answers and the copy in Sent are checked by the "Gmail send permission" staging steps above. The CRM keeps who, when, from, to, subject and Gmail's message and thread ids, not the message text (that is in the rep's Sent folder). Replies aren't read.
+- If Gmail doesn't answer within 15 seconds, the CRM records nothing and tells the rep to check their Sent folder before sending again: Gmail may still have sent it.
+- An address that unsubscribed from Instantly (see the limit above) is also refused for single emails from the CRM, the same way, until address-level suppression is decided.

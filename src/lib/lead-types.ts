@@ -77,6 +77,9 @@ export interface LeadSummary {
  * admin cleared do not email, with the reason as the note.
  * "instantly_campaign_add": someone added the lead to an Instantly campaign
  * from the CRM (unit 2.8); the note's first line names the campaign.
+ * "email_sent": someone sent the lead an email from the CRM through their own
+ * Google Workspace mailbox (unit 2.10); the note's first line is the subject,
+ * the second says from and to which address.
  */
 export type TimelineKind =
   | "status_change"
@@ -90,7 +93,8 @@ export type TimelineKind =
   | "justcall_call"
   | "instantly_event"
   | "dne_cleared"
-  | "instantly_campaign_add";
+  | "instantly_campaign_add"
+  | "email_sent";
 
 /** Where a timeline entry came from. `instantly` (unit 2.7): Instantly.ai's webhook. */
 export type TimelineSource = "manual" | "justcall" | "import" | "n8n" | "instantly";

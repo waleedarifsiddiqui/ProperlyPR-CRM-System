@@ -120,6 +120,13 @@
       "when": 1797781325363,
       "tag": "0016_instantly_campaigns",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797785106762,
+      "tag": "0017_gmail_send",
+      "breakpoints": true
     }
   ]
 }

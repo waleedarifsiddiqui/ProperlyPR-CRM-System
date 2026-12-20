@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { GmailConnection } from "@/components/settings/gmail-connection";
 import { PendingCount } from "@/components/settings/pending-count";
 import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { ROLE_LABEL } from "@/lib/user-types";
 import { requireUser } from "@/server/auth";
+import { getMyGmailConnection } from "@/server/gmail-connect";
 import { canAssignReps } from "@/server/lead-access";
 import { getPendingUserCount } from "@/server/user-admin";
 
@@ -30,7 +32,7 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const pending = admin ? await getPendingUserCount() : null;
+  const [pending, gmail] = await Promise.all([admin ? getPendingUserCount() : Promise.resolve(null), getMyGmailConnection()]);
 
   return (
     <div className="mt-6 grid gap-4 md:grid-cols-2">
@@ -95,6 +97,9 @@ async function SettingsIndex() {
           <dd>{canAssignReps(user) ? "Yes" : "No, ask an admin"}</dd>
         </dl>
       </section>
+
+      {/* Unit 2.10: the person's own permission to send from their Gmail, and Disconnect. */}
+      <GmailConnection initial={gmail} />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { startTransition, useId, useOptimistic, useRef, useState } from "react";
+import { parseEmailSentNote } from "@/lib/email";
 import type { LeadSummary, TimelineEntry } from "@/lib/lead-types";
 import { PIPELINE_ORDER, STATUS_META, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
@@ -338,7 +339,8 @@ export function LeadNoteForm({
  * The lead's timeline, newest first: status changes, notes, rep changes,
  * edits, Trash and restore, do-not-call being cleared (with the reason),
  * exports to JustCall (unit 2.4), calls started through JustCall (unit 2.6),
- * and Instantly's email events and do not email being cleared (unit 2.7).
+ * Instantly's email events and do not email being cleared (unit 2.7), and
+ * emails sent from the CRM through the sender's Gmail (unit 2.10).
  */
 export function LeadTimeline({ entries, headingId }: { entries: TimelineEntry[]; headingId: string }) {
   return (
@@ -383,6 +385,11 @@ function TimelineItem({ entry }: { entry: TimelineEntry }) {
     const [first, ...rest] = (entry.note ?? "Added to an Instantly campaign").split("\n");
     what = `${first} by ${who}`;
     note = rest.join("\n").trim() || null;
+  } else if (entry.kind === "email_sent") {
+    // Unit 2.10: "Email sent by Sehar: “Subject”", then "From sehar@… to maria@…".
+    const { subject, rest } = parseEmailSentNote(entry.note);
+    what = `Email sent by ${who}: “${subject}”`;
+    note = rest;
   } else if (entry.kind === "dne_cleared") {
     what = `${who} cleared do not email`;
   } else if (entry.kind === "note") {

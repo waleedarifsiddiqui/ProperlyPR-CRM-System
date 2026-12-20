@@ -328,7 +328,7 @@ test("Mark do not call asks first, flags the lead, and Undo keeps the flag", asy
   await expect(toasts(page)).toContainText(`Marked ${lead.name} do not call.`);
   await expect(status).toHaveValue("do_not_call");
   await expect(page.getByRole("note", { name: "Do not call" })).toBeVisible();
-  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"], [data-click-to-call]')).toHaveCount(0);
+  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"], [data-click-to-call], [data-email-compose]')).toHaveCount(0);
   const entry = page.getByRole("list", { name: "Timeline" }).getByRole("listitem").filter({ hasText: "Asked us never to call again" });
   await expect(entry).toContainText(/moved it from Voicemail to\s*Do not call/);
   await expectNoHorizontalOverflow(page);
@@ -339,7 +339,7 @@ test("Mark do not call asks first, flags the lead, and Undo keeps the flag", asy
   await expect(status).toHaveValue("voicemail");
   await expect(page.getByRole("note", { name: "Do not call" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Status and work" })).toContainText("Yes, never contact them");
-  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"], [data-click-to-call]')).toHaveCount(0);
+  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"], [data-click-to-call], [data-email-compose]')).toHaveCount(0);
 
   // And it is left out of Download CSV.
   const download = await page.request.get(`/api/leads/export?q=${encodeURIComponent(lead.name)}`);

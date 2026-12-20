@@ -67,8 +67,8 @@ function toasts(page: Page) {
   return page.getByRole("region", { name: "Notifications" });
 }
 
-/** Anything that could contact the lead: the old links, and the Call button (unit 2.6). */
-const contactLinks = 'a[href^="tel:"], a[href^="mailto:"], a[href^="sms:"], [data-click-to-call]';
+/** Anything that could contact the lead: the old links, the Call button (unit 2.6) and the Email button (unit 2.10). */
+const contactLinks = 'a[href^="tel:"], a[href^="mailto:"], a[href^="sms:"], [data-click-to-call], [data-email-compose]';
 
 test("a hand-added organization with a do-not-call lead's number is paused until it is resolved on Review", async ({
   page,

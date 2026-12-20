@@ -1,6 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 import {
   E2E_ADMIN_EMAIL,
+  E2E_GOOGLE_API_BASE_URL,
+  E2E_GOOGLE_CLIENT_ID,
+  E2E_GOOGLE_CLIENT_SECRET,
   E2E_INSTANTLY_API_BASE_URL,
   E2E_INSTANTLY_API_KEY,
   E2E_JUSTCALL_API_BASE_URL,
@@ -101,6 +104,14 @@ export default defineConfig({
       // developer's .env, so the e2e run never calls the real API.
       INSTANTLY_API_KEY: E2E_INSTANTLY_API_KEY,
       INSTANTLY_API_BASE_URL: E2E_INSTANTLY_API_BASE_URL,
+      // Email from the CRM (unit 2.10): a test-only OAuth client, and Google's
+      // consent screen, token endpoint and Gmail API replaced by the fake at
+      // /api/test/google (src/server/google-api.ts honours the base URL only
+      // where the test routes are on). These win over the developer's .env,
+      // so the e2e run never reaches Google.
+      GOOGLE_CLIENT_ID: E2E_GOOGLE_CLIENT_ID,
+      GOOGLE_CLIENT_SECRET: E2E_GOOGLE_CLIENT_SECRET,
+      GOOGLE_API_BASE_URL: E2E_GOOGLE_API_BASE_URL,
     },
   },
 });

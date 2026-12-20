@@ -12,8 +12,8 @@ import { expectNoHorizontalOverflow, signInAs, signInAsAdmin } from "./helpers/a
  *   as Instantly does.
  * - With the lead's record open, a reply moves the status to Email requested
  *   and lands on the timeline as Instantly, without a reload.
- * - An unsubscribe marks the lead do not email: the Email (mailto:) link
- *   disappears and the record says why, live; the address is removed from the
+ * - An unsubscribe marks the lead do not email: the Email button (the
+ *   CRM's own compose panel since unit 2.10; never a mailto: link) disappears and the record says why, live; the address is removed from the
  *   fake's campaigns. The admin can clear the mark with a reason.
  * - A rep sees "Admins only" on Settings → Instantly.
  * - Nothing scrolls sideways at any step.
@@ -89,7 +89,9 @@ test("an admin connects Instantly; a reply and an unsubscribe land live on the o
   await page.evaluate(() => {
     (window as unknown as { __noReload?: boolean }).__noReload = true;
   });
-  const mailto = page.locator('a[href^="mailto:"]');
+  // Unit 2.10: the Email button opens the CRM's own compose panel; there is no mailto: link at all.
+  await expect(page.locator('a[href^="mailto:"]')).toHaveCount(0);
+  const mailto = page.locator("[data-email-compose]");
   await expect(mailto).toHaveCount(1);
   await expect(page.locator('[data-do-not-email="no"]')).toBeVisible();
 
@@ -120,7 +122,7 @@ test("an admin connects Instantly; a reply and an unsubscribe land live on the o
   await deliver(page, { ...base, timestamp: new Date().toISOString(), event_type: "email_opened", step: 1, variant: 1 });
   await expect(timeline).toContainText("Instantly: Email opened");
 
-  // An unsubscribe: do not email, no mailto: link, live.
+  // An unsubscribe: do not email, no Email button, live.
   const [unsubscribe] = await deliver(page, { ...base, timestamp: new Date().toISOString(), event_type: "lead_unsubscribed" });
   expect(unsubscribe.body).toMatchObject({ ok: true, outcome: "processed" });
   await expect(page.locator('[data-do-not-email="yes"]')).toContainText(/^Do not email · unsubscribed on /);
@@ -143,7 +145,7 @@ test("an admin connects Instantly; a reply and an unsubscribe land live on the o
     )
     .toBe(0);
 
-  // The admin clears it, with a reason; the link comes back.
+  // The admin clears it, with a reason; the Email button comes back.
   await page.getByRole("button", { name: "Clear do not email" }).click();
   await page.getByLabel("Reason (required)").fill("They wrote back asking for the brochure");
   await expectNoHorizontalOverflow(page);
