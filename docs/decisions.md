@@ -79,6 +79,15 @@ The user sent these as one message ("Please proceed based on the following decis
 
 Orchestrator's reading (not the user's words):
 - Email: individual email from the lead record goes through the rep's own Google Workspace mailbox (Gmail API); campaigns and sequences are Instantly's job (roadmap phase 2b). Closes the "email sending provider" question.
+## Instantly (phase 2b), answers of 2026-12-20 (user's words in quotes)
+
+Asked by the orchestrator before unit 2.7; the user chose phase 2b over 3.1 ("phase 2b").
+
+- Plan: "we have hypergrowth". So Instantly's webhooks are available and 2.7 uses them (polling only as a fallback).
+- Status on a real reply: the orchestrator proposed Email requested ("a reply can be 'no thanks'; a rep upgrades it to Interested after reading"), with Instantly's own "interested" label mapping to Interested. User: "yes do that".
+- Where replies are answered from: the orchestrator proposed Instantly's mailbox for campaign threads (the address that sent the campaign) and Google Workspace for everything else. User: "sure".
+- Campaigns shown on "Add to campaign": "if a campaign is shared between two reps show them that if not then individual, admins assign it". Orchestrator's reading: a campaign has assigned reps, set by admins in the CRM; a rep sees the campaigns assigned to them (shared or individual); admins see all.
+- API key: `INSTANTLY_API_KEY` in `.env` and the hosts' variables only, never in the repo.
 - File storage: the choice is delegated to the orchestrator; the pick and its reasons are in roadmap unit 3.6 and will be confirmed with the user when that unit is briefed.
 - Priority: phase 2 (JustCall) finishes before 3.1 Tasks and reminders and 3.2 Notifications; the "pull 3.1/3.2 forward" question is closed.
 - Duplicates: a potential duplicate is a Review item for a person to verify; the CRM never merges on its own. Open point for the user: the CSV import (1.4) treats a row with the same EIN, or the same name and domain, as the same organization and updates it in place (filling empty fields only). Asked 2026-12-19 after a comparison with HubSpot, Salesforce, Pipedrive, Close and Zoho (all update the existing record on an exact unique-key match and reserve "duplicate" for partial matches), the user chose option "a": keep as built. So: an exact match (same EIN, or same name and domain) updates the existing organization in place, filling empty fields only, never clearing do-not-call, never changing the rep; a partial match (same name only, same domain only, same phone, or an EIN match with a different name) is never merged and becomes a Review item (units 2.3c and 3.4).
