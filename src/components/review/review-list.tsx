@@ -173,7 +173,9 @@ function describe(item: ReviewItemView): string {
         ? `The phone "${String(d.phone ?? "")}" isn't a 10-digit US number.`
         : d.addedBy === "hand"
           ? "It was added without a phone number."
-          : "The file had no phone number.";
+          : d.addedBy === "n8n"
+            ? "N8N sent it without a phone number."
+            : "The file had no phone number.";
     case "dnc_phone":
       return describeDncPhone(item);
     case "possible_duplicate": {
@@ -267,6 +269,8 @@ function dncMarkHeadline(mark: DncMarkView): string {
 
 /** Where an item came from: the import's file and row, or who added or edited it by hand (unit 2.3c). */
 function sourceOf(d: Record<string, unknown>): string | null {
+  // Unit 2.5: an N8N push ("Added by N8N (Prospect research)").
+  if (d.addedBy === "n8n") return `Added by ${typeof d.addedByName === "string" ? d.addedByName : "N8N"}, `;
   if (typeof d.fileName === "string") return `From ${d.fileName}${typeof d.line === "number" ? `, row ${d.line}` : ""}, `;
   if (d.addedBy === "hand") {
     return `Added by hand${typeof d.addedByName === "string" ? ` by ${d.addedByName}` : ""}${d.fromCallId ? " from a call" : ""}, `;

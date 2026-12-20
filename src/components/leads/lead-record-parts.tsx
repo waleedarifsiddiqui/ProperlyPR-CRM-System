@@ -359,7 +359,9 @@ export function LeadTimeline({ entries, headingId }: { entries: TimelineEntry[];
 }
 
 function TimelineItem({ entry }: { entry: TimelineEntry }) {
-  const who = entry.actorName ?? (entry.source === "import" ? "Import" : entry.source === "justcall" ? "JustCall" : "The CRM");
+  const who =
+    entry.actorName ??
+    (entry.source === "import" ? "Import" : entry.source === "justcall" ? "JustCall" : entry.source === "n8n" ? "N8N" : "The CRM");
   let what: React.ReactNode;
   if (entry.kind === "note") {
     what = `${who} added a note`;

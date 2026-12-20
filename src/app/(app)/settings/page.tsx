@@ -58,6 +58,18 @@ async function SettingsIndex() {
         </section>
       )}
 
+      {admin ? (
+        <Link
+          href="/settings/n8n"
+          className="group flex min-w-0 flex-col gap-1 rounded-panel border border-ruling bg-sheet px-5 py-4 hover:border-copy"
+        >
+          <span className="text-lg font-bold group-hover:underline group-hover:underline-offset-2">N8N</span>
+          <span className="text-[0.9375rem] leading-relaxed text-copy">
+            Keys for the N8N workflows that add research: create one per workflow, revoke it, see the latest pushes.
+          </span>
+        </Link>
+      ) : null}
+
       <section aria-labelledby="you-card" className="rounded-panel bg-sheet px-5 py-4">
         <h2 id="you-card" className="text-lg font-bold">
           Your access

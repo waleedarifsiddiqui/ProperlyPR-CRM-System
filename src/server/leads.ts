@@ -219,6 +219,7 @@ function toTimeline(row: {
   createdAt: Date;
   actorName: string | null;
   actorEmail: string | null;
+  actorLabel: string | null;
 }): TimelineEntry {
   return {
     id: row.id,
@@ -227,7 +228,7 @@ function toTimeline(row: {
     toStatus: row.toStatus,
     note: row.note,
     source: row.source,
-    actorName: row.actorEmail ? displayName({ name: row.actorName, email: row.actorEmail }) : null,
+    actorName: row.actorEmail ? displayName({ name: row.actorName, email: row.actorEmail }) : row.actorLabel,
     at: row.createdAt.toISOString(),
   };
 }
@@ -278,6 +279,7 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
       createdAt: leadStatusHistory.createdAt,
       actorName: actors.name,
       actorEmail: actors.email,
+      actorLabel: leadStatusHistory.actorLabel,
     })
     .from(leadStatusHistory)
     .leftJoin(actors, eq(leadStatusHistory.changedById, actors.id))
@@ -344,6 +346,7 @@ export async function getToday({ now = new Date() }: Clock = {}): Promise<TodayD
         createdAt: leadStatusHistory.createdAt,
         actorName: actors.name,
         actorEmail: actors.email,
+        actorLabel: leadStatusHistory.actorLabel,
       })
       .from(leadStatusHistory)
       .innerJoin(leads, eq(leadStatusHistory.leadId, leads.id))
@@ -368,7 +371,7 @@ export async function getToday({ now = new Date() }: Clock = {}): Promise<TodayD
         fromStatus: c.fromStatus,
         toStatus: c.toStatus,
         note: c.note,
-        actorName: c.actorEmail ? displayName({ name: c.actorName, email: c.actorEmail }) : null,
+        actorName: c.actorEmail ? displayName({ name: c.actorName, email: c.actorEmail }) : c.actorLabel,
         source: c.source,
         at: c.createdAt.toISOString(),
       }),
@@ -401,11 +404,44 @@ export type LeadChange = (current: typeof leads.$inferSelect) => {
  * rep set the disposition in JustCall), but it can never clear do-not-call:
  * `clearDoNotCall` is refused for it like for any non-admin.
  */
-export interface SystemActor {
+export interface JustCallActor {
   system: "justcall";
 }
 
-export const JUSTCALL_ACTOR: SystemActor = Object.freeze({ system: "justcall" });
+/**
+ * An N8N workflow's push (unit 2.5, src/server/n8n.ts), authenticated by its
+ * key. Its timeline rows have no `changedById`, `source: "n8n"` and
+ * `actorLabel` "N8N (workflow name)". Stricter than JustCall: it may only add
+ * notes and fill the contact's empty fields (`N8N_LEAD_COLUMNS`); a change
+ * that sets the status, the rep, do-not-call or anything else is refused here
+ * (done rules n8n.md 1, 2 and 4), whatever its caller asked for.
+ */
+export interface N8nActor {
+  system: "n8n";
+  /** The `n8n_keys` row the push came with. */
+  keyId: string;
+  /** "N8N (Prospect research)": the author shown on the timeline. */
+  label: string;
+}
+
+/** An integration acting without a session. */
+export type SystemActor = JustCallActor | N8nActor;
+
+export const JUSTCALL_ACTOR: JustCallActor = Object.freeze({ system: "justcall" });
+
+/** The lead columns an N8N push may set (and only while they are empty; the caller checks that). */
+export const N8N_LEAD_COLUMNS: ReadonlySet<string> = new Set([
+  "personName",
+  "contactRole",
+  "phone",
+  "workingEmail",
+  "publishedEmailCandidate",
+]);
+
+/** The author shown for an integration's change: "JustCall", or "N8N (workflow name)". */
+export function systemActorLabel(actor: SystemActor): string {
+  return actor.system === "n8n" ? actor.label : "JustCall";
+}
 
 /** A person (signed in, approved) or an integration. */
 export type Actor = CurrentUser | SystemActor;
@@ -485,6 +521,19 @@ export async function applyLeadChangeInTx(
   if (options.doNotCallOnly && (organizationRep !== undefined || Object.keys(set).some((k) => k !== "doNotCall"))) {
     throw new Error("A do-not-call-only change may only set doNotCall.");
   }
+  // An integration never changes who the lead belongs to (JustCall acts for
+  // the rep who called; N8N only adds information).
+  if (system && (organizationRep !== undefined || "assignedRepId" in set)) {
+    throw new ForbiddenError("An integration can't change the rep.");
+  }
+  // N8N (unit 2.5, done rule n8n.md 1): notes and the contact's fields only.
+  if (system && user.system === "n8n") {
+    const refused = Object.keys(set).filter((k) => !N8N_LEAD_COLUMNS.has(k));
+    if (refused.length) throw new ForbiddenError(`N8N can't change ${refused.join(", ")}.`);
+    if (history && history.kind !== "note" && history.kind !== "edit") {
+      throw new ForbiddenError("N8N can only add notes and fill empty fields.");
+    }
+  }
   if (!history) return { previousAssignedRepId: lead.assignedRepId, row: null };
 
   // Sticky: nothing clears the do-not-call flag once set (docs/architecture.md),
@@ -510,7 +559,7 @@ export async function applyLeadChangeInTx(
     // The entry that turns the flag on is the one the Do Not Call section reads.
     .values({
       ...history,
-      ...(system ? { source: user.system } : {}),
+      ...(system ? { source: user.system, actorLabel: user.system === "n8n" ? user.label : null } : {}),
       leadId,
       changedById: system ? null : user.id,
       marksDoNotCall: !lead.doNotCall && doNotCall,
@@ -534,8 +583,9 @@ export async function applyLeadChangeInTx(
       organizationName: current.orgName,
       phone: set.phone !== undefined ? set.phone : lead.phone,
       markedById: system ? null : user.id,
-      markedByName: system ? "JustCall" : (displayName(user) ?? "Someone"),
-      via: row.source,
+      markedByName: system ? systemActorLabel(user) : (displayName(user) ?? "Someone"),
+      // N8N can't turn the flag on (refused above); JustCall and people can.
+      via: row.source === "n8n" ? "manual" : row.source,
       at: row.createdAt,
     });
     if (paused.length) return { previousAssignedRepId: lead.assignedRepId, row, paused };
@@ -594,8 +644,9 @@ export async function publishAppliedChange(
     fromStatus: outcome.row.fromStatus,
     toStatus: outcome.row.toStatus,
     note: outcome.row.note,
-    // An integration's change has no author; screens show its source ("JustCall").
-    actorName: isSystemActor(user) ? null : displayName(user),
+    // JustCall's change has no author; screens show its source ("JustCall").
+    // N8N's is named by its workflow: "N8N (Prospect research)" (unit 2.5).
+    actorName: isSystemActor(user) ? (user.system === "n8n" ? user.label : null) : displayName(user),
     source: outcome.row.source,
     at: outcome.row.createdAt.toISOString(),
   };

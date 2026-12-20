@@ -146,6 +146,7 @@ export async function loadChangeEntry(
       createdAt: leadStatusHistory.createdAt,
       actorName: actors.name,
       actorEmail: actors.email,
+      actorLabel: leadStatusHistory.actorLabel,
     })
     .from(leadStatusHistory)
     .leftJoin(actors, eq(leadStatusHistory.changedById, actors.id))
@@ -160,7 +161,7 @@ export async function loadChangeEntry(
     fromStatus: row.fromStatus,
     toStatus: row.toStatus,
     note: row.note,
-    actorName: row.actorEmail ? displayName({ name: row.actorName, email: row.actorEmail }) : null,
+    actorName: row.actorEmail ? displayName({ name: row.actorName, email: row.actorEmail }) : row.actorLabel,
     source: row.source,
     at: row.createdAt.toISOString(),
   };

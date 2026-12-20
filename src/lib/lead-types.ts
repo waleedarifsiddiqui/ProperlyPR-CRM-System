@@ -79,7 +79,8 @@ export interface TimelineEntry {
   fromStatus: LeadStatus | null;
   toStatus: LeadStatus;
   note: string | null;
-  source: "manual" | "justcall" | "import";
+  source: "manual" | "justcall" | "import" | "n8n";
+  /** A person's name, or "N8N (workflow name)" for an N8N push (unit 2.5); null for JustCall and imports. */
   actorName: string | null;
   /** ISO instant. */
   at: string;
@@ -123,7 +124,7 @@ export interface ChangeEntry {
   note: string | null;
   actorName: string | null;
   /** Where the change came from (unit 2.1): `justcall` for the JustCall webhook, whose changes have no author. */
-  source?: "manual" | "justcall" | "import";
+  source?: "manual" | "justcall" | "import" | "n8n";
   at: string;
 }
 

@@ -33,12 +33,13 @@ import {
   type RepMatch,
   type TeamCandidate,
 } from "@/lib/org-import";
+import { toCsv, type OrganizationCsvColumn } from "@/lib/csv";
 import { formatPhone } from "@/lib/phone";
 import { requireUser, type CurrentUser } from "@/server/auth";
-import { InvalidInputError } from "./errors";
+import { InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadsImported, type ReassignedLead } from "./events";
 import { canEditLead, type Viewer } from "./lead-access";
-import { applyLeadChangeInTx, displayName, type Tx } from "./leads";
+import { applyLeadChangeInTx, displayName, type Actor, type N8nActor, type Tx } from "./leads";
 import { pauseLeadsSharingPhone } from "./outreach";
 import { missingPhoneReview, sharedPhoneReview, type PhoneSharer, type ReviewPlan } from "./record-checks";
 
@@ -96,12 +97,50 @@ const LOOKUP_CHUNK = 1000;
 /** Serialises imports, so two at once can't both create the same organization. */
 const IMPORT_LOCK = sql`select pg_advisory_xact_lock(hashtext('properlypr:organization-import'))`;
 
+/**
+ * Takes the import lock for the rest of `tx`. N8N's `fill` checks its EIN and
+ * domain against other organizations under it, before `importN8nOrganizationInTx`
+ * takes it again (a transaction may hold it more than once).
+ */
+export async function takeImportLock(tx: Tx): Promise<void> {
+  await tx.execute(IMPORT_LOCK);
+}
+
 type Reader = Database | Tx;
 
 export interface ImportInput {
   fileName: string;
   text: string;
 }
+
+/**
+ * Who an import is by (unit 2.5): a person uploading a file, or an N8N
+ * workflow pushing one organization (src/server/n8n.ts). Both go through the
+ * same planning and writing; the origin only decides the author of the rows,
+ * how the batch, the timeline notes and the Review items name where they came
+ * from, and whose rules the planning applies.
+ */
+type ImportOrigin =
+  | { kind: "file"; user: CurrentUser; fileName: string }
+  | { kind: "n8n"; actor: N8nActor; workflowName: string };
+
+/**
+ * N8N has no rep and no lists of its own: planning sees every organization,
+ * as an admin's import does, so an organization already in the CRM is filled
+ * in (empty fields only) whoever it belongs to. N8N's rows carry no rep, no
+ * status and no do-not-call (src/server/n8n.ts refuses those fields), so
+ * nothing is assigned or marked.
+ */
+const N8N_VIEWER: Viewer = Object.freeze({ id: "00000000-0000-0000-0000-000000000000", role: "admin" as const });
+
+const actorOf = (origin: ImportOrigin): Actor => (origin.kind === "file" ? origin.user : origin.actor);
+/** The person behind the rows, for `changedById` and the batch; N8N has none. */
+const personIdOf = (origin: ImportOrigin): string | null => (origin.kind === "file" ? origin.user.id : null);
+const authorNameOf = (origin: ImportOrigin): string =>
+  origin.kind === "file" ? (displayName(origin.user) ?? "Someone") : origin.actor.label;
+/** What the batch row calls the import. */
+const batchNameOf = (origin: ImportOrigin): string =>
+  origin.kind === "file" ? origin.fileName : `N8N: ${origin.workflowName}`;
 
 interface ExistingOrg {
   id: string;
@@ -288,7 +327,15 @@ const repLabel = (repName: string, rep: RepMatch) =>
 async function planImport(
   db: Reader,
   text: string,
-  opts: { team: TeamCandidate[]; viewer: Viewer },
+  opts: {
+    team: TeamCandidate[];
+    viewer: Viewer;
+    /**
+     * Unit 2.5 (an N8N `fill`): the organization the row is for, already
+     * found by the caller. The row is matched to it alone, not by its keys.
+     */
+    pinned?: ExistingOrg | null;
+  },
 ): Promise<Plan & { parsed: ReturnType<typeof parseOrganizationsCsv> }> {
   const parsed = parseOrganizationsCsv(text);
   const actions: Plan["actions"] = new Map();
@@ -344,9 +391,9 @@ async function planImport(
   // 3. Organizations already in the CRM (oldest first, so the oldest wins).
   const existingIndex = new OrgIndex<ExistingOrg>();
   const lookup: OrgKeys[] = [...targets.map((t) => t.org), ...skippedDnc.map((row) => row.organization)];
-  for (const org of parsed.blocked ? [] : await loadExisting(db, lookup)) existingIndex.add(org);
+  for (const org of parsed.blocked || opts.pinned ? [] : await loadExisting(db, lookup)) existingIndex.add(org);
   for (const target of targets) {
-    const match = existingIndex.find(target.org);
+    const match = opts.pinned ?? existingIndex.find(target.org);
     if (match) {
       target.existing = match;
       // Another rep's organization (by its rep or its lead's): a rep's import
@@ -688,12 +735,20 @@ export async function previewOrganizationImport(input: ImportInput): Promise<Imp
 
 // --- Import ---------------------------------------------------------------------
 
-function importNote(fileName: string, t: Target): string {
+function importNote(origin: ImportOrigin, t: Target): string {
+  if (origin.kind === "n8n") return `Added from an N8N push (workflow "${origin.workflowName}").`;
   const lines = [t.line, ...t.mergedLines];
-  const parts = [`Imported from ${fileName} (${lines.length > 1 ? `rows ${lines.join(", ")}` : `row ${t.line}`}).`];
+  const parts = [`Imported from ${origin.fileName} (${lines.length > 1 ? `rows ${lines.join(", ")}` : `row ${t.line}`}).`];
   if (t.lead.importedStatus) parts.push(`Status in the file: ${t.lead.importedStatus}.`);
   if (t.lead.doNotCall) parts.push("Marked do not call: the file says not to call them.");
   return parts.join(" ");
+}
+
+/** "Updated from organizations.csv (row 5)." / "Updated by an N8N push (workflow "…")." */
+function updatedFrom(origin: ImportOrigin, line: number): string {
+  return origin.kind === "n8n"
+    ? `Updated by an N8N push (workflow "${origin.workflowName}").`
+    : `Updated from ${origin.fileName} (row ${line}).`;
 }
 
 /**
@@ -721,27 +776,137 @@ export async function importOrganizations(input: ImportInput): Promise<ImportRes
         "Every organization in this file already belongs to another rep, so there is nothing for you to import. An admin can import it.",
       );
     }
-    return writePlan(tx, user, fileName, plan);
+    return writePlan(tx, { kind: "file", user, fileName }, plan);
   });
 
-  const { reassigned, ...summary } = result;
+  const { reassigned, written: _written, ...summary } = result;
+  void _written;
   publishLeadsImported({ batchId: summary.batchId, reassigned });
   return summary;
 }
 
+// --- N8N (unit 2.5) ---------------------------------------------------------------
+
+/** One organization's fields from an N8N push, by the import's own column names. */
+export type N8nOrganizationRow = Partial<Record<OrganizationCsvColumn, string>>;
+
+/** What `importN8nOrganizationInTx` did to the one organization. */
+export interface N8nImportOutcome {
+  batchId: string;
+  organizationId: string;
+  leadId: string | null;
+  /** True when a new organization was created; false when one in the CRM was filled in. */
+  created: boolean;
+  /** The fields written (`ParsedOrganization` / `ParsedLead` keys); on an update, only ones that were empty. */
+  filled: string[];
+  /** The Review items added, by reason. */
+  reviewReasons: ReviewReason[];
+  /** The row as the import read it, for the caller's report (unreadable values come back null). */
+  parsed: { organization: ParsedOrganization; lead: ParsedLead; invalidPhone: string | null };
+}
+
+/** An organization (not in Trash) with its first lead, for `pinned`. */
+async function loadExistingById(db: Reader, organizationId: string): Promise<ExistingOrg | null> {
+  const [o] = await db
+    .select()
+    .from(organizations)
+    .where(and(eq(organizations.id, organizationId), isNull(organizations.deletedAt)))
+    .limit(1);
+  if (!o) return null;
+  const [lead] = await db
+    .select()
+    .from(leads)
+    .where(and(eq(leads.organizationId, o.id), isNull(leads.deletedAt)))
+    .orderBy(asc(leads.createdAt), asc(leads.id))
+    .limit(1);
+  return { id: o.id, name: o.name, ein: o.ein, domain: o.domain, assignedRepId: o.assignedRepId, row: o, lead: lead ?? null };
+}
+
+/**
+ * Unit 2.5 (done rules n8n.md 3 and 4): one organization from an N8N push, as
+ * a one-row CSV through the import's own reading, planning and writing, inside
+ * the caller's transaction (src/server/n8n.ts owns it, so the push's log row
+ * is written with the work). Behind the import's lock, like a file.
+ *
+ * - Without `organizationId` (`organization` messages): the CSV row's rules.
+ *   A new organization is New and unassigned; one with the same EIN, or the
+ *   same name and domain, is filled in (empty fields only). Every check that
+ *   makes Review items applies: no or unreadable phone, a phone shared with
+ *   other organizations or with a do-not-call lead (which pauses outreach).
+ * - With `organizationId` (`fill` messages): the row is for that organization
+ *   alone (the caller found it), filled in by the same rules.
+ *
+ * The batch row is named "N8N: workflow name" and carries the key's id, so it
+ * is never taken for a file upload; the timeline rows are by "N8N (workflow
+ * name)" and the Review items say "Added by N8N (workflow name)". The caller
+ * publishes after its commit (`publishLeadsImported`).
+ */
+export async function importN8nOrganizationInTx(
+  tx: Tx,
+  actor: N8nActor,
+  workflowName: string,
+  row: N8nOrganizationRow,
+  { organizationId = null }: { organizationId?: string | null } = {},
+): Promise<N8nImportOutcome | null> {
+  await tx.execute(IMPORT_LOCK);
+  const pinned = organizationId ? await loadExistingById(tx, organizationId) : null;
+  if (organizationId && !pinned) return null;
+  const columns = Object.keys(row).filter((c) => c !== "Organization") as OrganizationCsvColumn[];
+  const header: OrganizationCsvColumn[] = ["Organization", ...columns];
+  const text = toCsv(header, [[pinned ? pinned.name : (row.Organization ?? ""), ...columns.map((c) => row[c] ?? "")]]);
+  const plan = await planImport(tx, text, { team: [], viewer: N8N_VIEWER, pinned });
+  if (plan.parsed.blocked) throw new InvalidInputError(plan.parsed.blocked);
+  const target = plan.targets[0];
+  if (!target) {
+    throw new InvalidInputError(plan.invalid[0]?.errors.map((e) => e.message).join("; ") || "Nothing in the message can be used.");
+  }
+  // The organization is outside Trash but its lead isn't: a file would give
+  // it a new lead, but N8N only adds information (done rule n8n.md 2), so it
+  // doesn't bring back what a person put in Trash.
+  if (target.existing && !target.existing.lead) {
+    throw new NotFoundError("That organization's lead is in Trash. Restore it in the CRM first. Nothing was saved.");
+  }
+  const origin: ImportOrigin = { kind: "n8n", actor, workflowName };
+  const result = await writePlan(tx, origin, plan);
+  const written = result.written[0];
+  const parsedRow = plan.rows[0];
+  return {
+    batchId: result.batchId,
+    organizationId: written.organizationId,
+    leadId: written.leadId,
+    created: written.created,
+    filled: written.filled,
+    reviewReasons: written.reviewReasons,
+    parsed: { organization: parsedRow.organization, lead: parsedRow.lead, invalidPhone: parsedRow.invalidPhone },
+  };
+}
+
+/** What `writePlan` did to each organization the plan named. */
+interface WrittenTarget {
+  organizationId: string;
+  leadId: string | null;
+  created: boolean;
+  filled: string[];
+  reviewReasons: ReviewReason[];
+}
+
 async function writePlan(
   tx: Tx,
-  user: CurrentUser,
-  fileName: string,
+  origin: ImportOrigin,
   plan: Plan,
-): Promise<ImportResult & { reassigned: ReassignedLead[] }> {
+): Promise<ImportResult & { reassigned: ReassignedLead[]; written: WrittenTarget[] }> {
+  const fileName = batchNameOf(origin);
+  const actor = actorOf(origin);
+  const personId = personIdOf(origin);
   // Existing leads this import gives to a rep, for the live event (who must hide them).
   const reassigned: ReassignedLead[] = [];
+  const written: WrittenTarget[] = [];
   const [batch] = await tx
     .insert(importBatches)
     .values({
       fileName,
-      uploadedById: user.id,
+      uploadedById: personId,
+      n8nKeyId: origin.kind === "n8n" ? origin.actor.keyId : null,
       rowCount: plan.counts.total,
       importedCount: plan.counts.created + plan.counts.updated,
       reviewCount: plan.counts.reviewItems,
@@ -772,9 +937,10 @@ async function writePlan(
       kind: "status_change",
       fromStatus: null,
       toStatus: "new",
-      changedById: user.id,
-      source: "import",
-      note: importNote(fileName, t),
+      changedById: personId,
+      source: origin.kind === "n8n" ? "n8n" : "import",
+      actorLabel: origin.kind === "n8n" ? origin.actor.label : null,
+      note: importNote(origin, t),
       // The Do Not Call section reads when and why from this entry (unit 1.7).
       marksDoNotCall: t.lead.doNotCall,
       createdAt: now,
@@ -783,15 +949,28 @@ async function writePlan(
     return leadId;
   };
 
-  const reviewFor = (t: Target, organizationId: string, leadId: string | null) => {
+  // Where a Review item came from: the file and its row, or (unit 2.5) the
+  // N8N workflow, which Review shows as "Added by N8N (workflow name)".
+  const source =
+    origin.kind === "n8n"
+      ? {
+          batchId,
+          addedBy: "n8n",
+          addedByName: origin.actor.label,
+          n8nKeyId: origin.actor.keyId,
+          addedAt: now.toISOString(),
+        }
+      : null;
+  const reviewFor = (t: Target, organizationId: string, leadId: string | null, created: boolean, filled: string[]) => {
     for (const r of t.reviews) {
       items.push({
         organizationId,
         leadId,
         reason: r.reason,
-        details: { ...r.details, batchId, fileName, line: t.line },
+        details: { ...r.details, ...(source ?? { batchId, fileName, line: t.line }) },
       });
     }
+    written.push({ organizationId, leadId, created, filled, reviewReasons: t.reviews.map((r) => r.reason) });
   };
 
   // Existing organizations: fill in their empty fields, through the same
@@ -805,7 +984,7 @@ async function writePlan(
       if (t.lead.doNotCall && e.lead) {
         await applyLeadChangeInTx(
           tx,
-          user,
+          actor,
           e.lead.id,
           (current) =>
             current.doNotCall
@@ -835,19 +1014,24 @@ async function writePlan(
       await tx.update(organizations).set({ ...orgSet, updatedAt: now }).where(eq(organizations.id, e.id));
     }
     let leadId = e.lead?.id ?? null;
+    const filledKeys: string[] = Object.keys(orgSet);
     if (!leadId) {
       if (repId) await tx.update(organizations).set({ assignedRepId: repId, updatedAt: now }).where(eq(organizations.id, e.id));
       leadId = addLead(t, e.id, repId ?? org.assignedRepId);
+      filledKeys.push(
+        ...Object.keys(t.lead).filter((k) => t.lead[k as keyof ParsedLead] !== null && k !== "doNotCall" && k !== "emailAllowed"),
+      );
     } else {
       const assigned: { to: string | null } = { to: null };
-      const outcome = await applyLeadChangeInTx(tx, user, leadId, (current) => {
+      const outcome = await applyLeadChangeInTx(tx, actor, leadId, (current) => {
         const set = leadFill(t, current);
         const assign = repToAssign(t, org, current);
         const filled = Object.keys(set).filter((k) => k !== "doNotCall").map((k) => FIELD_WORDS[k] ?? k);
+        filledKeys.push(...Object.keys(set).filter((k) => k !== "doNotCall"));
         if (!filled.length && !set.doNotCall && !assign && !Object.keys(orgSet).length) return { set: {}, history: null };
         const orgWords = Object.keys(orgSet).map((k) => FIELD_WORDS[k] ?? k);
         const said = [
-          `Updated from ${fileName} (row ${t.line}).`,
+          updatedFrom(origin, t.line),
           filled.length || orgWords.length ? `Filled in: ${[...orgWords, ...filled].join(", ")}.` : null,
           set.doNotCall ? "Marked do not call: the file says not to call them." : null,
           assign && t.rep.kind === "matched" ? `Assigned to ${displayName(t.rep.user)}.` : null,
@@ -869,7 +1053,7 @@ async function writePlan(
         reassigned.push({ leadId, assignedRepId: assigned.to, previousAssignedRepId: outcome.previousAssignedRepId });
       }
     }
-    reviewFor(t, e.id, leadId);
+    reviewFor(t, e.id, leadId, false, filledKeys);
   }
 
   // New organizations and their leads.
@@ -879,13 +1063,17 @@ async function writePlan(
     const repId = t.rep.kind === "matched" ? t.rep.user.id : null;
     newOrgs.push({ id: organizationId, ...t.org, assignedRepId: repId, importBatchId: batchId });
     const leadId = addLead(t, organizationId, repId);
-    reviewFor(t, organizationId, leadId);
+    const filled = [
+      ...Object.keys(t.org).filter((k) => t.org[k as keyof ParsedOrganization] !== null),
+      ...Object.keys(t.lead).filter((k) => t.lead[k as keyof ParsedLead] !== null && k !== "doNotCall" && k !== "emailAllowed"),
+    ];
+    reviewFor(t, organizationId, leadId, true, filled);
   }
 
   // Skipped rows that say do not call, for organizations already in the CRM:
   // the rest of the row isn't imported, but the flag is set (done rules 2 and 5).
   for (const { row, existing } of plan.dncOnly) {
-    await applyLeadChangeInTx(tx, user, existing.lead!.id, (current) =>
+    await applyLeadChangeInTx(tx, actor, existing.lead!.id, (current) =>
       current.doNotCall
         ? { set: {}, history: null }
         : {
@@ -959,8 +1147,8 @@ async function writePlan(
       organizationId: lead.organizationId,
       organizationName: orgNames.get(lead.organizationId) ?? "",
       phone: lead.phone,
-      markedById: user.id,
-      markedByName: displayName(user) ?? "Someone",
+      markedById: personId,
+      markedByName: authorNameOf(origin),
       via: "import",
       at: now,
     });
@@ -978,7 +1166,11 @@ async function writePlan(
         .map((r) => (r.reason === "dnc_phone" ? { ...r, count: r.count - dropped } : r))
         .filter((r) => r.count > 0)
     : plan.reasons;
-  return { batchId, fileName, counts: { ...plan.counts, reviewItems: toInsert.length }, reasons, reassigned };
+  // Each organization's items as they were stored (an item dropped above isn't one).
+  for (const w of written) {
+    if (w.leadId && alreadyPaused.has(w.leadId)) w.reviewReasons = w.reviewReasons.filter((r) => r !== "dnc_phone");
+  }
+  return { batchId, fileName, counts: { ...plan.counts, reviewItems: toInsert.length }, reasons, reassigned, written };
 }
 
 // --- Batches --------------------------------------------------------------------
@@ -999,7 +1191,14 @@ export async function listImportBatches(includeId?: string | null): Promise<Impo
     importedCount: importBatches.importedCount,
   };
   const mine = user.role === "admin" ? undefined : eq(importBatches.uploadedById, user.id);
-  const rows = await db.select(columns).from(importBatches).where(mine).orderBy(desc(importBatches.createdAt)).limit(20);
+  // N8N pushes (unit 2.5) are one-organization batches; listing them would
+  // push the files people uploaded out of the 20. A link to one still works.
+  const rows = await db
+    .select(columns)
+    .from(importBatches)
+    .where(and(mine, isNull(importBatches.n8nKeyId)))
+    .orderBy(desc(importBatches.createdAt))
+    .limit(20);
   if (includeId && isUuid(includeId) && !rows.some((r) => r.id === includeId)) {
     rows.push(
       ...(await db

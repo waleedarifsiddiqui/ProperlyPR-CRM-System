@@ -136,7 +136,12 @@ export { LEAD_STATUSES, type LeadStatus };
 
 export const leadStatus = pgEnum("lead_status", LEAD_STATUSES);
 export const emailAllowed = pgEnum("email_allowed", ["yes", "no", "unknown"]);
-export const historySource = pgEnum("history_source", ["manual", "justcall", "import"]);
+/**
+ * Where a timeline entry came from. `n8n` (unit 2.5, migration `0014`): an N8N
+ * workflow's push to `POST /api/n8n/push`; the row has no `changedById` and
+ * carries "N8N (workflow name)" in `actorLabel`.
+ */
+export const historySource = pgEnum("history_source", ["manual", "justcall", "import", "n8n"]);
 /**
  * What a timeline entry records: a status change, a note, a change of rep, an
  * edit of the organization's or contact's details (unit 1.5), moving the
@@ -184,10 +189,79 @@ const softDelete = {
   deletedById: uuid("deleted_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
 };
 
+// --- N8N (unit 2.5; docs/architecture.md, "N8N endpoint") -------------------
+
+/**
+ * One key per N8N workflow, created and revoked by an admin (Settings → N8N).
+ * Only a SHA-256 hash of the key is stored; the key itself is shown once, when
+ * it is created. `keyPrefix` (the first characters) lets admins tell keys
+ * apart. A revoked key is kept, so its pushes in the log still name it.
+ */
+export const n8nKeys = pgTable(
+  "n8n_keys",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workflowName: text("workflow_name").notNull(),
+    /** SHA-256 of the whole key, hex. */
+    keyHash: text("key_hash").notNull().unique(),
+    /** The first characters of the key ("n8n_AbCdEf"), for display. */
+    keyPrefix: text("key_prefix").notNull(),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedById: uuid("revoked_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [index("n8n_keys_created_idx").on(table.createdAt)],
+);
+
+/**
+ * Every request to `POST /api/n8n/push`, refused ones included (a request
+ * with an unknown key has no `keyId`). `workflowName` is copied from the key,
+ * so the log reads on its own. A processed push's row is written in the same
+ * transaction as its work and keeps the answer (`response`), so a repeat with
+ * the same `idempotencyKey` under the same key within 24 hours gets the first
+ * answer without writing again.
+ */
+export const n8nPushLog = pgTable(
+  "n8n_push_log",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    keyId: uuid("key_id").references((): AnyPgColumn => n8nKeys.id, { onDelete: "set null" }),
+    workflowName: text("workflow_name"),
+    /** `note`, `signal`, `organization`, `fill`, or what the body said (null when unreadable). */
+    kind: text("kind"),
+    /** `processed`, `refused` or `error`. */
+    outcome: text("outcome").notNull(),
+    httpStatus: integer("http_status").notNull(),
+    /** What happened, in words. */
+    detail: text("detail"),
+    bodyBytes: integer("body_bytes"),
+    idempotencyKey: text("idempotency_key"),
+    organizationId: uuid("organization_id").references((): AnyPgColumn => organizations.id, { onDelete: "set null" }),
+    /** The JSON answer of a processed push, replayed for a repeated idempotency key. */
+    response: jsonb("response").$type<Record<string, unknown>>(),
+    /** The caller's address as the proxy reported it (x-forwarded-for), for refused attempts. */
+    ip: text("ip"),
+    ...timestamps,
+  },
+  (table) => [
+    index("n8n_push_log_created_idx").on(table.createdAt),
+    index("n8n_push_log_idempotency_idx").on(table.keyId, table.idempotencyKey),
+    check("n8n_push_log_outcome_known", sql`${table.outcome} IN ('processed', 'refused', 'error')`),
+  ],
+);
+
 export const importBatches = pgTable("import_batches", {
   id: uuid("id").primaryKey().defaultRandom(),
   fileName: text("file_name").notNull(),
   uploadedById: uuid("uploaded_by_id").references(() => users.id, { onDelete: "set null" }),
+  /**
+   * Unit 2.5 (migration `0014`): set when the "import" was an N8N push of a
+   * new organization (one row, `fileName` "N8N: workflow name"), not a file
+   * someone uploaded. Such batches are left out of the batch filter's list.
+   */
+  n8nKeyId: uuid("n8n_key_id").references((): AnyPgColumn => n8nKeys.id, { onDelete: "set null" }),
   rowCount: integer("row_count").notNull().default(0),
   importedCount: integer("imported_count").notNull().default(0),
   reviewCount: integer("review_count").notNull().default(0),
@@ -329,6 +403,13 @@ export const leadStatusHistory = pgTable(
      * the Do Not Call section reads when, by whom and why from it.
      */
     marksDoNotCall: boolean("marks_do_not_call").notNull().default(false),
+    /**
+     * Unit 2.5 (migration `0014`): the author's name when the author isn't a
+     * user, "N8N (Prospect research)" for an N8N workflow's push. Null for
+     * everything else (people have `changedById`; JustCall and imports are
+     * named by `source`).
+     */
+    actorLabel: text("actor_label"),
     ...timestamps,
   },
   (table) => [
@@ -514,6 +595,8 @@ export const justcallWebhookEvents = pgTable(
   (table) => [index("justcall_webhook_events_created_idx").on(table.createdAt)],
 );
 
+export type N8nKey = typeof n8nKeys.$inferSelect;
+export type N8nPushLogRow = typeof n8nPushLog.$inferSelect;
 export type Call = typeof calls.$inferSelect;
 export type JustCallWebhookEvent = typeof justcallWebhookEvents.$inferSelect;
 

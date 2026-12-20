@@ -369,7 +369,8 @@ function LeadLine({ lead, today }: { lead: LeadSummary; today: string }) {
 function ChangeLine({ change, fresh }: { change: ChangeEntry; fresh: boolean }) {
   const { openLead } = useWorkspace();
   // A JustCall change has no author: name its source, as the lead's timeline does.
-  const who = change.actorName ?? (change.source === "justcall" ? "JustCall" : "The CRM");
+  // N8N's changes carry "N8N (workflow name)" as their author (unit 2.5).
+  const who = change.actorName ?? (change.source === "justcall" ? "JustCall" : change.source === "n8n" ? "N8N" : "The CRM");
   let what: React.ReactNode;
   if (change.kind === "note") what = <>added a note to</>;
   else if (change.kind === "assignment") what = <>changed the rep of</>;
