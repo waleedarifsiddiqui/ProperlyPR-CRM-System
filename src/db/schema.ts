@@ -165,6 +165,9 @@ export const historyKind = pgEnum("history_kind", [
   "instantly_event",
   // Unit 2.7 (migration `0015`): an admin cleared the lead's do-not-email mark, with a reason.
   "dne_cleared",
+  // Unit 2.8 (migration `0016`): someone added the lead to an Instantly campaign from the CRM.
+  // The note's first line says which campaign ("Added to Instantly campaign “Spring outreach”").
+  "instantly_campaign_add",
 ]);
 /**
  * Why a record is on Review. Unit 2.3c (migration `0010`) adds
@@ -701,6 +704,74 @@ export const instantlyWebhookEvents = pgTable(
   ],
 );
 
+/**
+ * Unit 2.8: which reps an Instantly campaign is assigned to (Settings →
+ * Instantly, admins only; user decision 2026-12-20: "if a campaign is shared
+ * between two reps show them that if not then individual, admins assign it").
+ * A rep may see and add leads to the campaigns assigned to them; a campaign
+ * with two or more reps is shared; admins see every campaign whether or not
+ * it has reps. `campaignName` is the name when it was last assigned, for when
+ * Instantly can't be asked.
+ */
+export const instantlyCampaignReps = pgTable(
+  "instantly_campaign_reps",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Instantly's campaign id. */
+    campaignId: text("campaign_id").notNull(),
+    campaignName: text("campaign_name").notNull(),
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    assignedById: uuid("assigned_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    assignedAt: timestamp("assigned_at", { withTimezone: true }).notNull().defaultNow(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("instantly_campaign_reps_campaign_user_unique").on(table.campaignId, table.userId),
+    index("instantly_campaign_reps_user_idx").on(table.userId),
+  ],
+);
+
+/**
+ * Unit 2.8: a lead the CRM put into an Instantly campaign ("Add to Instantly
+ * campaign"), or found already there when it tried. The record and the
+ * slide-over show the open rows ("In Instantly campaign X since …").
+ * `email` is the address sent to Instantly; when that address unsubscribes
+ * and Instantly removes it from its campaigns (unit 2.7's follow-up), the
+ * rows with it get `removedAt`. One open row per lead and campaign.
+ */
+export const leadCampaigns = pgTable(
+  "lead_campaigns",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    campaignId: text("campaign_id").notNull(),
+    /** The campaign's name when the lead was added. */
+    campaignName: text("campaign_name").notNull(),
+    email: text("email").notNull(),
+    /** Instantly's id for the lead in that campaign; null when it was already there. */
+    instantlyLeadId: text("instantly_lead_id"),
+    addedById: uuid("added_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    /** Why it left the campaign (`unsubscribed`). */
+    removedReason: text("removed_reason"),
+    ...timestamps,
+  },
+  (table) => [
+    index("lead_campaigns_lead_idx").on(table.leadId),
+    index("lead_campaigns_email_idx").on(sql`lower(btrim(${table.email}))`),
+    uniqueIndex("lead_campaigns_open_unique")
+      .on(table.leadId, table.campaignId)
+      .where(sql`${table.removedAt} is null`),
+  ],
+);
+
+export type InstantlyCampaignRep = typeof instantlyCampaignReps.$inferSelect;
+export type LeadCampaign = typeof leadCampaigns.$inferSelect;
 export type InstantlyWebhook = typeof instantlyWebhooks.$inferSelect;
 export type InstantlyWebhookEvent = typeof instantlyWebhookEvents.$inferSelect;
 export type N8nKey = typeof n8nKeys.$inferSelect;

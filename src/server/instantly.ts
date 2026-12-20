@@ -1,7 +1,15 @@
 import { createHash } from "node:crypto";
 import { and, asc, eq, isNull, notInArray, or, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { instantlyWebhookEvents, instantlyWebhooks, leadStatusHistory, leads, organizations, reviewItems } from "@/db/schema";
+import {
+  instantlyWebhookEvents,
+  instantlyWebhooks,
+  leadCampaigns,
+  leadStatusHistory,
+  leads,
+  organizations,
+  reviewItems,
+} from "@/db/schema";
 import {
   INSTANTLY_STATUS_RANK,
   instantlyEventRule,
@@ -779,12 +787,16 @@ export async function removeFromInstantlyCampaigns(
       for (const lead of inCampaigns) {
         if (await client.deleteLead(lead.id)) deleted++;
       }
+      // Unit 2.8: the address is in no Instantly campaign now, so the CRM's
+      // records of adding it end too ("In Instantly campaign …" goes away).
+      const closed = await closeLeadCampaigns(db, email, log);
       await record({
         status: inCampaigns.length ? "removed" : "none",
         deleted,
         inCampaigns: inCampaigns.length,
         campaigns: [...new Set(inCampaigns.map((l) => l.campaignId))],
         attempts: attempt,
+        ...(closed ? { crmCampaignRows: closed } : {}),
       });
       return;
     } catch (error) {
@@ -794,4 +806,27 @@ export async function removeFromInstantlyCampaigns(
   }
   log.error(`Instantly: couldn't remove an unsubscribed address from Instantly's campaigns after 2 attempts: ${lastError}`);
   await record({ status: "failed", deleted, attempts: 2, error: lastError.slice(0, 300) });
+}
+
+/**
+ * Unit 2.8: after an unsubscribed address was taken out of Instantly's
+ * campaigns, the CRM's `lead_campaigns` rows with that address (any lead,
+ * Trash included) get `removedAt`, so the record and the slide-over stop
+ * saying "In Instantly campaign …". Only when the removal worked: if
+ * Instantly couldn't be asked, the rows stay, as the lead may still be there.
+ * Returns how many rows it closed; never throws.
+ */
+async function closeLeadCampaigns(db: Database, email: string, log: InstantlyLog): Promise<number> {
+  try {
+    const now = new Date();
+    const closed = await db
+      .update(leadCampaigns)
+      .set({ removedAt: now, removedReason: "unsubscribed", updatedAt: now })
+      .where(and(isNull(leadCampaigns.removedAt), sql`lower(btrim(${leadCampaigns.email})) = ${email}`))
+      .returning({ id: leadCampaigns.id });
+    return closed.length;
+  } catch (error) {
+    log.error("Instantly: the CRM's campaign records for an unsubscribed address couldn't be closed.", error);
+    return 0;
+  }
 }

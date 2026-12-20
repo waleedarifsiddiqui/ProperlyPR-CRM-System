@@ -17,8 +17,15 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * - GET    /api/test/instantly/webhooks/event-types              { event_types: [{ id, label, type }] }
  * - POST   /api/test/instantly/leads/list                        `{ contacts: [email] }` → { items }
  * - DELETE /api/test/instantly/leads/<id>                        delete (404 when unknown)
+ * - GET    /api/test/instantly/campaigns?limit=&starting_after=  list ({ items: [{ id, name, status }] }; unit 2.8)
+ * - POST   /api/test/instantly/leads/add                         `{ campaign_id, leads: [lead], idempotency_key }`
+ *                                                                → the documented counts (`leads_uploaded`,
+ *                                                                `duplicated_leads` for an address already in that
+ *                                                                campaign, `created_leads: [{ index, id, email }]`, ...);
+ *                                                                a repeated idempotency key answers the first result
  *
  * For the tests (no key needed):
+ * - POST /api/test/instantly/test/campaigns `{ campaigns: [{ name, status? }] }` adds campaigns to the fake
  * - POST /api/test/instantly/test/leads     `{ leads: [{ email, campaign }] }` adds leads to the fake
  * - POST /api/test/instantly/test/deliver   `{ payload }` posts the payload to every webhook, as Instantly
  *                                           would, with the headers it was created with; answers what the
@@ -44,15 +51,27 @@ interface FakeLead {
   campaign: string | null;
 }
 
+interface FakeCampaign {
+  id: string;
+  name: string;
+  status: number;
+}
+
 interface FakeState {
   webhooks: FakeWebhook[];
   leads: FakeLead[];
+  campaigns: FakeCampaign[];
+  /** Answers already given per idempotency key (`POST /leads/add`). */
+  idempotent: Record<string, unknown>;
   requests: { method: string; path: string; body: unknown }[];
 }
 
 const store = globalThis as unknown as { __fakeInstantly?: FakeState };
 function state(): FakeState {
-  store.__fakeInstantly ??= { webhooks: [], leads: [], requests: [] };
+  store.__fakeInstantly ??= { webhooks: [], leads: [], campaigns: [], idempotent: {}, requests: [] };
+  // A dev server started before unit 2.8 kept a state without these.
+  store.__fakeInstantly.campaigns ??= [];
+  store.__fakeInstantly.idempotent ??= {};
   return store.__fakeInstantly;
 }
 
@@ -98,7 +117,20 @@ async function handle(request: Request, path: string[]): Promise<Response> {
 
   // --- For the tests -------------------------------------------------------------
   if (route === "test/state" && method === "GET") {
-    return json({ requests: s.requests, webhooks: s.webhooks.map(shown), leads: s.leads });
+    return json({ requests: s.requests, webhooks: s.webhooks.map(shown), leads: s.leads, campaigns: s.campaigns });
+  }
+  if (route === "test/campaigns" && method === "POST") {
+    const body = await readJson(request);
+    const list = Array.isArray(body.campaigns) ? body.campaigns : [];
+    const added: FakeCampaign[] = [];
+    for (const item of list) {
+      const c = item as Record<string, unknown>;
+      if (typeof c.name !== "string") continue;
+      const campaign = { id: randomUUID(), name: c.name, status: typeof c.status === "number" ? c.status : 1 };
+      s.campaigns.push(campaign);
+      added.push(campaign);
+    }
+    return json({ campaigns: added });
   }
   if (route === "test/leads" && method === "POST") {
     const body = await readJson(request);
@@ -167,6 +199,49 @@ async function handle(request: Request, path: string[]): Promise<Response> {
     const contacts = Array.isArray(body?.contacts) ? body.contacts.map((c) => String(c).toLowerCase()) : [];
     const items = s.leads.filter((l) => contacts.includes(l.email.toLowerCase()));
     return json({ items, next_starting_after: null });
+  }
+  if (route === "campaigns" && method === "GET") {
+    return json({ items: s.campaigns, next_starting_after: null });
+  }
+  if (route === "leads/add" && method === "POST") {
+    const key = typeof body?.idempotency_key === "string" ? body.idempotency_key : null;
+    if (key && s.idempotent[key]) return json(s.idempotent[key]);
+    const campaignId = typeof body?.campaign_id === "string" ? body.campaign_id : null;
+    if (!campaignId || !s.campaigns.some((c) => c.id === campaignId)) {
+      return json({ statusCode: 404, error: "Not Found", message: "Campaign not found" }, 404);
+    }
+    const list = Array.isArray(body?.leads) ? (body.leads as Record<string, unknown>[]) : [];
+    const answer = {
+      status: "success",
+      total_sent: list.length,
+      leads_uploaded: 0,
+      in_blocklist: 0,
+      blocklist_used: null,
+      duplicated_leads: 0,
+      skipped_count: 0,
+      invalid_email_count: 0,
+      incomplete_count: 0,
+      duplicate_email_count: 0,
+      remaining_in_plan: 1000,
+      created_leads: [] as { index: number; id: string; email: string }[],
+    };
+    list.forEach((item, index) => {
+      const email = typeof item.email === "string" ? item.email.trim() : "";
+      if (!email.includes("@")) {
+        answer.invalid_email_count++;
+        return;
+      }
+      if (s.leads.some((l) => l.email.toLowerCase() === email.toLowerCase() && l.campaign === campaignId)) {
+        answer.duplicated_leads++;
+        return;
+      }
+      const lead = { id: randomUUID(), email, campaign: campaignId };
+      s.leads.push(lead);
+      answer.leads_uploaded++;
+      answer.created_leads.push({ index, id: lead.id, email });
+    });
+    if (key) s.idempotent[key] = answer;
+    return json(answer);
   }
   const leadId = /^leads\/([0-9a-f-]+)$/i.exec(route);
   if (leadId && method === "DELETE") {

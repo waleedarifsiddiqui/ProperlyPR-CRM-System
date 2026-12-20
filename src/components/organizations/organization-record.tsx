@@ -19,6 +19,7 @@ import {
 } from "@/components/leads/lead-record-parts";
 import { CallButton } from "@/components/leads/click-to-call";
 import { DoNotEmailValue } from "@/components/leads/do-not-email";
+import { InstantlyCampaignValue } from "@/components/leads/instantly-campaign";
 import { JustCallValue } from "@/components/leads/justcall-export";
 import { LeadWork } from "@/components/leads/lead-work";
 import { OutreachBanner } from "@/components/leads/outreach-banner";
@@ -307,6 +308,10 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
             {/* Unit 2.4: no Export button for do-not-call or paused leads; the server refuses them anyway. */}
             <Row term="JustCall">
               <JustCallValue lead={lead} />
+            </Row>
+            {/* Unit 2.8: no Add button for leads that may not be emailed; the server refuses them anyway. */}
+            <Row term="Instantly">
+              <InstantlyCampaignValue lead={lead} />
             </Row>
           </dl>
         </section>

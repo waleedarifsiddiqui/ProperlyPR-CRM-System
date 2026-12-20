@@ -1,7 +1,8 @@
 "use client";
 
 import { startTransition, useState } from "react";
-import { connectInstantlyAction, removeInstantlyWebhookAction } from "@/app/actions/instantly";
+import { connectInstantlyAction, removeInstantlyWebhookAction, setInstantlyCampaignRepsAction } from "@/app/actions/instantly";
+import type { CampaignAssignments, CampaignAssignmentView } from "@/lib/instantly-campaigns";
 import type { InstantlyConnectionView, InstantlyDeliveryView, InstantlyOverview } from "@/lib/instantly-types";
 import { formatEasternMoment } from "@/lib/time";
 import { closeDialogOf, Modal } from "@/components/workspace/modal";
@@ -28,11 +29,14 @@ const DIALOG_CLASS =
   "m-auto w-[min(32rem,calc(100vw-2rem))] max-w-none animate-rise rounded-panel bg-sheet p-0 text-carbon";
 const EMPTY = "mt-3 rounded-panel border border-dashed border-ruling bg-sheet px-4 py-5 text-[0.9375rem] text-copy";
 
-export function InstantlyManager({ overview }: { overview: InstantlyOverview }) {
+export function InstantlyManager({ overview, campaigns }: { overview: InstantlyOverview; campaigns: CampaignAssignments }) {
   const [removing, setRemoving] = useState<InstantlyConnectionView | null>(null);
+  const [editing, setEditing] = useState<CampaignAssignmentView | null>(null);
   return (
     <div className="flex flex-col gap-8">
       <Connection overview={overview} onRemove={setRemoving} />
+      <Campaigns data={campaigns} configured={overview.configured} onEdit={setEditing} />
+      {editing ? <RepsDialog campaign={editing} reps={campaigns.reps} onClose={() => setEditing(null)} /> : null}
       {overview.others.length ? <OtherWebhooks overview={overview} /> : null}
       <Events overview={overview} />
       <Deliveries deliveries={overview.deliveries} />
@@ -147,6 +151,147 @@ function Connection({
       ) : null}
       <ErrorLine message={error} />
     </section>
+  );
+}
+
+/**
+ * Unit 2.8: the workspace's campaigns and the reps each is assigned to. A rep
+ * sees (and adds leads to) exactly the campaigns assigned to them, shared
+ * when two or more reps have it; admins see every campaign.
+ */
+function Campaigns({
+  data,
+  configured,
+  onEdit,
+}: {
+  data: CampaignAssignments;
+  configured: boolean;
+  onEdit: (campaign: CampaignAssignmentView) => void;
+}) {
+  return (
+    <section aria-labelledby="campaigns-title">
+      <h2 id="campaigns-title" className="text-lg font-bold">
+        Campaigns <span className="font-normal text-copy">({data.campaigns.length})</span>
+      </h2>
+      <p className="text-sm text-copy">
+        A rep can add leads only to the campaigns assigned to them; a campaign with two or more reps is shared. Admins see
+        every campaign. A campaign with no reps is for admins only.
+      </p>
+      {configured && data.error ? <ErrorLine message={`Instantly's campaigns couldn't be read: ${data.error}`} /> : null}
+      {data.campaigns.length === 0 ? (
+        <p className={EMPTY}>{configured ? "No campaigns in Instantly yet." : "Instantly isn't set up on this server."}</p>
+      ) : (
+        <ul aria-label="Campaigns" className="mt-3 divide-y divide-ruling rounded-panel bg-sheet">
+          {data.campaigns.map((c) => (
+            <li key={c.id} data-instantly-campaign-row={c.id} className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center">
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold wrap-break-word">{c.name}</p>
+                <p className={c.inInstantly ? "text-sm text-copy" : "text-sm font-semibold text-stop"}>
+                  {c.inInstantly ? c.statusLabel : "No longer in Instantly"} ·{" "}
+                  <code className="font-mono text-xs break-all">{c.id}</code>
+                </p>
+                <p className="text-sm wrap-break-word" data-campaign-reps>
+                  {c.reps.length === 0
+                    ? "No reps: admins only"
+                    : `${c.reps.length >= 2 ? "Shared: " : "Rep: "}${c.reps.map((r) => r.name).join(", ")}`}
+                </p>
+              </div>
+              <div>
+                <button type="button" onClick={() => onEdit(c)} className={SECONDARY} aria-label={`Assign reps to ${c.name}`}>
+                  Assign reps
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function RepsDialog({
+  campaign,
+  reps,
+  onClose,
+}: {
+  campaign: CampaignAssignmentView;
+  reps: { id: string; name: string }[];
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  const [chosen, setChosen] = useState<Set<string>>(() => new Set(campaign.reps.map((r) => r.id)));
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  // Reps assigned before but no longer approved reps stay listed so they can be taken off.
+  const options = [...reps, ...campaign.reps.filter((r) => !reps.some((o) => o.id === r.id))];
+  const title = `Reps for ${campaign.name}`;
+  return (
+    <Modal label={title} onClose={onClose} className={DIALOG_CLASS}>
+      <form
+        className="p-5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          setPending(true);
+          setError(null);
+          startTransition(async () => {
+            const result = await setInstantlyCampaignRepsAction(campaign.id, [...chosen]);
+            setPending(false);
+            if (!result.ok) {
+              setError(result.error);
+              return;
+            }
+            const n = result.data.reps.length;
+            toast({ message: n ? `${campaign.name}: ${n === 1 ? "1 rep" : `${n} reps`}.` : `${campaign.name}: admins only.` });
+            closeDialogOf(form);
+          });
+        }}
+      >
+        <h2 className="text-xl leading-tight font-bold wrap-break-word">{title}</h2>
+        <p className="mt-2 text-[0.9375rem] leading-relaxed text-copy">
+          Ticked reps see this campaign and can add their leads to it. Two or more makes it shared.
+        </p>
+        {options.length === 0 ? (
+          <p className={EMPTY}>There are no approved reps yet.</p>
+        ) : (
+          <fieldset className="mt-4">
+            <legend className="sr-only">Reps</legend>
+            <ul className="max-h-[50dvh] divide-y divide-ruling overflow-y-auto rounded-panel border border-ruling">
+              {options.map((r) => (
+                <li key={r.id}>
+                  <label className="flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 hover:bg-wash">
+                    <input
+                      type="checkbox"
+                      checked={chosen.has(r.id)}
+                      onChange={(event) => {
+                        const on = event.currentTarget.checked;
+                        setChosen((current) => {
+                          const next = new Set(current);
+                          if (on) next.add(r.id);
+                          else next.delete(r.id);
+                          return next;
+                        });
+                      }}
+                      className="size-4 shrink-0 accent-carbon"
+                    />
+                    <span className="min-w-0 wrap-break-word">{r.name}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </fieldset>
+        )}
+        <ErrorLine message={error} />
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={(event) => closeDialogOf(event.currentTarget)} className={SECONDARY}>
+            Cancel
+          </button>
+          <button type="submit" disabled={pending} className={PRIMARY}>
+            {pending ? "Saving…" : "Save reps"}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 

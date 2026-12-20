@@ -3,7 +3,7 @@ import type { Database } from "@/db/client";
 import { leadStatusHistory, leads, organizations, reviewItems } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
 import { DNC_PROPAGATION_SOURCE, outreachBlock, type DncPropagationCause, type OutreachBlock } from "@/lib/outreach";
-import { DoNotCallError, DoNotEmailError, NotFoundError, OutreachPausedError } from "./errors";
+import { AddressUnsubscribedError, DoNotCallError, DoNotEmailError, NotFoundError, OutreachPausedError } from "./errors";
 import type { Tx } from "./leads";
 import { sharedPhoneReview } from "./record-checks";
 
@@ -140,6 +140,63 @@ export async function assertEmailAllowed(reader: Reader, leadId: string): Promis
   if (!row) throw new NotFoundError();
   if (row.doNotEmail) throw new DoNotEmailError();
   if (row.emailAllowed === "no") throw new DoNotEmailError(EMAIL_NOT_ALLOWED_MESSAGE);
+}
+
+/** An email address as the CRM compares them: trimmed, lower case; null when empty. */
+export function emailKey(value: string | null | undefined): string | null {
+  const key = (value ?? "").trim().toLowerCase();
+  return key ? key : null;
+}
+
+/**
+ * Address-level suppression (unit 2.8; done rule instantly.md 4): the
+ * addresses among `emails` (compared trimmed and ignoring case) that
+ * unsubscribed. An address counts as unsubscribed when
+ *  - any lead, in Trash or not, marked do not email has it as its working or
+ *    published email (2.7 marks every lead matched by either), or
+ *  - Instantly reported an unsubscribe or a "stop" reply for it when no lead
+ *    had it (an `instantly_unmatched` Review item with `unsubscribed`, open
+ *    or resolved).
+ * So a lead added or imported after its address unsubscribed is still
+ * refused. Uses the 0015 expression indexes on `lower(btrim(...))`.
+ */
+export async function unsubscribedAddresses(reader: Reader, emails: (string | null | undefined)[]): Promise<Set<string>> {
+  const keys = [...new Set(emails.map(emailKey).filter((e): e is string => e !== null))];
+  const out = new Set<string>();
+  if (!keys.length) return out;
+  const working = sql<string>`lower(btrim(${leads.workingEmail}))`;
+  const published = sql<string>`lower(btrim(${leads.publishedEmailCandidate}))`;
+  // One after the other: inside a transaction they share one connection.
+  const byWorking = await reader
+    .select({ email: working })
+    .from(leads)
+    .where(and(eq(leads.doNotEmail, true), inArray(working, keys)));
+  const byPublished = await reader
+    .select({ email: published })
+    .from(leads)
+    .where(and(eq(leads.doNotEmail, true), inArray(published, keys)));
+  const unmatched = await reader
+    .select({ email: sql<string>`${reviewItems.details} ->> 'email'` })
+    .from(reviewItems)
+    .where(
+      and(
+        eq(reviewItems.reason, "instantly_unmatched"),
+        sql`${reviewItems.details} ->> 'unsubscribed' = 'true'`,
+        inArray(sql`${reviewItems.details} ->> 'email'`, keys),
+      ),
+    );
+  for (const row of [...byWorking, ...byPublished, ...unmatched]) if (row.email) out.add(row.email);
+  return out;
+}
+
+/**
+ * Throws AddressUnsubscribedError when `email` unsubscribed (see
+ * `unsubscribedAddresses`). Every email channel calls it with the address it
+ * would use, after `assertEmailAllowed`: unit 2.8's "Add to Instantly
+ * campaign" under the lead's row lock, before Instantly is asked anything.
+ */
+export async function assertAddressNotUnsubscribed(reader: Reader, email: string): Promise<void> {
+  if ((await unsubscribedAddresses(reader, [email])).size) throw new AddressUnsubscribedError();
 }
 
 /** A do-not-call lead that has a given phone number. */

@@ -392,6 +392,7 @@ function ChangeLine({ change, fresh }: { change: ChangeEntry; fresh: boolean }) 
   else if (change.kind === "dnc_cleared") what = <>cleared do not call on</>;
   else if (change.kind === "justcall_export") what = <>exported to JustCall:</>;
   else if (change.kind === "justcall_call") what = <>started a JustCall call to</>;
+  else if (change.kind === "instantly_campaign_add") what = <>added to an Instantly campaign:</>;
   else if (change.fromStatus === null) what = <>added</>;
   else what = <>moved</>;
   return (

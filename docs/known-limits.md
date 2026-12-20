@@ -18,6 +18,9 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 | Storing the dialer's `call_sid` on the timeline row (needs a migration) so a webhook can be tied to the exact click. | 2.6b | with a later JustCall unit |
 | Unsubscribe removes leads from campaigns by deleting the Instantly lead, not through Instantly's block list (the key has no block-list scope); may lose the Unibox thread. | 2.7 | revisit in 2.9 |
 | Instantly campaigns are read live, never cached, capped at 1,000. | 2.8 | if the list grows |
+| Lifting an address-level unsubscribe: an address Instantly reported unsubscribing before any lead had it stays refused for good, and clearing do not email on one lead doesn't lift it while another lead with the address is still marked; needs a new admin action. | 2.8 | with the suppression unit |
+| Taking a lead out of an Instantly campaign automatically when it is marked do not call, paused, do not email, set to Email allowed No, given another working email or trashed (today: a red warning on the record; remove it in Instantly by hand). | 2.8 | user to decide; 2.9 or later |
+| Closing a campaign row on unsubscribe publishes no live event; an open record keeps the campaign line until its next refresh. | 2.8 | with a removal timeline row |
 | `justcall_webhook_events`, `n8n_push_log` and `instantly_webhook_events` are never cleaned up. | 2.1, 2.5, 2.7 | housekeeping unit |
 | Full address-level matching of Instantly events uses `btrim` (spaces only), not all whitespace. | 2.7 | trivial, with the suppression unit |
 
@@ -61,6 +64,9 @@ Same-instant races (two people acting on the same number within the same second)
 | A disabled user's leftover cookie is cleared only when they open an app page; the phone Menu button shows no count of pending users; every `users.changed` event refreshes all admin pages. | 1.2, 1.3 |
 | A rep's import preview reveals that an organization exists in the CRM (no name shown). | 1.6 |
 | No Content-Security-Policy or Permissions-Policy headers exist in the app (none needed so far; the dialer frame sets its own `allow`). | 2.6b |
+| Another lead with the same address marked do not email at the same instant as an add to a campaign is not locked by it, so the add can go through; the unsubscribe follow-up later removes the address from every campaign. | 2.8 |
+| Instantly accepts a lead and the CRM's transaction then fails: the two disagree until the next add, which records "Found in Instantly campaign …". | 2.8 |
+| Instantly is called inside the lead's transaction, so the row lock is held through timeouts and rate-limit waits; this is what stops a mark made meanwhile from slipping past the check. | 2.8 |
 
 ## UI and layout
 
@@ -81,6 +87,7 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | Instantly: the custom Authorization header sent on every delivery; real payload fields and timestamp format; `reply_text` line breaks; whether a "stop" reply also arrives as `lead_unsubscribed`; the retry policy; `leads/list` with `contacts` matching by address; what `DELETE /leads/{id}` removes; `/leads/add` counts for a lead already in the campaign; `custom_variables` accepted as sent; `website` taking a bare domain; the campaign list returning every status. | 2.7, 2.8 |
 | Real Postgres: advisory locks, `FOR UPDATE` order and deadlocks under concurrent load; multi-instance live delivery of paused-lead events; `live:smoke` against staging; a Server Action on one instance reaching another. Migrations 0001–0015 have applied cleanly on staging. | 1.10, 2.4b, 2.4d |
 | A real Excel Windows-1252 CSV file; `db:wipe` against real Postgres. | 1.4, 1.8 |
+| Instantly add: `/leads/add` counts for a lead already in the campaign; whether the `custom_variables` keys are accepted; `website` as a bare domain; whether the campaign list returns campaigns of every status. (`campaigns:read` on the key was verified by the orchestrator on 2026-12-20.) | 2.8 |
 
 ## Tooling
 

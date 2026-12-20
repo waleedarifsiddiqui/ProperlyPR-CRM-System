@@ -75,6 +75,8 @@ export interface LeadSummary {
  * "instantly_event": an Instantly.ai email event that didn't move the status
  * (unit 2.7); the note is its line ("Email opened: …"). "dne_cleared": an
  * admin cleared do not email, with the reason as the note.
+ * "instantly_campaign_add": someone added the lead to an Instantly campaign
+ * from the CRM (unit 2.8); the note's first line names the campaign.
  */
 export type TimelineKind =
   | "status_change"
@@ -87,7 +89,8 @@ export type TimelineKind =
   | "justcall_export"
   | "justcall_call"
   | "instantly_event"
-  | "dne_cleared";
+  | "dne_cleared"
+  | "instantly_campaign_add";
 
 /** Where a timeline entry came from. `instantly` (unit 2.7): Instantly.ai's webhook. */
 export type TimelineSource = "manual" | "justcall" | "import" | "n8n" | "instantly";
@@ -135,6 +138,17 @@ export interface LeadDetail extends LeadSummary {
   canAssign: boolean;
   /** Whether the viewer may clear do not email (admins only, unit 2.7). */
   canClearDoNotEmail: boolean;
+  /** The Instantly campaigns the CRM put the lead in and it hasn't left (unit 2.8), oldest first. */
+  instantlyCampaigns: LeadCampaignView[];
+}
+
+/** "In Instantly campaign X since …" on the record and the slide-over (unit 2.8). */
+export interface LeadCampaignView {
+  campaignId: string;
+  campaignName: string;
+  /** ISO instant. */
+  addedAt: string;
+  addedByName: string | null;
 }
 
 /** A change on the team feed ("Changed today"). */

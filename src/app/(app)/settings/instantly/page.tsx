@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { InstantlyManager } from "@/components/settings/instantly-manager";
 import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { requireUser } from "@/server/auth";
+import { getCampaignAssignments } from "@/server/instantly-campaigns";
 import { getInstantlyOverview } from "@/server/instantly-settings";
 
 export const metadata: Metadata = {
@@ -12,12 +13,12 @@ export const metadata: Metadata = {
 };
 
 const DESCRIPTION =
-  "Instantly tells the CRM about every campaign email: sent, opened, clicked, replied, bounced and unsubscribed. Each lands on the lead's timeline; replies and Instantly's interest labels move the status forward, never back; an unsubscribe marks the lead do not email.";
+  "Instantly tells the CRM about every campaign email: sent, opened, clicked, replied, bounced and unsubscribed. Each lands on the lead's timeline; replies and Instantly's interest labels move the status forward, never back; an unsubscribe marks the lead do not email. Assign each campaign to the reps who may add leads to it.";
 
 /**
- * Settings → Instantly (unit 2.7). Admins only: a rep sees an "Admins only"
- * page, and every server function behind this page calls `requireAdmin()`
- * anyway.
+ * Settings → Instantly (units 2.7 and 2.8). Admins only: a rep sees an
+ * "Admins only" page, and every server function behind this page calls
+ * `requireAdmin()` anyway.
  */
 export default function InstantlySettingsPage() {
   return (
@@ -32,13 +33,13 @@ export default function InstantlySettingsPage() {
 async function InstantlyContent() {
   const user = await requireUser();
   if (user.role !== "admin") return <AdminsOnly />;
-  const overview = await getInstantlyOverview();
+  const [overview, campaigns] = await Promise.all([getInstantlyOverview(), getCampaignAssignments()]);
   return (
     <>
       <Breadcrumb />
       <PageHeader title="Instantly" description={DESCRIPTION} />
       <div className="mt-6">
-        <InstantlyManager overview={overview} />
+        <InstantlyManager overview={overview} campaigns={campaigns} />
       </div>
     </>
   );

@@ -15,7 +15,9 @@ import { useFlashKey, useLiveLeads, useLocalChanges } from "@/components/workspa
 import { useToast } from "@/components/workspace/toasts";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { describeJustCallExport, type JustCallExportResult } from "@/lib/justcall-export";
+import { describeInstantlyAdd, type InstantlyAddResult } from "@/lib/instantly-campaigns";
 import { FilterBar, useQueryNavigation } from "./filter-bar";
+import { CampaignPicker, InstantlyAddPanel, useInstantlyAdd } from "./instantly-campaign";
 import { JustCallExportPanel, JustCallMark, useJustCallExport } from "./justcall-export";
 import { SavedViews } from "./saved-views";
 import { DoNotCallMark, StatusTag } from "./status";
@@ -97,6 +99,8 @@ export function SmartTable({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // What the last Export to JustCall from the bulk bar did (unit 2.4).
   const [exportResult, setExportResult] = useState<JustCallExportResult | null>(null);
+  // What the last "Add to Instantly campaign" from the bulk bar did (unit 2.8).
+  const [instantlyResult, setInstantlyResult] = useState<InstantlyAddResult | null>(null);
   const visibleSelected = rows.filter((r) => selected.has(r.id));
   const allSelected = rows.length > 0 && visibleSelected.length === rows.length;
   const params = leadQueryToParams(query).toString();
@@ -143,6 +147,7 @@ export function SmartTable({
       </p>
 
       {exportResult ? <JustCallExportPanel result={exportResult} onClose={() => setExportResult(null)} /> : null}
+      {instantlyResult ? <InstantlyAddPanel result={instantlyResult} onClose={() => setInstantlyResult(null)} /> : null}
 
       <div className={`mt-3 transition-opacity ${isPending ? "opacity-60" : ""}`} aria-busy={isPending}>
         {rows.length === 0 ? (
@@ -251,6 +256,7 @@ export function SmartTable({
           statusOptions={PIPELINE_ORDER}
           onDone={() => setSelected(new Set())}
           onExported={setExportResult}
+          onInstantly={setInstantlyResult}
         />
       ) : null}
     </div>
@@ -448,6 +454,7 @@ function BulkBar({
   statusOptions,
   onDone,
   onExported,
+  onInstantly,
 }: {
   leads: LeadSummary[];
   team: TeamMember[];
@@ -457,11 +464,15 @@ function BulkBar({
   onDone: () => void;
   /** Shows what an Export to JustCall did (unit 2.4). */
   onExported: (result: JustCallExportResult) => void;
+  /** Shows what an "Add to Instantly campaign" did (unit 2.8). */
+  onInstantly: (result: InstantlyAddResult) => void;
 }) {
   const toast = useToast();
   const local = useLocalChanges();
   const { trashMany } = useTrashActions();
   const exportLeads = useJustCallExport();
+  const addToCampaign = useInstantlyAdd();
+  const [picking, setPicking] = useState(false);
   const [status, setStatus] = useState<LeadStatus | "">("");
   const [rep, setRep] = useState<string>("");
   const [busy, setBusy] = useState(false);
@@ -518,6 +529,17 @@ function BulkBar({
       });
       onDone();
     });
+  };
+
+  // Unit 2.8: the picker runs this; the result panel lists what was added and what wasn't, and why.
+  const applyCampaign = async (campaignId: string) => {
+    setBusy(true);
+    const result = await addToCampaign(ids, campaignId);
+    setBusy(false);
+    if (!result.ok) return;
+    onInstantly(result.data);
+    toast({ message: describeInstantlyAdd(result.data), tone: result.data.skipped ? "error" : "done" });
+    onDone();
   };
 
   const applyRep = () => {
@@ -623,6 +645,16 @@ function BulkBar({
           This can take a minute for many leads: JustCall limits how fast contacts can be sent.
         </p>
       ) : null}
+      {/* Unit 2.8: the server refuses leads that may not be emailed and lists them as skipped. */}
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => setPicking(true)}
+        className="min-h-10 shrink-0 rounded-chip border border-sheet/40 px-3 text-sm font-semibold disabled:opacity-50"
+      >
+        Add to Instantly campaign
+      </button>
+      {picking ? <CampaignPicker what={count} onPick={applyCampaign} onClose={() => setPicking(false)} /> : null}
       {canTrash ? (
         confirmTrash ? (
           <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Confirm Move to Trash">

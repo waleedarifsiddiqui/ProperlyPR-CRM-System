@@ -184,3 +184,110 @@ describe("errors", () => {
     expect(error.kind).toBe("timeout");
   });
 });
+
+describe("campaigns and adding a lead (unit 2.8)", () => {
+  const lead = {
+    email: "pat@example.org",
+    firstName: "Pat",
+    lastName: "Doe",
+    companyName: "Food Bank",
+    phone: "+17325550100",
+    website: "foodbank.org",
+    customVariables: { crm_link: "https://crm.example/organizations/1", crm_status: "Interested" },
+  };
+  const answer = (counts: Record<string, unknown>) =>
+    json({
+      status: "success",
+      total_sent: 1,
+      leads_uploaded: 0,
+      in_blocklist: 0,
+      blocklist_used: null,
+      duplicated_leads: 0,
+      skipped_count: 0,
+      invalid_email_count: 0,
+      incomplete_count: 0,
+      duplicate_email_count: 0,
+      remaining_in_plan: 100,
+      created_leads: [],
+      ...counts,
+    });
+
+  it("lists campaigns page by page with their name and status", async () => {
+    const { c, calls } = await client([
+      json({ items: [{ id: "c1", name: " Spring ", status: 1 }, { id: "", name: "broken" }], next_starting_after: "c1" }),
+      json({ items: [{ id: "c2", name: "", status: 2 }], next_starting_after: null }),
+    ]);
+    expect(await c.listCampaigns()).toEqual([
+      { id: "c1", name: "Spring", status: 1 },
+      { id: "c2", name: "Unnamed campaign", status: 2 },
+    ]);
+    expect(calls.map((x) => x.url)).toEqual([
+      "https://api.example.test/api/v2/campaigns?limit=100",
+      "https://api.example.test/api/v2/campaigns?limit=100&starting_after=c1",
+    ]);
+    expect(calls[0].init.method).toBe("GET");
+  });
+
+  it("sends one lead to POST /leads/add with the campaign, the lead's fields and an idempotency key", async () => {
+    const { c, calls } = await client([answer({ leads_uploaded: 1, created_leads: [{ index: 0, id: "lead-1", email: "pat@example.org" }] })]);
+    expect(await c.addLeadToCampaign({ campaignId: "camp-1", lead, idempotencyKey: "key-1" })).toEqual({ outcome: "added", id: "lead-1" });
+    expect(calls[0].url).toBe("https://api.example.test/api/v2/leads/add");
+    expect(calls[0].init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({
+      campaign_id: "camp-1",
+      idempotency_key: "key-1",
+      leads: [
+        {
+          email: "pat@example.org",
+          first_name: "Pat",
+          last_name: "Doe",
+          company_name: "Food Bank",
+          phone: "+17325550100",
+          website: "foodbank.org",
+          custom_variables: { crm_link: "https://crm.example/organizations/1", crm_status: "Interested" },
+        },
+      ],
+    });
+  });
+
+  it("leaves out an empty phone and website", async () => {
+    const { c, calls } = await client([answer({ leads_uploaded: 1, created_leads: [] })]);
+    expect(await c.addLeadToCampaign({ campaignId: "camp-1", lead: { ...lead, phone: null, website: null }, idempotencyKey: "k" })).toEqual({
+      outcome: "added",
+      id: null,
+    });
+    const sent = JSON.parse(String(calls[0].init.body)) as { leads: Record<string, unknown>[] };
+    expect(sent.leads[0]).not.toHaveProperty("phone");
+    expect(sent.leads[0]).not.toHaveProperty("website");
+  });
+
+  it("reads already in the campaign, the block list, an invalid address and a skip from the counts", async () => {
+    const run = async (counts: Record<string, unknown>) =>
+      (await client([answer(counts)])).c.addLeadToCampaign({ campaignId: "c", lead, idempotencyKey: "k" });
+    expect(await run({ duplicated_leads: 1 })).toEqual({ outcome: "already" });
+    expect(await run({ in_blocklist: 1 })).toEqual({ outcome: "blocklisted" });
+    expect(await run({ invalid_email_count: 1 })).toEqual({ outcome: "invalid_email" });
+    expect(await run({ skipped_count: 1 })).toEqual({ outcome: "skipped" });
+    const error = (await run({}).catch((e: unknown) => e)) as InstantlyApiError;
+    expect(error.kind).toBe("rejected");
+  });
+
+  it("retries an add once after a network failure (the idempotency key makes it safe); a refused key names campaigns:read", async () => {
+    const retried = await client([new TypeError("fetch failed"), answer({ duplicated_leads: 1 })]);
+    expect(await retried.c.addLeadToCampaign({ campaignId: "c", lead, idempotencyKey: "same" })).toEqual({ outcome: "already" });
+    expect(retried.calls).toHaveLength(2);
+    expect(JSON.parse(String(retried.calls[1].init.body)).idempotency_key).toBe("same");
+    const refused = await client([json({ message: "nope" }, 403)]);
+    const error = (await refused.c.listCampaigns().catch((e: unknown) => e)) as InstantlyApiError;
+    expect(error.kind).toBe("auth");
+    expect(error.message).toContain("campaigns:read");
+    expect(error.message).not.toContain(KEY);
+  });
+
+  it("ready() waits out a used-up allowance before the next request", async () => {
+    const { c, sleeps } = await client([json({ items: [] }, 200, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "2" })]);
+    await c.listCampaigns();
+    await c.ready();
+    expect(sleeps).toEqual([2250]);
+  });
+});

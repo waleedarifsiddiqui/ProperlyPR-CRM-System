@@ -79,6 +79,22 @@ export class DoNotEmailError extends Error {
 }
 
 /**
+ * Refused because the lead's address unsubscribed (unit 2.8): another lead
+ * with the same address, in Trash or not, is marked do not email, or the
+ * address unsubscribed through Instantly when no lead had it. Thrown by
+ * `assertAddressNotUnsubscribed` (src/server/outreach.ts). A kind of
+ * DoNotEmailError.
+ */
+export class AddressUnsubscribedError extends DoNotEmailError {
+  constructor(
+    message = "This address unsubscribed: another lead with the same email is marked do not email. The CRM won't email it or add it to a campaign.",
+  ) {
+    super(message);
+    this.name = "AddressUnsubscribedError";
+  }
+}
+
+/**
  * An integration this server would need isn't set up (unit 2.4: Export to
  * JustCall without `JUSTCALL_API_KEY` / `JUSTCALL_API_SECRET`). The message
  * names what is missing, never a value.

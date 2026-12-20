@@ -56,6 +56,11 @@ export function setInstantlyClientForTests(factory: ClientFactory | null): void 
   clientFactory = factory ?? (() => instantlyClientFromEnv());
 }
 
+/** The client the Instantly screens use (the environment's, or the tests' stand-in); null when not set up. */
+export function currentInstantlyClient(): InstantlyClient | null {
+  return clientFactory();
+}
+
 function requireClient(): InstantlyClient {
   const client = clientFactory();
   if (!client) throw new NotConfiguredError(INSTANTLY_NOT_CONFIGURED_MESSAGE);

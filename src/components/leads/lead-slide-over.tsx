@@ -21,6 +21,7 @@ import {
 } from "./lead-record-parts";
 import { CallButton } from "./click-to-call";
 import { DoNotEmailValue } from "./do-not-email";
+import { InstantlyCampaignValue } from "./instantly-campaign";
 import { JustCallValue } from "./justcall-export";
 import { LeadWork } from "./lead-work";
 import { OutreachBanner } from "./outreach-banner";
@@ -235,6 +236,10 @@ function LeadRecord({
           {/* Unit 2.4: no Export button for do-not-call or paused leads; the server refuses them anyway. */}
           <Row term="JustCall">
             <JustCallValue lead={lead} onExported={onChanged} />
+          </Row>
+          {/* Unit 2.8: no Add button for leads that may not be emailed; the server refuses them anyway. */}
+          <Row term="Instantly">
+            <InstantlyCampaignValue lead={lead} onAdded={onChanged} />
           </Row>
         </dl>
       </section>

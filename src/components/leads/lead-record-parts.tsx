@@ -378,6 +378,11 @@ function TimelineItem({ entry }: { entry: TimelineEntry }) {
     const [first, ...rest] = (entry.note ?? "Email event").split("\n");
     what = `${who}: ${first}`;
     note = rest.join("\n").trim() || null;
+  } else if (entry.kind === "instantly_campaign_add") {
+    // Unit 2.8: "Added to Instantly campaign “Spring outreach” by Sehar"; any further lines are the note.
+    const [first, ...rest] = (entry.note ?? "Added to an Instantly campaign").split("\n");
+    what = `${first} by ${who}`;
+    note = rest.join("\n").trim() || null;
   } else if (entry.kind === "dne_cleared") {
     what = `${who} cleared do not email`;
   } else if (entry.kind === "note") {

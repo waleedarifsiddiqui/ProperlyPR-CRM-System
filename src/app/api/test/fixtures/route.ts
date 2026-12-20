@@ -12,8 +12,8 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * Creates one organization with one lead, so that each test works on a lead
  * of its own and parallel tests don't disturb each other.
  *
- * Body: { name, status?, dueToday?, agreedTodayAt?: "HH:MM", repEmail?, phone? (null: none), email?, ein?, deleted?, doNotCall?,
- *         review?: { reason, details? } }
+ * Body: { name, status?, dueToday?, agreedTodayAt?: "HH:MM", repEmail?, phone? (null: none), email? (null: none), ein?, deleted?,
+ *         doNotCall?, doNotEmail?, emailAllowed?: "yes" | "no" | "unknown", review?: { reason, details? } }
  */
 export async function POST(request: Request) {
   await connection();
@@ -59,8 +59,13 @@ export async function POST(request: Request) {
       contactRole: "Executive Director",
       // `phone: null` for a lead with no phone (unit 2.6: no Call button).
       phone: typeof body.phone === "string" ? body.phone : body.phone === null ? null : "6095550100",
-      workingEmail: typeof body.email === "string" ? body.email : "contact@example.org",
-      emailAllowed: "yes",
+      // `email: null` for a lead with no working email (unit 2.8).
+      workingEmail: typeof body.email === "string" ? body.email : body.email === null ? null : "contact@example.org",
+      emailAllowed: body.emailAllowed === "no" || body.emailAllowed === "unknown" ? body.emailAllowed : "yes",
+      // Unit 2.8: a lead Instantly marked do not email (an unsubscribe).
+      ...(body.doNotEmail === true
+        ? { doNotEmail: true, doNotEmailReason: "unsubscribed", doNotEmailAt: new Date() }
+        : {}),
       workTab: "Cold Call Sequence",
       status,
       doNotCall: status === "do_not_call" || body.doNotCall === true,

@@ -8,6 +8,12 @@ import { areTestRoutesEnabled } from "./test-routes";
  * 2026-12-20): `webhooks:all` covers the webhook calls, `leads:all` the lead
  * calls (`POST /leads/list` and `DELETE /leads/{id}`).
  *
+ * Unit 2.8 adds `GET /campaigns` (scope `campaigns:read`) and
+ * `POST /leads/add` with one lead at a time (scope `leads:create`, which
+ * `leads:all` covers): its answer says per field whether the lead was added,
+ * already in that campaign, on the block list or an invalid address, and it
+ * takes an idempotency key (docs/architecture.md, "Add to Instantly campaign").
+ *
  * - Authentication: `Authorization: Bearer <INSTANTLY_API_KEY>` (Instantly's
  *   "Authorization" page). The key is never logged, put in an error message
  *   or returned; any text Instantly sends back is scrubbed of it.
@@ -106,6 +112,42 @@ export interface InstantlyLead {
   listId: string | null;
 }
 
+/** A campaign in the Instantly workspace (`GET /campaigns`; unit 2.8). */
+export interface InstantlyCampaign {
+  id: string;
+  name: string;
+  /** Instantly's status: 0 draft, 1 active, 2 paused, 3 completed, 4 running subsequences, negatives for account problems. */
+  status: number | null;
+}
+
+/** One lead as the CRM sends it to a campaign (unit 2.8; the lead object of `POST /leads/add`). */
+export interface InstantlyLeadInput {
+  email: string;
+  firstName: string;
+  lastName: string;
+  companyName: string;
+  phone: string | null;
+  website: string | null;
+  /** Values must be strings, numbers, booleans or null (Instantly's rule). */
+  customVariables: Record<string, string>;
+}
+
+/**
+ * What Instantly did with one lead sent to a campaign (`POST /leads/add`'s
+ * counts, documented per field):
+ * - `added`: `leads_uploaded` 1; `id` from `created_leads`;
+ * - `already`: `duplicated_leads` 1 ("already in this specific campaign … not re-added");
+ * - `blocklisted`: `in_blocklist` 1 (Instantly's workspace block list);
+ * - `invalid_email`: `invalid_email_count` 1;
+ * - `skipped`: `skipped_count` 1 (a `skip_if_…` flag; the CRM sends none).
+ */
+export type InstantlyAddOutcome =
+  | { outcome: "added"; id: string | null }
+  | { outcome: "already" }
+  | { outcome: "blocklisted" }
+  | { outcome: "invalid_email" }
+  | { outcome: "skipped" };
+
 export interface InstantlyClientOptions extends InstantlyConfig {
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
@@ -126,6 +168,20 @@ export interface InstantlyClient {
   findLeadsByEmail(email: string): Promise<InstantlyLead[]>;
   /** False when Instantly has no such lead (already gone). */
   deleteLead(id: string): Promise<boolean>;
+  /** Every campaign in the workspace (unit 2.8; scope `campaigns:read`; at most 1,000). */
+  listCampaigns(): Promise<InstantlyCampaign[]>;
+  /**
+   * Puts one lead into a campaign (unit 2.8; `POST /leads/add` with one lead,
+   * scope `leads:create`). `idempotencyKey` makes a retry after a lost answer
+   * safe (Instantly reports the first attempt's result).
+   */
+  addLeadToCampaign(input: { campaignId: string; lead: InstantlyLeadInput; idempotencyKey: string }): Promise<InstantlyAddOutcome>;
+  /**
+   * Resolves once a request may be sent without waiting on the client's own
+   * request spacing (wait first, then lock). A 429 answer is still waited out
+   * inside the request that got it.
+   */
+  ready(): Promise<void>;
 }
 
 type Json = Record<string, unknown>;
@@ -198,8 +254,10 @@ export function createInstantlyClient(options: InstantlyClientOptions): Instantl
   async function request(method: Method, path: string, body?: Json): Promise<{ status: number; json: Json | null; text: string }> {
     const url = `${options.baseUrl}${path}`;
     // A create is never sent twice: if the first attempt reached Instantly, a
-    // second would add another webhook. A listing POST (`/leads/list`) reads.
-    const mayRepeat = method !== "POST" || path === "/leads/list";
+    // second would add another webhook. A listing POST (`/leads/list`) reads;
+    // `/leads/add` carries an idempotency key, so a repeat reports the first
+    // attempt's result instead of adding the lead again (unit 2.8).
+    const mayRepeat = method !== "POST" || path === "/leads/list" || path === "/leads/add";
     let rateLimited = 0;
     let repeated = 0;
 
@@ -249,7 +307,7 @@ export function createInstantlyClient(options: InstantlyClientOptions): Instantl
       if (response.status === 401 || response.status === 403) {
         throw new InstantlyApiError(
           "auth",
-          `Instantly refused the CRM's API key (HTTP ${response.status}). An admin needs to check INSTANTLY_API_KEY and its scopes (webhooks:all, leads:all).`,
+          `Instantly refused the CRM's API key (HTTP ${response.status}). An admin needs to check INSTANTLY_API_KEY and its scopes (webhooks:all, leads:all, campaigns:read).`,
           response.status,
         );
       }
@@ -368,6 +426,63 @@ export function createInstantlyClient(options: InstantlyClientOptions): Instantl
       if (status === 404) return false;
       if (!ok(status)) throw rejected(status, json, text);
       return true;
+    },
+
+    async listCampaigns() {
+      const out: InstantlyCampaign[] = [];
+      let after: string | null = null;
+      for (let page = 0; page < 10; page++) {
+        const query: string = after ? `?limit=100&starting_after=${encodeURIComponent(after)}` : "?limit=100";
+        const { status, json, text } = await request("GET", `/campaigns${query}`);
+        if (!ok(status)) throw rejected(status, json, text);
+        const items = Array.isArray(json?.items) ? json.items : [];
+        for (const item of items) {
+          if (!item || typeof item !== "object") continue;
+          const c = item as Json;
+          if (typeof c.id !== "string" || !c.id) continue;
+          out.push({
+            id: c.id,
+            name: typeof c.name === "string" && c.name.trim() ? c.name.trim() : "Unnamed campaign",
+            status: typeof c.status === "number" ? c.status : null,
+          });
+        }
+        after = typeof json?.next_starting_after === "string" && json.next_starting_after && items.length ? json.next_starting_after : null;
+        if (!after) break;
+      }
+      return out;
+    },
+
+    async addLeadToCampaign({ campaignId, lead, idempotencyKey }) {
+      const entry: Json = {
+        email: lead.email,
+        first_name: lead.firstName,
+        last_name: lead.lastName,
+        company_name: lead.companyName,
+        custom_variables: lead.customVariables,
+      };
+      if (lead.phone) entry.phone = lead.phone;
+      if (lead.website) entry.website = lead.website;
+      const { status, json, text } = await request("POST", "/leads/add", {
+        campaign_id: campaignId,
+        leads: [entry],
+        idempotency_key: idempotencyKey,
+      });
+      if (!ok(status)) throw rejected(status, json, text);
+      const count = (key: string) => (typeof json?.[key] === "number" ? (json[key] as number) : 0);
+      if (count("leads_uploaded") > 0) {
+        const created = Array.isArray(json?.created_leads) ? json.created_leads : [];
+        const first = created.find((c): c is Json => Boolean(c) && typeof c === "object" && typeof (c as Json).id === "string");
+        return { outcome: "added", id: first ? (first.id as string) : null };
+      }
+      if (count("duplicated_leads") > 0) return { outcome: "already" };
+      if (count("in_blocklist") > 0) return { outcome: "blocklisted" };
+      if (count("invalid_email_count") > 0) return { outcome: "invalid_email" };
+      if (count("skipped_count") > 0) return { outcome: "skipped" };
+      throw new InstantlyApiError("rejected", "Instantly didn't say whether it added the lead.", status);
+    },
+
+    async ready() {
+      await throttle();
     },
   };
 }

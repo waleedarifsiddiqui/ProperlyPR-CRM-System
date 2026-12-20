@@ -1,8 +1,8 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "@/db/client";
-import { importBatches, leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
-import type { ChangeEntry, LeadSummary } from "@/lib/lead-types";
+import { importBatches, leadCampaigns, leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
+import type { ChangeEntry, LeadCampaignView, LeadSummary } from "@/lib/lead-types";
 import { outreachBlock } from "@/lib/outreach";
 
 /**
@@ -172,6 +172,32 @@ export async function loadChangeEntry(
     source: row.source,
     at: row.createdAt.toISOString(),
   };
+}
+
+/**
+ * The Instantly campaigns the CRM put the lead in that it hasn't left
+ * (`lead_campaigns` without `removedAt`; unit 2.8), oldest first, for the
+ * record and the slide-over ("In Instantly campaign X since …").
+ */
+export async function loadLeadCampaigns(db: Database, leadId: string): Promise<LeadCampaignView[]> {
+  const rows = await db
+    .select({
+      campaignId: leadCampaigns.campaignId,
+      campaignName: leadCampaigns.campaignName,
+      addedAt: leadCampaigns.addedAt,
+      addedByName: actors.name,
+      addedByEmail: actors.email,
+    })
+    .from(leadCampaigns)
+    .leftJoin(actors, eq(leadCampaigns.addedById, actors.id))
+    .where(and(eq(leadCampaigns.leadId, leadId), isNull(leadCampaigns.removedAt)))
+    .orderBy(asc(leadCampaigns.addedAt), asc(leadCampaigns.id));
+  return rows.map((r) => ({
+    campaignId: r.campaignId,
+    campaignName: r.campaignName,
+    addedAt: r.addedAt.toISOString(),
+    addedByName: r.addedByEmail ? displayName({ name: r.addedByName, email: r.addedByEmail }) : null,
+  }));
 }
 
 /** An existing lead an import gave a rep (see `LeadsImportedEvent` in events.ts). */

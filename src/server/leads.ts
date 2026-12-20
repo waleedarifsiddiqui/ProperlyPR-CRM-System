@@ -45,7 +45,7 @@ import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/ti
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange } from "./events";
-import { displayName, loadSummary, summaryColumns, summaryQuery, toSummary } from "./lead-summary";
+import { displayName, loadLeadCampaigns, loadSummary, summaryColumns, summaryQuery, toSummary } from "./lead-summary";
 import { canAssignReps, canClaimLead, canEditLead, canEditLeadWork } from "./lead-access";
 import { pauseLeadsSharingPhone, type PausedLead } from "./outreach";
 
@@ -287,6 +287,7 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     .where(eq(leadStatusHistory.leadId, leadId))
     .orderBy(desc(leadStatusHistory.createdAt), desc(leadStatusHistory.id))
     .limit(200);
+  const instantlyCampaigns = await loadLeadCampaigns(db, leadId);
 
   return {
     ...toSummary(row),
@@ -306,6 +307,7 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     canClaim: canClaimLead(user, row.assignedRepId),
     canAssign: canAssignReps(user),
     canClearDoNotEmail: user.role === "admin",
+    instantlyCampaigns,
   };
 }
 
