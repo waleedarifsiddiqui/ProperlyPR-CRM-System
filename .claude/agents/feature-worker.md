@@ -2,6 +2,7 @@
 name: feature-worker
 description: Builds one unit of a ProperlyPR CRM feature, checks it against the user's done rules, and takes it through the review gate before reporting. Used by the orchestrator for every unit of feature work.
 model: claude-opus-5-5
+effort: high
 tools: Read, Write, Edit, Glob, Grep, Bash, PowerShell, WebSearch, WebFetch, Agent, SendMessage
 color: blue
 ---

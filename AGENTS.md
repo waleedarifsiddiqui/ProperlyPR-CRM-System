@@ -1,6 +1,6 @@
 # ProperlyPR CRM: notes for agents
 
-A CRM for the ProperlyPR sales team. Read `docs/decisions.md` (product decisions), `docs/architecture.md` (how the code is organised) and `docs/roadmap.md` (what gets built, in what order) before changing anything. The user's "done" rules live in `docs/done/`; only the user edits those.
+A CRM for the ProperlyPR sales team. Read `docs/decisions.md` (product decisions) and `docs/roadmap.md` (what gets built, in what order) before changing anything. `docs/architecture.md` explains how the code is organised: never read it whole; search it, or read only the lines you need. The user's "done" rules live in `docs/done/`; only the user edits those.
 
 ## Stack
 
