@@ -8,9 +8,14 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * JustCall runs end to end without ever calling the real api.justcall.io.
  *
  * - GET  /api/test/justcall/v2.1/contacts?contact_number=…  list by number
+ * - GET  /api/test/justcall/v2.1/contacts/<id>               one contact, its notes included
  * - POST /api/test/justcall/v2.1/contacts                    create
  * - PUT  /api/test/justcall/v2.1/contacts                    update by id
- * - GET  /api/test/justcall/requests                         what the CRM sent (for assertions)
+ * - GET  /api/test/justcall/requests                         what the CRM sent, and the contacts (for assertions)
+ *
+ * Notes work as on the live API (unit 2.4c): a create's `notes` string is the
+ * first note, and each `notes: [{ note }]` an update sends is added to the
+ * contact's list, never replacing it; each note has an id and a `created_at`.
  *
  * Click-to-call (unit 2.6) opens JustCall rather than calling its API; the
  * Playwright server points `JUSTCALL_DIALER_URL` and `JUSTCALL_APP_CALL_URL`
@@ -38,7 +43,7 @@ interface FakeContact {
   contact_number: string;
   email: string;
   company: string;
-  notes: { id: number; description: string }[];
+  notes: { id: number; note: string; created_at: string }[];
   parent_contact_id: number | null;
   agent_id: number;
 }
@@ -53,6 +58,11 @@ const store = globalThis as unknown as { __fakeJustCall?: FakeState };
 function state(): FakeState {
   store.__fakeJustCall ??= { nextId: 5000, contacts: [], requests: [] };
   return store.__fakeJustCall;
+}
+
+/** A note as JustCall lists it: an id and "yyyy-mm-dd hh:mm:ss". */
+function newNote(s: FakeState, note: string) {
+  return { id: s.nextId++, note, created_at: new Date().toISOString().slice(0, 19).replace("T", " ") };
 }
 
 const digits = (value: unknown) => (typeof value === "string" ? value.replace(/\D/g, "").slice(-10) : "");
@@ -99,8 +109,18 @@ async function handle(request: Request, path: string[]): Promise<Response> {
     s.requests.push({ method: "POST", path: route, query: Object.fromEntries(url.searchParams), rawQuery: url.search, body: null });
     return new Response(null, { status: 204 });
   }
-  if (route !== "v2.1/contacts") return Response.json({ status: "failed", message: "Not found" }, { status: 404 });
+  const byId = /^v2\.1\/contacts\/(\d+)$/.exec(route);
+  if (route !== "v2.1/contacts" && !(byId && request.method === "GET")) {
+    return Response.json({ status: "failed", message: "Not found" }, { status: 404 });
+  }
   if (!authorized(request)) return Response.json({ status: "failed", message: "Unauthorized" }, { status: 401 });
+
+  if (byId) {
+    s.requests.push({ method: "GET", path: route, query: Object.fromEntries(url.searchParams), body: null });
+    const contact = s.contacts.find((c) => c.id === Number(byId[1]));
+    if (!contact) return Response.json({ status: "failed", message: "Contact not found" }, { status: 400, headers: rateHeaders() });
+    return Response.json({ status: "success", data: [contact] }, { headers: rateHeaders() });
+  }
 
   const body = request.method === "GET" ? null : ((await request.json().catch(() => null)) as Record<string, unknown> | null);
   s.requests.push({ method: request.method, path: route, query: Object.fromEntries(url.searchParams), body });
@@ -127,7 +147,7 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       contact_number: text(body.contact_number),
       email: text(body.email),
       company: text(body.company),
-      notes: text(body.notes) ? [{ id: s.nextId++, description: text(body.notes) }] : [],
+      notes: text(body.notes) ? [newNote(s, text(body.notes))] : [],
       parent_contact_id: null,
       agent_id: 1,
     };
@@ -142,10 +162,11 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       if (typeof body[key] === "string") contact[key] = body[key] as string;
     }
     contact.name = `${contact.first_name} ${contact.last_name}`.trim();
+    // JustCall adds each note sent; it never replaces the list.
     if (Array.isArray(body.notes)) {
       for (const n of body.notes) {
         const note = text((n as { note?: unknown })?.note);
-        if (note) contact.notes.push({ id: s.nextId++, description: note });
+        if (note) contact.notes.push(newNote(s, note));
       }
     }
     return Response.json({ status: "success", data: [contact] }, { headers: rateHeaders() });

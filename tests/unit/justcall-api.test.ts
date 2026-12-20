@@ -93,8 +93,8 @@ describe("requests", () => {
     const { c } = client(f.fn);
     const found = await c.findContactsByNumber("+16095550142");
     expect(found).toEqual([
-      { id: "11", contactNumber: "16095550142", parentContactId: null },
-      { id: "12", contactNumber: "16095550142", parentContactId: "11" },
+      { id: "11", contactNumber: "16095550142", parentContactId: null, notes: null },
+      { id: "12", contactNumber: "16095550142", parentContactId: "11", notes: null },
     ]);
     const [call] = f.calls;
     expect(call.init.method).toBe("GET");
@@ -110,7 +110,7 @@ describe("requests", () => {
   it("creates a contact for every agent with exactly the documented fields, leaving empty ones out", async () => {
     const f = fakeFetch(ok([{ id: 77, contact_number: "+16095550142" }]));
     const { c } = client(f.fn);
-    expect(await c.createContact(INPUT)).toEqual({ id: "77", contactNumber: "+16095550142", parentContactId: null });
+    expect(await c.createContact(INPUT)).toEqual({ id: "77", contactNumber: "+16095550142", parentContactId: null, notes: null });
     expect(f.calls[0].init.method).toBe("POST");
     expect(f.calls[0].body).toEqual({
       first_name: "Maria",
@@ -154,6 +154,99 @@ describe("requests", () => {
     const none = fakeFetch(ok([]));
     expect(await client(none.fn).c.updateContact("abc", INPUT)).toBeNull();
     expect(none.calls).toHaveLength(0);
+  });
+
+  it("an update with an empty note sends no notes field (JustCall would add it)", async () => {
+    const f = fakeFetch(ok([{ id: 77 }]));
+    await client(f.fn).c.updateContact("77", { ...INPUT, notes: "" });
+    expect(f.calls[0].body).toEqual({
+      id: 77,
+      first_name: "Maria",
+      last_name: "Lopez Garcia",
+      contact_number: "+16095550142",
+      email: "maria@example.org",
+      company: "Harbor Food Pantry",
+    });
+    const g = fakeFetch(ok([{ id: 77 }]));
+    await client(g.fn).c.updateContact("77", { ...INPUT, notes: "   " });
+    expect(g.calls[0].body).not.toHaveProperty("notes");
+  });
+
+  it("reads one contact by id with its notes, in the shapes JustCall was seen and documented to use", async () => {
+    const live = fakeFetch(
+      ok([
+        {
+          id: 205074,
+          contact_number: "+16095550142",
+          notes: [
+            { id: 31, note: "ProperlyPR CRM · Interested", created_at: "2026-12-20 14:03:07" },
+            { id: "32", note: "Second", created_at: "2026-12-20T14:05:00Z" },
+          ],
+        },
+      ]),
+    );
+    const { c } = client(live.fn);
+    expect(await c.getContact("205074")).toEqual({
+      id: "205074",
+      contactNumber: "+16095550142",
+      parentContactId: null,
+      notes: [
+        { text: "ProperlyPR CRM · Interested", createdAt: Date.UTC(2026, 11, 20, 14, 3, 7), id: 31 },
+        { text: "Second", createdAt: Date.UTC(2026, 11, 20, 14, 5, 0), id: 32 },
+      ],
+    });
+    expect(live.calls[0].init.method).toBe("GET");
+    expect(live.calls[0].url.pathname).toBe("/v2.1/contacts/205074");
+    expect((live.calls[0].init.headers as Record<string, string>).Authorization).toBe(`${KEY}:${SECRET}`);
+
+    // As the docs describe it (`description`), `data` as one object, plain strings, epoch seconds.
+    const documented = fakeFetch(ok({ id: 9, notes: [{ id: "5678", description: "wants a demo", created_at: 1_800_000_000 }, "plain"] }));
+    expect((await client(documented.fn).c.getContact("9"))?.notes).toEqual([
+      { text: "wants a demo", createdAt: 1_800_000_000_000, id: 5678 },
+      { text: "plain", createdAt: null, id: null },
+    ]);
+    // The contact itself with no `data` wrapper; notes as one string; no notes.
+    expect((await client(fakeFetch({ status: 200, body: { id: 9, notes: "one note" } }).fn).c.getContact("9"))?.notes).toEqual([
+      { text: "one note", createdAt: null, id: null },
+    ]);
+    expect((await client(fakeFetch(ok({ id: 9, notes: [] })).fn).c.getContact("9"))?.notes).toEqual([]);
+    expect((await client(fakeFetch(ok({ id: 9 })).fn).c.getContact("9"))?.notes).toBeNull();
+    // A note the CRM can't read makes the whole list unknown.
+    expect((await client(fakeFetch(ok({ id: 9, notes: [{ note: "a" }, { body: 1 }] })).fn).c.getContact("9"))?.notes).toBeNull();
+    expect((await client(fakeFetch(ok({ id: 9, notes: [{ note: "a" }, null] })).fn).c.getContact("9"))?.notes).toBeNull();
+    expect((await client(fakeFetch(ok({ id: 9, notes: { note: "a" } })).fn).c.getContact("9"))?.notes).toBeNull();
+    // `added_at` (the get and list references' name for the time).
+    expect((await client(fakeFetch(ok({ id: 9, notes: [{ id: 4, note: "a", added_at: "2026-12-20 09:30:00" }] })).fn).c.getContact("9"))?.notes).toEqual([
+      { text: "a", createdAt: Date.UTC(2026, 11, 20, 9, 30, 0), id: 4 },
+    ]);
+    // Unreadable times and ids are left out, not guessed.
+    expect((await client(fakeFetch(ok({ id: 9, notes: [{ note: "a", created_at: "soon", id: "n-1" }] })).fn).c.getContact("9"))?.notes).toEqual([
+      { text: "a", createdAt: null, id: null },
+    ]);
+  });
+
+  it("getContact: null for an id JustCall doesn't have (400 'Contact not found' or 404), another contact's answer, or an id that isn't a number", async () => {
+    expect(await client(fakeFetch({ status: 400, body: { status: "failed", message: "Contact not found" } }).fn).c.getContact("77")).toBeNull();
+    expect(await client(fakeFetch({ status: 404, body: { status: "failed", message: "Not found" } }).fn).c.getContact("77")).toBeNull();
+    expect(await client(fakeFetch(ok([{ id: 78 }])).fn).c.getContact("77")).toBeNull();
+    expect(await client(fakeFetch(ok([])).fn).c.getContact("77")).toBeNull();
+    const none = fakeFetch(ok([]));
+    expect(await client(none.fn).c.getContact("abc")).toBeNull();
+    expect(none.calls).toHaveLength(0);
+    // Other refusals are errors, as for any request (the export treats them as notes unknown).
+    const refused = await client(fakeFetch({ status: 400, body: { status: "failed", message: "Bad" } }).fn).c.getContact("77").catch((e) => e);
+    expect(refused).toMatchObject({ kind: "rejected", status: 400 });
+    // A read is tried once more on 5xx.
+    const flaky = fakeFetch({ status: 502, body: {} }, ok([{ id: 77, notes: [] }]));
+    expect((await client(flaky.fn).c.getContact("77"))?.notes).toEqual([]);
+    expect(flaky.calls).toHaveLength(2);
+  });
+
+  it("the lookup by number carries each contact's notes when JustCall sends them", async () => {
+    const f = fakeFetch(ok([{ id: 11, contact_number: "16095550142", notes: [{ id: 1, note: "x", created_at: "2026-12-20 10:00:00" }] }]));
+    expect((await client(f.fn).c.findContactsByNumber("+16095550142"))[0].notes).toEqual([
+      { text: "x", createdAt: Date.UTC(2026, 11, 20, 10, 0, 0), id: 1 },
+    ]);
   });
 });
 

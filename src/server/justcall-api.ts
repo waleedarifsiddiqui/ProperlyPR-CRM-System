@@ -2,7 +2,13 @@ import { areTestRoutesEnabled } from "./test-routes";
 
 /**
  * A small client for JustCall's REST API v2.1 (unit 2.4), contacts only:
- * https://developer.justcall.io/reference (Contacts: list, create, update).
+ * https://developer.justcall.io/reference (Contacts: list, get, create, update).
+ *
+ * - Notes (unit 2.4c): JustCall adds every note an update sends to the
+ *   contact's list (seen on the live API, 2026-12-20: three presses left three
+ *   identical notes). So the client reads the contact's notes (`getContact`,
+ *   and the lookup's answer), and an update whose `notes` is empty sends no
+ *   `notes` field at all; src/server/justcall-export.ts decides when to.
  *
  * - Authentication: `Authorization: <api key>:<api secret>` (JustCall's
  *   "Authentication" page), from `JUSTCALL_API_KEY` and `JUSTCALL_API_SECRET`.
@@ -80,6 +86,15 @@ export function justCallConfig(env: Env = process.env): JustCallConfig | null {
   return { apiKey, apiSecret, baseUrl };
 }
 
+/** One note on a JustCall contact. */
+export interface JustCallNote {
+  text: string;
+  /** When JustCall says it was added (milliseconds since the epoch), or null. */
+  createdAt: number | null;
+  /** JustCall's id for the note when it is a number, or null. */
+  id: number | null;
+}
+
 /** A JustCall contact, as much of it as the CRM uses. */
 export interface JustCallContact {
   /** JustCall's id (a number there), as text. */
@@ -87,6 +102,13 @@ export interface JustCallContact {
   contactNumber: string | null;
   /** Set when the contact is one of the "other numbers" of another contact. */
   parentContactId: string | null;
+  /**
+   * The contact's notes, in the order JustCall listed them (oldest or newest
+   * first: not documented, so nothing here relies on it). Null when the
+   * answer had no notes to read: the field missing, or in a shape the CRM
+   * doesn't know.
+   */
+  notes: JustCallNote[] | null;
 }
 
 /** What the CRM sends for one lead (see `justCallContactFor` in justcall-export.ts). */
@@ -98,6 +120,7 @@ export interface JustCallContactInput {
   /** Empty when the lead may not be emailed or has no working email. */
   email: string;
   company: string;
+  /** The note to add. Empty: an update sends no note (JustCall would add an empty one). */
   notes: string;
 }
 
@@ -129,9 +152,15 @@ export interface JustCallClient {
   ready(): Promise<void>;
   /** Contacts whose number is `phone` (any agent's: `across_team=true`). */
   findContactsByNumber(phone: string): Promise<JustCallContact[]>;
+  /** The contact with this id, its notes included; null when JustCall has no such contact. */
+  getContact(id: string): Promise<JustCallContact | null>;
   /** Adds a contact for every agent (`across_team: true`) and returns it. */
   createContact(input: JustCallContactInput): Promise<JustCallContact>;
-  /** Updates the contact with this id; null when JustCall has no such contact. */
+  /**
+   * Updates the contact with this id; null when JustCall has no such contact.
+   * The note is added to the contact's notes (JustCall appends); with
+   * `input.notes` empty, no note is sent.
+   */
   updateContact(id: string, input: JustCallContactInput): Promise<JustCallContact | null>;
 }
 
@@ -339,6 +368,17 @@ export function createJustCallClient(options: JustCallClientOptions): JustCallCl
       return contactsIn(json?.data);
     },
 
+    async getContact(id) {
+      const numericId = Number(id);
+      if (!Number.isSafeInteger(numericId)) return null;
+      const { status, json, text } = await request("GET", `/v2.1/contacts/${numericId}`);
+      if (notFound(status, json, text)) return null;
+      if (status < 200 || status >= 300) throw rejected(status, json, text);
+      // `data` as one object or a list of one; the contact itself if there is no `data`.
+      const found = contactsIn(json && "data" in json ? json.data : json);
+      return found.find((c) => c.id === String(numericId)) ?? null;
+    },
+
     async createContact(input) {
       const body: Json = { ...payload(input), notes: input.notes, across_team: true };
       // Fields with nothing to say are left out of a new contact.
@@ -354,19 +394,26 @@ export function createJustCallClient(options: JustCallClientOptions): JustCallCl
     async updateContact(id, input) {
       const numericId = Number(id);
       if (!Number.isSafeInteger(numericId)) return null;
-      const body: Json = {
-        id: numericId,
-        ...payload(input),
-        // JustCall's update takes notes as a list; it appears to add them.
-        notes: [{ note: input.notes }],
-      };
+      const body: Json = { id: numericId, ...payload(input) };
+      // JustCall's update takes notes as a list and adds each one to the
+      // contact's notes (it never replaces them), so a note goes only when
+      // there is one to add.
+      if (input.notes.trim()) body.notes = [{ note: input.notes }];
       const { status, json, text } = await request("PUT", "/v2.1/contacts", { body });
-      if (status === 404 || (status === 400 && /not\s*found/i.test(messageOf(json, text) ?? ""))) return null;
+      if (notFound(status, json, text)) return null;
       if (status < 200 || status >= 300) throw rejected(status, json, text);
       const updated = contactsIn(json?.data);
-      return updated.find((c) => c.id === String(numericId)) ?? updated[0] ?? { id: String(numericId), contactNumber: input.phone, parentContactId: null };
+      return (
+        updated.find((c) => c.id === String(numericId)) ??
+        updated[0] ?? { id: String(numericId), contactNumber: input.phone, parentContactId: null, notes: null }
+      );
     },
   };
+}
+
+/** JustCall's answers for an id it doesn't have: 404, or 400 "Contact not found" (seen on the live API). */
+function notFound(status: number, json: Json | null, text: string): boolean {
+  return status === 404 || (status === 400 && /not\s*found/i.test(messageOf(json, text) ?? ""));
 }
 
 /** The client for this server's credentials, or null when they aren't set. */
@@ -402,9 +449,51 @@ function contactsIn(data: unknown): JustCallContact[] {
       id,
       contactNumber: typeof c.contact_number === "string" ? c.contact_number : null,
       parentContactId: (typeof parent === "number" && parent > 0) || (typeof parent === "string" && parent.trim() && parent !== "0") ? String(parent) : null,
+      notes: notesIn(c.notes),
     });
   }
   return out;
+}
+
+/**
+ * A contact's `notes` as the CRM reads them. JustCall's docs describe a list
+ * of `{ id, description, created_at }`; the live API was seen sending the
+ * text as `note` (2026-12-20); both are read, and a plain string too. Null
+ * when the field is missing or any note can't be read (one unread note could
+ * be the newest, so the list as a whole is unknown).
+ */
+function notesIn(value: unknown): JustCallNote[] | null {
+  if (typeof value === "string") return value.trim() ? [{ text: value, createdAt: null, id: null }] : [];
+  if (!Array.isArray(value)) return null;
+  const out: JustCallNote[] = [];
+  for (const item of value) {
+    if (typeof item === "string") {
+      out.push({ text: item, createdAt: null, id: null });
+      continue;
+    }
+    if (!item || typeof item !== "object") return null;
+    const n = item as Json;
+    const text = [n.note, n.description, n.content, n.text].find((v): v is string => typeof v === "string");
+    if (text === undefined) return null;
+    // The time: `created_at` (the contact object's page) or `added_at` (the get and list references).
+    out.push({ text, createdAt: timeOf(n.created_at ?? n.added_at ?? n.createdAt), id: noteIdOf(n.id) });
+  }
+  return out;
+}
+
+/** "yyyy-mm-dd hh:mm:ss" (JustCall's format; read as UTC: only the order matters), ISO, or epoch seconds/ms. */
+function timeOf(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return value > 1e12 ? value : value * 1000;
+  if (typeof value !== "string" || !value.trim()) return null;
+  const s = value.trim();
+  const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(s) ? `${s.replace(" ", "T")}Z` : s;
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? t : null;
+}
+
+function noteIdOf(value: unknown): number | null {
+  const n = typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : NaN;
+  return Number.isSafeInteger(n) ? n : null;
 }
 
 /** "at 3:45 PM ET", Eastern like every time in the app. */

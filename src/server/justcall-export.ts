@@ -20,6 +20,7 @@ import {
   type JustCallClient,
   type JustCallContact,
   type JustCallContactInput,
+  type JustCallNote,
 } from "./justcall-api";
 import { canViewLead } from "./lead-access";
 import { applyLeadChangeInTx, publishAppliedChange } from "./leads";
@@ -47,7 +48,9 @@ import { assertOutreachAllowed, outreachBlocks } from "./outreach";
  *
  * Each lead: update the JustCall contact whose id is stored on the lead; if
  * there is none (or JustCall no longer has it), look the number up and update
- * the contact found; otherwise create one. The contact id, when and who are
+ * the contact found; otherwise create one. An update adds the CRM's note only
+ * when the contact's newest note says something else (unit 2.4c: JustCall
+ * appends notes, so pressing Update twice must not add two). The contact id, when and who are
  * stored on the lead, the timeline gets a `justcall_export` row, and
  * `lead.changed` is published, so open screens show "In JustCall" at once.
  *
@@ -120,6 +123,13 @@ function tidy(text: string | null | undefined): string {
 /**
  * Sends one lead's contact: the stored contact first, then a contact found by
  * the number, otherwise a new one. Returns the contact's id and whether it is new.
+ *
+ * Notes (unit 2.4c): JustCall adds every note an update sends, so an update
+ * carries the note only when the contact's newest note doesn't already say
+ * the same (`newestNoteSays`). The notes are read from the contact by id (the
+ * stored contact) or from the lookup's answer (a contact found by number;
+ * by id if the lookup's list was missing or empty). Notes that can't be read count as unknown
+ * and the note is sent. Which contact is updated is decided exactly as before.
  */
 async function sendContact(
   client: JustCallClient,
@@ -127,17 +137,85 @@ async function sendContact(
   input: JustCallContactInput,
 ): Promise<{ id: string; created: boolean }> {
   if (storedId) {
-    const updated = await client.updateContact(storedId, input);
+    const notes = await readNotes(client, storedId);
+    const updated = await client.updateContact(storedId, withNoteIfNew(input, notes));
     if (updated) return { id: storedId, created: false };
   }
   const found = await client.findContactsByNumber(input.phone);
   const match = pickContact(found, storedId);
   if (match) {
-    const updated = await client.updateContact(match.id, input);
+    // An empty or missing list in the lookup may just mean the list leaves notes out: read by id.
+    const notes = match.notes?.length ? match.notes : await readNotes(client, match.id);
+    const updated = await client.updateContact(match.id, withNoteIfNew(input, notes));
     if (updated) return { id: match.id, created: false };
   }
   const created = await client.createContact(input);
   return { id: created.id, created: true };
+}
+
+/**
+ * The contact's notes, or null when they can't be read (JustCall refused or
+ * failed the read, or answered in a shape the CRM doesn't know). Never fails
+ * the export over the notes alone: only a refused key or JustCall's rate
+ * limit, which would stop the update right after it anyway, is passed on.
+ */
+async function readNotes(client: JustCallClient, id: string): Promise<JustCallNote[] | null> {
+  try {
+    return (await client.getContact(id))?.notes ?? null;
+  } catch (error) {
+    if (error instanceof JustCallApiError && error.stopsBatch) throw error;
+    console.warn(
+      "Export to JustCall: couldn't read the contact's notes; the note is sent",
+      error instanceof JustCallApiError ? error.kind : error instanceof Error ? error.name : "unknown",
+    );
+    return null;
+  }
+}
+
+/** The input to send: as built, or without its note when the contact's newest note already says it. */
+function withNoteIfNew(input: JustCallContactInput, notes: JustCallNote[] | null): JustCallContactInput {
+  return newestNoteSays(notes, input.notes) ? { ...input, notes: "" } : input;
+}
+
+/**
+ * Whether the contact's newest note says `text` (same status, rep and link:
+ * the whole "ProperlyPR CRM · …" line), compared without regard to spacing.
+ * False when the notes are unknown (null) or empty, so the note is written.
+ *
+ * Which note is newest: JustCall doesn't document the order of `notes`, so
+ * it is never taken from the list's order alone. By `created_at` when every
+ * note has one (several in the same second: by note id if they all have one,
+ * otherwise each of them counts as possibly the newest); else by note id when
+ * every note has one; else either end of the list could be the newest. The
+ * note is left out only when every possible newest note says `text`, so a
+ * status that changed and changed back still gets its note.
+ */
+export function newestNoteSays(notes: JustCallNote[] | null, text: string): boolean {
+  const want = comparable(text);
+  if (!notes || notes.length === 0 || !want) return false;
+  return newestCandidates(notes).every((n) => comparable(n.text) === want);
+}
+
+function newestCandidates(notes: JustCallNote[]): JustCallNote[] {
+  const byId = (list: JustCallNote[]) => [list.reduce((a, b) => (b.id! > a.id! ? b : a))];
+  if (notes.every((n) => n.createdAt !== null)) {
+    const latest = Math.max(...notes.map((n) => n.createdAt!));
+    const tied = notes.filter((n) => n.createdAt === latest);
+    return tied.length > 1 && tied.every((n) => n.id !== null) ? byId(tied) : tied;
+  }
+  if (notes.every((n) => n.id !== null)) return byId(notes);
+  return [notes[0], notes[notes.length - 1]];
+}
+
+/** The note's words: tags and the common entities undone (in case JustCall hands back HTML), single spaces. */
+function comparable(text: string): string {
+  return text
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/g, (_, e: string) =>
+      ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'", nbsp: " " })[e] ?? "",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /** The contact to update among those with the number: a main contact (not another's "other number"), oldest first. */

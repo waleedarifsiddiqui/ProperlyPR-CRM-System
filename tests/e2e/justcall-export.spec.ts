@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { expectNoHorizontalOverflow, signInAs, signInAsAdmin } from "./helpers/auth";
 
 /**
@@ -51,6 +51,27 @@ async function sentAbout(page: Page, phone: string): Promise<SentRequest[]> {
   expect(response.ok()).toBe(true);
   const { requests } = (await response.json()) as { requests: SentRequest[] };
   return requests.filter((r) => JSON.stringify(r.body ?? {}).includes(phone) || JSON.stringify(r.query).includes(phone));
+}
+
+/** The fake JustCall's contact with this number, and its notes' texts in the order they were added. */
+async function contactWith(page: Page, phone: string): Promise<{ id: number; notes: string[] }> {
+  const response = await page.request.get("/api/test/justcall/requests");
+  expect(response.ok()).toBe(true);
+  const { contacts } = (await response.json()) as { contacts: { id: number; contact_number: string; notes: { note: string }[] }[] };
+  const matching = contacts.filter((c) => c.contact_number.replace(/\D/g, "").endsWith(phone));
+  expect(matching, `one JustCall contact for ${phone}`).toHaveLength(1);
+  return { id: matching[0].id, notes: matching[0].notes.map((n) => n.note) };
+}
+
+/**
+ * Closes the slide-over and waits for its history entry to be gone. Close
+ * calls history.back(); a page.goto started before that traversal lands
+ * races it and can fail with net::ERR_ABORTED.
+ */
+async function closeSheet(page: Page, sheet: Locator) {
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page).not.toHaveURL(/[?&]lead=/);
 }
 
 async function adminContext(browser: Browser): Promise<{ page: Page; close: () => Promise<void> }> {
@@ -180,6 +201,22 @@ test("the record and the slide-over export one lead and show 'In JustCall since'
   await expect(page.getByRole("list", { name: "Timeline" })).toContainText(/Exported to JustCall by jcx\.one\./);
   await expectNoHorizontalOverflow(page);
   expect((await sentAbout(page, phone)).filter((r) => r.method === "POST")).toHaveLength(1);
+  const contact = await contactWith(page, phone);
+  expect(contact.notes).toHaveLength(1);
+
+  // Unit 2.4c: pressing Update with nothing changed updates the contact but adds no second note
+  // (JustCall appends every note it is sent).
+  const timeline = page.getByRole("list", { name: "Timeline" });
+  const exportRows = timeline.getByText(/Exported to JustCall by/);
+  await expect(exportRows).toHaveCount(1);
+  await row.getByRole("button", { name: "Update in JustCall" }).click();
+  await expect(toasts(page)).toContainText(`Updated ${lead.name} in JustCall.`);
+  await expect(exportRows).toHaveCount(2);
+  const puts = (await sentAbout(page, phone)).filter((r) => r.method === "PUT");
+  expect(puts).toHaveLength(1);
+  expect(puts[0].body).not.toHaveProperty("notes");
+  expect((await contactWith(page, phone)).notes).toEqual(contact.notes);
+  await expectNoHorizontalOverflow(page);
 
   // A do-not-call record: the row says why, and there is no button.
   await page.goto(`/organizations/${dnc.organizationId}`);
@@ -203,8 +240,7 @@ test("the record and the slide-over export one lead and show 'In JustCall since'
   await expect(sheet.locator("[data-justcall-row]")).toContainText("Outreach paused: it can't be sent to JustCall");
   await expect(sheet.locator("[data-justcall-row]").getByRole("button")).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
-  await sheet.getByRole("button", { name: "Close" }).click();
-  await expect(sheet).toHaveCount(0);
+  await closeSheet(page, sheet);
 
   sheet = await openSheet(slide.name);
   const sheetRow = sheet.locator("[data-justcall-row]");
@@ -213,7 +249,7 @@ test("the record and the slide-over export one lead and show 'In JustCall since'
   await expect(sheetRow).toContainText("In JustCall since");
   await expect(sheet.getByRole("list", { name: "Timeline" })).toContainText("Exported to JustCall by");
   await expectNoHorizontalOverflow(page);
-  await sheet.getByRole("button", { name: "Close" }).click();
+  await closeSheet(page, sheet);
   await expect(page.locator(`[data-lead-row="${slide.leadId}"] [data-justcall-mark]`)).toBeVisible();
 
   // The Interested list's bulk bar exports too (an update this time: the lead is in JustCall).
@@ -230,5 +266,10 @@ test("the record and the slide-over export one lead and show 'In JustCall since'
     "Updated 1 already in JustCall.",
   );
   await expectNoHorizontalOverflow(page);
-  expect((await sentAbout(page, phone)).map((r) => r.method)).toEqual(["GET", "POST", "PUT"]);
+  // (The notes reads by contact id don't mention the number, so they aren't listed here.)
+  expect((await sentAbout(page, phone)).map((r) => r.method)).toEqual(["GET", "POST", "PUT", "PUT"]);
+  // Two presses after the export, nothing changed in between: still one note.
+  expect(await contactWith(page, phone)).toEqual(contact);
+  const all = (await (await page.request.get("/api/test/justcall/requests")).json()) as { requests: { method: string; path: string }[] };
+  expect(all.requests.filter((r) => r.method === "GET" && r.path === `v2.1/contacts/${contact.id}`)).toHaveLength(2);
 });

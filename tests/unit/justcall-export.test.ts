@@ -7,7 +7,8 @@ import { EMPTY_QUERY } from "@/lib/lead-query";
 import type { LeadStatus } from "@/lib/status-values";
 import { InvalidInputError, NotConfiguredError } from "@/server/errors";
 import { eventForViewer, subscribeToEvents, type WorkspaceEvent } from "@/server/events";
-import { exportLeadsToJustCall, JUSTCALL_EXPORT_TIME_BUDGET_MS, justCallContactFor } from "@/server/justcall-export";
+import { exportLeadsToJustCall, JUSTCALL_EXPORT_TIME_BUDGET_MS, justCallContactFor, newestNoteSays } from "@/server/justcall-export";
+import type { JustCallNote } from "@/server/justcall-api";
 import { getLead, listLeads, markLeadDoNotCall } from "@/server/leads";
 import { clearDoNotCall } from "@/server/do-not-call";
 import { resolveReviewItem } from "@/server/review";
@@ -467,9 +468,13 @@ describe("the contact", () => {
 
     const again = await exportAs([lead.id]);
     expect(again).toMatchObject({ exported: 0, updated: 1 });
-    expect(fake.requests.map((r) => r.method)).toEqual(["PUT"]);
-    expect(fake.requests[0].body).toMatchObject({ id: Number(id), company: name, last_name: "Lopez Garcia" });
-    expect(JSON.stringify(fake.requests[0].body)).toContain("Meeting booked");
+    // Its notes read by id (unit 2.4c), then one PUT.
+    expect(fake.requests.map((r) => [r.method, r.url.pathname])).toEqual([
+      ["GET", `/v2.1/contacts/${id}`],
+      ["PUT", "/v2.1/contacts"],
+    ]);
+    expect(fake.requests[1].body).toMatchObject({ id: Number(id), company: name, last_name: "Lopez Garcia" });
+    expect(JSON.stringify(fake.requests[1].body)).toContain("Meeting booked");
     expect(fake.contacts).toHaveLength(1);
     const exports = (await historyOf(lead.id)).filter((h) => h.kind === "justcall_export");
     expect(exports).toHaveLength(2);
@@ -485,7 +490,12 @@ describe("the contact", () => {
     });
     const result = await exportAs([lead.id]);
     expect(result).toMatchObject({ exported: 0, updated: 1 });
-    expect(fake.requests.map((r) => r.method)).toEqual(["GET", "PUT"]);
+    // The lookup, a read by id for its notes (none listed: unit 2.4c), the update.
+    expect(fake.requests.map((r) => [r.method, r.url.pathname])).toEqual([
+      ["GET", "/v2.1/contacts"],
+      ["GET", `/v2.1/contacts/${old.id}`],
+      ["PUT", "/v2.1/contacts"],
+    ]);
     expect(fake.contacts).toHaveLength(1);
     expect(fake.contacts[0]).toMatchObject({ id: old.id, first_name: name, last_name: "", company: name });
     expect((await leadRow(lead.id)).justcallContactId).toBe(String(old.id));
@@ -496,7 +506,13 @@ describe("the contact", () => {
     await db().update(leads).set({ justcallContactId: "424242" }).where(eq(leads.id, lead.id));
     const result = await exportAs([lead.id]);
     expect(result.items[0].outcome).toBe("exported");
-    expect(fake.requests.map((r) => r.method)).toEqual(["PUT", "GET", "POST"]);
+    // The notes read finds nothing; the PUT by id is still tried (matching is unchanged), then the lookup.
+    expect(fake.requests.map((r) => [r.method, r.url.pathname])).toEqual([
+      ["GET", "/v2.1/contacts/424242"],
+      ["PUT", "/v2.1/contacts"],
+      ["GET", "/v2.1/contacts"],
+      ["POST", "/v2.1/contacts"],
+    ]);
     expect((await leadRow(lead.id)).justcallContactId).toBe(String(fake.contacts[0].id));
   });
 
@@ -505,6 +521,247 @@ describe("the contact", () => {
     fake.addContact({ contact_number: `+1${lead.phone}`, parent_contact_id: 12 });
     expect((await exportAs([lead.id])).items[0].outcome).toBe("exported");
     expect(fake.requests.map((r) => r.method)).toEqual(["GET", "POST"]);
+  });
+});
+
+// --- Notes (unit 2.4c): JustCall appends them, so only a new one is sent -----------------
+
+describe("notes on the JustCall contact (unit 2.4c: no duplicate notes)", () => {
+  const noteFor = (orgId: string, status: string, rep: string) => `ProperlyPR CRM · ${status} · ${rep} · ${BASE}/organizations/${orgId}`;
+  const puts = () => fake.requests.filter((r) => r.method === "PUT");
+
+  it("exporting twice with nothing changed leaves one note; the second update sends no note but is still recorded", async () => {
+    const { lead, org, name } = await makeLead();
+    expect((await exportAs([lead.id])).items[0].outcome).toBe("exported");
+    const id = (await leadRow(lead.id)).justcallContactId!;
+    fake.requests.length = 0;
+
+    const { result, events } = await capture(() => exportAs([lead.id]));
+    expect(result).toMatchObject({ exported: 0, updated: 1, skipped: 0 });
+    expect(fake.notesOf(id)).toEqual([noteFor(org.id, "Interested", "Unassigned")]);
+    // The update still sends every other field, just no `notes`.
+    expect(puts()).toHaveLength(1);
+    expect(puts()[0].body).toEqual({
+      id: Number(id),
+      first_name: "Maria",
+      last_name: "Lopez Garcia",
+      contact_number: `+1${lead.phone}`,
+      email: "maria@example.org",
+      company: name,
+    });
+    // The timeline row and the live event are as for any update.
+    const exports = (await historyOf(lead.id)).filter((h) => h.kind === "justcall_export");
+    expect(exports).toHaveLength(2);
+    expect(exports[0].note).toBe(`Updated its JustCall contact (JustCall contact ${id}).`);
+    expect(events).toHaveLength(1);
+  });
+
+  it("pressing Update three times (the live test on contact 205074) still leaves one note", async () => {
+    const { lead } = await makeLead();
+    for (let i = 0; i < 3; i++) await exportAs([lead.id]);
+    const id = (await leadRow(lead.id)).justcallContactId!;
+    expect(fake.notesOf(id)).toHaveLength(1);
+    expect(puts().map((p) => p.body).filter((b) => b && "notes" in b)).toEqual([]);
+  });
+
+  it("a status change gets a new note, and so does changing back", async () => {
+    const { lead, org } = await makeLead();
+    await exportAs([lead.id]);
+    const id = (await leadRow(lead.id)).justcallContactId!;
+
+    await db().update(leads).set({ status: "meeting_booked" }).where(eq(leads.id, lead.id));
+    await exportAs([lead.id]);
+    expect(fake.notesOf(id)).toEqual([noteFor(org.id, "Interested", "Unassigned"), noteFor(org.id, "Meeting booked", "Unassigned")]);
+    expect(puts().at(-1)!.body!.notes).toEqual([{ note: noteFor(org.id, "Meeting booked", "Unassigned") }]);
+
+    // Nothing new: no note.
+    await exportAs([lead.id]);
+    expect(fake.notesOf(id)).toHaveLength(2);
+
+    // Back to Interested: the oldest note says that, but the newest doesn't, so a note is added.
+    await db().update(leads).set({ status: "interested" }).where(eq(leads.id, lead.id));
+    await exportAs([lead.id]);
+    expect(fake.notesOf(id)).toEqual([
+      noteFor(org.id, "Interested", "Unassigned"),
+      noteFor(org.id, "Meeting booked", "Unassigned"),
+      noteFor(org.id, "Interested", "Unassigned"),
+    ]);
+  });
+
+  it("a rep change gets a new note", async () => {
+    const { lead, org } = await makeLead({ repId: sehar.id });
+    await exportAs([lead.id]);
+    const id = (await leadRow(lead.id)).justcallContactId!;
+    expect(fake.notesOf(id)).toEqual([noteFor(org.id, "Interested", "Sehar")]);
+
+    await db().update(leads).set({ assignedRepId: eman.id }).where(eq(leads.id, lead.id));
+    await exportAs([lead.id]);
+    const notes = fake.notesOf(id);
+    expect(notes).toHaveLength(2);
+    expect(notes[1]).toContain("Eman");
+    expect(notes[1]).not.toBe(notes[0]);
+  });
+
+  it("works whichever way JustCall lists the notes (newest first here)", async () => {
+    fake.options.newestFirst = true;
+    const { lead, org } = await makeLead();
+    await exportAs([lead.id]);
+    const id = (await leadRow(lead.id)).justcallContactId!;
+    await db().update(leads).set({ status: "meeting_booked" }).where(eq(leads.id, lead.id));
+    await exportAs([lead.id]);
+    await exportAs([lead.id]);
+    expect(fake.notesOf(id)).toHaveLength(2);
+    await db().update(leads).set({ status: "interested" }).where(eq(leads.id, lead.id));
+    await exportAs([lead.id]);
+    expect(fake.notesOf(id)).toHaveLength(3);
+    expect(fake.notesOf(id).at(-1)).toBe(noteFor(org.id, "Interested", "Unassigned"));
+  });
+
+  it("a contact found by its number: the lookup's notes are used; without them, the contact is read by id", async () => {
+    const { lead, org } = await makeLead();
+    const note = noteFor(org.id, "Interested", "Unassigned");
+    const existing = fake.addContact({ contact_number: `+1${lead.phone}`, first_name: "Old", notes: ["Imported 2025", note] });
+    await exportAs([lead.id]);
+    expect(fake.requests.map((r) => [r.method, r.url.pathname])).toEqual([
+      ["GET", "/v2.1/contacts"],
+      ["PUT", "/v2.1/contacts"],
+    ]);
+    expect(puts()[0].body).not.toHaveProperty("notes");
+    expect(fake.notesOf(existing.id)).toEqual(["Imported 2025", note]);
+
+    // The lookup without notes: read by id first.
+    const other = await makeLead();
+    const otherNote = noteFor(other.org.id, "Interested", "Unassigned");
+    const found = fake.addContact({ contact_number: `+1${other.lead.phone}`, first_name: "Old", notes: [otherNote] });
+    fake.options.notesInLookup = false;
+    fake.requests.length = 0;
+    await exportAs([other.lead.id]);
+    expect(fake.requests.map((r) => [r.method, r.url.pathname])).toEqual([
+      ["GET", "/v2.1/contacts"],
+      ["GET", `/v2.1/contacts/${found.id}`],
+      ["PUT", "/v2.1/contacts"],
+    ]);
+    expect(fake.notesOf(found.id)).toEqual([otherNote]);
+
+    // The lookup listing an empty notes list for a contact that has notes: read by id too.
+    const third = await makeLead();
+    const thirdNote = noteFor(third.org.id, "Interested", "Unassigned");
+    const listedEmpty = fake.addContact({ contact_number: `+1${third.lead.phone}`, first_name: "Old", notes: [thirdNote] });
+    fake.options.notesInLookup = "empty";
+    fake.requests.length = 0;
+    await exportAs([third.lead.id]);
+    expect(fake.requests.map((r) => [r.method, r.url.pathname])).toEqual([
+      ["GET", "/v2.1/contacts"],
+      ["GET", `/v2.1/contacts/${listedEmpty.id}`],
+      ["PUT", "/v2.1/contacts"],
+    ]);
+    expect(puts().at(-1)!.body).not.toHaveProperty("notes");
+    expect(fake.notesOf(listedEmpty.id)).toEqual([thirdNote]);
+  });
+
+  it("notes that can't be read count as unknown: the note is written and the export goes on", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { lead } = await makeLead();
+      await exportAs([lead.id]);
+      const id = (await leadRow(lead.id)).justcallContactId!;
+
+      // JustCall refuses the read.
+      fake.answerNext("GET", { status: 400, body: { status: "failed", message: "Something odd" } });
+      expect((await exportAs([lead.id])).items[0].outcome).toBe("updated");
+      expect(fake.notesOf(id)).toHaveLength(2);
+
+      // JustCall fails the read twice (it is tried once more).
+      fake.answerNext("GET", { status: 502, body: {} });
+      fake.answerNext("GET", { status: 502, body: {} });
+      expect((await exportAs([lead.id])).items[0].outcome).toBe("updated");
+      expect(fake.notesOf(id)).toHaveLength(3);
+
+      // Notes in a shape the CRM doesn't know.
+      fake.answerNext("GET", { status: 200, body: { status: "success", data: [{ id: Number(id), notes: [{ body: "?" }] }] } });
+      expect((await exportAs([lead.id])).items[0].outcome).toBe("updated");
+      expect(fake.notesOf(id)).toHaveLength(4);
+
+      // No notes field at all.
+      fake.answerNext("GET", { status: 200, body: { status: "success", data: [{ id: Number(id) }] } });
+      expect((await exportAs([lead.id])).items[0].outcome).toBe("updated");
+      expect(fake.notesOf(id)).toHaveLength(5);
+      expect(warn).toHaveBeenCalled();
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(KEY);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("a refused key on the notes read stops the export like any refused key: nothing written", async () => {
+    const { lead } = await makeLead();
+    await exportAs([lead.id]);
+    const before = await leadRow(lead.id);
+    fake.requests.length = 0;
+    fake.answerNext("GET", { status: 401, body: { status: "failed", message: "Unauthorized" } });
+    const result = await exportAs([lead.id]);
+    expect(result.items[0]).toMatchObject({ outcome: "skipped", reason: "justcall_error" });
+    expect(result.stopped).toContain("JUSTCALL_API_KEY");
+    expect(fake.requests.map((r) => r.method)).toEqual(["GET"]);
+    expect((await leadRow(lead.id)).version).toBe(before.version);
+  });
+
+  it("do-not-call and paused leads are still refused before any notes are read", async () => {
+    const dnc = await makeLead();
+    const paused = await makeLead();
+    await exportAs([dnc.lead.id, paused.lead.id]);
+    await markLeadDoNotCall(dnc.lead.id, "Asked us to stop");
+    await db().insert(reviewItems).values({ leadId: paused.lead.id, organizationId: paused.org.id, reason: "dnc_phone", details: {} });
+    fake.requests.length = 0;
+    precheck.blind = true;
+    const result = await exportAs([dnc.lead.id, paused.lead.id]);
+    expect(result.items.map((i) => i.reason)).toEqual(["do_not_call", "paused"]);
+    expect(fake.requests).toHaveLength(0);
+  });
+});
+
+describe("newestNoteSays: which note is the newest", () => {
+  const LINE = "ProperlyPR CRM · Interested · Sehar · https://crm.example/organizations/1";
+  const OTHER = "ProperlyPR CRM · Meeting booked · Sehar · https://crm.example/organizations/1";
+  const note = (text: string, createdAt: number | null = null, id: number | null = null): JustCallNote => ({ text, createdAt, id });
+
+  it("unknown or empty notes: write the note", () => {
+    expect(newestNoteSays(null, LINE)).toBe(false);
+    expect(newestNoteSays([], LINE)).toBe(false);
+    expect(newestNoteSays([note(LINE)], "")).toBe(false);
+  });
+
+  it("by created_at, whatever the list's order", () => {
+    expect(newestNoteSays([note(OTHER, 1000), note(LINE, 2000)], LINE)).toBe(true);
+    expect(newestNoteSays([note(LINE, 2000), note(OTHER, 1000)], LINE)).toBe(true);
+    expect(newestNoteSays([note(LINE, 1000), note(OTHER, 2000)], LINE)).toBe(false);
+    expect(newestNoteSays([note(OTHER, 2000), note(LINE, 1000)], LINE)).toBe(false);
+    // The newest by time in the middle of the list.
+    expect(newestNoteSays([note(OTHER, 1000), note(LINE, 3000), note(OTHER, 2000)], LINE)).toBe(true);
+  });
+
+  it("several in the same second: by note id; without ids, each of them could be the newest", () => {
+    expect(newestNoteSays([note(OTHER, 1000, 5), note(LINE, 1000, 6)], LINE)).toBe(true);
+    expect(newestNoteSays([note(LINE, 1000, 6), note(OTHER, 1000, 5)], LINE)).toBe(true);
+    expect(newestNoteSays([note(LINE, 1000, 5), note(OTHER, 1000, 6)], LINE)).toBe(false);
+    expect(newestNoteSays([note(OTHER, 1000), note(LINE, 1000)], LINE)).toBe(false);
+    expect(newestNoteSays([note(OTHER, 500), note(LINE, 1000), note(LINE, 1000)], LINE)).toBe(true);
+  });
+
+  it("no times: by note id; neither: only when both ends of the list say it", () => {
+    expect(newestNoteSays([note(LINE, null, 9), note(OTHER, null, 3)], LINE)).toBe(true);
+    expect(newestNoteSays([note(OTHER, null, 9), note(LINE, null, 3)], LINE)).toBe(false);
+    expect(newestNoteSays([note(LINE), note(OTHER), note(LINE)], LINE)).toBe(true);
+    expect(newestNoteSays([note(LINE), note(OTHER)], LINE)).toBe(false);
+    expect(newestNoteSays([note(OTHER), note(LINE)], LINE)).toBe(false);
+    expect(newestNoteSays([note(LINE)], LINE)).toBe(true);
+  });
+
+  it("compares the words, not spacing or HTML JustCall may add; anything else counts as different", () => {
+    expect(newestNoteSays([note(`  <p>${LINE.replace(/ /g, "&nbsp;")}</p>\n`)], LINE)).toBe(true);
+    expect(newestNoteSays([note(LINE.replace("Sehar", "Eman"))], LINE)).toBe(false);
+    expect(newestNoteSays([note(LINE.replace("/1", "/2"))], LINE)).toBe(false);
+    expect(newestNoteSays([note(`${LINE} (edited)`)], LINE)).toBe(false);
   });
 });
 
