@@ -1,9 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { startTransition, useEffect, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 import { startJustCallCallAction } from "@/app/actions/click-to-call";
+import { useDialerDock, useDialerDockView } from "@/components/dialer/dialer-dock";
 import { isHandheld, JUSTCALL_DIALER_WINDOW } from "@/lib/click-to-call";
+import { callLine } from "@/lib/dialer";
 import type { LeadSummary } from "@/lib/lead-types";
 import { useLocalChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
@@ -16,17 +18,24 @@ import { useToast } from "@/components/workspace/toasts";
  * Not shown for a lead with no phone, or one that may not be contacted
  * (`outreachBlock`: do not call, or paused by a Review item; those screens
  * already say why). That is for people: the server refuses those leads
- * anyway, and the links that open JustCall only come from the server, after
- * its checks (src/server/click-to-call.ts, done rules 2 and 5).
+ * anyway, and the number that reaches JustCall only comes from the server,
+ * after its checks (src/server/click-to-call.ts, done rules 2 and 5).
  *
  * A tap asks the server first ("Starting call…"). If it agrees:
- *  - on a computer, JustCall's web dialer opens in a small window with the
- *    number filled in. The window is opened (blank) during the click itself,
- *    so pop-up blockers allow it, then sent to the dialer once the server has
+ *  - on a computer with the JustCall dock ready (unit 2.6b, signed in to
+ *    JustCall in it), the number the server returned goes into the dock's
+ *    dialer, which opens. Pressed in the slide-over, the slide-over closes,
+ *    since a modal dialog would cover the dock and make it unusable;
+ *  - on a computer without it (the dock still loading, not signed in, failed
+ *    or turned off), JustCall's web dialer opens in a small window, as in
+ *    unit 2.6. That window is opened (blank) during the click itself, so
+ *    pop-up blockers allow it, then sent to the dialer once the server has
  *    answered, or closed if it refused;
  *  - on a phone, the JustCall app opens with the number filled in.
  * Then it says "Calling through JustCall…" with a link to the web dialer in
- * case nothing opened. If the server refuses, it says why.
+ * case nothing opened, and, for a call placed from the dock, the call's state
+ * ("Ringing…", "On a call 0:42", "Call ended, 1:03"). If the server refuses,
+ * it says why, and nothing is dialled or opened.
  *
  * The number itself stays on screen as plain text next to the button, for
  * anyone who dials by hand.
@@ -34,10 +43,13 @@ import { useToast } from "@/components/workspace/toasts";
 
 type CallLead = Pick<LeadSummary, "id" | "organizationName" | "phone" | "outreachBlock">;
 
+/** Where the number went: the dock, JustCall's window, the JustCall app, or nowhere (the dock stopped being ready meanwhile). */
+type Via = "dock" | "window" | "app" | "dock-failed";
+
 type State =
   | { state: "idle" }
   | { state: "pending" }
-  | { state: "calling"; webDialerUrl: string; handheld: boolean; windowOpened: boolean }
+  | { state: "calling"; webDialerUrl: string; via: Via; windowOpened: boolean }
   | { state: "error"; message: string };
 
 const DIALER_WINDOW_NAME = "justcall-dialer";
@@ -59,6 +71,9 @@ export function CallButton({
   const local = useLocalChanges();
   const toast = useToast();
   const router = useRouter();
+  const dock = useDialerDock();
+  const dockView = useDialerDockView();
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (status.state !== "calling") return;
@@ -68,12 +83,17 @@ export function CallButton({
 
   if (!lead.phone || lead.outreachBlock) return null;
 
+  // This lead's call in the dock, if it is the one the dock is on.
+  const dockCall = dockView.state.call && dockView.state.call.leadId === lead.id ? dockView.state.call : null;
+
   const call = () => {
     const handheld = isHandheld(navigator);
+    // Decided at the click: the dock if it is up and signed in, else JustCall's window.
+    const viaDock = !handheld && dock !== null && dock.getSnapshot().usable;
     // Opened during the click, so the browser treats it as the person's own
     // window; it gets the dialer's address only if the server allows the call.
     let dialer: Window | null = null;
-    if (!handheld) {
+    if (!handheld && !viaDock) {
       dialer = window.open("", DIALER_WINDOW_NAME, DIALER_FEATURES);
       try {
         if (dialer && dialer.location.href === "about:blank") {
@@ -110,14 +130,20 @@ export function CallButton({
         return;
       }
       if (!result.ok) {
+        // Refused (do not call, paused, gone, no phone): nothing is dialled.
         fail(result.error);
         return;
       }
-      const { appUrl, webDialerUrl } = result.data;
+      const { appUrl, webDialerUrl, number } = result.data;
+      let via: Via = "window";
       let windowOpened = false;
       if (handheld) {
         // Opens the JustCall app; the page stays where it is.
         window.location.href = appUrl;
+        via = "app";
+      } else if (viaDock) {
+        // Only the number the server has just approved goes into the dock.
+        via = dock?.dial({ leadId: lead.id, label: lead.organizationName, number }) ? "dock" : "dock-failed";
       } else if (dialer && !dialer.closed) {
         try {
           // JustCall's page gets no handle back to the CRM's window.
@@ -129,16 +155,23 @@ export function CallButton({
         dialer.focus();
         windowOpened = true;
       }
-      setStatus({ state: "calling", webDialerUrl, handheld, windowOpened });
+      setStatus({ state: "calling", webDialerUrl, via, windowOpened });
       if (result.data.lead) local.apply(result.data.lead);
       onCalled?.();
-      router.refresh();
+      // A modal slide-over would cover the dock and make it unusable: close it.
+      // (Closing goes back in history; a refresh racing with that would leave
+      // the router on the slide-over's address, so the page isn't refreshed
+      // then: the lead's new copy is already applied above.)
+      const slideOver = via === "dock" ? buttonRef.current?.closest("dialog") : null;
+      if (slideOver) slideOver.close();
+      else router.refresh();
     });
   };
 
   return (
     <>
       <button
+        ref={buttonRef}
         type="button"
         onClick={call}
         disabled={status.state === "pending"}
@@ -147,15 +180,23 @@ export function CallButton({
       >
         {status.state === "pending" ? "Starting call…" : "Call"}
       </button>
-      {status.state === "calling" ? (
+      {dockCall && status.state !== "pending" && status.state !== "error" ? (
+        <span role="status" className="min-w-0 basis-full text-sm font-semibold break-words" data-call-status="live">
+          {callLine(dockCall, dockView.now)}
+        </span>
+      ) : status.state === "calling" ? (
         <span role="status" className="min-w-0 basis-full text-sm break-words" data-call-status="calling">
           <span className="font-semibold">Calling through JustCall…</span>{" "}
           <span className="text-copy">
-            {status.handheld
+            {status.via === "app"
               ? "The JustCall app should open with the number. Didn't open? "
-              : status.windowOpened
-                ? "Place the call in JustCall's dialer window. Not there? "
-                : "Your browser didn't open JustCall's window. "}
+              : status.via === "dock"
+                ? "The number is in the JustCall dialer at the bottom right; press call there if it hasn't started. Not working? "
+                : status.via === "dock-failed"
+                  ? "JustCall's dialer at the bottom right wasn't ready. "
+                  : status.windowOpened
+                    ? "Place the call in JustCall's dialer window. Not there? "
+                    : "Your browser didn't open JustCall's window. "}
           </span>
           <a
             href={status.webDialerUrl}

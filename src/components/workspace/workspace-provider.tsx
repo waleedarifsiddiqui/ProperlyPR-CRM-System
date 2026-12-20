@@ -2,6 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { DialerDockProvider } from "@/components/dialer/dialer-dock";
 import { LeadSlideOver } from "@/components/leads/lead-slide-over";
 import { CommandPalette } from "./command-palette";
 import { LiveProvider } from "./live";
@@ -12,7 +13,8 @@ import { ToastProvider } from "./toasts";
  * Everything the signed-in workspace shares across pages: live updates, the
  * lead slide-over (opened from the board, the table, Today or the palette,
  * without leaving the page; its id is in the URL as ?lead=), the command
- * palette, the shortcuts sheet, toasts and the keyboard shortcuts:
+ * palette, the shortcuts sheet, toasts, the JustCall dialer dock on computers
+ * (unit 2.6b, src/components/dialer/dialer-dock.tsx) and the keyboard shortcuts:
  *
  *   Ctrl/Cmd+K or /   search
  *   g then t / o / i / b   Today / Organizations / Interested leads / the board
@@ -50,7 +52,14 @@ function isTyping(target: EventTarget | null): boolean {
   );
 }
 
-export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
+export function WorkspaceProvider({
+  children,
+  testDialer = false,
+}: {
+  children: React.ReactNode;
+  /** The e2e tests' fake JustCall dialer instead of JustCall's SDK (only where the test routes are on). */
+  testDialer?: boolean;
+}) {
   const router = useRouter();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -122,14 +131,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastProvider>
       <LiveProvider>
-        <WorkspaceContext.Provider value={value}>
-          {children}
-          <Suspense fallback={null}>
-            <SlideOverHost onClose={closeLead} />
-          </Suspense>
-          {paletteOpen ? <CommandPalette onClose={() => setPaletteOpen(false)} /> : null}
-          {shortcutsOpen ? <ShortcutsSheet onClose={() => setShortcutsOpen(false)} /> : null}
-        </WorkspaceContext.Provider>
+        {/* The JustCall dock lives here, in the shell, so a call survives moving between pages. */}
+        <DialerDockProvider testDialer={testDialer}>
+          <WorkspaceContext.Provider value={value}>
+            {children}
+            <Suspense fallback={null}>
+              <SlideOverHost onClose={closeLead} />
+            </Suspense>
+            {paletteOpen ? <CommandPalette onClose={() => setPaletteOpen(false)} /> : null}
+            {shortcutsOpen ? <ShortcutsSheet onClose={() => setShortcutsOpen(false)} /> : null}
+          </WorkspaceContext.Provider>
+        </DialerDockProvider>
       </LiveProvider>
     </ToastProvider>
   );

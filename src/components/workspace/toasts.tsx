@@ -12,6 +12,9 @@ import { createPortal } from "react-dom";
  * page inert, so toasts rendered in the page would be hidden behind an open
  * slide-over and their Undo unclickable. Each Modal therefore renders a
  * <ToastOutlet />, and the toasts render inside the most recently opened one.
+ *
+ * While the JustCall dialer dock is open in the bottom-right corner (unit
+ * 2.6b, `data-dialer-open` on <html>), toasts on wider screens move left of it.
  */
 
 export interface ToastInput {
@@ -66,7 +69,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     <section
       aria-label="Notifications"
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:items-end sm:px-5 sm:pb-5"
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:items-end sm:px-5 sm:pb-5 sm:in-data-dialer-open:pr-[calc(367px+2rem)]"
     >
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} dismiss={dismiss} />

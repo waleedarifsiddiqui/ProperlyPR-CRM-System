@@ -20,6 +20,11 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * - GET  /api/test/justcall/app/call?number=+1…  stands in for justcall://app/call (204, so the
  *                                                 page that opened it stays, as with an app link)
  *
+ * The embedded dialer (unit 2.6b) can't load JustCall's frame in the tests;
+ * its fake (src/components/dialer/fake-dialer-client.ts) reports each number
+ * it was handed:
+ * - POST /api/test/justcall/sdk/dial?number=%2B1…   recorded with path `sdk/dial` (204)
+ *
  * It answers like the real API was seen to (401 `{"status":"failed","message":"Unauthorized"}`
  * without the right key, 400 "Contact not found" for an unknown id) and keeps
  * everything in memory for the life of the dev server.
@@ -88,6 +93,11 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       `<!doctype html><title>Fake JustCall dialer</title><p data-fake-dialer>Fake JustCall dialer: ${escapeHtml(url.search)}</p>`,
       { headers: { "content-type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
     );
+  }
+  if (route === "sdk/dial" && request.method === "POST") {
+    // The embedded dialer's fake (unit 2.6b) reports each number it was handed.
+    s.requests.push({ method: "POST", path: route, query: Object.fromEntries(url.searchParams), rawQuery: url.search, body: null });
+    return new Response(null, { status: 204 });
   }
   if (route !== "v2.1/contacts") return Response.json({ status: "failed", message: "Not found" }, { status: 404 });
   if (!authorized(request)) return Response.json({ status: "failed", message: "Unauthorized" }, { status: 401 });

@@ -549,7 +549,8 @@ function BulkBar({
     <div
       role="region"
       aria-label="Selected leads"
-      className="sticky bottom-3 z-30 mt-4 flex animate-rise flex-col gap-2 rounded-panel bg-carbon p-3 text-sheet shadow-[0_12px_32px_rgb(18_21_49/0.3)] sm:flex-row sm:flex-wrap sm:items-center"
+      // Above the JustCall dock's pill on computers (unit 2.6b, `data-dialer-docked` on <html>).
+      className="sticky bottom-3 z-30 mt-4 flex in-data-dialer-docked:bottom-16 animate-rise flex-col gap-2 rounded-panel bg-carbon p-3 text-sheet shadow-[0_12px_32px_rgb(18_21_49/0.3)] sm:flex-row sm:flex-wrap sm:items-center"
     >
       <p className="font-semibold sm:mr-2">{count} selected</p>
       <div className="flex min-w-0 gap-2">

@@ -1,0 +1,311 @@
+/**
+ * The embedded JustCall dialer (unit 2.6b): the dock's state, as pure
+ * functions so they can be tested without a browser. The dock itself is
+ * src/components/dialer/dialer-dock.tsx; the SDK wrapper is
+ * src/components/dialer/justcall-sdk-client.ts.
+ *
+ * On a computer, JustCall's own dialer (the `@justcall/justcall-dialer-sdk`
+ * iframe from https://app.justcall.io) lives in a dock inside the CRM page.
+ * "Call" still asks the server first (src/server/click-to-call.ts, which
+ * refuses do-not-call, paused, trashed and phone-less leads); only a number
+ * the server has just returned is handed to the dock. If the dock can't be
+ * used (it didn't load, JustCall doesn't answer it, or the person isn't signed
+ * in to JustCall there), "Call" opens JustCall's web dialer in its own window
+ * as unit 2.6 did.
+ */
+
+/** The SDK's iframe origin; messages from anywhere else are ignored. */
+export const JUSTCALL_ORIGIN = "https://app.justcall.io";
+
+/** The SDK's iframe size (365 × 610, from @justcall/justcall-dialer-sdk 1.4.2). */
+export const DIALER_FRAME = { width: 365, height: 610 } as const;
+
+/** How long the dock waits for JustCall's frame to load before calling it unavailable. */
+export const DIALER_LOAD_TIMEOUT_MS = 20_000;
+/** How long the dock waits for the frame to answer "is anyone signed in?". */
+export const DIALER_LOGIN_CHECK_TIMEOUT_MS = 8_000;
+/** How often the dock asks again while nobody is signed in to JustCall in the frame. */
+export const DIALER_SIGNED_OUT_POLL_MS = 15_000;
+/** How long "Call ended, 1:03" stays after a call. */
+export const ENDED_CALL_SHOWN_MS = 120_000;
+/** A `call-ringing` this long after the dock was handed a number is no longer tied to that lead. */
+export const DIAL_MATCH_WINDOW_MS = 10 * 60_000;
+
+// --- What the SDK reports (the shapes of @justcall/justcall-dialer-sdk 1.4.2) ---------------
+
+export type CallDirection = "inbound" | "outbound";
+
+export interface DialerAccount {
+  name: string;
+  email: string;
+}
+
+export interface CallRinging {
+  direction: CallDirection;
+  from: string;
+  to: string;
+  call_sid: string;
+}
+
+export interface CallAnswered {
+  call_sid: string;
+  direction: CallDirection;
+  answered_status: string;
+}
+
+export interface CallEnded {
+  call_sid: string;
+  direction: CallDirection;
+  /** Seconds. */
+  duration: number;
+}
+
+/** What the dock is told by whichever dialer it runs (JustCall's SDK, or the e2e fake). */
+export interface DialerHandlers {
+  /** The frame has (re)loaded. */
+  onReady: () => void;
+  onLogin: (account: DialerAccount | null) => void;
+  onLogout: () => void;
+  onRinging: (data: CallRinging) => void;
+  onAnswered: (data: CallAnswered) => void;
+  onEnded: (data: CallEnded) => void;
+}
+
+/**
+ * The few things the dock needs from a dialer. `JustCallSdkClient` wraps the
+ * SDK; the e2e tests use a fake (src/components/dialer/fake-dialer-client.ts).
+ */
+export interface DialerClient {
+  /** Resolves once the frame has loaded. */
+  ready(): Promise<void>;
+  /** Whether someone is signed in to JustCall in the frame (may never answer if the frame can't talk to us). */
+  isLoggedIn(): Promise<boolean>;
+  /** Puts the number into JustCall's dialer (`+1` and ten digits). Throws if the dialer isn't ready. */
+  dialNumber(number: string): void;
+  destroy(): void;
+}
+
+/** Builds a dialer inside `container` (an element already in the page). */
+export type DialerFactory = (container: HTMLElement, handlers: DialerHandlers) => Promise<DialerClient>;
+
+// --- The dock's state ---------------------------------------------------------------------
+
+/**
+ * - `off`: the person turned the dock off (remembered in this browser);
+ * - `loading`: JustCall's frame is loading;
+ * - `checking`: the frame loaded; asking whether anyone is signed in;
+ * - `signed-out`: JustCall's own sign-in is showing in the frame;
+ * - `ready`: signed in; "Call" puts numbers here;
+ * - `unavailable`: the SDK or the frame failed, or JustCall doesn't answer.
+ */
+export type DockAvailability = "off" | "loading" | "checking" | "signed-out" | "ready" | "unavailable";
+
+export type UnavailableReason = "load-failed" | "timeout" | "no-answer";
+
+export interface DialedNumber {
+  leadId: string;
+  /** The organization's name, for the dock's status line. */
+  label: string;
+  number: string;
+  at: number;
+}
+
+export interface DockCall {
+  phase: "ringing" | "answered" | "ended";
+  direction: CallDirection;
+  callSid: string;
+  /** The other party's number as JustCall reported it. */
+  number: string;
+  /** The lead whose Call put this number in the dock; null for any other call (incoming, or dialled by hand). */
+  leadId: string | null;
+  label: string | null;
+  ringingAt: number;
+  answeredAt: number | null;
+  endedAt: number | null;
+  /** Seconds, from JustCall's `call-ended`. */
+  duration: number | null;
+}
+
+export interface DockState {
+  availability: DockAvailability;
+  reason: UnavailableReason | null;
+  account: DialerAccount | null;
+  /** The last number Call handed to the dock. */
+  dialed: DialedNumber | null;
+  call: DockCall | null;
+}
+
+export const initialDockState: DockState = {
+  availability: "loading",
+  reason: null,
+  account: null,
+  dialed: null,
+  call: null,
+};
+
+export type DockAction =
+  | { type: "start" }
+  | { type: "frame-loaded" }
+  | { type: "logged-in"; account: DialerAccount | null }
+  | { type: "logged-out" }
+  | { type: "unavailable"; reason: UnavailableReason }
+  | { type: "dialed"; dialed: DialedNumber }
+  | { type: "ringing"; data: CallRinging; at: number }
+  | { type: "answered"; data: CallAnswered; at: number }
+  | { type: "ended"; data: CallEnded; at: number }
+  | { type: "expire-call"; callSid: string };
+
+/** The last ten digits of a number, however it is written ("+1 (609) 520-0900" → "6095200900"). */
+export function tenDigits(value: string): string {
+  return value.replace(/\D/g, "").slice(-10);
+}
+
+/** Only numbers shaped like the server's (`+1` and ten digits) are ever put into the dock. */
+export function isDialableNumber(value: unknown): value is string {
+  return typeof value === "string" && /^\+1\d{10}$/.test(value);
+}
+
+/** Whether "Call" should put the number into the dock (rather than open JustCall's window). */
+export function isDockUsable(state: DockState): boolean {
+  return state.availability === "ready";
+}
+
+function isLive(call: DockCall | null): boolean {
+  return call !== null && call.phase !== "ended";
+}
+
+/**
+ * The dock's state machine. "Off" isn't reduced: it is the person's stored
+ * choice, and the dock destroys its dialer while off (`withOff`).
+ */
+export function dockReducer(state: DockState, action: DockAction): DockState {
+  switch (action.type) {
+    case "start":
+      // A new dialer (turned back on, or Try again): nothing carries over.
+      return initialDockState;
+    case "frame-loaded":
+      // A reload inside the frame (signing in, for one) loads it again: ask again.
+      return state.availability === "ready" ? state : { ...state, availability: "checking", reason: null };
+    case "logged-in":
+      return { ...state, availability: "ready", reason: null, account: action.account ?? state.account };
+    case "logged-out":
+      // A call can't go on once JustCall has signed the person out.
+      return { ...state, availability: "signed-out", reason: null, account: null, call: isLive(state.call) ? null : state.call };
+    case "unavailable":
+      // A late timeout doesn't undo an answer the frame already gave.
+      if (state.availability === "ready" || state.availability === "signed-out") return state;
+      return { ...state, availability: "unavailable", reason: action.reason };
+    case "dialed":
+      return { ...state, dialed: action.dialed };
+    case "ringing": {
+      const { data, at } = action;
+      const other = data.direction === "outbound" ? data.to : data.from;
+      // Tied to the lead only when it is the number Call just handed over, going out.
+      const dialed = state.dialed;
+      const mine =
+        data.direction === "outbound" &&
+        dialed !== null &&
+        at - dialed.at <= DIAL_MATCH_WINDOW_MS &&
+        tenDigits(other) !== "" &&
+        tenDigits(other) === tenDigits(dialed.number);
+      return {
+        ...state,
+        call: {
+          phase: "ringing",
+          direction: data.direction,
+          callSid: String(data.call_sid ?? ""),
+          number: String(other ?? ""),
+          leadId: mine ? dialed.leadId : null,
+          label: mine ? dialed.label : null,
+          ringingAt: at,
+          answeredAt: null,
+          endedAt: null,
+          duration: null,
+        },
+        // Used once: a later call to the same number dialled by hand isn't this lead's Call.
+        dialed: mine ? null : state.dialed,
+      };
+    }
+    case "answered": {
+      const call = state.call;
+      if (!call || call.phase === "ended" || !sameCall(call, action.data.call_sid)) return state;
+      return { ...state, call: { ...call, phase: "answered", answeredAt: action.at } };
+    }
+    case "ended": {
+      const call = state.call;
+      if (!call || call.phase === "ended" || !sameCall(call, action.data.call_sid)) return state;
+      const duration = Number.isFinite(action.data.duration) && action.data.duration >= 0 ? Math.round(action.data.duration) : null;
+      return { ...state, call: { ...call, phase: "ended", endedAt: action.at, duration } };
+    }
+    case "expire-call":
+      return state.call && state.call.phase === "ended" && state.call.callSid === action.callSid ? { ...state, call: null } : state;
+  }
+}
+
+/** The state to show: "off" when the person turned the dock off. */
+export function withOff(state: DockState, off: boolean): DockState {
+  return off ? { ...initialDockState, availability: "off" } : state;
+}
+
+/** A later event belongs to the call on screen when JustCall gives the same call id (or none at all). */
+function sameCall(call: DockCall, callSid: unknown): boolean {
+  return !call.callSid || !callSid || call.callSid === String(callSid);
+}
+
+/** "0:42", "1:03", "1:02:03". */
+export function formatCallDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(s / 3600);
+  const minutes = Math.floor((s % 3600) / 60);
+  const rest = String(s % 60).padStart(2, "0");
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
+}
+
+/** "Ringing…", "On a call 0:42", "Call ended, 1:03" (for the dock and the lead whose Call was pressed). */
+export function callLine(call: DockCall, now: number): string {
+  if (call.phase === "ringing") return call.direction === "inbound" ? "Incoming call ringing…" : "Ringing…";
+  if (call.phase === "answered") return `On a call ${formatCallDuration((now - (call.answeredAt ?? now)) / 1000)}`;
+  return call.duration === null ? "Call ended" : `Call ended, ${formatCallDuration(call.duration)}`;
+}
+
+/** The dock's status line. */
+export function dockStatusLine(state: DockState, now: number): string {
+  if (state.call) {
+    const who = state.call.label ?? (state.call.number || null);
+    return who ? `${who} · ${callLine(state.call, now)}` : callLine(state.call, now);
+  }
+  switch (state.availability) {
+    case "off":
+      return "Dialer off. Call opens JustCall in its own window.";
+    case "loading":
+      return "Connecting to JustCall…";
+    case "checking":
+      return "Checking your JustCall sign-in…";
+    case "signed-out":
+      return "Sign in to JustCall below to call from here. Until then, Call opens JustCall in its own window.";
+    case "ready":
+      return state.dialed ? `${state.dialed.label}: number ready. Press call in the dialer.` : "Ready. Press Call on a lead.";
+    case "unavailable":
+      return state.reason === "no-answer"
+        ? "JustCall's dialer isn't answering here. Call opens JustCall in its own window."
+        : "JustCall's dialer couldn't load here. Call opens JustCall in its own window.";
+  }
+}
+
+/** The collapsed pill's short label. */
+export function dockPillLabel(state: DockState, now: number): string {
+  if (state.call) return callLine(state.call, now);
+  switch (state.availability) {
+    case "off":
+      return "Dialer off";
+    case "loading":
+    case "checking":
+      return "Connecting…";
+    case "signed-out":
+      return "Sign in to JustCall";
+    case "ready":
+      return "Ready";
+    case "unavailable":
+      return "Unavailable";
+  }
+}
