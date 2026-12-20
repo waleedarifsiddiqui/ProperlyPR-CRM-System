@@ -45,6 +45,17 @@ export interface LeadSummary {
    * instant, or null if never. Screens show "In JustCall since …".
    */
   justcallExportedAt: string | null;
+  /**
+   * Do not email (unit 2.7): the lead unsubscribed or replied "stop" through
+   * Instantly. Screens show "Do not email · unsubscribed on …" and no Email
+   * link; the server refuses every email channel (`assertEmailAllowed`).
+   * Calls are not affected. Only an admin clears it.
+   */
+  doNotEmail: boolean;
+  /** Why, as shown ("unsubscribed", "replied “stop”"); null when not marked. */
+  doNotEmailReason: string | null;
+  /** When it was marked, ISO instant; null when not marked. */
+  doNotEmailAt: string | null;
   assignedRepId: string | null;
   assignedRepName: string | null;
   /** The CSV import that created the organization, if any (the batch filter). */
@@ -61,6 +72,9 @@ export interface LeadSummary {
  * "justcall_export": someone sent the lead to JustCall as a contact (unit 2.4).
  * "justcall_call": someone started a call to the lead from the CRM through
  * JustCall (unit 2.6); its outcome comes back through the webhook.
+ * "instantly_event": an Instantly.ai email event that didn't move the status
+ * (unit 2.7); the note is its line ("Email opened: …"). "dne_cleared": an
+ * admin cleared do not email, with the reason as the note.
  */
 export type TimelineKind =
   | "status_change"
@@ -71,7 +85,12 @@ export type TimelineKind =
   | "restored"
   | "dnc_cleared"
   | "justcall_export"
-  | "justcall_call";
+  | "justcall_call"
+  | "instantly_event"
+  | "dne_cleared";
+
+/** Where a timeline entry came from. `instantly` (unit 2.7): Instantly.ai's webhook. */
+export type TimelineSource = "manual" | "justcall" | "import" | "n8n" | "instantly";
 
 export interface TimelineEntry {
   id: string;
@@ -79,8 +98,11 @@ export interface TimelineEntry {
   fromStatus: LeadStatus | null;
   toStatus: LeadStatus;
   note: string | null;
-  source: "manual" | "justcall" | "import" | "n8n";
-  /** A person's name, or "N8N (workflow name)" for an N8N push (unit 2.5); null for JustCall and imports. */
+  source: TimelineSource;
+  /**
+   * A person's name, "N8N (workflow name)" for an N8N push (unit 2.5),
+   * "Instantly" for Instantly's events (unit 2.7); null for JustCall and imports.
+   */
   actorName: string | null;
   /** ISO instant. */
   at: string;
@@ -111,6 +133,8 @@ export interface LeadDetail extends LeadSummary {
   canClaim: boolean;
   /** Whether the viewer may change the rep (admins, and reps allowed to assign reps). */
   canAssign: boolean;
+  /** Whether the viewer may clear do not email (admins only, unit 2.7). */
+  canClearDoNotEmail: boolean;
 }
 
 /** A change on the team feed ("Changed today"). */
@@ -124,7 +148,7 @@ export interface ChangeEntry {
   note: string | null;
   actorName: string | null;
   /** Where the change came from (unit 2.1): `justcall` for the JustCall webhook, whose changes have no author. */
-  source?: "manual" | "justcall" | "import" | "n8n";
+  source?: TimelineSource;
   at: string;
 }
 

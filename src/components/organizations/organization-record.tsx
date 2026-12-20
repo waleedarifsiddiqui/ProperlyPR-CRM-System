@@ -18,6 +18,7 @@ import {
   titleCase,
 } from "@/components/leads/lead-record-parts";
 import { CallButton } from "@/components/leads/click-to-call";
+import { DoNotEmailValue } from "@/components/leads/do-not-email";
 import { JustCallValue } from "@/components/leads/justcall-export";
 import { LeadWork } from "@/components/leads/lead-work";
 import { OutreachBanner } from "@/components/leads/outreach-banner";
@@ -53,6 +54,8 @@ import { OrganizationEditForm } from "./organization-edit-form";
  * outreach is paused because the phone matches a do-not-call lead (unit
  * 2.3c), with a link to Review. "Call" goes through JustCall and the server's
  * checks (unit 2.6, `CallButton`); the number stays as plain text beside it.
+ * A lead marked do not email (unit 2.7, Instantly) has no mailto: link and
+ * says why; calls are not affected.
  */
 export function OrganizationRecordView({ record, calls = null }: { record: OrganizationRecord; calls?: LeadCalls | null }) {
   if (record.state === "trash") {
@@ -279,7 +282,7 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
                   <span className="break-all" data-contact="email">
                     {lead.workingEmail}
                   </span>
-                  {lead.outreachBlock || lead.emailAllowed === "no" ? null : (
+                  {lead.outreachBlock || lead.emailAllowed === "no" || lead.doNotEmail ? null : (
                     <a
                       href={`mailto:${lead.workingEmail}`}
                       className="inline-flex min-h-10 items-center rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash"
@@ -296,6 +299,10 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
               {lead.publishedEmailCandidate ? <span className="break-all">{lead.publishedEmailCandidate}</span> : none}
             </Row>
             <Row term="Email allowed">{{ yes: "Yes", no: "No", unknown: "Not known yet" }[lead.emailAllowed]}</Row>
+            {/* Unit 2.7: set by Instantly (unsubscribe or a "stop" reply); no email link while it is. */}
+            <Row term="Do not email">
+              <DoNotEmailValue lead={lead} canClear={lead.canClearDoNotEmail} />
+            </Row>
             <Row term="Permission evidence">{lead.permissionEvidence ?? none}</Row>
             {/* Unit 2.4: no Export button for do-not-call or paused leads; the server refuses them anyway. */}
             <Row term="JustCall">

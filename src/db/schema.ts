@@ -141,7 +141,7 @@ export const emailAllowed = pgEnum("email_allowed", ["yes", "no", "unknown"]);
  * workflow's push to `POST /api/n8n/push`; the row has no `changedById` and
  * carries "N8N (workflow name)" in `actorLabel`.
  */
-export const historySource = pgEnum("history_source", ["manual", "justcall", "import", "n8n"]);
+export const historySource = pgEnum("history_source", ["manual", "justcall", "import", "n8n", "instantly"]);
 /**
  * What a timeline entry records: a status change, a note, a change of rep, an
  * edit of the organization's or contact's details (unit 1.5), moving the
@@ -160,6 +160,11 @@ export const historyKind = pgEnum("history_kind", [
   "justcall_export",
   // Unit 2.6 (migration `0013`): someone started a call to the lead from the CRM through JustCall.
   "justcall_call",
+  // Unit 2.7 (migration `0015`): an Instantly.ai email event (sent, opened, clicked, replied, ...)
+  // that didn't change the status; one that did is a `status_change` with `source: "instantly"`.
+  "instantly_event",
+  // Unit 2.7 (migration `0015`): an admin cleared the lead's do-not-email mark, with a reason.
+  "dne_cleared",
 ]);
 /**
  * Why a record is on Review. Unit 2.3c (migration `0010`) adds
@@ -178,6 +183,10 @@ export const reviewReason = pgEnum("review_reason", [
   "multi_match_call",
   "possible_duplicate",
   "dnc_phone",
+  // Unit 2.7 (migration `0015`): an Instantly event for an address no lead has (no lead; admins only).
+  "instantly_unmatched",
+  // Unit 2.7 (migration `0015`): Instantly reported a bounce for the lead's address; a person fixes it.
+  "email_bounced",
 ]);
 
 /**
@@ -364,6 +373,20 @@ export const leads = pgTable(
     justcallExportedById: uuid("justcall_exported_by_id").references((): AnyPgColumn => users.id, {
       onDelete: "set null",
     }),
+    /**
+     * Do not email (unit 2.7, migration `0015`; done rule instantly.md 4): set
+     * at once when Instantly reports an unsubscribe or a "stop" reply. Sticky
+     * like `doNotCall`: nothing turns it off except an admin's "Clear do not
+     * email" (src/server/do-not-email.ts). Blocks every email channel
+     * (`assertEmailAllowed`, src/server/outreach.ts), not calls.
+     * - `doNotEmailReason`: why, as shown ("unsubscribed", "replied “stop”").
+     * - `doNotEmailAt`: when it was set.
+     * - `doNotEmailById`: the person who set it; null when Instantly did.
+     */
+    doNotEmail: boolean("do_not_email").notNull().default(false),
+    doNotEmailReason: text("do_not_email_reason"),
+    doNotEmailAt: timestamp("do_not_email_at", { withTimezone: true }),
+    doNotEmailById: uuid("do_not_email_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     ...timestamps,
     ...softDelete,
   },
@@ -374,6 +397,9 @@ export const leads = pgTable(
     index("leads_due_date_idx").on(table.dueDate),
     // Shared-phone checks on import (and JustCall's phone matching later).
     index("leads_phone_idx").on(table.phone),
+    // Instantly's events are matched by email, ignoring case and spaces (unit 2.7).
+    index("leads_working_email_match_idx").on(sql`lower(btrim(${table.workingEmail}))`),
+    index("leads_published_email_match_idx").on(sql`lower(btrim(${table.publishedEmailCandidate}))`),
     check("leads_phone_ten_digits", sql`${table.phone} IS NULL OR ${table.phone} ~ '^[0-9]{10}$'`),
     // A lead whose status is "Do not call" always carries the flag.
     check(
@@ -595,6 +621,88 @@ export const justcallWebhookEvents = pgTable(
   (table) => [index("justcall_webhook_events_created_idx").on(table.createdAt)],
 );
 
+// --- Instantly.ai (unit 2.7; docs/architecture.md, "Instantly") --------------
+
+/**
+ * The webhook subscriptions the CRM created in Instantly (Settings →
+ * Instantly, "Connect webhooks"). Instantly doesn't sign its deliveries, so
+ * each subscription is created with a long random secret in a custom header
+ * (`Authorization: Bearer <secret>`, Instantly's `headers` field); only its
+ * SHA-256 is stored here, and a delivery is accepted only with the secret of
+ * a subscription that hasn't been removed. `instantlyId` is Instantly's id for
+ * the subscription, used to remove it.
+ */
+export const instantlyWebhooks = pgTable(
+  "instantly_webhooks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    instantlyId: text("instantly_id").notNull().unique(),
+    /** The event type subscribed to (`all_events`). */
+    eventType: text("event_type").notNull(),
+    targetUrl: text("target_url").notNull(),
+    /** SHA-256 of the secret, hex. */
+    secretHash: text("secret_hash").notNull(),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    removedById: uuid("removed_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [index("instantly_webhooks_secret_idx").on(table.secretHash)],
+);
+
+/**
+ * Every delivery to `POST /api/instantly/webhook`, refused ones included (no
+ * payload kept for those). Instantly's payloads carry no event id, so
+ * `dedupeKey` is a SHA-256 of the event type, lead email, campaign id, the
+ * event's own timestamp and the step and variant: unique, so a repeat finds
+ * the first one's row and is logged as `ignored` (its own row has no key).
+ * The row of an accepted delivery is written in the transaction that does
+ * the work, so a delivery that failed leaves none and Instantly's retry runs
+ * again. `payload` keeps what Instantly sent (the timeline keeps a short line).
+ */
+export const instantlyWebhookEvents = pgTable(
+  "instantly_webhook_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    dedupeKey: text("dedupe_key").unique(),
+    eventType: text("event_type"),
+    leadEmail: text("lead_email"),
+    campaignId: text("campaign_id"),
+    campaignName: text("campaign_name"),
+    /** The event's own `timestamp`, when it can be read. */
+    eventAt: timestamp("event_at", { withTimezone: true }),
+    /**
+     * `processed`, `ignored` (a repeat, an event type the CRM doesn't handle,
+     * no lead email) or `refused` (no or wrong secret, too large, not JSON);
+     * `error` when processing failed (nothing was saved; written on its own,
+     * without a dedupe key, so Instantly's retry runs again).
+     */
+    outcome: text("outcome").notNull(),
+    httpStatus: integer("http_status").notNull(),
+    /** What it did, in words. */
+    detail: text("detail"),
+    /** The leads the event was applied to. */
+    leadIds: jsonb("lead_ids").$type<string[]>().notNull().default([]),
+    reviewItemId: uuid("review_item_id").references((): AnyPgColumn => reviewItems.id, { onDelete: "set null" }),
+    /**
+     * After an unsubscribe or a "stop" reply: removing the address from
+     * Instantly's campaigns (best effort, after the answer was sent).
+     * `{ status: "removed" | "failed" | "none", deleted, attempts, error? }`.
+     */
+    campaignRemoval: jsonb("campaign_removal").$type<Record<string, unknown>>(),
+    payload: jsonb("payload").$type<Record<string, unknown>>(),
+    bodyBytes: integer("body_bytes"),
+    ...timestamps,
+  },
+  (table) => [
+    index("instantly_webhook_events_created_idx").on(table.createdAt),
+    index("instantly_webhook_events_email_idx").on(table.leadEmail),
+    check("instantly_webhook_events_outcome_known", sql`${table.outcome} IN ('processed', 'ignored', 'refused', 'error')`),
+  ],
+);
+
+export type InstantlyWebhook = typeof instantlyWebhooks.$inferSelect;
+export type InstantlyWebhookEvent = typeof instantlyWebhookEvents.$inferSelect;
 export type N8nKey = typeof n8nKeys.$inferSelect;
 export type N8nPushLogRow = typeof n8nPushLog.$inferSelect;
 export type Call = typeof calls.$inferSelect;

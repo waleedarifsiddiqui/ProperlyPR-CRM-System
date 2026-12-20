@@ -337,7 +337,8 @@ export function LeadNoteForm({
 /**
  * The lead's timeline, newest first: status changes, notes, rep changes,
  * edits, Trash and restore, do-not-call being cleared (with the reason),
- * exports to JustCall (unit 2.4) and calls started through JustCall (unit 2.6).
+ * exports to JustCall (unit 2.4), calls started through JustCall (unit 2.6),
+ * and Instantly's email events and do not email being cleared (unit 2.7).
  */
 export function LeadTimeline({ entries, headingId }: { entries: TimelineEntry[]; headingId: string }) {
   return (
@@ -361,9 +362,25 @@ export function LeadTimeline({ entries, headingId }: { entries: TimelineEntry[];
 function TimelineItem({ entry }: { entry: TimelineEntry }) {
   const who =
     entry.actorName ??
-    (entry.source === "import" ? "Import" : entry.source === "justcall" ? "JustCall" : entry.source === "n8n" ? "N8N" : "The CRM");
+    (entry.source === "import"
+      ? "Import"
+      : entry.source === "justcall"
+        ? "JustCall"
+        : entry.source === "n8n"
+          ? "N8N"
+          : entry.source === "instantly"
+            ? "Instantly"
+            : "The CRM");
   let what: React.ReactNode;
-  if (entry.kind === "note") {
+  let note = entry.note;
+  if (entry.kind === "instantly_event") {
+    // Unit 2.7: the event's own line is the headline ("Instantly: Replied: …"); the rest is the note.
+    const [first, ...rest] = (entry.note ?? "Email event").split("\n");
+    what = `${who}: ${first}`;
+    note = rest.join("\n").trim() || null;
+  } else if (entry.kind === "dne_cleared") {
+    what = `${who} cleared do not email`;
+  } else if (entry.kind === "note") {
     what = `${who} added a note`;
   } else if (entry.kind === "assignment") {
     what = `${who}: ${entry.note ?? "changed the rep"}`;
@@ -405,9 +422,9 @@ function TimelineItem({ entry }: { entry: TimelineEntry }) {
     <li className="relative border-l-2 border-ruling pb-4 pl-4 last:pb-0">
       <span aria-hidden="true" className="absolute top-1.5 -left-[5px] size-2 rounded-full bg-copy" />
       <p className="text-[0.9375rem] leading-snug break-words">{what}</p>
-      {entry.note && entry.kind !== "assignment" && entry.kind !== "edit" ? (
+      {note && entry.kind !== "assignment" && entry.kind !== "edit" ? (
         <p className="mt-1 rounded-chip bg-pad px-3 py-2 text-[0.9375rem] leading-relaxed break-words whitespace-pre-line">
-          {entry.note}
+          {note}
         </p>
       ) : null}
       <p className="mt-1 text-xs text-copy">

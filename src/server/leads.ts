@@ -12,6 +12,7 @@ import {
   like,
   lt,
   lte,
+  ne,
   notInArray,
   or,
   sql,
@@ -304,6 +305,7 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     canEditWork: canEditLeadWork(user, row.assignedRepId),
     canClaim: canClaimLead(user, row.assignedRepId),
     canAssign: canAssignReps(user),
+    canClearDoNotEmail: user.role === "admin",
   };
 }
 
@@ -352,7 +354,10 @@ export async function getToday({ now = new Date() }: Clock = {}): Promise<TodayD
       .innerJoin(leads, eq(leadStatusHistory.leadId, leads.id))
       .innerJoin(organizations, eq(leads.organizationId, organizations.id))
       .leftJoin(actors, eq(leadStatusHistory.changedById, actors.id))
-      .where(and(visibleTo(user), gte(leadStatusHistory.createdAt, dayStart)))
+      // Unit 2.7: Instantly's email events (sent, opened, ...) stay on each
+      // lead's timeline; here only its status changes show, so a campaign
+      // send doesn't push the team's own changes off the list.
+      .where(and(visibleTo(user), gte(leadStatusHistory.createdAt, dayStart), ne(leadStatusHistory.kind, "instantly_event")))
       .orderBy(desc(leadStatusHistory.createdAt))
       .limit(40),
   ]);
@@ -424,10 +429,32 @@ export interface N8nActor {
   label: string;
 }
 
+/**
+ * Instantly.ai's webhook (unit 2.7, src/server/instantly.ts), authenticated by
+ * the secret the CRM gave its subscription. Its timeline rows have no
+ * `changedById`, `source: "instantly"` and `actorLabel` "Instantly". It may
+ * move the status by the mapping (src/lib/instantly-events.ts) and set the
+ * do-not-email mark, nothing else: never do-not-call (set or clear), never the
+ * rep, never clear do-not-email, never the status Do not call.
+ */
+export interface InstantlyActor {
+  system: "instantly";
+}
+
 /** An integration acting without a session. */
-export type SystemActor = JustCallActor | N8nActor;
+export type SystemActor = JustCallActor | N8nActor | InstantlyActor;
 
 export const JUSTCALL_ACTOR: JustCallActor = Object.freeze({ system: "justcall" });
+export const INSTANTLY_ACTOR: InstantlyActor = Object.freeze({ system: "instantly" });
+
+/** The lead columns Instantly's webhook may set (unit 2.7). */
+export const INSTANTLY_LEAD_COLUMNS: ReadonlySet<string> = new Set([
+  "status",
+  "doNotEmail",
+  "doNotEmailReason",
+  "doNotEmailAt",
+  "doNotEmailById",
+]);
 
 /** The lead columns an N8N push may set (and only while they are empty; the caller checks that). */
 export const N8N_LEAD_COLUMNS: ReadonlySet<string> = new Set([
@@ -438,9 +465,14 @@ export const N8N_LEAD_COLUMNS: ReadonlySet<string> = new Set([
   "publishedEmailCandidate",
 ]);
 
-/** The author shown for an integration's change: "JustCall", or "N8N (workflow name)". */
+/** The author shown for an integration's change: "JustCall", "N8N (workflow name)" or "Instantly". */
 export function systemActorLabel(actor: SystemActor): string {
-  return actor.system === "n8n" ? actor.label : "JustCall";
+  return actor.system === "n8n" ? actor.label : actor.system === "instantly" ? "Instantly" : "JustCall";
+}
+
+/** `lead_status_history.actorLabel` for an integration's row: N8N's and Instantly's carry their name. */
+function storedActorLabel(actor: SystemActor): string | null {
+  return actor.system === "justcall" ? null : systemActorLabel(actor);
 }
 
 /** A person (signed in, approved) or an integration. */
@@ -498,12 +530,21 @@ export async function applyLeadChangeInTx(
      * anyone else gets ForbiddenError here as well as in the caller.
      */
     clearDoNotCall?: boolean;
+    /**
+     * Only for `clearDoNotEmail` (src/server/do-not-email.ts, unit 2.7): the
+     * one change allowed to turn the sticky do-not-email mark off. Admins
+     * only; anyone else (Instantly included) gets ForbiddenError here.
+     */
+    clearDoNotEmail?: boolean;
   } = {},
 ): Promise<AppliedLeadChange> {
   if (!isUuid(leadId)) throw new NotFoundError();
   const system = isSystemActor(user);
   if (options.clearDoNotCall && (system || user.role !== "admin")) {
     throw new ForbiddenError("Only admins can clear do not call.");
+  }
+  if (options.clearDoNotEmail && (system || user.role !== "admin")) {
+    throw new ForbiddenError("Only admins can clear do not email.");
   }
   const [current] = await tx
     .select({ lead: leads, orgDeletedAt: organizations.deletedAt, orgName: organizations.name })
@@ -536,16 +577,36 @@ export async function applyLeadChangeInTx(
       throw new ForbiddenError("N8N can only add notes and fill empty fields.");
     }
   }
+  // Instantly (unit 2.7, done rules instantly.md 3 and 4): the status by the
+  // mapping and the do-not-email mark only; never do not call, set or cleared.
+  if (system && user.system === "instantly") {
+    const refused = Object.keys(set).filter((k) => !INSTANTLY_LEAD_COLUMNS.has(k));
+    if (refused.length) throw new ForbiddenError(`Instantly can't change ${refused.join(", ")}.`);
+    if (set.status === "do_not_call") throw new ForbiddenError("Instantly can't mark a lead do not call.");
+    if (set.doNotEmail === false) throw new ForbiddenError("Only admins can clear do not email.");
+    if (history && !["note", "status_change", "instantly_event"].includes(history.kind ?? "")) {
+      throw new ForbiddenError("Instantly can only record email events and move the status.");
+    }
+  }
   if (!history) return { previousAssignedRepId: lead.assignedRepId, row: null };
 
   // Sticky: nothing clears the do-not-call flag once set (docs/architecture.md),
   // except an admin's "Clear do not call" (unit 1.7).
   const doNotCall = options.clearDoNotCall ? false : lead.doNotCall || Boolean(set.doNotCall);
+  // Unit 2.7: do not email is sticky the same way; only an admin's "Clear do
+  // not email" turns it off. The first mark's reason and time are kept.
+  const doNotEmail = options.clearDoNotEmail ? false : lead.doNotEmail || Boolean(set.doNotEmail);
+  const keepFirstMark =
+    lead.doNotEmail && !options.clearDoNotEmail
+      ? { doNotEmailReason: lead.doNotEmailReason, doNotEmailAt: lead.doNotEmailAt, doNotEmailById: lead.doNotEmailById }
+      : {};
   await tx
     .update(leads)
     .set({
       ...set,
+      ...keepFirstMark,
       doNotCall,
+      doNotEmail,
       version: lead.version + 1,
       updatedAt: new Date(),
     })
@@ -561,7 +622,7 @@ export async function applyLeadChangeInTx(
     // The entry that turns the flag on is the one the Do Not Call section reads.
     .values({
       ...history,
-      ...(system ? { source: user.system, actorLabel: user.system === "n8n" ? user.label : null } : {}),
+      ...(system ? { source: user.system, actorLabel: storedActorLabel(user) } : {}),
       leadId,
       changedById: system ? null : user.id,
       marksDoNotCall: !lead.doNotCall && doNotCall,
@@ -597,7 +658,8 @@ export async function applyLeadChangeInTx(
       markedByName: system ? systemActorLabel(user) : (displayName(user) ?? "Someone"),
       // N8N can't turn the flag on (refused above); JustCall and people can.
       // N8N can give a do-not-call lead a phone (an empty one, done rule n8n.md 4).
-      via: markedNow && row.source === "n8n" ? "manual" : row.source,
+      // Instantly can do neither (refused above); typed for completeness.
+      via: (markedNow && row.source === "n8n") || row.source === "instantly" ? "manual" : row.source,
       cause: markedNow ? "mark" : "phone_change",
       at: row.createdAt,
     });
@@ -659,7 +721,8 @@ export async function publishAppliedChange(
     note: outcome.row.note,
     // JustCall's change has no author; screens show its source ("JustCall").
     // N8N's is named by its workflow: "N8N (Prospect research)" (unit 2.5).
-    actorName: isSystemActor(user) ? (user.system === "n8n" ? user.label : null) : displayName(user),
+    // Instantly's is "Instantly" (unit 2.7).
+    actorName: isSystemActor(user) ? storedActorLabel(user) : displayName(user),
     source: outcome.row.source,
     at: outcome.row.createdAt.toISOString(),
   };

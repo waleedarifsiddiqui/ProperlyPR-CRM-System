@@ -287,6 +287,8 @@ function sourceOf(d: Record<string, unknown>): string | null {
     return `Added by hand${typeof d.addedByName === "string" ? ` by ${d.addedByName}` : ""}${d.fromCallId ? " from a call" : ""}, `;
   }
   if (typeof d.editedByName === "string") return `Phone changed by ${d.editedByName}, `;
+  // Unit 2.7: bounces and unknown addresses reported by Instantly.
+  if (d.source === "instantly") return "From Instantly, ";
   return null;
 }
 
@@ -321,7 +323,9 @@ function ReviewRow({
         ? d.organization
         : item.reason === "unmatched_call" || item.reason === "multi_match_call"
           ? "A JustCall call"
-          : "Row without an organization name");
+          : item.reason === "instantly_unmatched"
+            ? `Instantly email to ${typeof d.email === "string" ? d.email : "an unknown address"}`
+            : "Row without an organization name");
   return (
     <li data-review-item={item.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0">

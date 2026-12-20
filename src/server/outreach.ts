@@ -3,7 +3,7 @@ import type { Database } from "@/db/client";
 import { leadStatusHistory, leads, organizations, reviewItems } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
 import { DNC_PROPAGATION_SOURCE, outreachBlock, type DncPropagationCause, type OutreachBlock } from "@/lib/outreach";
-import { DoNotCallError, NotFoundError, OutreachPausedError } from "./errors";
+import { DoNotCallError, DoNotEmailError, NotFoundError, OutreachPausedError } from "./errors";
 import type { Tx } from "./leads";
 import { sharedPhoneReview } from "./record-checks";
 
@@ -108,6 +108,38 @@ export async function assertOutreachAllowed(reader: Reader, leadId: string): Pro
     .where(and(eq(reviewItems.leadId, leadId), eq(reviewItems.reason, DNC_PHONE_REASON), isNull(reviewItems.resolvedAt)))
     .limit(1);
   if (open) throw new OutreachPausedError();
+}
+
+/** Why `assertEmailAllowed` refuses a lead whose "Email allowed" is No. */
+export const EMAIL_NOT_ALLOWED_MESSAGE =
+  "This lead's \"Email allowed\" is No. The CRM won't email it or add it to a campaign until someone records permission.";
+
+/**
+ * The guard for every email channel (unit 2.7; done rules all-features.md 2
+ * and instantly.md 1 and 4): an Instantly campaign (unit 2.8), a reply through
+ * Instantly (2.9), and email from the lead record (phase 4) must call it on
+ * the server before they act, after their own `requireUser()` and visibility
+ * check. It refuses everything `assertOutreachAllowed` refuses (a lead not
+ * found or in Trash, do not call, outreach paused by a `dnc_phone` item), and
+ * then, with DoNotEmailError:
+ *  - a lead marked do not email (`leads.doNotEmail`: it unsubscribed or
+ *    replied "stop" through Instantly; only an admin clears it);
+ *  - a lead whose "Email allowed" is No.
+ * Do not email doesn't block calls: `assertOutreachAllowed` alone ignores it.
+ * Inside a transaction the lead row is locked FOR SHARE (by
+ * `assertOutreachAllowed`), so the mark can't land between this check and the
+ * caller's commit.
+ */
+export async function assertEmailAllowed(reader: Reader, leadId: string): Promise<void> {
+  await assertOutreachAllowed(reader, leadId);
+  const [row] = await reader
+    .select({ doNotEmail: leads.doNotEmail, emailAllowed: leads.emailAllowed })
+    .from(leads)
+    .where(eq(leads.id, leadId))
+    .limit(1);
+  if (!row) throw new NotFoundError();
+  if (row.doNotEmail) throw new DoNotEmailError();
+  if (row.emailAllowed === "no") throw new DoNotEmailError(EMAIL_NOT_ALLOWED_MESSAGE);
 }
 
 /** A do-not-call lead that has a given phone number. */

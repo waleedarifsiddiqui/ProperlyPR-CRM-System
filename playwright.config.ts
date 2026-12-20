@@ -1,6 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 import {
   E2E_ADMIN_EMAIL,
+  E2E_INSTANTLY_API_BASE_URL,
+  E2E_INSTANTLY_API_KEY,
   E2E_JUSTCALL_API_BASE_URL,
   E2E_JUSTCALL_API_KEY,
   E2E_JUSTCALL_API_SECRET,
@@ -93,6 +95,12 @@ export default defineConfig({
       // the test routes are on), so a test can see what a browser opened.
       JUSTCALL_DIALER_URL: E2E_JUSTCALL_DIALER_URL,
       JUSTCALL_APP_CALL_URL: E2E_JUSTCALL_APP_CALL_URL,
+      // Instantly (unit 2.7): a test-only key, and Instantly's API replaced by
+      // the fake at /api/test/instantly (src/server/instantly-api.ts honours
+      // the base URL only where the test routes are on). These win over the
+      // developer's .env, so the e2e run never calls the real API.
+      INSTANTLY_API_KEY: E2E_INSTANTLY_API_KEY,
+      INSTANTLY_API_BASE_URL: E2E_INSTANTLY_API_BASE_URL,
     },
   },
 });

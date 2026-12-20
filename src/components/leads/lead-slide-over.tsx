@@ -20,6 +20,7 @@ import {
   titleCase,
 } from "./lead-record-parts";
 import { CallButton } from "./click-to-call";
+import { DoNotEmailValue } from "./do-not-email";
 import { JustCallValue } from "./justcall-export";
 import { LeadWork } from "./lead-work";
 import { OutreachBanner } from "./outreach-banner";
@@ -34,7 +35,8 @@ import { OutreachBanner } from "./outreach-banner";
  * all (done rules 2 and 5): there is nothing here that could contact them. So
  * do leads whose outreach is paused because their phone matches a do-not-call
  * lead (`outreachBlock`, unit 2.3c), with a link to Review. "Call" goes
- * through JustCall and the server's checks (unit 2.6, `CallButton`).
+ * through JustCall and the server's checks (unit 2.6, `CallButton`). A lead
+ * marked do not email (unit 2.7) has no email link, and says why.
  */
 
 type Load =
@@ -207,7 +209,7 @@ function LeadRecord({
             {lead.workingEmail ? (
               <span className="flex flex-wrap items-center justify-between gap-2">
                 <span className="break-all">{lead.workingEmail}</span>
-                {lead.outreachBlock || lead.emailAllowed === "no" ? null : (
+                {lead.outreachBlock || lead.emailAllowed === "no" || lead.doNotEmail ? null : (
                   <a
                     href={`mailto:${lead.workingEmail}`}
                     className="inline-flex min-h-10 items-center rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash"
@@ -226,6 +228,10 @@ function LeadRecord({
             </Row>
           ) : null}
           <Row term="Email allowed">{{ yes: "Yes", no: "No", unknown: "Not known yet" }[lead.emailAllowed]}</Row>
+          {/* Unit 2.7: set by Instantly (unsubscribe or a "stop" reply); no email link while it is. */}
+          <Row term="Do not email">
+            <DoNotEmailValue lead={lead} canClear={lead.canClearDoNotEmail} onCleared={onChanged} />
+          </Row>
           {/* Unit 2.4: no Export button for do-not-call or paused leads; the server refuses them anyway. */}
           <Row term="JustCall">
             <JustCallValue lead={lead} onExported={onChanged} />

@@ -19,7 +19,11 @@ export type ReviewReason =
   /** Unit 2.3c: added by hand with the same EIN, or the same name and domain, as an organization in the CRM. */
   | "possible_duplicate"
   /** Unit 2.3c: the lead's phone is also a do-not-call lead's number; outreach is paused while it is open. */
-  | "dnc_phone";
+  | "dnc_phone"
+  /** Unit 2.7: an Instantly event for an email address no lead has (no lead, so admins only). */
+  | "instantly_unmatched"
+  /** Unit 2.7: Instantly couldn't deliver a campaign email to the lead's address. */
+  | "email_bounced";
 
 /** What happens to one row of the file. */
 export type ImportRowAction =
@@ -291,6 +295,8 @@ export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
   wrong_number: "Wrong numbers reported from calls",
   unmatched_call: "Calls that matched no lead",
   multi_match_call: "Calls that matched several leads",
+  email_bounced: "Emails that bounced",
+  instantly_unmatched: "Instantly emails that matched no lead",
 };
 
 /** What the person should do about each kind of item. */
@@ -308,4 +314,8 @@ export const REVIEW_REASON_HINTS: Record<ReviewReason, string> = {
   unmatched_call:
     "Calls whose number isn't on any lead. Attach each to its organization, add the organization, or mark it a wrong number.",
   multi_match_call: "Calls whose number is on several leads. Pick the organization the call was with, or mark it a wrong number.",
+  email_bounced:
+    "Instantly couldn't deliver a campaign email to this address. Fix the email on the organization's record, then mark it resolved. Nothing else was changed.",
+  instantly_unmatched:
+    "Instantly reported an email event for an address that isn't the working or published email of any lead outside Trash. Add the address to the right organization, then mark it resolved.",
 };

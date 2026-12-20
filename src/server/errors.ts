@@ -65,6 +65,20 @@ export class OutreachPausedError extends DoNotCallError {
 }
 
 /**
+ * Refused because the lead may not be emailed (unit 2.7): it is marked do not
+ * email (it unsubscribed or replied "stop" through Instantly), or its "Email
+ * allowed" is No. Thrown by `assertEmailAllowed` (src/server/outreach.ts) for
+ * every email channel; calls are not affected. Not a DoNotCallError: the lead
+ * may still be called.
+ */
+export class DoNotEmailError extends Error {
+  constructor(message = "This lead is marked do not email. The CRM won't email it or add it to a campaign.") {
+    super(message);
+    this.name = "DoNotEmailError";
+  }
+}
+
+/**
  * An integration this server would need isn't set up (unit 2.4: Export to
  * JustCall without `JUSTCALL_API_KEY` / `JUSTCALL_API_SECRET`). The message
  * names what is missing, never a value.
@@ -84,6 +98,7 @@ export function isExpectedError(error: unknown): error is Error {
     error instanceof InvalidInputError ||
     error instanceof ConflictError ||
     error instanceof DoNotCallError ||
+    error instanceof DoNotEmailError ||
     error instanceof NotConfiguredError
   );
 }

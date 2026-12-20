@@ -70,6 +70,18 @@ async function SettingsIndex() {
         </Link>
       ) : null}
 
+      {admin ? (
+        <Link
+          href="/settings/instantly"
+          className="group flex min-w-0 flex-col gap-1 rounded-panel border border-ruling bg-sheet px-5 py-4 hover:border-copy"
+        >
+          <span className="text-lg font-bold group-hover:underline group-hover:underline-offset-2">Instantly</span>
+          <span className="text-[0.9375rem] leading-relaxed text-copy">
+            Connect Instantly&apos;s email events to the CRM, see what each event does and the latest deliveries.
+          </span>
+        </Link>
+      ) : null}
+
       <section aria-labelledby="you-card" className="rounded-panel bg-sheet px-5 py-4">
         <h2 id="you-card" className="text-lg font-bold">
           Your access

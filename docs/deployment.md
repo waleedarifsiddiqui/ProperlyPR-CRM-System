@@ -27,6 +27,8 @@ Set per environment on `crm-app`: `DATABASE_URL` (reference to the Postgres serv
 
 JustCall (unit 2.1, see "JustCall webhook"): `JUSTCALL_WEBHOOK_SECRET` (the JustCall API Secret; without it the webhook answers 503) and `JUSTCALL_WEBHOOK_URL` (that environment's webhook URL, exactly as registered in JustCall). Export to JustCall (unit 2.4, see "Export to JustCall"): `JUSTCALL_API_KEY` and `JUSTCALL_API_SECRET` (the team's JustCall API key and its secret; without them the export says "JustCall export is not set up on this server" and sends nothing). Set on staging already; production gets them at release. `JUSTCALL_API_BASE_URL` is for the end-to-end tests only and is ignored by a production build; never set it on Railway.
 
+Instantly (unit 2.7, see "Instantly webhook"): `INSTANTLY_API_KEY` (an Instantly API v2 key with the scopes `webhooks:all` and `leads:all`, or `all:all`; without it Settings → Instantly says it isn't set up). Already on staging. `INSTANTLY_API_BASE_URL` is for the end-to-end tests only and is ignored by a production build; never set it on Railway. `AUTH_URL` must be set: it is where Instantly is told to post.
+
 Optional: `LIVE_TRANSPORT=inprocess` turns off live updates across instances (see "Live updates across instances"); leave it unset.
 
 `AUTH_URL` must be the public URL of that environment (production and staging differ). Without it, Auth.js builds its OAuth callback from the host Railway's proxy presents to the container (`localhost:8080`) and Google sign-in bounces to a dead address. When the custom domain goes live, change production's `AUTH_URL` to `https://crm.properlypr.com`.
@@ -192,6 +194,19 @@ Since unit 2.6, **Call** on the organization record, the lead slide-over and Tod
 3. Dial, answer, hang up and set a disposition in JustCall: the webhook moves the lead's status as before (done rule justcall-sync 1).
 4. On an Android phone and on an iPhone, press **Call** on the record and on Today's Next up: the JustCall app should open with the number. Note what happens on each (JustCall's team reported this link failing on iOS in one other app; the "Open JustCall's dialer" link is the fallback).
 5. Mark the test lead do not call: the Call button disappears, and the record shows the do-not-call banner.
+
+## Instantly webhook
+
+Unit 2.7 (docs/architecture.md, "Instantly"). Nothing to register by hand in Instantly: an admin opens Settings → Instantly on that environment and clicks "Connect webhooks". The CRM creates one subscription for every event, pointing at `AUTH_URL` + `/api/instantly/webhook`, with a secret header only that environment can check. Staging and production each connect their own. "Remove" deletes it in Instantly.
+
+Checking it on staging:
+
+1. Settings → Instantly → Connect webhooks: the connection shows "Active in Instantly" with staging's address.
+2. In Instantly, add a mock lead whose email is a mailbox you can read and which is also a lead's working email in the CRM, to a test campaign, and send.
+3. Open that lead's record: "Instantly: Email sent" (and "Email opened" once you open it) appear on the timeline without a refresh.
+4. Reply to the email: the status moves to Email requested (if it was below it) and the timeline shows "Replied: …".
+5. Reply "stop" from another test lead, or unsubscribe with the link: "Do not email · …" shows, the Email button is gone, and the latest deliveries on Settings → Instantly show "Removed from Instantly's campaigns".
+6. If deliveries show "Refused (401)", Instantly isn't sending the secret header: remove and connect again, and report it.
 
 ## Known limits
 

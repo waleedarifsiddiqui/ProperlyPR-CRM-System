@@ -27,6 +27,14 @@ export const E2E_JUSTCALL_DIALER_URL = "http://localhost:3100/api/test/justcall/
 export const E2E_JUSTCALL_APP_CALL_URL = "http://localhost:3100/api/test/justcall/app/call";
 
 /**
+ * Instantly (unit 2.7) on the e2e server: a test-only key, and Instantly's API
+ * replaced by the fake at /api/test/instantly (never the real
+ * api.instantly.ai, whatever the developer's .env holds).
+ */
+export const E2E_INSTANTLY_API_KEY = "e2e-instantly-api-key";
+export const E2E_INSTANTLY_API_BASE_URL = "http://localhost:3100/api/test/instantly";
+
+/**
  * A properlypr.com address that is not an initial admin, so it signs up as a
  * pending rep. Unique per test project and run so parallel tests don't share it.
  */

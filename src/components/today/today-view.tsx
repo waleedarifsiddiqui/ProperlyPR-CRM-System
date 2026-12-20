@@ -75,6 +75,8 @@ export function TodayView({
     useCallback(
       (event) => {
         if (easternDate(new Date(event.change.at)) !== data.today) return;
+        // Instantly's email events stay on the lead's timeline (as getToday leaves them out).
+        if (event.change.kind === "instantly_event") return;
         setStreamed((list) => (list.some((c) => c.id === event.change.id) ? list : [event.change, ...list].slice(0, 40)));
       },
       [data.today],
@@ -370,9 +372,19 @@ function ChangeLine({ change, fresh }: { change: ChangeEntry; fresh: boolean }) 
   const { openLead } = useWorkspace();
   // A JustCall change has no author: name its source, as the lead's timeline does.
   // N8N's changes carry "N8N (workflow name)" as their author (unit 2.5).
-  const who = change.actorName ?? (change.source === "justcall" ? "JustCall" : change.source === "n8n" ? "N8N" : "The CRM");
+  // Instantly's (unit 2.7) carry "Instantly".
+  const who =
+    change.actorName ??
+    (change.source === "justcall"
+      ? "JustCall"
+      : change.source === "n8n"
+        ? "N8N"
+        : change.source === "instantly"
+          ? "Instantly"
+          : "The CRM");
   let what: React.ReactNode;
   if (change.kind === "note") what = <>added a note to</>;
+  else if (change.kind === "dne_cleared") what = <>cleared do not email on</>;
   else if (change.kind === "assignment") what = <>changed the rep of</>;
   else if (change.kind === "edit") what = <>edited the details of</>;
   else if (change.kind === "trashed") what = <>moved to Trash:</>;

@@ -52,6 +52,10 @@ export const summaryColumns = {
   ),
   /** When the lead was last exported to JustCall (unit 2.4). */
   justcallExportedAt: leads.justcallExportedAt,
+  /** Do not email (unit 2.7): the mark, why and when. */
+  doNotEmail: leads.doNotEmail,
+  doNotEmailReason: leads.doNotEmailReason,
+  doNotEmailAt: leads.doNotEmailAt,
   assignedRepId: leads.assignedRepId,
   repName: users.name,
   repEmail: users.email,
@@ -84,6 +88,9 @@ export function toSummary(row: SummaryRow): LeadSummary {
     doNotCall: Boolean(row.doNotCall),
     outreachBlock: outreachBlock({ doNotCall: Boolean(row.doNotCall), dncPhoneReviewOpen: Boolean(row.dncPhoneReviewOpen) }),
     justcallExportedAt: row.justcallExportedAt ? row.justcallExportedAt.toISOString() : null,
+    doNotEmail: Boolean(row.doNotEmail),
+    doNotEmailReason: row.doNotEmail ? (row.doNotEmailReason ?? null) : null,
+    doNotEmailAt: row.doNotEmail && row.doNotEmailAt ? row.doNotEmailAt.toISOString() : null,
     assignedRepId: row.assignedRepId ?? null,
     assignedRepName: row.repEmail ? displayName({ name: row.repName ?? null, email: row.repEmail }) : null,
     importBatchId: row.importBatchId ?? null,
