@@ -291,3 +291,135 @@ describe("campaigns and adding a lead (unit 2.8)", () => {
     expect(sleeps).toEqual([2250]);
   });
 });
+
+describe("emails and replies (unit 2.9)", () => {
+  const ID = "019b0000-0000-7000-8000-000000000001";
+  const email = (extra: Record<string, unknown> = {}) => ({
+    id: ID,
+    thread_id: "thread-1",
+    campaign_id: "camp-1",
+    eaccount: "outreach@mail.example",
+    from_address_email: "maria@example.org",
+    to_address_email_list: "outreach@mail.example",
+    lead: "maria@example.org",
+    subject: "Re: Hello",
+    body: { text: "Yes please", html: "<p>Yes please</p>" },
+    ue_type: 2,
+    is_auto_reply: 0,
+    step: 1,
+    timestamp_email: "2026-12-20T15:00:00.000Z",
+    ...extra,
+  });
+
+  it("lists a lead's emails in one campaign, oldest first, at most two pages, and reads Instantly's Email object", async () => {
+    const { c, calls } = await client([
+      json({ items: [email(), { id: "" }], next_starting_after: "p2" }),
+      json({ items: [email({ id: "e2", body_fallback_reason: "too_large", step: "2", is_auto_reply: 1 })], next_starting_after: "p3" }),
+    ]);
+    const out = await c.listEmails({ lead: "maria@example.org", campaignId: "camp-1" });
+    expect(calls.map((x) => x.url)).toEqual([
+      "https://api.example.test/api/v2/emails?lead=maria%40example.org&limit=100&sort_order=asc&campaign_id=camp-1",
+      "https://api.example.test/api/v2/emails?lead=maria%40example.org&limit=100&sort_order=asc&campaign_id=camp-1&starting_after=p2",
+    ]);
+    expect(out).toEqual([
+      {
+        id: ID,
+        threadId: "thread-1",
+        campaignId: "camp-1",
+        eaccount: "outreach@mail.example",
+        fromEmail: "maria@example.org",
+        toEmails: "outreach@mail.example",
+        lead: "maria@example.org",
+        subject: "Re: Hello",
+        text: "Yes please",
+        html: "<p>Yes please</p>",
+        bodyPartial: false,
+        ueType: 2,
+        isAutoReply: false,
+        step: "1",
+        at: "2026-12-20T15:00:00.000Z",
+      },
+      expect.objectContaining({ id: "e2", bodyPartial: true, step: "2", isAutoReply: true }),
+    ]);
+  });
+
+  it("reads one email; an unknown one is null, a malformed id isn't asked about", async () => {
+    const { c, calls } = await client([json(email()), json({ message: "Not found" }, 404)]);
+    expect((await c.getEmail(ID))?.text).toBe("Yes please");
+    expect(await c.getEmail(ID)).toBeNull();
+    expect(await c.getEmail("../campaigns")).toBeNull();
+    expect(calls.map((x) => x.url)).toEqual([`https://api.example.test/api/v2/emails/${ID}`, `https://api.example.test/api/v2/emails/${ID}`]);
+  });
+
+  it("sends a reply to POST /emails/reply with exactly the documented fields", async () => {
+    const { c, calls } = await client([json(email({ id: "sent-1", ue_type: 3 }))]);
+    const sent = await c.replyToEmail({ replyToUuid: ID, eaccount: "outreach@mail.example", subject: "Re: Hello", text: "Hi\nthere", html: "Hi<br/>there" });
+    expect(sent).toEqual({ id: "sent-1", threadId: "thread-1", at: "2026-12-20T15:00:00.000Z" });
+    expect(calls[0].url).toBe("https://api.example.test/api/v2/emails/reply");
+    expect(calls[0].init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({
+      reply_to_uuid: ID,
+      eaccount: "outreach@mail.example",
+      subject: "Re: Hello",
+      body: { text: "Hi\nthere", html: "Hi<br/>there" },
+    });
+  });
+
+  it("a sent reply whose answer can't be read still counts as sent", async () => {
+    const { c } = await client([json({ ok: true })]);
+    expect(await c.replyToEmail({ replyToUuid: ID, eaccount: "a@b.c", subject: "s", text: "t", html: "t" })).toEqual({ id: null, threadId: null, at: null });
+  });
+
+  it("a reply is never sent twice: no retry after a network failure, a timeout, a 5xx or a 429", async () => {
+    const send = (c: Awaited<ReturnType<typeof client>>["c"]) =>
+      c.replyToEmail({ replyToUuid: ID, eaccount: "a@b.c", subject: "s", text: "t", html: "t" }).catch((e: unknown) => e as InstantlyApiError);
+    const timeout = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    const cases: [Response | Error, string][] = [
+      [new TypeError("fetch failed"), "network"],
+      [timeout, "timeout"],
+      [json({ message: "boom" }, 502), "server"],
+      [json({ message: "slow down" }, 429, { "retry-after": "1" }), "rate_limited"],
+      [json({ message: "nope" }, 401), "auth"],
+      [json({ message: "pay" }, 402), "plan"],
+      [json({ message: "Email not found" }, 404), "rejected"],
+    ];
+    for (const [response, kind] of cases) {
+      const { c, calls, sleeps } = await client([response, json(email())]);
+      const error = await send(c);
+      expect(error).toBeInstanceOf(InstantlyApiError);
+      expect((error as InstantlyApiError).kind).toBe(kind);
+      expect(calls).toHaveLength(1);
+      expect(sleeps).toEqual([]);
+    }
+  });
+
+  it("Instantly's send_outcome_unknown failure is 'uncertain': it may have gone out", async () => {
+    const { c } = await client([
+      json({ statusCode: 400, error: "Bad Request", code: "send_outcome_unknown", send_outcome_unknown: true, display_message: "Unknown", email_id: ID }, 400),
+    ]);
+    const error = (await c.replyToEmail({ replyToUuid: ID, eaccount: "a@b.c", subject: "s", text: "t", html: "t" }).catch((e: unknown) => e)) as InstantlyApiError;
+    expect(error.kind).toBe("uncertain");
+    expect(error.message).toContain("Unibox");
+    const plain = await client([json({ message: "eaccount is not part of the workspace", display_message: "That mailbox isn't in this workspace" }, 400)]);
+    const refused = (await plain.c.replyToEmail({ replyToUuid: ID, eaccount: "a@b.c", subject: "s", text: "t", html: "t" }).catch((e: unknown) => e)) as InstantlyApiError;
+    expect(refused.kind).toBe("rejected");
+    expect(refused.message).toBe("Instantly refused it (HTTP 400): That mailbox isn't in this workspace");
+  });
+
+  it("the campaign list carries each campaign's sending mailboxes, when Instantly lists them", async () => {
+    const { c } = await client([
+      json({
+        items: [
+          { id: "c1", name: "A", status: 1, email_list: ["a@mail.example", "", 4] },
+          { id: "c2", name: "B", status: 1, email_list: [], email_tag_list: ["tag-1"] },
+          { id: "c3", name: "C", status: 1 },
+        ],
+      }),
+    ]);
+    expect(await c.listCampaigns()).toEqual([
+      { id: "c1", name: "A", status: 1, mailboxes: ["a@mail.example"] },
+      { id: "c2", name: "B", status: 1, mailboxes: [], mailboxesByTag: true },
+      { id: "c3", name: "C", status: 1 },
+    ]);
+  });
+});

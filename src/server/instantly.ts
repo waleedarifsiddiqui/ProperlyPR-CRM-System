@@ -22,6 +22,7 @@ import {
 import { statusLabel } from "@/lib/statuses";
 import { formatEasternMoment } from "@/lib/time";
 import { instantlyClientFromEnv, type InstantlyClient } from "./instantly-api";
+import { fetchThreadForDelivery, type ThreadRequest, type WebhookReply } from "./instantly-replies";
 import { applyLeadChangeInTx, INSTANTLY_ACTOR, publishAppliedChange, type AppliedLeadChange, type Tx } from "./leads";
 
 /**
@@ -61,6 +62,10 @@ import { applyLeadChangeInTx, INSTANTLY_ACTOR, publishAppliedChange, type Applie
  *    removed from Instantly's campaigns (`removeFromInstantlyCampaigns`),
  *    after the answer has gone back, best effort, retried once, recorded on
  *    the log row; a failure never reaches the webhook's answer.
+ * 7. Unit 2.9: after a reply or an auto-reply, also after the answer, the
+ *    conversation is read from Instantly and stored for the matched leads
+ *    (`fetchThread`, src/server/instantly-replies.ts), before any campaign
+ *    removal; the result goes on the log row (`threadFetch`), never thrown.
  *
  * Nothing here emails anyone.
  */
@@ -195,6 +200,12 @@ export interface InstantlyWebhookResult {
    * Never throws.
    */
   followUp?: () => Promise<void>;
+  /**
+   * Unit 2.9, after a reply or an auto-reply: reading the conversation from
+   * Instantly and storing it for the matched leads, after the answer (the
+   * route runs it before `followUp`). Never throws.
+   */
+  fetchThread?: () => Promise<void>;
 }
 
 interface Options {
@@ -280,11 +291,19 @@ export async function handleInstantlyWebhook(
   try {
     const result = await processInstantlyEvent(database, payload as Json, { rawBody: body, bodyBytes, log });
     const removal = result.removeEmail;
+    const thread = result.thread;
     return {
       status: 200,
       body: { ok: true, outcome: result.outcome, detail: result.detail },
       ...(removal && result.logId
         ? { followUp: () => removeFromInstantlyCampaigns(database, client(), removal, result.logId!, { log, sleep }) }
+        : {}),
+      ...(thread
+        ? {
+            fetchThread: async () => {
+              await fetchThreadForDelivery(database, client(), thread, { log });
+            },
+          }
         : {}),
     };
   } catch (error) {
@@ -342,6 +361,23 @@ export interface InstantlyProcessResult {
   logId: string | null;
   /** The address to remove from Instantly's campaigns after the answer, if any. */
   removeEmail: string | null;
+  /** Unit 2.9: the conversation to read from Instantly after the answer (a reply that matched leads), if any. */
+  thread: ThreadRequest | null;
+}
+
+/** The reply as the delivery carries it (unit 2.9), for when Instantly's own copy can't be read. */
+function webhookReply(payload: Json, event: InstantlyEvent, rule: InstantlyEventRule): WebhookReply {
+  const emailId = str(payload.email_id, 100);
+  const html = typeof payload.reply_html === "string" && payload.reply_html.length <= PAYLOAD_KEEP_BYTES ? payload.reply_html : null;
+  return {
+    emailId: emailId && /^[0-9a-f-]{8,64}$/i.test(emailId) ? emailId : null,
+    mailbox: normalizeEmail(payload.email_account) ?? null,
+    subject: str(payload.reply_subject, 1000) ?? str(payload.email_subject, 1000),
+    text: event.text.replyText ?? event.text.replySnippet ?? null,
+    html,
+    autoReply: rule.kind === "auto_reply",
+    at: event.eventAt ?? new Date(),
+  };
 }
 
 type Applied = { leadId: string; outcome: AppliedLeadChange };
@@ -381,12 +417,12 @@ export async function processInstantlyEvent(
         .insert(instantlyWebhookEvents)
         .values({ ...base, payload: null, outcome: "ignored", detail })
         .returning({ id: instantlyWebhookEvents.id });
-      return { outcome: "ignored" as const, detail, logId: repeat.id, applied: [] as Applied[], removeEmail: null };
+      return { outcome: "ignored" as const, detail, logId: repeat.id, applied: [] as Applied[], removeEmail: null, thread: null };
     }
     const finish = async (
       outcome: "processed" | "ignored",
       detail: string,
-      extra: { leadIds?: string[]; reviewItemId?: string | null; applied?: Applied[]; removeEmail?: string | null } = {},
+      extra: { leadIds?: string[]; reviewItemId?: string | null; applied?: Applied[]; removeEmail?: string | null; thread?: ThreadRequest | null } = {},
     ) => {
       await tx
         .update(instantlyWebhookEvents)
@@ -398,7 +434,7 @@ export async function processInstantlyEvent(
           updatedAt: new Date(),
         })
         .where(eq(instantlyWebhookEvents.id, row.id));
-      return { outcome, detail, logId: row.id, applied: extra.applied ?? [], removeEmail: extra.removeEmail ?? null };
+      return { outcome, detail, logId: row.id, applied: extra.applied ?? [], removeEmail: extra.removeEmail ?? null, thread: extra.thread ?? null };
     };
 
     if (!event.eventType) return finish("ignored", "The delivery has no event_type.");
@@ -509,11 +545,24 @@ export async function processInstantlyEvent(
     // Said first, so the clip at 2,000 characters never cuts it off.
     const capNote = overCap ? `more than ${MATCH_LIMIT} leads have this address, only the first ${MATCH_LIMIT} got it; ` : "";
     const directNote = trashedNote ? `${trashedNote.slice(2)}; ` : "";
+    // Unit 2.9: a reply's conversation is read from Instantly after the answer, for the leads it reached.
+    const thread: ThreadRequest | null =
+      rule.kind === "reply" || rule.kind === "auto_reply"
+        ? {
+            leadIds: matched.map((l) => l.id),
+            address: event.leadEmail,
+            campaignId: event.campaignId,
+            campaignName: event.campaignName,
+            webhookEventId: row.id,
+            fallback: webhookReply(payload, event, rule),
+          }
+        : null;
     return finish("processed", clip(`${event.eventType} for ${event.leadEmail}: ${capNote}${directNote}${notes.join("; ")}.`), {
       leadIds: [...matched.map((l) => l.id), ...trashedMarked],
       reviewItemId,
       applied,
       removeEmail,
+      thread,
     });
   });
 
@@ -526,7 +575,7 @@ export async function processInstantlyEvent(
       log.error(`Instantly webhook: the change to lead ${leadId} was saved but couldn't be published live.`, error);
     }
   }
-  return { outcome: done.outcome, detail: done.detail, logId: done.logId, removeEmail: done.removeEmail };
+  return { outcome: done.outcome, detail: done.detail, logId: done.logId, removeEmail: done.removeEmail, thread: done.thread };
 }
 
 /**

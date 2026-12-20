@@ -394,6 +394,7 @@ function ChangeLine({ change, fresh }: { change: ChangeEntry; fresh: boolean }) 
   else if (change.kind === "justcall_call") what = <>started a JustCall call to</>;
   else if (change.kind === "instantly_campaign_add") what = <>added to an Instantly campaign:</>;
   else if (change.kind === "email_sent") what = <>sent an email to</>;
+  else if (change.kind === "instantly_reply_sent") what = <>replied through Instantly to</>;
   else if (change.fromStatus === null) what = <>added</>;
   else what = <>moved</>;
   return (

@@ -80,6 +80,19 @@ export interface CampaignAssignmentView {
   reps: { id: string; name: string }[];
   /** False when the campaign has assigned reps in the CRM but Instantly no longer lists it. */
   inInstantly: boolean;
+  /** Unit 2.9: the mailboxes it sends from, as Instantly listed them (absent when not read). */
+  mailboxes?: string[];
+  /** Unit 2.9: it picks its mailboxes by tag in Instantly. */
+  mailboxesByTag?: boolean;
+}
+
+/** Unit 2.9: the line Settings → Instantly shows for a campaign's sending mailboxes, or null. */
+export function campaignMailboxesText(campaign: Pick<CampaignAssignmentView, "mailboxes" | "mailboxesByTag">): string | null {
+  const list = campaign.mailboxes ?? [];
+  if (list.length) return `Sends from: ${list.join(", ")}${campaign.mailboxesByTag ? ", and mailboxes chosen by tag" : ""}`;
+  if (campaign.mailboxesByTag) return "Sends from mailboxes chosen by tag in Instantly";
+  if (campaign.mailboxes) return "No sending mailboxes set in Instantly";
+  return null;
 }
 
 export interface CampaignAssignments {

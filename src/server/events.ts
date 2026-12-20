@@ -96,7 +96,22 @@ export interface CallChangedEvent {
   agentUserId: string | null;
 }
 
-export type WorkspaceEvent = LeadChangeEvent | UsersChangedEvent | LeadsImportedEvent | CallChangedEvent;
+/**
+ * A lead's Instantly conversation changed without a timeline entry (unit 2.9):
+ * emails read from Instantly after a reply arrived, or after "Check
+ * Instantly". Open records re-read the conversation, which applies the
+ * viewer's own campaign rule. Carries ids only; whoever may see the lead is
+ * told which lead.
+ */
+export interface ConversationChangedEvent {
+  type: "conversation.changed";
+  id: string;
+  leadId: string;
+  /** The lead's rep (null: unassigned). */
+  leadAssignedRepId: string | null;
+}
+
+export type WorkspaceEvent = LeadChangeEvent | UsersChangedEvent | LeadsImportedEvent | CallChangedEvent | ConversationChangedEvent;
 export type EventListener = (event: WorkspaceEvent) => void;
 
 /** The seam between publishers and the transport (see the module comment). */
@@ -173,6 +188,12 @@ export function publishCallChanged(event: Omit<CallChangedEvent, "type" | "id">)
   return full;
 }
 
+export function publishConversationChanged(event: Omit<ConversationChangedEvent, "type" | "id">): ConversationChangedEvent {
+  const full: ConversationChangedEvent = { type: "conversation.changed", id: crypto.randomUUID(), ...event };
+  transport().publish(full);
+  return full;
+}
+
 export function subscribeToEvents(listener: EventListener): () => void {
   return transport().subscribe(listener);
 }
@@ -196,8 +217,15 @@ export function subscribeToEvents(listener: EventListener): () => void {
  * Calls (unit 2.3): the Calls list's rule. Admins; the rep who made or took
  * the call; anyone who may see its lead. The lead id is sent only to those
  * who may see the lead.
+ *
+ * Conversations (unit 2.9): anyone who may see the lead, with its id only.
  */
 export function eventForViewer(event: WorkspaceEvent, viewer: Viewer): ClientEvent | null {
+  if (event.type === "conversation.changed") {
+    // Unit 2.9: those who may see the lead; the conversation they re-read is filtered by campaign.
+    if (!canViewLead(viewer, event.leadAssignedRepId)) return null;
+    return { type: "conversation.changed", id: event.id, leadId: event.leadId };
+  }
   if (event.type === "call.changed") {
     const seesLead = event.leadId !== null && canViewLead(viewer, event.leadAssignedRepId);
     const agent = event.agentUserId !== null && event.agentUserId === viewer.id;

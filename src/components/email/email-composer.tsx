@@ -2,6 +2,7 @@
 
 import { createContext, startTransition, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { emailComposeInfoAction, sendLeadEmailAction } from "@/app/actions/email";
+import { instantlyReplyInfoAction, sendInstantlyReplyAction } from "@/app/actions/instantly-replies";
 import {
   BODY_MAX,
   checkDraft,
@@ -12,6 +13,7 @@ import {
   type ComposeInfo,
   type SendRefusal,
 } from "@/lib/email";
+import type { InstantlyReplyInfo } from "@/lib/instantly-replies";
 import { useToast } from "@/components/workspace/toasts";
 
 /**
@@ -46,6 +48,13 @@ import { useToast } from "@/components/workspace/toasts";
  * Hydration: the Email buttons read a store that never changes identity
  * (`ComposerStore`), not a context value that changes (the same reason as
  * the dialer dock's `DockStore`).
+ *
+ * Unit 2.9: the same panel answers a reply to an Instantly campaign ("Reply"
+ * on the record's Instantly conversation, `target.reply`). From is fixed to
+ * the campaign mailbox the conversation is in, To to the lead's address in
+ * it, the subject is "Re: …"; sending is `sendInstantlyReplyAction` with a key
+ * made when the draft starts, so pressing Send again after a lost answer
+ * never sends twice. No Google step: Instantly sends it.
  */
 
 export interface ComposeTarget {
@@ -53,6 +62,33 @@ export interface ComposeTarget {
   organizationName: string;
   toName: string | null;
   toEmail: string;
+  /** Unit 2.9: answering a received Instantly email instead of a new email from the person's Gmail. */
+  reply?: {
+    messageId: string;
+    subject: string;
+    fromMailbox: string;
+    campaignName: string | null;
+  };
+}
+
+/** The same draft: the same lead, and the same email answered (or none). */
+function sameTarget(a: ComposeTarget, b: ComposeTarget): boolean {
+  return a.leadId === b.leadId && (a.reply?.messageId ?? null) === (b.reply?.messageId ?? null);
+}
+
+/** A random UUID (v4) for the draft's send key. */
+function newSendKey(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/** Something typed that would be lost: a body, or a subject other than the one it started with. */
+function isDirty(compose: { subject: string; body: string; initialSubject: string }): boolean {
+  return Boolean(compose.body.trim() || (compose.subject.trim() && compose.subject.trim() !== compose.initialSubject.trim()));
 }
 
 /** What "Email" uses: one per workspace, never replaced. */
@@ -118,6 +154,12 @@ type Phase =
 interface Compose {
   target: ComposeTarget;
   info: ComposeInfo | null;
+  /** Unit 2.9: what the server says about the reply (from, to, why it would refuse). */
+  replyInfo: InstantlyReplyInfo | null;
+  /** Unit 2.9: this draft's key; the same key again sends nothing twice. */
+  sendKey: string;
+  /** The subject the draft started with ("Re: …" for a reply), so it alone isn't an unsaved draft. */
+  initialSubject: string;
   subject: string;
   body: string;
   phase: Phase;
@@ -138,16 +180,32 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
     composeRef.current = compose;
   });
 
-  const load = useCallback((leadId: string) => {
+  const load = useCallback((target: ComposeTarget) => {
+    const reply = target.reply;
     startTransition(async () => {
+      if (reply) {
+        // Unit 2.9: a reply through Instantly; no Gmail involved.
+        let result: Awaited<ReturnType<typeof instantlyReplyInfoAction>>;
+        try {
+          result = await instantlyReplyInfoAction(reply.messageId);
+        } catch {
+          result = { ok: false, error: "The reply couldn't be started. Check your connection and try again." };
+        }
+        setCompose((current) => {
+          if (!current || !sameTarget(current.target, target)) return current;
+          if (!result.ok) return { ...current, phase: { kind: "error", message: result.error, refusal: "load" } };
+          return { ...current, replyInfo: result.data, phase: { kind: "ready" } };
+        });
+        return;
+      }
       let result: Awaited<ReturnType<typeof emailComposeInfoAction>>;
       try {
-        result = await emailComposeInfoAction(leadId);
+        result = await emailComposeInfoAction(target.leadId);
       } catch {
         result = { ok: false, error: "The email couldn't be started. Check your connection and try again." };
       }
       setCompose((current) => {
-        if (!current || current.target.leadId !== leadId) return current;
+        if (!current || !sameTarget(current.target, target)) return current;
         if (!result.ok) return { ...current, phase: { kind: "error", message: result.error, refusal: "load" } };
         return { ...current, info: result.data, phase: { kind: "ready" } };
       });
@@ -155,19 +213,23 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
   }, []);
 
   const begin = useCallback(
-    (target: ComposeTarget, draft: { subject: string; body: string } = { subject: "", body: "" }, notice: Compose["notice"] = null) => {
+    (target: ComposeTarget, draft?: { subject: string; body: string }, notice: Compose["notice"] = null) => {
+      const initialSubject = target.reply?.subject ?? "";
       setCompose((current) => ({
         target,
         info: null,
-        subject: draft.subject,
-        body: draft.body,
+        replyInfo: null,
+        sendKey: newSendKey(),
+        initialSubject,
+        subject: draft?.subject ?? initialSubject,
+        body: draft?.body ?? "",
         phase: { kind: "loading" },
         notice,
         minimised: false,
         confirmDiscard: false,
         focusKey: (current?.focusKey ?? 0) + 1,
       }));
-      load(target.leadId);
+      load(target);
     },
     [load],
   );
@@ -175,11 +237,11 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
   useEffect(() => {
     store.setOpener((target) => {
       const current = composeRef.current;
-      if (current && current.target.leadId === target.leadId) {
+      if (current && sameTarget(current.target, target)) {
         setCompose({ ...current, minimised: false, focusKey: current.focusKey + 1 });
         return;
       }
-      if (current && (current.subject.trim() || current.body.trim())) {
+      if (current && isDirty(current)) {
         // One email at a time: an unfinished draft to someone else comes back first.
         setCompose({ ...current, minimised: false, focusKey: current.focusKey + 1 });
         toast({ message: `Send or discard your email to ${current.target.organizationName} first.`, tone: "error" });
@@ -224,8 +286,53 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
     window.location.assign(`/api/gmail/connect?returnTo=${encodeURIComponent(here)}`);
   }, [update]);
 
+  const sendReply = useCallback(
+    (current: Compose) => {
+      const reply = current.target.reply;
+      if (!reply || !current.replyInfo || current.replyInfo.blocked) return;
+      const checked = checkDraft({ subject: current.subject, body: current.body });
+      if (!checked.ok) {
+        update({ phase: { kind: "error", message: checked.error, refusal: "error" } });
+        return;
+      }
+      const target = current.target;
+      const sendKey = current.sendKey;
+      update({ phase: { kind: "sending" }, notice: null, confirmDiscard: false });
+      startTransition(async () => {
+        let result: Awaited<ReturnType<typeof sendInstantlyReplyAction>>;
+        try {
+          result = await sendInstantlyReplyAction(reply.messageId, checked.draft, sendKey);
+        } catch {
+          result = {
+            ok: false,
+            error: "The reply may not have been sent: the connection dropped. Press Send again: the CRM won't send it twice.",
+          };
+        }
+        if (result.ok) {
+          setCompose((now) => (now && sameTarget(now.target, target) ? null : now));
+          toast({
+            message: result.data.already
+              ? `That reply had already gone to ${result.data.toEmail}; it wasn't sent twice.`
+              : `Reply sent to ${result.data.toEmail} from ${result.data.fromMailbox} through Instantly.`,
+          });
+          return;
+        }
+        const message = result.error;
+        setCompose((now) => {
+          if (!now || !sameTarget(now.target, target)) return now;
+          return { ...now, phase: { kind: "error", message, refusal: "error" }, minimised: false };
+        });
+      });
+    },
+    [toast, update],
+  );
+
   const send = useCallback(() => {
     const current = composeRef.current;
+    if (current?.target.reply) {
+      if (current.phase.kind !== "sending") sendReply(current);
+      return;
+    }
     if (!current || !current.info || current.phase.kind === "sending" || current.phase.kind === "connecting") return;
     if (current.info.blocked) return;
     const checked = checkDraft({ subject: current.subject, body: current.body });
@@ -247,18 +354,18 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
         result = { ok: false, error: "The email may not have been sent: the connection dropped. Check your Gmail Sent folder before sending again.", refusal: "error" };
       }
       if (result.ok) {
-        setCompose((now) => (now && now.target.leadId === leadId ? null : now));
+        setCompose((now) => (now && now.target.leadId === leadId && !now.target.reply ? null : now));
         toast({ message: `Email sent to ${result.data.toEmail} from your Gmail.` });
         return;
       }
       const { error, refusal } = result;
       setCompose((now) => {
-        if (!now || now.target.leadId !== leadId) return now;
+        if (!now || now.target.leadId !== leadId || now.target.reply) return now;
         const info = now.info && (refusal === "connect" || refusal === "reconnect") ? { ...now.info, connected: false } : now.info;
         return { ...now, info, phase: { kind: "error", message: error, refusal }, minimised: false };
       });
     });
-  }, [connect, toast, update]);
+  }, [connect, sendReply, toast, update]);
 
   return (
     <ComposerContext.Provider value={store}>
@@ -271,7 +378,7 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
           onConnect={connect}
           onRetryLoad={() => {
             update({ phase: { kind: "loading" } });
-            load(compose.target.leadId);
+            load(compose.target);
           }}
           onClose={() => setCompose(null)}
         />
@@ -281,24 +388,37 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
 }
 
 function Dot({ compose }: { compose: Compose }) {
-  const { phase, info } = compose;
+  const { phase, info, replyInfo } = compose;
   const busy = phase.kind === "sending" || phase.kind === "connecting" || phase.kind === "loading";
+  const loaded = compose.target.reply ? replyInfo : info;
   const tone =
-    phase.kind === "error" || info?.blocked
+    phase.kind === "error" || loaded?.blocked
       ? "bg-stop"
       : busy
         ? "bg-focus"
         : info && !info.connected
           ? "bg-slip"
-          : info
+          : loaded
             ? "bg-focus"
             : "bg-ruling";
   return <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${tone} ${busy ? "animate-pulse-dot" : ""}`} />;
 }
 
 function statusLine(compose: Compose): { text: string; tone: "plain" | "good" | "bad" } {
-  const { phase, info, notice } = compose;
+  const { phase, info, notice, replyInfo, target } = compose;
   if (phase.kind === "error") return { text: phase.message, tone: "bad" };
+  if (target.reply) {
+    // Unit 2.9: a reply through Instantly, from the campaign's mailbox.
+    const mailbox = replyInfo?.fromMailbox ?? target.reply.fromMailbox;
+    if (phase.kind === "sending") return { text: `Sending through Instantly from ${mailbox}…`, tone: "plain" };
+    if (phase.kind === "loading") return { text: "Checking this lead and the conversation…", tone: "plain" };
+    if (replyInfo?.blocked) return { text: replyInfo.blocked, tone: "bad" };
+    const campaign = replyInfo?.campaignName ?? target.reply.campaignName;
+    return {
+      text: `Replies in this campaign conversation${campaign ? ` (“${campaign}”)` : ""} through Instantly, from the mailbox that sent the campaign. It shows in Instantly's Unibox too.`,
+      tone: "plain",
+    };
+  }
   if (phase.kind === "sending") return { text: `Sending from ${info?.fromEmail ?? "your Gmail"}…`, tone: "plain" };
   if (phase.kind === "connecting") return { text: "Opening Google… your draft is kept.", tone: "plain" };
   if (phase.kind === "loading") return { text: "Checking this lead and your Gmail…", tone: "plain" };
@@ -332,15 +452,17 @@ function ComposePanel({
   const subjectRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const pillRef = useRef<HTMLButtonElement>(null);
-  const { target, info, phase, minimised } = compose;
+  const { target, info, replyInfo, phase, minimised } = compose;
+  const reply = target.reply ?? null;
   const busy = phase.kind === "sending" || phase.kind === "connecting";
   const loading = phase.kind === "loading" || (phase.kind === "error" && phase.refusal === "load");
-  const needsGoogle = Boolean(info && !info.connected);
-  const blocked = Boolean(info?.blocked);
-  const dirty = Boolean(compose.subject.trim() || compose.body.trim());
+  const needsGoogle = !reply && Boolean(info && !info.connected);
+  const blocked = Boolean(reply ? replyInfo?.blocked : info?.blocked);
+  const dirty = isDirty(compose);
   const line = statusLine(compose);
-  const toLabel = info?.toName ?? target.toName;
-  const toEmail = info?.toEmail ?? target.toEmail;
+  const toLabel = (reply ? replyInfo?.toName : info?.toName) ?? target.toName;
+  const toEmail = (reply ? replyInfo?.toEmail : info?.toEmail) ?? target.toEmail;
+  const what = reply ? "Reply" : "Email";
 
   // The cursor goes to Subject when the panel opens (or to the message once there is a subject).
   // The fields are disabled while the lead and the Gmail connection load, so this runs again
@@ -396,6 +518,7 @@ function ComposePanel({
         data-email-composer={minimised ? "minimised" : "open"}
         data-email-lead={target.leadId}
         data-email-phase={phase.kind}
+        data-email-channel={reply ? "instantly" : "gmail"}
         onKeyDown={onKeyDown}
         className={`fixed inset-0 z-[41] flex animate-rise flex-col bg-sheet text-carbon sm:inset-auto sm:right-3 sm:bottom-3 sm:max-h-[calc(100dvh-1.5rem)] sm:w-120 sm:max-w-[calc(100vw-1.5rem)] sm:overflow-hidden sm:rounded-panel sm:border sm:border-ruling sm:shadow-[0_12px_40px_rgb(18_21_49/0.28)] ${placement} ${
           minimised ? "invisible pointer-events-none" : ""
@@ -404,12 +527,12 @@ function ComposePanel({
         <div className="flex items-center gap-2 border-b border-ruling py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] pr-1.5 pl-3">
           <Dot compose={compose} />
           <h2 id={titleId} className="min-w-0 flex-1 truncate text-sm font-semibold">
-            Email to {target.organizationName}
+            {what} to {target.organizationName}
           </h2>
           <button
             type="button"
             onClick={() => onChange({ minimised: true })}
-            aria-label="Minimise the email"
+            aria-label={`Minimise the ${what.toLowerCase()}`}
             title="Minimise (Esc)"
             className="inline-flex size-10 items-center justify-center rounded-chip hover:bg-wash"
           >
@@ -421,8 +544,8 @@ function ComposePanel({
             type="button"
             onClick={discard}
             disabled={busy}
-            aria-label="Close the email"
-            title={dirty ? "Discard this email" : "Close"}
+            aria-label={`Close the ${what.toLowerCase()}`}
+            title={dirty ? `Discard this ${what.toLowerCase()}` : "Close"}
             className="inline-flex size-10 items-center justify-center rounded-chip hover:bg-wash disabled:opacity-40"
           >
             <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -453,7 +576,7 @@ function ComposePanel({
 
         <form
           className="flex min-h-0 flex-1 flex-col"
-          aria-label={`Email to ${target.organizationName}`}
+          aria-label={`${what} to ${target.organizationName}`}
           onSubmit={(event) => {
             event.preventDefault();
             if (needsGoogle) onConnect();
@@ -464,7 +587,14 @@ function ComposePanel({
             <div className="flex min-w-0 items-baseline gap-3 px-3 py-2">
               <dt className="w-14 shrink-0 text-sm text-copy">From</dt>
               <dd className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2" data-email-from>
-                {info ? (
+                {reply ? (
+                  <>
+                    <span className="break-all text-copy">{replyInfo?.fromMailbox ?? reply.fromMailbox}</span>
+                    <span className="rounded-chip bg-wash px-2 py-0.5 text-xs font-semibold text-carbon" data-email-instantly-mailbox>
+                      Instantly mailbox
+                    </span>
+                  </>
+                ) : info ? (
                   <>
                     {info.fromName ? <span className="font-semibold">{info.fromName}</span> : null}
                     <span className="break-all text-copy">{info.fromEmail}</span>
@@ -485,7 +615,7 @@ function ComposePanel({
               <dd className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2" data-email-to>
                 {toLabel ? <span className="font-semibold">{toLabel}</span> : null}
                 <span className="break-all">{toEmail}</span>
-                <span className="text-xs text-copy">the lead&apos;s working email</span>
+                <span className="text-xs text-copy">{reply ? "the address in this conversation" : "the lead's working email"}</span>
               </dd>
             </div>
           </dl>
@@ -521,8 +651,8 @@ function ComposePanel({
           </label>
 
           {compose.confirmDiscard ? (
-            <div role="group" aria-label="Discard this email?" className="flex flex-wrap items-center gap-2 border-t border-ruling bg-pad px-3 py-2 text-sm">
-              <span className="min-w-0 flex-1 font-semibold">Discard this email? It hasn&apos;t been sent.</span>
+            <div role="group" aria-label={`Discard this ${what.toLowerCase()}?`} className="flex flex-wrap items-center gap-2 border-t border-ruling bg-pad px-3 py-2 text-sm">
+              <span className="min-w-0 flex-1 font-semibold">Discard this {what.toLowerCase()}? It hasn&apos;t been sent.</span>
               <button type="button" onClick={() => onChange({ confirmDiscard: false })} className="min-h-10 rounded-chip px-3 font-semibold hover:bg-wash">
                 Keep writing
               </button>
@@ -576,12 +706,12 @@ function ComposePanel({
           ref={pillRef}
           type="button"
           onClick={() => onChange({ minimised: false, focusKey: compose.focusKey + 1 })}
-          aria-label={`Email to ${target.organizationName} (minimised): open`}
+          aria-label={`${what} to ${target.organizationName} (minimised): open`}
           data-email-pill={phase.kind}
           className={`fixed right-3 bottom-3 z-[41] inline-flex min-h-11 max-w-[calc(100vw-1.5rem)] animate-rise items-center gap-2 rounded-full border border-ruling bg-sheet px-4 text-sm font-semibold text-carbon shadow-[0_6px_20px_rgb(18_21_49/0.22)] hover:bg-wash ${placement}`}
         >
           <Dot compose={compose} />
-          <span>Email</span>
+          <span>{what}</span>
           <span className="truncate font-normal text-copy">{phase.kind === "sending" ? "Sending…" : target.organizationName}</span>
         </button>
       ) : null}

@@ -171,6 +171,10 @@ export const historyKind = pgEnum("history_kind", [
   // Unit 2.10 (migration `0017`): someone sent an email to the lead from the CRM through their own
   // Google Workspace mailbox (Gmail API). The note's first line is the subject; `lead_emails` has the rest.
   "email_sent",
+  // Unit 2.9 (migration `0018`): someone answered a reply to an Instantly campaign from the CRM, through
+  // Instantly's reply API and the campaign's own mailbox. The note's first line is the subject, the
+  // second "From <mailbox> to <address>"; `lead_email_messages` has the message.
+  "instantly_reply_sent",
 ]);
 /**
  * Why a record is on Review. Unit 2.3c (migration `0010`) adds
@@ -696,6 +700,12 @@ export const instantlyWebhookEvents = pgTable(
      * `{ status: "removed" | "failed" | "none", deleted, attempts, error? }`.
      */
     campaignRemoval: jsonb("campaign_removal").$type<Record<string, unknown>>(),
+    /**
+     * Unit 2.9, after a reply: reading the conversation from Instantly (best
+     * effort, after the answer was sent).
+     * `{ status: "stored" | "fallback" | "failed" | "none", messages, added, error?, at }`.
+     */
+    threadFetch: jsonb("thread_fetch").$type<Record<string, unknown>>(),
     payload: jsonb("payload").$type<Record<string, unknown>>(),
     bodyBytes: integer("body_bytes"),
     ...timestamps,
@@ -846,6 +856,82 @@ export const leadEmails = pgTable(
   ],
 );
 
+/**
+ * Unit 2.9: the emails of a lead's Instantly campaign conversations, as the
+ * record's "Instantly conversation" shows them: the campaign's own emails,
+ * the lead's replies and the replies sent from the CRM (docs/architecture.md,
+ * "Replies from Instantly").
+ *
+ * - `source` `instantly`: read from Instantly's emails API (`GET /emails`)
+ *   after a reply arrived, or when someone pressed "Check Instantly"; one row
+ *   per lead and Instantly email id (a partial unique index), so reading the
+ *   same conversation again changes nothing.
+ * - `source` `webhook`: Instantly couldn't be read (or didn't have the reply
+ *   yet), so the reply's text from the webhook delivery stands in for it,
+ *   linked to that delivery's log row; replaced once Instantly's own copy is
+ *   read.
+ * - `source` `crm`: a reply sent from the CRM through Instantly's reply API,
+ *   with who sent it, the timeline row, and `sendKey` (unique) so a retried
+ *   request never sends twice.
+ *
+ * `mailbox` is Instantly's `eaccount`: the campaign's sending mailbox, which
+ * received the reply and which a reply from the CRM is sent from.
+ */
+export const leadEmailMessages = pgTable(
+  "lead_email_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    /** Instantly's campaign id; who may see the message follows the campaign's reps (unit 2.8). */
+    campaignId: text("campaign_id"),
+    campaignName: text("campaign_name"),
+    /** Instantly's email id (`reply_to_uuid` for a reply); null only for a stand-in from a webhook without one. */
+    instantlyEmailId: text("instantly_email_id"),
+    threadId: text("thread_id"),
+    /** Instantly's `eaccount`: the campaign mailbox that sent or received it. */
+    mailbox: text("mailbox"),
+    /** `in` from the lead, `out` to the lead. */
+    direction: text("direction").notNull(),
+    /** Instantly's `ue_type`: 1 sent from the campaign, 2 received, 3 sent (by hand or from the CRM). */
+    ueType: integer("ue_type"),
+    isAutoReply: boolean("is_auto_reply").notNull().default(false),
+    /** The campaign step, as Instantly gives it. */
+    step: text("step"),
+    fromEmail: text("from_email"),
+    /** As Instantly gives it: comma-separated. */
+    toEmail: text("to_email"),
+    subject: text("subject"),
+    bodyText: text("body_text"),
+    bodyHtml: text("body_html"),
+    /** When it was sent or received (Instantly's `timestamp_email`, else when Instantly stored it). */
+    messageAt: timestamp("message_at", { withTimezone: true }).notNull(),
+    /** `instantly`, `webhook` or `crm` (see above). */
+    source: text("source").notNull(),
+    /** The webhook delivery that brought it (the reply's log row). */
+    webhookEventId: uuid("webhook_event_id").references((): AnyPgColumn => instantlyWebhookEvents.id, { onDelete: "set null" }),
+    /** A reply sent from the CRM: who sent it, the timeline row, the received email it answers, the request's key. */
+    sentById: uuid("sent_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    historyId: uuid("history_id").references((): AnyPgColumn => leadStatusHistory.id, { onDelete: "set null" }),
+    inReplyToId: uuid("in_reply_to_id").references((): AnyPgColumn => leadEmailMessages.id, { onDelete: "set null" }),
+    sendKey: text("send_key").unique(),
+    ...timestamps,
+  },
+  (table) => [
+    index("lead_email_messages_lead_idx").on(table.leadId, table.messageAt),
+    uniqueIndex("lead_email_messages_instantly_unique")
+      .on(table.leadId, table.instantlyEmailId)
+      .where(sql`${table.instantlyEmailId} is not null`),
+    uniqueIndex("lead_email_messages_webhook_unique")
+      .on(table.leadId, table.webhookEventId)
+      .where(sql`${table.source} = 'webhook'`),
+    check("lead_email_messages_direction_known", sql`${table.direction} IN ('in', 'out')`),
+    check("lead_email_messages_source_known", sql`${table.source} IN ('instantly', 'webhook', 'crm')`),
+  ],
+);
+
+export type LeadEmailMessage = typeof leadEmailMessages.$inferSelect;
 export type GmailConnection = typeof gmailConnections.$inferSelect;
 export type LeadEmail = typeof leadEmails.$inferSelect;
 export type InstantlyCampaignRep = typeof instantlyCampaignReps.$inferSelect;

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type {
   InstantlyCampaign,
   InstantlyClient,
+  InstantlyEmail,
   InstantlyLead,
   InstantlyLeadInput,
   InstantlyWebhookInfo,
@@ -20,11 +21,22 @@ import { InstantlyApiError } from "@/server/instantly-api";
  * "invalid_email", otherwise the lead is created. `failNextWith(error)`
  * makes the next call throw that error (a refused key, the rate limit).
  * `ready()` is not a request and isn't recorded.
+ *
+ * Unit 2.9 adds emails (`addEmail`, `listEmails`, `getEmail`) and replying
+ * (`replyToEmail`, which records the call and adds the sent email, ue_type 3,
+ * in the same thread, from the mailbox to the replied email's sender).
+ * `replyAnswer` overrides what the next reply answers with (an id of null,
+ * say). `listEmails` filters on the lead address and campaign as Instantly's
+ * `lead` and `campaign_id` do.
  */
 export interface FakeInstantly extends InstantlyClient {
   webhooks: (InstantlyWebhookInfo & { headers: Record<string, string> })[];
   leads: (InstantlyLead & { input?: InstantlyLeadInput })[];
   campaigns: InstantlyCampaign[];
+  emails: InstantlyEmail[];
+  /** What the next replies answer with instead of the new email's id (null: Instantly gave none). */
+  replyAnswer: { id: string | null } | null;
+  addEmail(email: Partial<InstantlyEmail> & { campaignId: string | null; lead: string }): InstantlyEmail;
   blocklist: Set<string>;
   calls: { method: string; args: unknown[] }[];
   failNext(count: number): void;
@@ -43,8 +55,61 @@ export function createFakeInstantly(): FakeInstantly {
     webhooks: [],
     leads: [],
     campaigns: [],
+    emails: [],
+    replyAnswer: null,
     blocklist: new Set(),
     calls: [],
+    addEmail(input) {
+      const email: InstantlyEmail = {
+        id: randomUUID(),
+        threadId: null,
+        eaccount: null,
+        fromEmail: null,
+        toEmails: null,
+        subject: null,
+        text: null,
+        html: null,
+        bodyPartial: false,
+        ueType: 2,
+        isAutoReply: false,
+        step: null,
+        at: new Date().toISOString(),
+        ...input,
+      };
+      fake.emails.push(email);
+      return email;
+    },
+    async listEmails(input) {
+      record("listEmails", input);
+      const lead = input.lead.toLowerCase();
+      return fake.emails
+        .filter((e) => e.lead?.toLowerCase() === lead && (!input.campaignId || e.campaignId === input.campaignId))
+        .map((e) => ({ ...e }));
+    },
+    async getEmail(id) {
+      record("getEmail", id);
+      const email = fake.emails.find((e) => e.id === id);
+      return email ? { ...email, bodyPartial: false } : null;
+    },
+    async replyToEmail(input) {
+      record("replyToEmail", input);
+      const original = fake.emails.find((e) => e.id === input.replyToUuid);
+      if (!original) throw new InstantlyApiError("rejected", "Instantly refused it (HTTP 404): Email not found", 404);
+      const sent = fake.addEmail({
+        campaignId: original.campaignId,
+        lead: original.lead ?? original.fromEmail ?? "",
+        threadId: original.threadId ?? original.id,
+        eaccount: input.eaccount,
+        fromEmail: input.eaccount,
+        toEmails: original.fromEmail,
+        subject: input.subject,
+        text: input.text,
+        html: input.html,
+        ueType: 3,
+      });
+      if (fake.replyAnswer) return { id: fake.replyAnswer.id, threadId: sent.threadId, at: sent.at };
+      return { id: sent.id, threadId: sent.threadId, at: sent.at };
+    },
     failNext(count) {
       failures = count;
     },

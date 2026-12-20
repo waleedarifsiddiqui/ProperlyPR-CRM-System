@@ -35,6 +35,7 @@ const SEEN_LIMIT = 500;
 type ChangeListener = (event: Extract<ClientEvent, { type: "lead.changed" }>) => void;
 type UsersListener = (event: Extract<ClientEvent, { type: "users.changed" }>) => void;
 type CallListener = (event: Extract<ClientEvent, { type: "call.changed" }>) => void;
+type ConversationListener = (event: Extract<ClientEvent, { type: "conversation.changed" }>) => void;
 
 export class LeadStore {
   private patches = new Map<string, LeadSummary>();
@@ -56,6 +57,7 @@ export class LeadStore {
   private changeListeners = new Set<ChangeListener>();
   private userListeners = new Set<UsersListener>();
   private callListeners = new Set<CallListener>();
+  private conversationListeners = new Set<ConversationListener>();
   connection: ConnectionState = "connecting";
   lastRemoteAt: number | null = null;
   /** People waiting for approval (admins only; null when unknown or not an admin). */
@@ -93,6 +95,13 @@ export class LeadStore {
     this.callListeners.add(listener);
     return () => {
       this.callListeners.delete(listener);
+    };
+  }
+
+  onConversationChange(listener: ConversationListener) {
+    this.conversationListeners.add(listener);
+    return () => {
+      this.conversationListeners.delete(listener);
     };
   }
 
@@ -176,6 +185,12 @@ export class LeadStore {
       this.notify();
       for (const listener of [...this.callListeners]) listener(event);
       return true;
+    }
+    if (event.type === "conversation.changed") {
+      // A lead's Instantly conversation (unit 2.9): nothing to patch and no page
+      // refresh; the record's conversation panel re-reads it.
+      for (const listener of [...this.conversationListeners]) listener(event);
+      return false;
     }
     const fromHere =
       (this.localVersions.get(event.lead.id) ?? 0) >= event.lead.version ||
@@ -304,6 +319,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       source.addEventListener("users.changed", handle as EventListener);
       source.addEventListener("leads.imported", handle as EventListener);
       source.addEventListener("call.changed", handle as EventListener);
+      source.addEventListener("conversation.changed", handle as EventListener);
       source.onerror = () => {
         store.setConnection("offline");
         if (source?.readyState === EventSource.CLOSED) {
@@ -444,6 +460,16 @@ export function useCallChanges(handler: CallListener) {
     ref.current = handler;
   });
   useEffect(() => store.onCallChange((event) => ref.current(event)), [store]);
+}
+
+/** Calls `handler` for every Instantly conversation change this tab hears about (unit 2.9). */
+export function useConversationChanges(handler: ConversationListener) {
+  const store = useStore();
+  const ref = useRef(handler);
+  useEffect(() => {
+    ref.current = handler;
+  });
+  useEffect(() => store.onConversationChange((event) => ref.current(event)), [store]);
 }
 
 /** For code that changes leads from this tab: announce the change, then apply the reply. */

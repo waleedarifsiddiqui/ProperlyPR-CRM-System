@@ -9,7 +9,9 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 | Item | From | Where it goes |
 | --- | --- | --- |
 | Address-level email suppression: an address that unsubscribed on one lead does not mark a lead added later with the same address. 2.8 refuses adding such an address to a campaign; the lead itself is not marked. Every email channel (2.9 replies, 2.10 Gmail) must run the address check. | 2.7 | later unit (user: "fo the full addressl level suppression late") |
-| Removing a lead from an Instantly campaign from the CRM. | 2.8 | 2.9 or later |
+| Removing a lead from an Instantly campaign from the CRM. | 2.8 | later |
+| A limit on how often "Check Instantly" can be pressed (Instantly allows 20 `GET /emails` a minute; today 1–2 requests per press, a 429 is waited out). A cooldown is a new refusal rule, so the user decides. | 2.9 | user to decide |
+| Matching a delivered reply to Instantly's listed copy more robustly (on `timestamp_created` or the reply's own id, and checking that the delivery's `email_id` isn't the campaign email's), showing why Reply is hidden for an address mismatch, paging long conversations (over 200 emails) from the newest. Staging step 3 of "Replies from Instantly" settles what `email_id` is. | 2.9 | after the staging check |
 | Editing an organization can create a duplicate name or EIN with no Review item (phone-vs-DNC is covered since 2.3c). | 1.5 | 3.4 duplicates |
 | "Add a note" after drag-and-drop on the board. | 1.6, 1.8 | 3.x |
 | Polling fallback for Instantly events if webhooks ever stop (the account is on Hyper Growth, so webhooks are used). | 2.7 | only if needed |
@@ -71,6 +73,10 @@ Same-instant races (two people acting on the same number within the same second)
 | Gmail is called inside the lead's transaction (row lock held up to 15 s); on a timeout nothing is recorded and the rep is told to check Sent before resending, since Gmail may still have sent it. | 2.10 |
 | A Google grant issued on a connect that ends in `failed`, `no_send_scope` or `no_refresh` is not revoked; the rep sees it under their Google account's third-party access. | 2.10 |
 | Rotating `AUTH_SECRET` makes every stored Gmail permission unreadable; each rep connects again on their next send. | 2.10 |
+| Instantly's `timestamp_email` is the sender's own Date header: a reply Instantly lists more than 10 minutes after that time (with a delivery `email_id` that isn't the reply's) can show twice; two replies within 10 minutes with only the first listed hide the second until a later read; a listed reply with no timestamp counts as now. | 2.9 |
+| A deploy or restart during the background conversation read after a "stop" reply skips the campaign removal (do-not-email is still set at once in the delivery's transaction). | 2.9 |
+| If Instantly answers a reply with 200 and no email id, Instantly's copy later takes over the CRM's row (same mailbox and subject within 15 minutes); a reply Instantly didn't confirm (timeout, 5xx, send outcome unknown) is not recorded and the rep is told to check Unibox first. | 2.9 |
+| A replaced stand-in counts as an added email in the "Check Instantly" toast. | 2.9 |
 
 ## UI and layout
 
@@ -92,7 +98,7 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | Instantly: the custom Authorization header sent on every delivery; real payload fields and timestamp format; `reply_text` line breaks; whether a "stop" reply also arrives as `lead_unsubscribed`; the retry policy; `leads/list` with `contacts` matching by address; what `DELETE /leads/{id}` removes; `/leads/add` counts for a lead already in the campaign; `custom_variables` accepted as sent; `website` taking a bare domain; the campaign list returning every status. | 2.7, 2.8 |
 | Real Postgres: advisory locks, `FOR UPDATE` order and deadlocks under concurrent load; multi-instance live delivery of paused-lead events; `live:smoke` against staging; a Server Action on one instance reaching another. Migrations 0001–0015 have applied cleanly on staging. | 1.10, 2.4b, 2.4d |
 | A real Excel Windows-1252 CSV file; `db:wipe` against real Postgres. | 1.4, 1.8 |
-| Google and Gmail: the real consent screen wording, a real refresh token, delivery, the copy in Sent, revocation, real error shapes, the Workspace admin's third-party app policy; dark mode and the 640–1023 px panel layering not checked by eye. | 2.10 |
+| Instantly replies: the real `GET /emails` item shape for a campaign (`lead`, `eaccount`, `ue_type`, `thread_id`, `body`); whether the delivery's `email_id` is the reply's id or the replied email's; the `POST /emails/reply` success body and its `send_outcome_unknown` answer; `email_list` on the campaign list; whether Instantly's list ever lags its webhook. | 2.9 |
 | Instantly add: `/leads/add` counts for a lead already in the campaign; whether the `custom_variables` keys are accepted; `website` as a bare domain; whether the campaign list returns campaigns of every status. (`campaigns:read` on the key was verified by the orchestrator on 2026-12-20.) | 2.8 |
 
 ## Tooling
@@ -110,6 +116,7 @@ Checked against documentation and the test fakes only. Staging checks for the us
 - CSV re-import of a Download CSV adds a second copy of any organization with neither EIN nor domain. Accept, or should name alone match when both are empty? (1.4)
 - The worker's judgement calls listed in each unit note from 1.8 onwards (each unit's "Judgement calls to confirm").
 - From 2.1: a rep calling an unassigned lead does not claim it; a call to a do-not-call lead gets a note, not a Review item.
+- Proposed 2026-12-21, not yet decided: **2.10b**, one Email entry point where the rep chooses "from my Google Workspace mailbox" or "through an Instantly campaign" (today they are two buttons on the record); and a one-click "Use as working email" next to the published email candidate (today a rep copies it into Edit by hand, since the CRM never sends to the candidate).
 
 ## Fixed since
 
@@ -123,4 +130,5 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | Time-of-day flake in the click-to-call e2e test. | 2.4b |
 | Chrome pop-up window for calls replaced by the in-app dialer dock. | 2.6b |
 | `mailto:` links (any mail program, any account) replaced by in-app email from the rep's own Google Workspace mailbox. | 2.10 |
+| Real Google consent, a real send from the rep's mailbox and the copy in Sent: verified on production by the user ("email works", 2026-12-21). Dark mode and the 640–1023 px panel layering remain unchecked by eye. | 2.10, verified 2026-12-21 |
 | Common "stop" replies with footers or signatures not recognised. | 2.7 (second pass) |

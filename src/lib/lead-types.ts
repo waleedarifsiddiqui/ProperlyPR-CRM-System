@@ -80,6 +80,9 @@ export interface LeadSummary {
  * "email_sent": someone sent the lead an email from the CRM through their own
  * Google Workspace mailbox (unit 2.10); the note's first line is the subject,
  * the second says from and to which address.
+ * "instantly_reply_sent": someone answered a reply to an Instantly campaign
+ * from the CRM, through Instantly and the campaign's mailbox (unit 2.9); the
+ * note's first line is the subject, the second "From <mailbox> to <address>".
  */
 export type TimelineKind =
   | "status_change"
@@ -94,7 +97,8 @@ export type TimelineKind =
   | "instantly_event"
   | "dne_cleared"
   | "instantly_campaign_add"
-  | "email_sent";
+  | "email_sent"
+  | "instantly_reply_sent";
 
 /** Where a timeline entry came from. `instantly` (unit 2.7): Instantly.ai's webhook. */
 export type TimelineSource = "manual" | "justcall" | "import" | "n8n" | "instantly";
@@ -257,4 +261,13 @@ export type ClientEvent =
       id: string;
       callId: string;
       leadId: string | null;
+    }
+  | {
+      /**
+       * The lead's Instantly conversation changed without a timeline entry
+       * (unit 2.9: emails read from Instantly). Its open record re-reads it.
+       */
+      type: "conversation.changed";
+      id: string;
+      leadId: string;
     };

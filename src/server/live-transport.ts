@@ -65,6 +65,12 @@ export async function rehydrateEvent(db: Database, envelope: Envelope): Promise<
       if (!change) return null;
       return { type: "call.changed", id: envelope.id, ...change };
     }
+    case "conversation.changed": {
+      // Unit 2.9: the lead's rep as it is now; nothing for a lead gone to Trash.
+      const lead = await loadSummary(db, envelope.leadId);
+      if (!lead) return null;
+      return { type: "conversation.changed", id: envelope.id, leadId: lead.id, leadAssignedRepId: lead.assignedRepId };
+    }
     case "lead.changed": {
       const trashed = envelope.trashed === true;
       const lead = await loadSummary(db, envelope.leadId, { includeDeleted: trashed });

@@ -161,14 +161,23 @@ export async function getCampaignAssignments(deps: Deps = {}): Promise<CampaignA
     client ? listCampaignsForScreen(client) : Promise.resolve({ campaigns: null, error: INSTANTLY_NOT_CONFIGURED_MESSAGE }),
   ]);
   const grouped = byCampaign(assigned);
-  const view = (id: string, name: string, status: number | null, inInstantly: boolean): CampaignAssignmentView => ({
+  const view = (
+    id: string,
+    name: string,
+    status: number | null,
+    inInstantly: boolean,
+    sending?: Pick<InstantlyCampaign, "mailboxes" | "mailboxesByTag">,
+  ): CampaignAssignmentView => ({
     id,
     name,
     statusLabel: inInstantly && remote.campaigns ? campaignStatusLabel(status) : "Unknown status",
     reps: (grouped.get(id) ?? []).map((r) => ({ id: r.userId, name: r.name })),
     inInstantly,
+    // Unit 2.9: the mailboxes it sends from (and replies go out from), when Instantly listed them.
+    ...(sending?.mailboxes ? { mailboxes: sending.mailboxes } : {}),
+    ...(sending?.mailboxesByTag ? { mailboxesByTag: true } : {}),
   });
-  const campaigns: CampaignAssignmentView[] = (remote.campaigns ?? []).map((c) => view(c.id, c.name, c.status, true));
+  const campaigns: CampaignAssignmentView[] = (remote.campaigns ?? []).map((c) => view(c.id, c.name, c.status, true, c));
   const listed = new Set(campaigns.map((c) => c.id));
   for (const [id, rows] of grouped) {
     if (!listed.has(id)) campaigns.push(view(id, rows[0].campaignName, null, remote.campaigns === null));

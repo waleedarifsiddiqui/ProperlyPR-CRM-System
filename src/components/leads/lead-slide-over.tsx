@@ -6,6 +6,7 @@ import type { LeadDetail } from "@/lib/lead-types";
 import { webLink } from "@/lib/organization-record";
 import { formatPhone } from "@/lib/phone";
 import { LeadCallsLoader } from "@/components/calls/lead-calls-panel";
+import { LeadConversationLoader } from "@/components/leads/lead-conversation";
 import { MoveToTrash } from "@/components/trash/move-to-trash";
 import { useFlashKey, useLeadChanges, useLeadHidden } from "@/components/workspace/live";
 import { Modal } from "@/components/workspace/modal";
@@ -257,6 +258,16 @@ function LeadRecord({
       <section aria-label="Notes" className="mt-5 px-4 sm:px-5">
         <LeadNoteForm lead={lead} onAdded={onChanged} />
       </section>
+
+      {/* Unit 2.9: the lead's Instantly campaign conversation, with Reply; live. */}
+      <div className="mt-6 px-4 empty:hidden sm:px-5">
+        <LeadConversationLoader
+          leadId={lead.id}
+          organizationName={lead.organizationName}
+          toName={lead.personName?.trim() || null}
+          headingLevel={3}
+        />
+      </div>
 
       {/* Unit 2.3: JustCall's calls with this lead, AI notes and transcripts; live. */}
       <div className="mt-6 px-4 sm:px-5">

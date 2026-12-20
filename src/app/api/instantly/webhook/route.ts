@@ -45,8 +45,15 @@ export async function POST(request: Request) {
     headers: request.headers,
     bodyBytes: Number.isFinite(declared) ? declared : 0,
   });
-  // Removing an unsubscribed address from Instantly's campaigns runs after
-  // the answer, so Instantly never waits on (or retries because of) it.
-  if (result.followUp) after(result.followUp);
+  // Reading a reply's conversation (unit 2.9), then removing an unsubscribed
+  // address from Instantly's campaigns, run after the answer, so Instantly
+  // never waits on (or retries because of) them. Neither throws.
+  const { fetchThread, followUp } = result;
+  if (fetchThread || followUp) {
+    after(async () => {
+      if (fetchThread) await fetchThread();
+      if (followUp) await followUp();
+    });
+  }
   return Response.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
 }

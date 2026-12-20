@@ -25,6 +25,7 @@ import { JustCallValue } from "@/components/leads/justcall-export";
 import { LeadWork } from "@/components/leads/lead-work";
 import { OutreachBanner } from "@/components/leads/outreach-banner";
 import { LeadCallsPanel } from "@/components/calls/lead-calls-panel";
+import { LeadConversationLoader } from "@/components/leads/lead-conversation";
 import { OrganizationReviewItems } from "@/components/review/review-list";
 import { MoveToTrash } from "@/components/trash/move-to-trash";
 import { useTrashActions } from "@/components/trash/use-trash-actions";
@@ -230,6 +231,15 @@ function ReadyRecord({
                 <span className="text-copy">, {record.importBatch.fileName}</span>
               </p>
             </section>
+          ) : null}
+
+          {lead ? (
+            // Unit 2.9: the lead's Instantly campaign conversation, with Reply; live.
+            <LeadConversationLoader
+              leadId={lead.id}
+              organizationName={lead.organizationName}
+              toName={lead.personName?.trim() || null}
+            />
           ) : null}
 
           {lead && calls ? (

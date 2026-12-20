@@ -2,7 +2,7 @@
 
 import { startTransition, useState } from "react";
 import { connectInstantlyAction, removeInstantlyWebhookAction, setInstantlyCampaignRepsAction } from "@/app/actions/instantly";
-import type { CampaignAssignments, CampaignAssignmentView } from "@/lib/instantly-campaigns";
+import { campaignMailboxesText, type CampaignAssignments, type CampaignAssignmentView } from "@/lib/instantly-campaigns";
 import type { InstantlyConnectionView, InstantlyDeliveryView, InstantlyOverview } from "@/lib/instantly-types";
 import { formatEasternMoment } from "@/lib/time";
 import { closeDialogOf, Modal } from "@/components/workspace/modal";
@@ -195,6 +195,12 @@ function Campaigns({
                     ? "No reps: admins only"
                     : `${c.reps.length >= 2 ? "Shared: " : "Rep: "}${c.reps.map((r) => r.name).join(", ")}`}
                 </p>
+                {campaignMailboxesText(c) ? (
+                  // Unit 2.9: replies from the CRM go out from the mailbox in the conversation, one of these.
+                  <p className="text-sm text-copy break-all" data-campaign-mailboxes>
+                    {campaignMailboxesText(c)}
+                  </p>
+                ) : null}
               </div>
               <div>
                 <button type="button" onClick={() => onEdit(c)} className={SECONDARY} aria-label={`Assign reps to ${c.name}`}>

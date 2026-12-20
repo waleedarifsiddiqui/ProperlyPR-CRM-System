@@ -2,6 +2,7 @@
 
 import { startTransition, useId, useOptimistic, useRef, useState } from "react";
 import { parseEmailSentNote } from "@/lib/email";
+import { parseInstantlyReplyNote } from "@/lib/instantly-replies";
 import type { LeadSummary, TimelineEntry } from "@/lib/lead-types";
 import { PIPELINE_ORDER, STATUS_META, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
@@ -389,6 +390,11 @@ function TimelineItem({ entry }: { entry: TimelineEntry }) {
     // Unit 2.10: "Email sent by Sehar: “Subject”", then "From sehar@… to maria@…".
     const { subject, rest } = parseEmailSentNote(entry.note);
     what = `Email sent by ${who}: “${subject}”`;
+    note = rest;
+  } else if (entry.kind === "instantly_reply_sent") {
+    // Unit 2.9: "Replied via Instantly (mailbox) by Sehar: “Re: …”", then the addresses and the campaign.
+    const { subject, mailbox, rest } = parseInstantlyReplyNote(entry.note);
+    what = `Replied via Instantly${mailbox ? ` (${mailbox})` : ""} by ${who}: “${subject}”`;
     note = rest;
   } else if (entry.kind === "dne_cleared") {
     what = `${who} cleared do not email`;

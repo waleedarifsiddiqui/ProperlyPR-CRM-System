@@ -14,6 +14,17 @@ import { areTestRoutesEnabled } from "./test-routes";
  * already in that campaign, on the block list or an invalid address, and it
  * takes an idempotency key (docs/architecture.md, "Add to Instantly campaign").
  *
+ * Unit 2.9 adds the emails (scopes `emails:read` and `emails:create`; docs
+ * read 2026-12-20: `https://developer.instantly.ai/api-reference/email/list-email.md`,
+ * `…/get-email.md`, `…/reply-to-an-email.md`): `GET /emails` filtered by the
+ * lead's address and the campaign (its own limit: 20 requests a minute),
+ * `GET /emails/{id}` for a body the list cut short, and `POST /emails/reply`
+ * (`reply_to_uuid`, `eaccount`, `subject`, `body: { text, html }`). A reply is
+ * never repeated by the client (it has no idempotency key) and a 429 on it is
+ * not waited out (the lead is locked while it is sent); a 400 saying
+ * `send_outcome_unknown` is kind `uncertain` (it may have gone out). The
+ * campaign list also reads each campaign's sending mailboxes (`email_list`).
+ *
  * - Authentication: `Authorization: Bearer <INSTANTLY_API_KEY>` (Instantly's
  *   "Authorization" page). The key is never logged, put in an error message
  *   or returned; any text Instantly sends back is scrubbed of it.
@@ -38,7 +49,17 @@ export const INSTANTLY_TIMEOUT_MS = 15_000;
 export const INSTANTLY_MAX_WAIT_MS = 65_000;
 export const INSTANTLY_RATE_LIMIT_RETRIES = 2;
 
-export type InstantlyErrorKind = "not_configured" | "auth" | "plan" | "rate_limited" | "server" | "network" | "timeout" | "rejected";
+export type InstantlyErrorKind =
+  | "not_configured"
+  | "auth"
+  | "plan"
+  | "rate_limited"
+  | "server"
+  | "network"
+  | "timeout"
+  | "rejected"
+  /** Unit 2.9: Instantly says a send failed but the email may have gone out (`send_outcome_unknown`). */
+  | "uncertain";
 
 /** An Instantly request failed. The message is safe to show to people. */
 export class InstantlyApiError extends Error {
@@ -118,6 +139,46 @@ export interface InstantlyCampaign {
   name: string;
   /** Instantly's status: 0 draft, 1 active, 2 paused, 3 completed, 4 running subsequences, negatives for account problems. */
   status: number | null;
+  /** The mailboxes it sends from (`email_list`; unit 2.9). Empty when none are listed. */
+  mailboxes?: string[];
+  /** It picks its mailboxes by tag (`email_tag_list`), so `mailboxes` may be empty. */
+  mailboxesByTag?: boolean;
+}
+
+/**
+ * One email as Instantly keeps it (unit 2.9; the Email schema of
+ * `GET /emails`): a campaign email, a reply, or an email sent by hand or from
+ * the CRM. Only the parts the CRM stores.
+ */
+export interface InstantlyEmail {
+  id: string;
+  threadId: string | null;
+  campaignId: string | null;
+  /** The mailbox that sent or received it (`eaccount`). */
+  eaccount: string | null;
+  fromEmail: string | null;
+  /** Comma-separated, as Instantly gives it. */
+  toEmails: string | null;
+  /** The lead's address (`lead`). */
+  lead: string | null;
+  subject: string | null;
+  text: string | null;
+  html: string | null;
+  /** The list gave only part of the body (`body_fallback_reason`); `GET /emails/{id}` has all of it. */
+  bodyPartial: boolean;
+  /** 1 sent from a campaign, 2 received, 3 sent, 4 scheduled (`ue_type`). */
+  ueType: number | null;
+  isAutoReply: boolean;
+  step: string | null;
+  /** ISO instant: `timestamp_email`, else `timestamp_created`. */
+  at: string | null;
+}
+
+/** What `POST /emails/reply` sends back: the new email, as far as it can be read. */
+export interface InstantlyReplySent {
+  id: string | null;
+  threadId: string | null;
+  at: string | null;
 }
 
 /** One lead as the CRM sends it to a campaign (unit 2.8; the lead object of `POST /leads/add`). */
@@ -176,6 +237,19 @@ export interface InstantlyClient {
    * safe (Instantly reports the first attempt's result).
    */
   addLeadToCampaign(input: { campaignId: string; lead: InstantlyLeadInput; idempotencyKey: string }): Promise<InstantlyAddOutcome>;
+  /**
+   * The emails with this lead address, in this campaign when one is given,
+   * oldest first (unit 2.9; `GET /emails`, scope `emails:read`; at most 200).
+   */
+  listEmails(input: { lead: string; campaignId?: string | null }): Promise<InstantlyEmail[]>;
+  /** One email with its whole body (`GET /emails/{id}`); null when Instantly has no such email. */
+  getEmail(id: string): Promise<InstantlyEmail | null>;
+  /**
+   * Sends a reply in an existing thread (`POST /emails/reply`, scope
+   * `emails:create`). Never repeated and a 429 not waited out; a 400 with
+   * `send_outcome_unknown` throws kind `uncertain`.
+   */
+  replyToEmail(input: { replyToUuid: string; eaccount: string; subject: string; text: string; html: string }): Promise<InstantlyReplySent>;
   /**
    * Resolves once a request may be sent without waiting on the client's own
    * request spacing (wait first, then lock). A 429 answer is still waited out
@@ -251,12 +325,18 @@ export function createInstantlyClient(options: InstantlyClientOptions): Instantl
     return wait > maxWaitMs ? null : wait;
   }
 
-  async function request(method: Method, path: string, body?: Json): Promise<{ status: number; json: Json | null; text: string }> {
+  async function request(
+    method: Method,
+    path: string,
+    body?: Json,
+    { waitOn429 = true }: { waitOn429?: boolean } = {},
+  ): Promise<{ status: number; json: Json | null; text: string }> {
     const url = `${options.baseUrl}${path}`;
     // A create is never sent twice: if the first attempt reached Instantly, a
     // second would add another webhook. A listing POST (`/leads/list`) reads;
     // `/leads/add` carries an idempotency key, so a repeat reports the first
-    // attempt's result instead of adding the lead again (unit 2.8).
+    // attempt's result instead of adding the lead again (unit 2.8). A reply
+    // (`/emails/reply`, unit 2.9) has no key, so it is never repeated.
     const mayRepeat = method !== "POST" || path === "/leads/list" || path === "/leads/add";
     let rateLimited = 0;
     let repeated = 0;
@@ -299,7 +379,7 @@ export function createInstantlyClient(options: InstantlyClientOptions): Instantl
 
       if (response.status === 429) {
         const wait = waitAfter429(response.headers);
-        if (wait === null || rateLimited >= rateLimitRetries) throw rateLimitedError();
+        if (!waitOn429 || wait === null || rateLimited >= rateLimitRetries) throw rateLimitedError();
         rateLimited++;
         await sleep(wait);
         continue;
@@ -307,7 +387,7 @@ export function createInstantlyClient(options: InstantlyClientOptions): Instantl
       if (response.status === 401 || response.status === 403) {
         throw new InstantlyApiError(
           "auth",
-          `Instantly refused the CRM's API key (HTTP ${response.status}). An admin needs to check INSTANTLY_API_KEY and its scopes (webhooks:all, leads:all, campaigns:read).`,
+          `Instantly refused the CRM's API key (HTTP ${response.status}). An admin needs to check INSTANTLY_API_KEY and its scopes (webhooks:all, leads:all, campaigns:read, emails:read, emails:create).`,
           response.status,
         );
       }
@@ -444,6 +524,11 @@ export function createInstantlyClient(options: InstantlyClientOptions): Instantl
             id: c.id,
             name: typeof c.name === "string" && c.name.trim() ? c.name.trim() : "Unnamed campaign",
             status: typeof c.status === "number" ? c.status : null,
+            // Unit 2.9: the sending mailboxes come with the list (no extra request).
+            ...(Array.isArray(c.email_list)
+              ? { mailboxes: c.email_list.filter((m): m is string => typeof m === "string" && m.trim() !== "").slice(0, 50) }
+              : {}),
+            ...(Array.isArray(c.email_tag_list) && c.email_tag_list.length > 0 ? { mailboxesByTag: true } : {}),
           });
         }
         after = typeof json?.next_starting_after === "string" && json.next_starting_after && items.length ? json.next_starting_after : null;
@@ -481,9 +566,88 @@ export function createInstantlyClient(options: InstantlyClientOptions): Instantl
       throw new InstantlyApiError("rejected", "Instantly didn't say whether it added the lead.", status);
     },
 
+    async listEmails({ lead, campaignId }) {
+      const out: InstantlyEmail[] = [];
+      let after: string | null = null;
+      // Two pages at most: the list has its own limit of 20 requests a minute.
+      for (let page = 0; page < 2; page++) {
+        const query = new URLSearchParams({ lead, limit: "100", sort_order: "asc" });
+        if (campaignId) query.set("campaign_id", campaignId);
+        if (after) query.set("starting_after", after);
+        const { status, json, text } = await request("GET", `/emails?${query.toString()}`);
+        if (!ok(status)) throw rejected(status, json, text);
+        const items = Array.isArray(json?.items) ? json.items : [];
+        for (const item of items) {
+          const email = emailOf(item);
+          if (email) out.push(email);
+        }
+        after = typeof json?.next_starting_after === "string" && json.next_starting_after && items.length ? json.next_starting_after : null;
+        if (!after) break;
+      }
+      return out;
+    },
+
+    async getEmail(id) {
+      if (!UUIDISH.test(id)) return null;
+      const { status, json, text } = await request("GET", `/emails/${encodeURIComponent(id)}`);
+      if (status === 404) return null;
+      if (!ok(status)) throw rejected(status, json, text);
+      return emailOf(json);
+    },
+
+    async replyToEmail({ replyToUuid, eaccount, subject, text: bodyText, html }) {
+      const { status, json, text } = await request(
+        "POST",
+        "/emails/reply",
+        { reply_to_uuid: replyToUuid, eaccount, subject, body: { text: bodyText, html } },
+        { waitOn429: false },
+      );
+      if (!ok(status)) {
+        // Instantly's documented failure: the email may still have gone out.
+        if (json?.send_outcome_unknown === true || json?.code === "send_outcome_unknown") {
+          throw new InstantlyApiError(
+            "uncertain",
+            "Instantly couldn't say whether the reply went out. Check the conversation in Instantly's Unibox before sending it again.",
+            status,
+          );
+        }
+        throw rejected(status, json, text);
+      }
+      // Sent. Whatever the answer looks like, the reply has gone: read what can be read.
+      const sent = emailOf(json);
+      return { id: sent?.id ?? null, threadId: sent?.threadId ?? null, at: sent?.at ?? null };
+    },
+
     async ready() {
       await throttle();
     },
+  };
+}
+
+/** Instantly's Email object, as the CRM keeps it; null without an id. */
+function emailOf(value: unknown): InstantlyEmail | null {
+  if (!value || typeof value !== "object") return null;
+  const e = value as Json;
+  if (typeof e.id !== "string" || !e.id) return null;
+  const s = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
+  const body = e.body && typeof e.body === "object" ? (e.body as Json) : {};
+  const at = s(e.timestamp_email) ?? s(e.timestamp_created);
+  return {
+    id: e.id,
+    threadId: s(e.thread_id),
+    campaignId: s(e.campaign_id),
+    eaccount: s(e.eaccount),
+    fromEmail: s(e.from_address_email),
+    toEmails: s(e.to_address_email_list),
+    lead: s(e.lead),
+    subject: typeof e.subject === "string" ? e.subject : null,
+    text: typeof body.text === "string" ? body.text : null,
+    html: typeof body.html === "string" ? body.html : null,
+    bodyPartial: Boolean(s(e.body_fallback_reason)),
+    ueType: typeof e.ue_type === "number" ? e.ue_type : null,
+    isAutoReply: e.is_auto_reply === 1 || e.is_auto_reply === true,
+    step: typeof e.step === "number" ? String(e.step) : s(e.step),
+    at: at && Number.isFinite(Date.parse(at)) ? new Date(at).toISOString() : null,
   };
 }
 
@@ -510,7 +674,8 @@ function webhookOf(value: unknown): InstantlyWebhookInfo | null {
 }
 
 function messageOf(json: Json | null, text: string): string | null {
-  for (const key of ["message", "error"]) {
+  // `display_message`: the reply endpoint's own wording for a failed send (unit 2.9).
+  for (const key of ["display_message", "message", "error"]) {
     const value = json?.[key];
     if (typeof value === "string" && value.trim()) return value;
   }

@@ -23,14 +23,22 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  *                                                                `duplicated_leads` for an address already in that
  *                                                                campaign, `created_leads: [{ index, id, email }]`, ...);
  *                                                                a repeated idempotency key answers the first result
+ * - GET    /api/test/instantly/emails?lead=&campaign_id=         the emails with that lead address (and campaign),
+ *                                                                oldest first ({ items }; unit 2.9)
+ * - GET    /api/test/instantly/emails/<id>                       one email (404 when unknown)
+ * - POST   /api/test/instantly/emails/reply                      `{ reply_to_uuid, eaccount, subject, body: { text, html } }`
+ *                                                                → the new email (ue_type 3, in the replied email's
+ *                                                                thread); 404 for an unknown email
  *
  * For the tests (no key needed):
  * - POST /api/test/instantly/test/campaigns `{ campaigns: [{ name, status? }] }` adds campaigns to the fake
  * - POST /api/test/instantly/test/leads     `{ leads: [{ email, campaign }] }` adds leads to the fake
+ * - POST /api/test/instantly/test/emails    `{ emails: [Email] }` adds emails (Instantly's Email object;
+ *                                           `id`, `thread_id` and `timestamp_email` filled in when missing)
  * - POST /api/test/instantly/test/deliver   `{ payload }` posts the payload to every webhook, as Instantly
  *                                           would, with the headers it was created with; answers what the
  *                                           CRM said
- * - GET  /api/test/instantly/test/state     what the CRM sent, the webhooks and the leads
+ * - GET  /api/test/instantly/test/state     what the CRM sent, the webhooks, the leads, the campaigns and the emails
  *
  * Everything is kept in memory for the life of the dev server.
  */
@@ -55,12 +63,18 @@ interface FakeCampaign {
   id: string;
   name: string;
   status: number;
+  /** The sending mailboxes (`email_list`; unit 2.9). */
+  email_list?: string[];
 }
+
+/** Instantly's Email object, as far as the CRM reads it (unit 2.9). */
+type FakeEmail = Record<string, unknown> & { id: string; thread_id: string; lead: string; campaign_id: string | null };
 
 interface FakeState {
   webhooks: FakeWebhook[];
   leads: FakeLead[];
   campaigns: FakeCampaign[];
+  emails: FakeEmail[];
   /** Answers already given per idempotency key (`POST /leads/add`). */
   idempotent: Record<string, unknown>;
   requests: { method: string; path: string; body: unknown }[];
@@ -68,10 +82,11 @@ interface FakeState {
 
 const store = globalThis as unknown as { __fakeInstantly?: FakeState };
 function state(): FakeState {
-  store.__fakeInstantly ??= { webhooks: [], leads: [], campaigns: [], idempotent: {}, requests: [] };
+  store.__fakeInstantly ??= { webhooks: [], leads: [], campaigns: [], emails: [], idempotent: {}, requests: [] };
   // A dev server started before unit 2.8 kept a state without these.
   store.__fakeInstantly.campaigns ??= [];
   store.__fakeInstantly.idempotent ??= {};
+  store.__fakeInstantly.emails ??= [];
   return store.__fakeInstantly;
 }
 
@@ -117,7 +132,7 @@ async function handle(request: Request, path: string[]): Promise<Response> {
 
   // --- For the tests -------------------------------------------------------------
   if (route === "test/state" && method === "GET") {
-    return json({ requests: s.requests, webhooks: s.webhooks.map(shown), leads: s.leads, campaigns: s.campaigns });
+    return json({ requests: s.requests, webhooks: s.webhooks.map(shown), leads: s.leads, campaigns: s.campaigns, emails: s.emails });
   }
   if (route === "test/campaigns" && method === "POST") {
     const body = await readJson(request);
@@ -126,7 +141,8 @@ async function handle(request: Request, path: string[]): Promise<Response> {
     for (const item of list) {
       const c = item as Record<string, unknown>;
       if (typeof c.name !== "string") continue;
-      const campaign = { id: randomUUID(), name: c.name, status: typeof c.status === "number" ? c.status : 1 };
+      const campaign: FakeCampaign = { id: randomUUID(), name: c.name, status: typeof c.status === "number" ? c.status : 1 };
+      if (Array.isArray(c.email_list)) campaign.email_list = c.email_list.filter((m): m is string => typeof m === "string");
       s.campaigns.push(campaign);
       added.push(campaign);
     }
@@ -144,6 +160,26 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       added.push(lead);
     }
     return json({ leads: added });
+  }
+  if (route === "test/emails" && method === "POST") {
+    const body = await readJson(request);
+    const list = Array.isArray(body.emails) ? body.emails : [];
+    const added: FakeEmail[] = [];
+    for (const item of list) {
+      const e = item as Record<string, unknown>;
+      if (typeof e.lead !== "string") continue;
+      const email: FakeEmail = {
+        ...e,
+        id: typeof e.id === "string" ? e.id : randomUUID(),
+        thread_id: typeof e.thread_id === "string" ? e.thread_id : randomUUID(),
+        lead: e.lead,
+        campaign_id: typeof e.campaign_id === "string" ? e.campaign_id : null,
+        timestamp_email: typeof e.timestamp_email === "string" ? e.timestamp_email : new Date().toISOString(),
+      };
+      s.emails.push(email);
+      added.push(email);
+    }
+    return json({ emails: added });
   }
   if (route === "test/deliver" && method === "POST") {
     const body = await readJson(request);
@@ -242,6 +278,41 @@ async function handle(request: Request, path: string[]): Promise<Response> {
     });
     if (key) s.idempotent[key] = answer;
     return json(answer);
+  }
+  if (route === "emails" && method === "GET") {
+    const query = new URL(request.url).searchParams;
+    const lead = (query.get("lead") ?? "").toLowerCase();
+    const campaign = query.get("campaign_id");
+    const items = s.emails
+      .filter((e) => e.lead.toLowerCase() === lead && (!campaign || e.campaign_id === campaign))
+      .sort((a, b) => String(a.timestamp_email).localeCompare(String(b.timestamp_email)));
+    return json({ items, next_starting_after: null });
+  }
+  if (route === "emails/reply" && method === "POST") {
+    const original = s.emails.find((e) => e.id === body?.reply_to_uuid);
+    if (!original) return json({ statusCode: 404, error: "Not Found", message: "Email not found" }, 404);
+    const content = body?.body && typeof body.body === "object" ? (body.body as Record<string, unknown>) : {};
+    const sent: FakeEmail = {
+      id: randomUUID(),
+      thread_id: original.thread_id,
+      lead: original.lead,
+      campaign_id: original.campaign_id,
+      eaccount: body?.eaccount,
+      from_address_email: body?.eaccount,
+      to_address_email_list: original.from_address_email,
+      subject: body?.subject,
+      body: { text: content.text, html: content.html },
+      ue_type: 3,
+      is_auto_reply: 0,
+      timestamp_email: new Date().toISOString(),
+    };
+    s.emails.push(sent);
+    return json(sent);
+  }
+  const emailId = /^emails\/([0-9a-f-]+)$/i.exec(route);
+  if (emailId && method === "GET") {
+    const email = s.emails.find((e) => e.id === emailId[1]);
+    return email ? json(email) : json({ statusCode: 404, error: "Not Found", message: "Email not found" }, 404);
   }
   const leadId = /^leads\/([0-9a-f-]+)$/i.exec(route);
   if (leadId && method === "DELETE") {
