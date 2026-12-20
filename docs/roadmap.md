@@ -44,6 +44,7 @@ Instantly.ai does the sending (sequences, mailbox rotation, warm-up); the CRM de
 | 2.7 | Instantly events in: `api/instantly/webhook` (verified like JustCall's), each event on the lead's timeline (sent, opened, clicked, replied, auto-reply, bounced, unsubscribed), matched by email; outcome → status through a mapping file like `justcall-dispositions.ts` (reply → Email requested or Interested, user to decide; Instantly "not interested" → Not interested; unsubscribe / "stop" → a do-not-email mark); unmatched addresses → Review; live to open screens. Built 2026-12-20 (rules `docs/done/instantly.md`): reply → Email requested, Instantly's labels → Interested / Meeting booked / Not interested, never backwards; unsubscribe or a "stop" reply → sticky do-not-email (admin-only clear) and removal from Instantly's campaigns; bounce → Review item; Settings → Instantly registers the webhook with a CRM-made secret; migration 0015 | done (PASS WITH NOTES after one FAIL, 2026-12-20) |
 | 2.8 | Add to Instantly campaign from the record and the bulk bar: the server pushes the contact into a chosen campaign through Instantly's API and refuses do-not-call leads and leads whose Email allowed is "no" (done rule 2 enforced server-side); timeline entry; campaign shown on the record | todo |
 | 2.9 | Replies in the lead record: reply text pulled from Instantly, shown on the timeline, answered from the CRM through Instantly's reply API; which mailbox replies come from is an open question | todo |
+| 2.10 | Email from the record through the rep's own Google Workspace mailbox (pulled forward from 5.2 on 2026-12-20; user: "make it so that the email is sent via the app itself and not through an external browser" and "give reps the choice if they want to send an email via the instantly or through their google workspace account and anything else isnt accepted"): in-app compose, Gmail API send with the rep's properlypr.com account (added send permission on the existing Google sign-in), the sent mail on the timeline, `assertEmailAllowed` on the server, the `mailto:` links removed; needs `docs/done/email.md` and the Gmail send scope on the Google Cloud OAuth consent screen | todo |
 ## Phase 3: Daily work (added 2026-12-19 from the CRM feature comparison, `docs/crm-feature-gap.md`)
 
 | # | Unit | Status |
@@ -90,6 +91,10 @@ Instantly.ai does the sending (sequences, mailbox rotation, warm-up); the CRM de
 Lead scoring / AI prioritisation, web forms for inbound leads, custom fields and custom statuses, native mobile app with push, power/predictive dialer (JustCall provides these; the CRM would only export lists).
 
 Ordering note: phases 3–6 are the orchestrator's suggested order (2026-12-19). Phase numbering before this date: Reporting was phase 3 and Messaging phase 4; `decisions.md` still says "phase 4" for the email provider question, which is now phase 5. User decision 2026-12-19: "Complete the JustCall integration before implementing tasks, reminders and notifications", so 3.1 and 3.2 wait for phase 2.
+
+## Known limits and deferred fixes
+
+Every fix deferred to a later unit, limit accepted by the user, documented edge case and unverified behaviour is indexed in `docs/known-limits.md` (started 2026-12-20 at the user's request). Unit notes below remain the detailed record.
 
 ## Open questions for the user
 

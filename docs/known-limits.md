@@ -1,0 +1,111 @@
+# Known limits and deferred fixes
+
+One list of everything that was deliberately left as it is: fixes deferred to a later unit, limits accepted by the user, edge cases documented instead of built, and behaviour that could not be verified without a real service. Started 2026-12-20 at the user's request ("make a note of it and everything else like this across the app"). Each line says which unit it comes from. When a later unit fixes an item, move it to the "Fixed since" list at the end rather than deleting it.
+
+Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index.
+
+## Deferred: to be built later
+
+| Item | From | Where it goes |
+| --- | --- | --- |
+| Address-level email suppression: an address that unsubscribed on one lead does not mark a lead added later with the same address. 2.8 refuses adding such an address to a campaign; the lead itself is not marked. Every email channel (2.9 replies, 2.10 Gmail) must run the address check. | 2.7 | later unit (user: "fo the full addressl level suppression late") |
+| In-app email instead of `mailto:` links (which hand the address to whatever mail program the browser has, bypassing the Google Workspace rule). | 1.5, 2.3 | unit 2.10 |
+| Removing a lead from an Instantly campaign from the CRM. | 2.8 | 2.9 or later |
+| Editing an organization can create a duplicate name or EIN with no Review item (phone-vs-DNC is covered since 2.3c). | 1.5 | 3.4 duplicates |
+| "Add a note" after drag-and-drop on the board. | 1.6, 1.8 | 3.x |
+| Polling fallback for Instantly events if webhooks ever stop (the account is on Hyper Growth, so webhooks are used). | 2.7 | only if needed |
+| Not built on purpose: Sales Dialer campaigns, syncing changes back from JustCall, deleting or tagging the JustCall contact when a lead is trashed or marked do-not-call (an exported DNC lead stays a JustCall contact). | 2.4 | Later |
+| Storing the dialer's `call_sid` on the timeline row (needs a migration) so a webhook can be tied to the exact click. | 2.6b | with a later JustCall unit |
+| Unsubscribe removes leads from campaigns by deleting the Instantly lead, not through Instantly's block list (the key has no block-list scope); may lose the Unibox thread. | 2.7 | revisit in 2.9 |
+| Instantly campaigns are read live, never cached, capped at 1,000. | 2.8 | if the list grows |
+| `justcall_webhook_events`, `n8n_push_log` and `instantly_webhook_events` are never cleaned up. | 2.1, 2.5, 2.7 | housekeeping unit |
+| Full address-level matching of Instantly events uses `btrim` (spaces only), not all whitespace. | 2.7 | trivial, with the suppression unit |
+
+## Accepted by the user as built
+
+| Item | From | User's answer |
+| --- | --- | --- |
+| Download CSV includes paused leads (only do-not-call leads are left out). | 2.3c | "both are fine as is" |
+| Reps cannot resolve Review items on their own unassigned hand-added organizations. | 2.3c | "both are fine as is" |
+| Missed inbound calls matching several organizations get no Review item. | 2.3b | "both are fine as is" |
+| A disposition on a do-not-call lead moves its status while the flag and the outreach block stay. | 2.1, 2.3b | "both are fine as is" |
+| A paused lead's timeline note names the person who marked (or re-numbered) the other lead, while Review hides it from reps. | 2.4b, 2.4d | "1) a keep as is" |
+| Stop-reply detection: a reply counts as a stop request only when its own words are one; a signature glued under "stop", a one-line pipe signature or a long confidentiality notice make it an ordinary reply. Instantly's own unsubscribe event is the main signal. | 2.7 | "a" |
+| CSV import updates an organization in place on an exact key match (same EIN, or same name and domain), filling empty fields only. | 1.4 | "a" (2026-12-19) |
+| A rep's CSV import assigns existing unassigned organizations to the rep the file names. | 1.6 | follows the 1.6 decision |
+
+## Edge cases documented, not built
+
+Same-instant races (two people acting on the same number within the same second) and other narrow windows. Postgres aborts one side and that person retries; none has been seen in use.
+
+| Item | From |
+| --- | --- |
+| Two leads sharing a number marked do-not-call at the same moment can deadlock; a CSV import and a manual mark at the same moment can do the same. | 2.4b, 2.4d |
+| A lead's phone changed to a do-not-call lead's number at the same moment that lead is marked can leave it without a Review item (same window as 2.3c's phone checks). | 2.4b |
+| Another lead with the same address marked do-not-email at the same moment as an add to a campaign is not locked by it; the unsubscribe follow-up cleans up. | 2.8 |
+| Two admins connecting Instantly webhooks at once (the loser deletes its own webhook; untested on real Postgres). | 2.7 |
+| A concurrent claim during an import would fail the import with 403. | 1.6 |
+| Restoring a do-not-call lead from Trash does not pause leads that took its number meanwhile; clearing a lead's own flag does not re-check its phone. | 2.3c, 2.4b |
+| Leads paused by a CSV import rely on the import's refresh instead of their own live event. | 2.4b |
+| An unsubscribe that matches only leads in Trash makes no Review item (deliberate: nothing needs a person). No bounce Review item past the 50-leads-per-address cap. | 2.7 |
+| Only `call.completed` sets "missed"; a `call.updated` that changes the call type does not reclassify the call. A call that only ever receives an AI report stays "Waiting" with no Review item. An AI report on a matched call re-applies the stored disposition to a lead trashed and restored meanwhile. | 2.3, 2.3b |
+| New call Review items have no live event (appear on the next navigation); a delivery that publishes `lead.changed` publishes no `call.changed` for a rep whose own call is on another rep's lead. | 2.1, 2.3 |
+| An instance that is reconnecting misses other instances' events until the next change (no replay); an instance shutting down stops listening at SIGTERM. | 1.10 |
+| Two CSV rows matching one organization by different keys count as "updated: 2" and may create a duplicate Review item; a stray `"` in an unquoted cell blocks the file; a no-change re-import still records an empty batch; re-importing existing organizations is slow (5,000 rows took 5–19 s on PGlite). | 1.4 |
+| Every Call tap writes its own timeline row and bumps the version, with no rate limit (button disabled while starting). | 2.6 |
+| Turning the dialer dock off applies to the current tab only; other tabs follow on their next load; each open tab loads its own dialer frame. | 2.6b |
+| N8N: a throttled IP logs only its first 429; a revoked key from a throttled IP gets 429, not 401; each throttled request costs one key lookup; limits are in memory per instance. | 2.5 |
+| JustCall export: the lead row lock is held during the JustCall requests (up to about 2 minutes on a timeout); the 2-minute budget is checked only between leads; the notes read costs one extra request per update; a stored contact that is gone costs four requests; a failed notes read still adds the note, so one duplicate is possible; JustCall notes are never removed (the three duplicates on contact 205074 from the first live test stay). | 2.4, 2.4c |
+| Clearing do-not-call restores the status from the newest move into Do not call. | 2.3c |
+| The record's Status select is not disabled before hydration; choosing "Do not call" right after load sometimes does nothing. | 2.3c |
+| A disabled user's leftover cookie is cleared only when they open an app page; the phone Menu button shows no count of pending users; every `users.changed` event refreshes all admin pages. | 1.2, 1.3 |
+| A rep's import preview reveals that an organization exists in the CRM (no name shown). | 1.6 |
+| No Content-Security-Policy or Permissions-Policy headers exist in the app (none needed so far; the dialer frame sets its own `allow`). | 2.6b |
+
+## UI and layout
+
+| Item | From |
+| --- | --- |
+| `/interested`'s Rep column does not wrap a long name with no spaces; long unbroken words in an organization name make the page about 25 px too wide at 1366 px. Real names are short, so it has not shown in use. | 2.4d, 2.7 |
+| Rows written in one transaction share a timestamp, so a call's do-not-call note and its disposition row can show in either order. | 2.2 |
+
+## Not verified against the real service
+
+Checked against documentation and the test fakes only. Staging checks for the user are listed in `docs/deployment.md`.
+
+| Item | From |
+| --- | --- |
+| JustCall: what an update with `""` values does; whether `across_team` makes one contact or a copy per agent; the create response; whether a PUT without `notes` leaves notes alone; the order and time format of notes; whether the phone lookup carries notes; AI-report delivery and recording URL lifetime; payloads for call types other than missed/answered; whether `call_info.type` changes on update; the webhook signature does not cover the body (third-party design). | 2.1, 2.3, 2.3b, 2.4, 2.4c |
+| Click-to-call on real phones (activation expiry after the round trip; `justcall://` reported failing on iOS). Dialer dock: the microphone prompt, whether JustCall allows framing on our domain, whether `dialNumber` starts or only pre-fills the call, the sign-in surviving a reload, real SDK event payloads, several tabs at once. SDK 1.4.2 leaves an old `message` listener behind on rebuild (third-party bug). | 2.6, 2.6b |
+| N8N: Railway's edge replacing a caller's `x-real-ip`; in-memory limits across several instances. | 2.5 |
+| Instantly: the custom Authorization header sent on every delivery; real payload fields and timestamp format; `reply_text` line breaks; whether a "stop" reply also arrives as `lead_unsubscribed`; the retry policy; `leads/list` with `contacts` matching by address; what `DELETE /leads/{id}` removes; `/leads/add` counts for a lead already in the campaign; `custom_variables` accepted as sent; `website` taking a bare domain; the campaign list returning every status. | 2.7, 2.8 |
+| Real Postgres: advisory locks, `FOR UPDATE` order and deadlocks under concurrent load; multi-instance live delivery of paused-lead events; `live:smoke` against staging; a Server Action on one instance reaching another. Migrations 0001–0015 have applied cleanly on staging. | 1.10, 2.4b, 2.4d |
+| A real Excel Windows-1252 CSV file; `db:wipe` against real Postgres. | 1.4, 1.8 |
+
+## Tooling
+
+| Item | From |
+| --- | --- |
+| `npm audit`: 4 moderate dev-only advisories (esbuild inside drizzle-kit). | 1.1 |
+| Next's `agentRules` / `agentUpgrade` are off. | 1.1 |
+| The e2e stub sign-in renames users to their address's local part, so tests create their own reps. | 1.6 |
+| Ctrl+C in `npm run test:watch` through the Vitest launcher is unverified. | 2.4d |
+
+## Open questions still waiting for the user
+
+- CSV re-import of a Download CSV adds a second copy of any organization with neither EIN nor domain. Accept, or should name alone match when both are empty? (1.4)
+- The worker's judgement calls listed in each unit note from 1.8 onwards (each unit's "Judgement calls to confirm").
+- From 2.1: a rep calling an unassigned lead does not claim it; a call to a do-not-call lead gets a note, not a Review item.
+
+## Fixed since
+
+| Item | Fixed in |
+| --- | --- |
+| Shared-phone gap: a lead sharing a number with a lead marked do-not-call later was not paused. | 2.4b |
+| A do-not-call lead given a shared number later did not pause the others. | 2.4d |
+| Vitest failing when started from a lowercase-drive working directory. | 2.4d (`scripts/vitest.mjs`) |
+| JustCall export stacked duplicate notes. | 2.4c |
+| Flaky export e2e test (`history.back()` racing the next navigation). | 2.4c |
+| Time-of-day flake in the click-to-call e2e test. | 2.4b |
+| Chrome pop-up window for calls replaced by the in-app dialer dock. | 2.6b |
+| Common "stop" replies with footers or signatures not recognised. | 2.7 (second pass) |
