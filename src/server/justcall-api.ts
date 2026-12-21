@@ -162,6 +162,12 @@ export interface JustCallClient {
    * `input.notes` empty, no note is sent.
    */
   updateContact(id: string, input: JustCallContactInput): Promise<JustCallContact | null>;
+  /**
+   * Unit 2.12: deletes the contact with this id (`DELETE /v2.1/contacts?id=`,
+   * developer.justcall.io/reference/delete_contact_v21). True when JustCall
+   * deleted it, false when it has no such contact (already gone).
+   */
+  deleteContact(id: string): Promise<boolean>;
 }
 
 export function createJustCallClient(options: JustCallClientOptions): JustCallClient {
@@ -256,7 +262,7 @@ export function createJustCallClient(options: JustCallClientOptions): JustCallCl
   }
 
   async function request(
-    method: "GET" | "POST" | "PUT",
+    method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
     { query, body }: { query?: Record<string, string>; body?: Json } = {},
   ): Promise<{ status: number; json: Json | null; text: string }> {
@@ -407,6 +413,18 @@ export function createJustCallClient(options: JustCallClientOptions): JustCallCl
         updated.find((c) => c.id === String(numericId)) ??
         updated[0] ?? { id: String(numericId), contactNumber: input.phone, parentContactId: null, notes: null }
       );
+    },
+
+    async deleteContact(id) {
+      const numericId = Number(id);
+      if (!Number.isSafeInteger(numericId) || numericId <= 0) return false;
+      // The id goes as a query parameter; JustCall's delete takes no body.
+      // Sending it twice (after a timeout) is harmless: the second finds nothing.
+      const { status, json, text } = await request("DELETE", "/v2.1/contacts", { query: { id: String(numericId) } });
+      if (notFound(status, json, text)) return false;
+      if (status < 200 || status >= 300) throw rejected(status, json, text);
+      if (json && json.status === "failed") throw rejected(status, json, text);
+      return true;
     },
   };
 }

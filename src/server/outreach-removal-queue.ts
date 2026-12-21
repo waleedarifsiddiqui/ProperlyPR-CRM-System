@@ -1,0 +1,138 @@
+import { and, desc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
+import { after } from "next/server";
+import type { Database } from "@/db/client";
+import { leadCampaigns, leads, outreachRemovals } from "@/db/schema";
+import type { OutreachRemovals, OutreachRemovalView, RemovalReason, RemovalTarget } from "@/lib/outreach-removals";
+import type { Tx } from "./leads";
+
+/**
+ * Unit 2.12, the queue half of "Leaving outreach automatically" (the runner
+ * is src/server/outreach-removals.ts). Kept apart from the runner so the
+ * modules that change leads (leads.ts, outreach.ts, organizations.ts,
+ * imports.ts) can queue removals inside their own transactions without
+ * importing the JustCall and Instantly clients.
+ *
+ * The change that makes a lead do not call, paused or trashed (and, for
+ * Instantly, do not email or Email allowed = No) calls
+ * `queueOutreachRemovalsInTx` in the same transaction: a row per place the
+ * lead is in (a JustCall contact id; an open `lead_campaigns` row), none for
+ * a lead in neither. After the commit, `kickOutreachRemovals()` asks for the
+ * runner to run after the response (`after()`); nothing here calls JustCall
+ * or Instantly.
+ */
+
+type Reader = Database | Tx;
+
+/**
+ * Queues removals for these leads, in the caller's transaction: JustCall for
+ * each lead with a JustCall contact, Instantly for each lead with an open
+ * `lead_campaigns` row (`targets` limits which). A lead that already has a
+ * queued or running removal for that place keeps it (one at a time).
+ * Returns how many rows it added.
+ */
+export async function queueOutreachRemovalsInTx(
+  tx: Reader,
+  leadIds: string[],
+  reason: RemovalReason,
+  { targets = ["justcall", "instantly"], requestedById = null }: { targets?: RemovalTarget[]; requestedById?: string | null } = {},
+): Promise<number> {
+  const ids = [...new Set(leadIds)];
+  if (!ids.length || !targets.length) return 0;
+  const rows: (typeof outreachRemovals.$inferInsert)[] = [];
+  if (targets.includes("justcall")) {
+    const exported = await tx
+      .select({ id: leads.id })
+      .from(leads)
+      .where(and(inArray(leads.id, ids), isNotNull(leads.justcallContactId)));
+    for (const lead of exported) rows.push({ leadId: lead.id, target: "justcall", reason, requestedById });
+  }
+  if (targets.includes("instantly")) {
+    const campaigned = await tx
+      .selectDistinct({ id: leadCampaigns.leadId })
+      .from(leadCampaigns)
+      .where(and(inArray(leadCampaigns.leadId, ids), isNull(leadCampaigns.removedAt)));
+    for (const lead of campaigned) rows.push({ leadId: lead.id, target: "instantly", reason, requestedById });
+  }
+  if (!rows.length) return 0;
+  const added = await tx.insert(outreachRemovals).values(rows).onConflictDoNothing().returning({ id: outreachRemovals.id });
+  return added.length;
+}
+
+function viewOf(row: typeof outreachRemovals.$inferSelect): OutreachRemovalView | null {
+  const result = (row.result ?? {}) as { removed?: boolean; campaigns?: unknown; keptFor?: unknown };
+  if (row.status === "cancelled") return null;
+  // Done with nothing to remove (it was in neither place by then): nothing to say.
+  if (row.status === "done" && !result.removed) return null;
+  return {
+    id: row.id,
+    target: row.target as RemovalTarget,
+    reason: row.reason as RemovalReason,
+    status: row.status === "running" ? "queued" : (row.status as "queued" | "done" | "failed"),
+    error: row.status === "failed" ? row.lastError : null,
+    finishedAt: row.finishedAt?.toISOString() ?? null,
+    campaigns: Array.isArray(result.campaigns) ? result.campaigns.filter((c): c is string => typeof c === "string") : [],
+    keptFor: Array.isArray(result.keptFor) ? result.keptFor.filter((c): c is string => typeof c === "string") : [],
+  };
+}
+
+/**
+ * The record's and the slide-over's view of a lead's removals: per place, the
+ * queued or running one if there is one, else the latest that removed
+ * something or failed.
+ */
+export async function loadOutreachRemovals(reader: Reader, leadId: string): Promise<OutreachRemovals> {
+  const rows = await reader
+    .select()
+    .from(outreachRemovals)
+    .where(and(eq(outreachRemovals.leadId, leadId), ne(outreachRemovals.status, "cancelled")))
+    .orderBy(desc(outreachRemovals.createdAt))
+    .limit(20);
+  const out: OutreachRemovals = { justcall: null, instantly: null };
+  for (const target of ["justcall", "instantly"] as const) {
+    const mine = rows.filter((r) => r.target === target);
+    const active = mine.find((r) => r.status === "queued" || r.status === "running");
+    out[target] = active ? viewOf(active) : (mine.map(viewOf).find((v) => v !== null) ?? null);
+  }
+  return out;
+}
+
+type Scheduler = (run: () => Promise<void>) => void;
+
+const KEY = Symbol.for("properlypr.outreachRemovalScheduler");
+const holder = globalThis as unknown as { [KEY]?: Scheduler | null };
+
+/**
+ * Tests replace how the runner is started (there is no request to run
+ * `after()` in); null puts `after()` back.
+ */
+export function setOutreachRemovalSchedulerForTests(scheduler: Scheduler | null): void {
+  holder[KEY] = scheduler;
+}
+
+/**
+ * Asks for the queued removals to run after the response (Next.js `after()`).
+ * Call it after the commit that queued them. Outside a request (a script),
+ * `after()` isn't available: the rows stay queued and the next kick, an
+ * admin's Retry or "Queue removals for existing blocked leads" runs them.
+ * Never throws.
+ */
+export function kickOutreachRemovals(): void {
+  const run = async () => {
+    try {
+      const { runOutreachRemovals } = await import("./outreach-removals");
+      await runOutreachRemovals();
+    } catch (error) {
+      console.error("Leaving outreach: the removal runner failed.", error);
+    }
+  };
+  const scheduler = holder[KEY];
+  if (scheduler) {
+    scheduler(run);
+    return;
+  }
+  try {
+    after(run);
+  } catch {
+    // Not inside a request: left queued (see above).
+  }
+}

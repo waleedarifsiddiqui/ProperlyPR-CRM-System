@@ -28,7 +28,13 @@ export type ReviewReason =
    * Unit 2.11: JustCall reported a call with a do-not-call lead (dialled by
    * hand in JustCall, or an incoming call). Admins only see and resolve it.
    */
-  | "dnc_call";
+  | "dnc_call"
+  /**
+   * Unit 2.12: the CRM couldn't take a blocked lead out of JustCall or its
+   * Instantly campaigns after its retries. Admins only, Trash included; a
+   * later successful removal (Retry) resolves it.
+   */
+  | "removal_failed";
 
 /** What happens to one row of the file. */
 export type ImportRowAction =
@@ -293,6 +299,7 @@ export function batchLabel(batch: Pick<ImportBatchOption, "createdAt"> | undefin
 export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
   dnc_phone: "Phone matches a do-not-call lead",
   dnc_call: "Calls with do-not-call leads",
+  removal_failed: "Couldn't remove from JustCall or Instantly",
   possible_duplicate: "Possible duplicate organization",
   rep_not_matched: "Rep not matched",
   duplicate_phone: "Phone shared with another organization",
@@ -311,6 +318,8 @@ export const REVIEW_REASON_HINTS: Record<ReviewReason, string> = {
     "Their phone is also the number of a lead marked do not call. The CRM won't call, text, email or export them to JustCall until someone checks who the number belongs to and marks the item resolved, or marks the lead do not call too.",
   dnc_call:
     "JustCall reported a call with a lead that is marked do not call: dialled by hand in JustCall, or a call the lead made to us. The CRM's own Call button never calls them. Check with the rep, then mark it resolved. Only admins see these.",
+  removal_failed:
+    "The lead became do not call, paused, trashed, do not email or Email allowed No, and the CRM couldn't take it out of JustCall or its Instantly campaign after three tries. Remove it there by hand, or press Retry on the record or on Settings → Leaving outreach; a removal that works resolves the item. Only admins see these.",
   possible_duplicate:
     "Added by hand with the same EIN, or the same name and domain, as an organization already in the CRM. Check whether they are the same; the CRM never merges them by itself.",
   rep_not_matched: "The file named a rep that isn't exactly one approved user. Assign a rep, then mark it resolved.",

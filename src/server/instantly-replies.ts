@@ -120,6 +120,12 @@ export interface ThreadRequest {
   webhookEventId: string | null;
   /** The reply from the delivery, stored if Instantly can't give its own copy. */
   fallback: WebhookReply | null;
+  /**
+   * Unit 2.12: store it for leads in Trash too. Before the CRM takes a lead
+   * out of a campaign (src/server/outreach-removals.ts), its conversation is
+   * read, whatever made it leave; a trashed lead that is restored keeps it.
+   */
+  includeTrash?: boolean;
 }
 
 export interface ThreadResult {
@@ -304,7 +310,11 @@ export async function storeInstantlyThread(
         .select({ id: leads.id })
         .from(leads)
         .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-        .where(and(inArray(leads.id, request.leadIds), isNull(leads.deletedAt), isNull(organizations.deletedAt)));
+        .where(
+          request.includeTrash
+            ? inArray(leads.id, request.leadIds)
+            : and(inArray(leads.id, request.leadIds), isNull(leads.deletedAt), isNull(organizations.deletedAt)),
+        );
       const leadIds = live.map((l) => l.id);
       if (!leadIds.length) return { added: 0, usedFallback: false, leadIds };
       let added = 0;

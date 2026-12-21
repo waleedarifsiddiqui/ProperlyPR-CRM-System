@@ -29,6 +29,7 @@ import {
   type Tx,
 } from "./leads";
 import { doNotCallLeadsWithPhone, emailKey, hasOpenDncPhoneItem, unsubscribedAddresses } from "./outreach";
+import { queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import {
   missingPhoneReview,
   possibleDuplicateReview,
@@ -355,7 +356,9 @@ async function editOrganizationInTx(
   // Unit 2.3c: a new phone that is a do-not-call lead's number puts the lead
   // on Review, and outreach to it is refused until that is resolved.
   if (typeof leadSet.phone === "string" && !lead.doNotCall) {
-    await reviewDoNotCallPhone(tx, user, organizationId, lead.id, leadSet.phone);
+    const removals = await reviewDoNotCallPhone(tx, user, organizationId, lead.id, leadSet.phone);
+    // Unit 2.12: paused, so it leaves JustCall and its Instantly campaigns (after the response).
+    if (removals) applied.removals = (applied.removals ?? 0) + removals;
   }
   return { changed, leadId: lead.id, applied };
 }
@@ -423,15 +426,15 @@ export async function promoteEmailCandidate(leadId: string, expected: string): P
  * in Trash) have that number, a `dnc_phone` Review item on this lead, unless
  * one is open already. Its details say who changed the phone and when.
  */
-async function reviewDoNotCallPhone(tx: Tx, user: CurrentUser, organizationId: string, leadId: string, phone: string) {
+async function reviewDoNotCallPhone(tx: Tx, user: CurrentUser, organizationId: string, leadId: string, phone: string): Promise<number> {
   const dnc = await doNotCallLeadsWithPhone(tx, phone, { exceptLeadId: leadId });
-  if (!dnc.length || (await hasOpenDncPhoneItem(tx, leadId))) return;
+  if (!dnc.length || (await hasOpenDncPhoneItem(tx, leadId))) return 0;
   const plan = sharedPhoneReview(
     phone,
     dnc.map((d) => ({ name: d.name, doNotCall: true })),
     { selfDoNotCall: false },
   );
-  if (!plan) return;
+  if (!plan) return 0;
   await tx.insert(reviewItems).values({
     organizationId,
     leadId,
@@ -443,6 +446,7 @@ async function reviewDoNotCallPhone(tx: Tx, user: CurrentUser, organizationId: s
       editedAt: new Date().toISOString(),
     },
   });
+  return queueOutreachRemovalsInTx(tx, [leadId], "paused");
 }
 
 // --- Add organization by hand (unit 1.7) -----------------------------------------------

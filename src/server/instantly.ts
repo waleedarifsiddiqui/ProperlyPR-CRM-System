@@ -21,7 +21,8 @@ import {
 } from "@/lib/instantly-events";
 import { statusLabel } from "@/lib/statuses";
 import { formatEasternMoment } from "@/lib/time";
-import { instantlyClientFromEnv, type InstantlyClient } from "./instantly-api";
+import { instantlyClientFromEnv, type InstantlyClient, type InstantlyLead } from "./instantly-api";
+import { queueRemovalsForAddress, readRepliesBeforeLeaving, recordCampaignsLeft } from "./outreach-removals";
 import { fetchThreadForDelivery, type ThreadRequest, type WebhookReply } from "./instantly-replies";
 import { applyLeadChangeInTx, INSTANTLY_ACTOR, publishAppliedChange, type AppliedLeadChange, type Tx } from "./leads";
 
@@ -822,31 +823,50 @@ export async function removeFromInstantlyCampaigns(
       log.error("Instantly: the campaign removal's result couldn't be recorded.", error);
     }
   };
+  // Unit 2.12: the leads this event marked do not email. Any campaign they are
+  // still in afterwards (with this address, if this failed, or with another one)
+  // gets a removal of its own: retried, shown on the record, failed → Review.
+  const queueTheRest = async () => {
+    let leadIds: string[] = [];
+    try {
+      const [row] = await db
+        .select({ leadIds: instantlyWebhookEvents.leadIds })
+        .from(instantlyWebhookEvents)
+        .where(eq(instantlyWebhookEvents.id, logId))
+        .limit(1);
+      leadIds = row?.leadIds ?? [];
+    } catch (error) {
+      log.error("Instantly: the unsubscribed leads couldn't be read for their campaign removals.", error);
+    }
+    await queueRemovalsForAddress(db, email, "do_not_email", { log, leadIds });
+  };
   if (!client) {
     log.warn("Instantly: INSTANTLY_API_KEY isn't set, so an unsubscribed address wasn't removed from Instantly's campaigns.");
     await record({ status: "failed", deleted: 0, attempts: 0, error: "INSTANTLY_API_KEY isn't set on this server." });
+    await queueTheRest();
     return;
   }
+  // Unit 2.9 before the removal: the conversations in the campaigns it is leaving, where it replied.
+  await readRepliesBeforeLeaving(db, client, email, { log });
   let lastError = "";
-  let deleted = 0;
+  const progress = { deleted: 0 };
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      const found = await client.findLeadsByEmail(email);
-      const inCampaigns = found.filter((l) => l.campaignId);
-      for (const lead of inCampaigns) {
-        if (await client.deleteLead(lead.id)) deleted++;
-      }
+      const { inCampaigns } = await deleteAddressFromInstantlyCampaigns(client, email, { progress });
       // Unit 2.8: the address is in no Instantly campaign now, so the CRM's
-      // records of adding it end too ("In Instantly campaign …" goes away).
+      // records of adding it end too ("In Instantly campaign …" goes away);
+      // unit 2.12 records each on its lead's timeline and in the removals.
       const closed = await closeLeadCampaigns(db, email, log);
+      await recordCampaignsLeft(db, closed, "do_not_email", { log });
       await record({
         status: inCampaigns.length ? "removed" : "none",
-        deleted,
+        deleted: progress.deleted,
         inCampaigns: inCampaigns.length,
         campaigns: [...new Set(inCampaigns.map((l) => l.campaignId))],
         attempts: attempt,
-        ...(closed ? { crmCampaignRows: closed } : {}),
+        ...(closed.length ? { crmCampaignRows: closed.length } : {}),
       });
+      await queueTheRest();
       return;
     } catch (error) {
       lastError = error instanceof Error ? error.message : "unknown error";
@@ -854,7 +874,41 @@ export async function removeFromInstantlyCampaigns(
     }
   }
   log.error(`Instantly: couldn't remove an unsubscribed address from Instantly's campaigns after 2 attempts: ${lastError}`);
-  await record({ status: "failed", deleted, attempts: 2, error: lastError.slice(0, 300) });
+  await record({ status: "failed", deleted: progress.deleted, attempts: 2, error: lastError.slice(0, 300) });
+  await queueTheRest();
+}
+
+/**
+ * Takes an address out of Instantly's campaigns: every Instantly lead with
+ * this address that is in a campaign (`POST /leads/list` with `contacts`,
+ * then `DELETE /leads/{id}`), or only those in `campaignIds`. The one
+ * function both unit 2.7's unsubscribe follow-up and unit 2.12's removals
+ * (src/server/outreach-removals.ts) use. Throws Instantly's error;
+ * `progress.deleted` counts the deletions made before it.
+ */
+export async function deleteAddressFromInstantlyCampaigns(
+  client: InstantlyClient,
+  email: string,
+  { campaignIds, progress = { deleted: 0 } }: { campaignIds?: string[]; progress?: { deleted: number } } = {},
+): Promise<{ inCampaigns: InstantlyLead[]; deleted: number }> {
+  const found = await client.findLeadsByEmail(email);
+  const inCampaigns = found.filter((l) => l.campaignId && (!campaignIds || campaignIds.includes(l.campaignId)));
+  let deleted = 0;
+  for (const lead of inCampaigns) {
+    if (await client.deleteLead(lead.id)) {
+      deleted++;
+      progress.deleted++;
+    }
+  }
+  return { inCampaigns, deleted };
+}
+
+/** A `lead_campaigns` row the unsubscribe follow-up closed. */
+export interface ClosedCampaignRow {
+  id: string;
+  leadId: string;
+  campaignId: string;
+  campaignName: string;
 }
 
 /**
@@ -863,19 +917,23 @@ export async function removeFromInstantlyCampaigns(
  * Trash included) get `removedAt`, so the record and the slide-over stop
  * saying "In Instantly campaign …". Only when the removal worked: if
  * Instantly couldn't be asked, the rows stay, as the lead may still be there.
- * Returns how many rows it closed; never throws.
+ * Returns the rows it closed; never throws.
  */
-async function closeLeadCampaigns(db: Database, email: string, log: InstantlyLog): Promise<number> {
+async function closeLeadCampaigns(db: Database, email: string, log: InstantlyLog): Promise<ClosedCampaignRow[]> {
   try {
     const now = new Date();
-    const closed = await db
+    return await db
       .update(leadCampaigns)
       .set({ removedAt: now, removedReason: "unsubscribed", updatedAt: now })
       .where(and(isNull(leadCampaigns.removedAt), sql`lower(btrim(${leadCampaigns.email})) = ${email}`))
-      .returning({ id: leadCampaigns.id });
-    return closed.length;
+      .returning({
+        id: leadCampaigns.id,
+        leadId: leadCampaigns.leadId,
+        campaignId: leadCampaigns.campaignId,
+        campaignName: leadCampaigns.campaignName,
+      });
   } catch (error) {
     log.error("Instantly: the CRM's campaign records for an unsubscribed address couldn't be closed.", error);
-    return 0;
+    return [];
   }
 }

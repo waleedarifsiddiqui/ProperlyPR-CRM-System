@@ -9,6 +9,7 @@ import { InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadsImported } from "./events";
 import { importN8nOrganizationInTx, takeImportLock, type N8nImportOutcome, type N8nOrganizationRow } from "./imports";
 import { applyLeadChangeInTx, publishAppliedChange, type AppliedLeadChange, type N8nActor, type Tx } from "./leads";
+import { kickOutreachRemovals } from "./outreach-removal-queue";
 
 /**
  * The N8N endpoint (unit 2.5; docs/architecture.md, "N8N endpoint"; how to
@@ -784,7 +785,11 @@ export async function handleN8nPush(
     if (toPublish) {
       try {
         if (toPublish.type === "lead") await publishAppliedChange(database, actor, toPublish.leadId, toPublish.outcome);
-        else publishLeadsImported({ batchId: toPublish.batchId, reassigned: [] });
+        else {
+          publishLeadsImported({ batchId: toPublish.batchId, reassigned: [] });
+          // Unit 2.12: a lead the push paused (a phone that is a do-not-call lead's) leaves JustCall and Instantly.
+          kickOutreachRemovals();
+        }
       } catch (error) {
         log.error("N8N push: saved, but the live update couldn't be published.", error);
       }

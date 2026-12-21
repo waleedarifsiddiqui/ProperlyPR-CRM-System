@@ -1,4 +1,5 @@
 import type { OutreachBlock } from "./outreach";
+import type { OutreachRemovals } from "./outreach-removals";
 import type { LeadStatus } from "./status-values";
 
 /**
@@ -83,6 +84,8 @@ export interface LeadSummary {
  * "instantly_reply_sent": someone answered a reply to an Instantly campaign
  * from the CRM, through Instantly and the campaign's mailbox (unit 2.9); the
  * note's first line is the subject, the second "From <mailbox> to <address>".
+ * "outreach_removed": the CRM took the lead out of JustCall or an Instantly
+ * campaign on its own, or couldn't (unit 2.12); by "CRM (automatic)".
  */
 export type TimelineKind =
   | "status_change"
@@ -98,10 +101,11 @@ export type TimelineKind =
   | "dne_cleared"
   | "instantly_campaign_add"
   | "email_sent"
-  | "instantly_reply_sent";
+  | "instantly_reply_sent"
+  | "outreach_removed";
 
 /** Where a timeline entry came from. `instantly` (unit 2.7): Instantly.ai's webhook. */
-export type TimelineSource = "manual" | "justcall" | "import" | "n8n" | "instantly";
+export type TimelineSource = "manual" | "justcall" | "import" | "n8n" | "instantly" | "crm";
 
 export interface TimelineEntry {
   id: string;
@@ -150,6 +154,13 @@ export interface LeadDetail extends LeadSummary {
   canClearDoNotEmail: boolean;
   /** The Instantly campaigns the CRM put the lead in and it hasn't left (unit 2.8), oldest first. */
   instantlyCampaigns: LeadCampaignView[];
+  /**
+   * Unit 2.12: the latest removal from JustCall and from Instantly ("Being
+   * removed…", failed, or done), shown on the JustCall and Instantly rows.
+   */
+  outreachRemovals: OutreachRemovals;
+  /** Whether the viewer may retry a failed removal (admins only, unit 2.12). */
+  canRetryRemovals: boolean;
 }
 
 /** "In Instantly campaign X since …" on the record and the slide-over (unit 2.8). */

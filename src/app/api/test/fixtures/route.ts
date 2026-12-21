@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { connection } from "next/server";
 import { getDb } from "@/db/client";
-import { leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
+import { leadCampaigns, leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
 import { REVIEW_REASON_LABELS, type ReviewReason } from "@/lib/import-types";
 import { isLeadStatus } from "@/lib/statuses";
 import { easternDate, easternInstant } from "@/lib/time";
@@ -13,7 +13,8 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * of its own and parallel tests don't disturb each other.
  *
  * Body: { name, status?, dueToday?, agreedTodayAt?: "HH:MM", repEmail?, phone? (null: none), email? (null: none), publishedEmail?, ein?, deleted?,
- *         doNotCall?, doNotEmail?, emailAllowed?: "yes" | "no" | "unknown", review?: { reason, details? } }
+ *         doNotCall?, doNotEmail?, emailAllowed?: "yes" | "no" | "unknown", review?: { reason, details? },
+ *         justcallContactId?, instantlyCampaign?: { id, name } }
  */
 export async function POST(request: Request) {
   await connection();
@@ -76,8 +77,17 @@ export async function POST(request: Request) {
       agreedTime,
       assignedRepId: repId,
       deletedAt: leadDeletedAt,
+      // Unit 2.12: already in JustCall as this contact (made in the fake with `test/contacts`).
+      ...(typeof body.justcallContactId === "string"
+        ? { justcallContactId: body.justcallContactId, justcallExportedAt: new Date() }
+        : {}),
     })
     .returning();
+  // Unit 2.12: already in this Instantly campaign, as "Add to Instantly campaign" leaves it.
+  const campaign = body.instantlyCampaign as { id?: unknown; name?: unknown } | undefined;
+  if (campaign && typeof campaign.id === "string" && typeof campaign.name === "string" && lead.workingEmail) {
+    await db.insert(leadCampaigns).values({ leadId: lead.id, campaignId: campaign.id, campaignName: campaign.name, email: lead.workingEmail });
+  }
   await db.insert(leadStatusHistory).values({
     leadId: lead.id,
     kind: "status_change",

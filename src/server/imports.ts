@@ -40,6 +40,7 @@ import { InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadsImported, type ReassignedLead } from "./events";
 import { canEditLead, type Viewer } from "./lead-access";
 import { applyLeadChangeInTx, displayName, type Actor, type N8nActor, type Tx } from "./leads";
+import { kickOutreachRemovals, queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import { pauseLeadsSharingPhone } from "./outreach";
 import { missingPhoneReview, sharedPhoneReview, type PhoneSharer, type ReviewPlan } from "./record-checks";
 
@@ -784,6 +785,8 @@ export async function importOrganizations(input: ImportInput): Promise<ImportRes
   const { reassigned, written: _written, ...summary } = result;
   void _written;
   publishLeadsImported({ batchId: summary.batchId, reassigned });
+  // Unit 2.12: leads this file marked do not call or paused leave JustCall and Instantly.
+  kickOutreachRemovals();
   return summary;
 }
 
@@ -1131,6 +1134,10 @@ async function writePlan(
   for (const part of chunks(newLeads, CHUNK)) await tx.insert(leads).values(part);
   for (const part of chunks(history, CHUNK)) await tx.insert(leadStatusHistory).values(part);
   for (const part of chunks(toInsert, CHUNK)) await tx.insert(reviewItems).values(part);
+  // Unit 2.12: a lead already in the CRM that this file pauses (its phone is a
+  // do-not-call lead's number) leaves JustCall and its Instantly campaigns.
+  const pausedExisting = toInsert.filter((i) => i.reason === "dnc_phone" && i.leadId).map((i) => i.leadId!);
+  for (const part of chunks(pausedExisting, LOOKUP_CHUNK)) await queueOutreachRemovalsInTx(tx, part, "paused");
   if (toInsert.length !== items.length) {
     await tx
       .update(importBatches)

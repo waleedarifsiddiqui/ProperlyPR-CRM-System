@@ -388,3 +388,37 @@ describe("failures", () => {
     expect(await client(f.fn).c.createContact(INPUT).catch((e) => e)).toMatchObject({ kind: "rejected" });
   });
 });
+
+describe("deleting a contact (unit 2.12)", () => {
+  it("sends DELETE /v2.1/contacts?id= with no body, and reads success", async () => {
+    const f = fakeFetch({ status: 200, body: { status: "success" } });
+    expect(await client(f.fn).c.deleteContact("913")).toBe(true);
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0].init.method).toBe("DELETE");
+    expect(f.calls[0].url.pathname).toBe("/v2.1/contacts");
+    expect(Object.fromEntries(f.calls[0].url.searchParams)).toEqual({ id: "913" });
+    expect(f.calls[0].init.body).toBeUndefined();
+    expect(f.calls[0].init.headers).toMatchObject({ Authorization: `${KEY}:${SECRET}` });
+  });
+
+  it("an unknown contact (404, or 400 'not found') counts as already gone", async () => {
+    expect(await client(fakeFetch({ status: 404, body: { status: "failed", message: "Not found" } }).fn).c.deleteContact("1")).toBe(false);
+    expect(await client(fakeFetch({ status: 400, body: { status: "failed", message: "Contact not found" } }).fn).c.deleteContact("1")).toBe(false);
+    // Not a JustCall id: nothing is sent.
+    const none = fakeFetch({ status: 200, body: { status: "success" } });
+    expect(await client(none.fn).c.deleteContact("abc")).toBe(false);
+    expect(none.calls).toHaveLength(0);
+  });
+
+  it("a refusal or `status: failed` is an error; a 5xx is tried once more", async () => {
+    expect(await client(fakeFetch({ status: 422, body: { message: "Locked" } }).fn).c.deleteContact("7").catch((e) => e)).toMatchObject({
+      kind: "rejected",
+    });
+    expect(await client(fakeFetch({ status: 200, body: { status: "failed" } }).fn).c.deleteContact("7").catch((e) => e)).toBeInstanceOf(
+      JustCallApiError,
+    );
+    const flaky = fakeFetch({ status: 503, body: {} }, { status: 200, body: { status: "success" } });
+    expect(await client(flaky.fn).c.deleteContact("7")).toBe(true);
+    expect(flaky.calls).toHaveLength(2);
+  });
+});

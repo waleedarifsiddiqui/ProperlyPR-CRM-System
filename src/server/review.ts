@@ -20,6 +20,9 @@ import { canEditLeadWork, canViewLead } from "./lead-access";
 import { applyLeadChangeInTx, displayName, publishAppliedChange } from "./leads";
 import { DNC_PHONE_REASON, hasOpenDncPhoneItem } from "./outreach";
 
+/** Unit 2.12: the CRM couldn't take a lead out of JustCall or Instantly (src/server/outreach-removals.ts). */
+const REMOVAL_FAILED_REASON = "removal_failed" as const;
+
 /**
  * Review (unit 1.4, extended in 1.7): unresolved review items grouped by
  * reason, each linked to its lead, "Mark resolved", and a filter by reason.
@@ -61,12 +64,17 @@ function visibleTo(user: CurrentUser): SQL {
     or(isNull(reviewItems.leadId), isNull(leads.deletedAt)),
     or(isNull(organizations.id), isNull(organizations.deletedAt)),
   )!;
-  if (user.role === "admin") return and(isNull(reviewItems.resolvedAt), notDeleted)!;
+  // Unit 2.12: a failed removal stays on Review when its lead is in Trash: it
+  // may still be in JustCall or a campaign. Admins only.
+  if (user.role === "admin") {
+    return and(isNull(reviewItems.resolvedAt), or(notDeleted, eq(reviewItems.reason, REMOVAL_FAILED_REASON)))!;
+  }
   return and(
     isNull(reviewItems.resolvedAt),
     notDeleted,
-    // Unit 2.11: calls with do-not-call leads are for admins only.
+    // Unit 2.11: calls with do-not-call leads are for admins only; so are failed removals (unit 2.12).
     ne(reviewItems.reason, DNC_CALL_REASON),
+    ne(reviewItems.reason, REMOVAL_FAILED_REASON),
     or(
       and(
         sql`${reviewItems.leadId} is not null`,
@@ -88,7 +96,7 @@ function canResolve(
 ): boolean {
   if (user.role === "admin") return true;
   // Unit 2.11: resolving a call with a do-not-call lead is an admin's action.
-  if (item.reason === DNC_CALL_REASON) return false;
+  if (item.reason === DNC_CALL_REASON || item.reason === REMOVAL_FAILED_REASON) return false;
   return (assignedRepId !== null && assignedRepId === user.id) || isCallAgentItem(user, item);
 }
 
@@ -476,10 +484,12 @@ export async function resolveReviewItem(itemId: string): Promise<{ id: string }>
       .for("update", { of: reviewItems })
       .limit(1);
     // Items on deleted organizations or leads aren't on Review, so they can't be resolved either.
-    if (!item || item.resolvedAt || item.leadDeletedAt || item.organizationDeletedAt) throw new NotFoundError(gone);
+    // Unit 2.12: except a failed removal, which stays on Review (admins) for a lead in Trash.
+    const inTrash = Boolean(item?.leadDeletedAt || item?.organizationDeletedAt) && item?.reason !== REMOVAL_FAILED_REASON;
+    if (!item || item.resolvedAt || inTrash) throw new NotFoundError(gone);
     if (!canResolve(user, item.assignedRepId, item)) {
       throw new ForbiddenError(
-        item.reason === DNC_CALL_REASON
+        item.reason === DNC_CALL_REASON || item.reason === REMOVAL_FAILED_REASON
           ? "Only an admin can resolve this item."
           : item.leadId
             ? "Only an admin or the rep this lead is assigned to can resolve it."

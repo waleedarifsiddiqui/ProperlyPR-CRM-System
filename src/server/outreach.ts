@@ -5,6 +5,7 @@ import { isUuid } from "@/lib/lead-query";
 import { DNC_PROPAGATION_SOURCE, outreachBlock, type DncPropagationCause, type OutreachBlock } from "@/lib/outreach";
 import { AddressUnsubscribedError, DoNotCallError, DoNotEmailError, NotFoundError, OutreachPausedError } from "./errors";
 import type { Tx } from "./leads";
+import { queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import { sharedPhoneReview } from "./record-checks";
 
 /**
@@ -393,6 +394,9 @@ export async function pauseLeadsSharingPhone(tx: Tx, mark: DoNotCallMark): Promi
       })),
     )
     .returning();
+  // Unit 2.12: a paused lead leaves JustCall and its Instantly campaigns too;
+  // the caller's publish (`publishAppliedChange`) or its own kick runs them.
+  await queueOutreachRemovalsInTx(tx, ids, "paused");
   const rowByLead = new Map(rows.map((r) => [r.leadId, r]));
   return toPause.map((s) => ({ leadId: s.id, previousAssignedRepId: s.assignedRepId, row: rowByLead.get(s.id)! }));
 }

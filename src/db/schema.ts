@@ -141,7 +141,16 @@ export const emailAllowed = pgEnum("email_allowed", ["yes", "no", "unknown"]);
  * workflow's push to `POST /api/n8n/push`; the row has no `changedById` and
  * carries "N8N (workflow name)" in `actorLabel`.
  */
-export const historySource = pgEnum("history_source", ["manual", "justcall", "import", "n8n", "instantly"]);
+export const historySource = pgEnum("history_source", [
+  "manual",
+  "justcall",
+  "import",
+  "n8n",
+  "instantly",
+  // Unit 2.12 (migration `0020`): the CRM itself, acting on its own after a change ("CRM (automatic)"),
+  // e.g. taking a do-not-call lead out of JustCall and its Instantly campaigns.
+  "crm",
+]);
 /**
  * What a timeline entry records: a status change, a note, a change of rep, an
  * edit of the organization's or contact's details (unit 1.5), moving the
@@ -175,6 +184,10 @@ export const historyKind = pgEnum("history_kind", [
   // Instantly's reply API and the campaign's own mailbox. The note's first line is the subject, the
   // second "From <mailbox> to <address>"; `lead_email_messages` has the message.
   "instantly_reply_sent",
+  // Unit 2.12 (migration `0020`): the CRM took the lead out of JustCall or out of an Instantly campaign
+  // because it became do not call, paused, trashed (or, for Instantly, do not email or Email allowed = No).
+  // The note says which and why ("Removed from JustCall: marked do not call.").
+  "outreach_removed",
 ]);
 /**
  * Why a record is on Review. Unit 2.3c (migration `0010`) adds
@@ -200,6 +213,9 @@ export const reviewReason = pgEnum("review_reason", [
   // Unit 2.11 (migration `0019`): JustCall reported a call with a lead that is do not call (dialled by
   // hand in JustCall, or an incoming call). One per lead per call; admins only see and resolve it.
   "dnc_call",
+  // Unit 2.12 (migration `0020`): the CRM couldn't take a lead out of JustCall or an Instantly campaign
+  // after its retries (`outreach_removals`); admins only, shown even when the lead is in Trash.
+  "removal_failed",
 ]);
 
 /**
@@ -787,6 +803,67 @@ export const leadCampaigns = pgTable(
 );
 
 /**
+ * Unit 2.12: taking a lead out of JustCall or out of its Instantly campaigns
+ * because it became do not call, paused, trashed (and, for Instantly, do not
+ * email or Email allowed = No). The change that blocks the lead queues a row
+ * here in its own transaction; the work (the API calls) runs after the
+ * response (src/server/outreach-removals.ts), never inside a transaction,
+ * with retries. A row that runs out of attempts is `failed` and raises a
+ * `removal_failed` Review item; an admin's Retry queues it again.
+ *
+ * - `target`: `justcall` (delete the contact) or `instantly` (take it out of
+ *   the campaigns in its open `lead_campaigns` rows).
+ * - `reason`: `do_not_call`, `paused`, `trashed`, `do_not_email` or
+ *   `email_not_allowed`.
+ * - `status`: `queued` → `running` → `done`, `failed` or `cancelled` (the lead
+ *   was no longer blocked when it ran: restored, or its pause resolved).
+ *
+ * One queued or running row per lead and target.
+ */
+export const outreachRemovals = pgTable(
+  "outreach_removals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    target: text("target").notNull(),
+    reason: text("reason").notNull(),
+    status: text("status").notNull().default("queued"),
+    /** Attempts made so far (each one is a try at the API). */
+    attempts: integer("attempts").notNull().default(0),
+    /** When a queued row may run next (a retry waits a little). */
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+    /** While `running`: until when the runner that took it holds it; after that another may take it. */
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    lastError: text("last_error"),
+    /** What was done: the JustCall contact deleted, the campaigns left, the replies read first. */
+    result: jsonb("result").$type<Record<string, unknown>>(),
+    /** The admin who asked for it (Retry, or "Queue removals for existing blocked leads"); null when automatic. */
+    requestedById: uuid("requested_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index("outreach_removals_lead_idx").on(table.leadId, table.target, table.createdAt),
+    index("outreach_removals_created_idx").on(table.createdAt),
+    index("outreach_removals_due_idx").on(table.status, table.nextAttemptAt),
+    uniqueIndex("outreach_removals_active_unique")
+      .on(table.leadId, table.target)
+      .where(sql`${table.status} in ('queued', 'running')`),
+    check("outreach_removals_target_known", sql`${table.target} IN ('justcall', 'instantly')`),
+    check(
+      "outreach_removals_reason_known",
+      sql`${table.reason} IN ('do_not_call', 'paused', 'trashed', 'do_not_email', 'email_not_allowed')`,
+    ),
+    check(
+      "outreach_removals_status_known",
+      sql`${table.status} IN ('queued', 'running', 'done', 'failed', 'cancelled')`,
+    ),
+  ],
+);
+
+/**
  * Unit 2.10: a rep's permission for the CRM to send email from their own
  * Google Workspace mailbox (the `gmail.send` scope, granted once, the first
  * time they send; docs/done/email.md rule 5). One row per person. The tokens
@@ -939,6 +1016,7 @@ export type GmailConnection = typeof gmailConnections.$inferSelect;
 export type LeadEmail = typeof leadEmails.$inferSelect;
 export type InstantlyCampaignRep = typeof instantlyCampaignReps.$inferSelect;
 export type LeadCampaign = typeof leadCampaigns.$inferSelect;
+export type OutreachRemoval = typeof outreachRemovals.$inferSelect;
 export type InstantlyWebhook = typeof instantlyWebhooks.$inferSelect;
 export type InstantlyWebhookEvent = typeof instantlyWebhookEvents.$inferSelect;
 export type N8nKey = typeof n8nKeys.$inferSelect;

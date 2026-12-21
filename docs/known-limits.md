@@ -16,13 +16,13 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 | Edit details accepts a working email that has unsubscribed (sending to it is still refused; "Use as working email" refuses it up front). | 2.13 | with the suppression unit |
 | "Add a note" after drag-and-drop on the board. | 1.6, 1.8 | 3.x |
 | Polling fallback for Instantly events if webhooks ever stop (the account is on Hyper Growth, so webhooks are used). | 2.7 | only if needed |
-| Not built on purpose: Sales Dialer campaigns, syncing changes back from JustCall. Removing the JustCall contact when a lead is trashed or marked do-not-call: user 2026-12-21 "yes". | 2.4 | 2.12 (contact removal); the rest later |
+| Not built on purpose: Sales Dialer campaigns, syncing changes back from JustCall. Removing the JustCall contact when a lead is trashed or marked do-not-call: user 2026-12-21 "yes". | 2.4 | contact removal done in 2.12; the rest later |
 | Storing the dialer's `call_sid` on the timeline row (needs a migration) so a webhook can be tied to the exact click. | 2.6b | with a later JustCall unit |
 | Unsubscribe removes leads from campaigns by deleting the Instantly lead, not through Instantly's block list (the key has no block-list scope); may lose the Unibox thread. | 2.7 | revisit in 2.9 |
 | Instantly campaigns are read live, never cached, capped at 1,000. | 2.8 | if the list grows |
 | Single emails from the CRM (2.10) refuse an address that is do-not-email on another lead or unsubscribed through Instantly, the same way 2.8 does, until address-level suppression is decided. | 2.10 | with the suppression unit |
 | Lifting an address-level unsubscribe: an address Instantly reported unsubscribing before any lead had it stays refused for good, and clearing do not email on one lead doesn't lift it while another lead with the address is still marked; needs a new admin action. | 2.8 | with the suppression unit |
-| Taking a lead out of an Instantly campaign automatically when it is marked do not call, paused, do not email, set to Email allowed No, given another working email or trashed (today: a red warning on the record; remove it in Instantly by hand). User 2026-12-21: "yes". | 2.8 | unit 2.12 |
+| Taking a lead out of an Instantly campaign automatically when it is marked do not call, paused, do not email, set to Email allowed No, given another working email or trashed (today: a red warning on the record; remove it in Instantly by hand). User 2026-12-21: "yes". | 2.8 | done in 2.12 |
 | Closing a campaign row on unsubscribe publishes no live event; an open record keeps the campaign line until its next refresh. | 2.8 | with a removal timeline row |
 | `justcall_webhook_events`, `n8n_push_log` and `instantly_webhook_events` are never cleaned up. | 2.1, 2.5, 2.7 | housekeeping unit |
 | Full address-level matching of Instantly events uses `btrim` (spaces only), not all whitespace. | 2.7 | trivial, with the suppression unit |
@@ -78,6 +78,8 @@ Same-instant races (two people acting on the same number within the same second)
 | A deploy or restart during the background conversation read after a "stop" reply skips the campaign removal (do-not-email is still set at once in the delivery's transaction). | 2.9 |
 | If Instantly answers a reply with 200 and no email id, Instantly's copy later takes over the CRM's row (same mailbox and subject within 15 minutes); a reply Instantly didn't confirm (timeout, 5xx, send outcome unknown) is not recorded and the rep is told to check Unibox first. | 2.9 |
 | A replaced stand-in counts as an added email in the "Check Instantly" toast. | 2.9 |
+| Removal jobs run after the response through `after()`, which is best-effort: a deploy or restart can leave rows on "Being removed". Settings → Leaving outreach → "Queue removals for existing blocked leads" restarts them; check it after each deploy. | 2.12 |
+| A concurrent unsubscribe and a queued removal for the same lead can leave a duplicate timeline line; a removal event refreshes an open record twice. | 2.12 |
 
 ## UI and layout
 
@@ -99,6 +101,7 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | Instantly: the custom Authorization header sent on every delivery; real payload fields and timestamp format; `reply_text` line breaks; whether a "stop" reply also arrives as `lead_unsubscribed`; the retry policy; `leads/list` with `contacts` matching by address; what `DELETE /leads/{id}` removes; `/leads/add` counts for a lead already in the campaign; `custom_variables` accepted as sent; `website` taking a bare domain; the campaign list returning every status. | 2.7, 2.8 |
 | Real Postgres: advisory locks, `FOR UPDATE` order and deadlocks under concurrent load; multi-instance live delivery of paused-lead events; `live:smoke` against staging; a Server Action on one instance reaching another. Migrations 0001–0015 have applied cleanly on staging. | 1.10, 2.4b, 2.4d |
 | A real Excel Windows-1252 CSV file; `db:wipe` against real Postgres. | 1.4, 1.8 |
+| JustCall: whether deleting a contact by id removes a contact created with `across_team: true` for every agent (JustCall's docs say "only for the associated agent"); the real JustCall and Instantly delete responses; migration 0020 on real Postgres. | 2.12 |
 | Instantly replies: the real `GET /emails` item shape for a campaign (`lead`, `eaccount`, `ue_type`, `thread_id`, `body`); whether the delivery's `email_id` is the reply's id or the replied email's; the `POST /emails/reply` success body and its `send_outcome_unknown` answer; `email_list` on the campaign list; whether Instantly's list ever lags its webhook. | 2.9 |
 | Instantly add: `/leads/add` counts for a lead already in the campaign; whether the `custom_variables` keys are accepted; `website` as a bare domain; whether the campaign list returns campaigns of every status. (`campaigns:read` on the key was verified by the orchestrator on 2026-12-20.) | 2.8 |
 
@@ -110,6 +113,7 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | Next's `agentRules` / `agentUpgrade` are off. | 1.1 |
 | The e2e stub sign-in renames users to their address's local part, so tests create their own reps. | 1.6 |
 | Ctrl+C in `npm run test:watch` through the Vitest launcher is unverified. | 2.4d |
+| `organization.spec.ts:104` [desktop] failed once in a full e2e run (a status-change toast never appeared) and passed 33/33 alone; treated as flaky. | 2.12 |
 | `click-to-call.spec.ts` and `justcall-export.spec.ts` open the slide-over with a click pattern that can retry onto a covered row when the sheet takes over 2 s on the phone project; 2.11's spec got an `openSheet` helper, the older specs did not. | 2.11 |
 | The `next dev` badge covers the phone compose panel's Send button in e2e runs; the spec clicks the button's left edge (no badge in production). | 2.10 |
 
@@ -120,6 +124,7 @@ Checked against documentation and the test fakes only. Staging checks for the us
 - From 2.11 (2026-12-21): (a) an answered **incoming** call from an unassigned lead also claims it for the rep who answered; rule 1 says "a rep calling". Keep, or outgoing calls only? (b) resolving an admin-only "call with a do-not-call lead" Review item writes a timeline note the lead's rep can read, so the rep can tell such an item existed. Keep, or hide the note from reps?
 - From 2.1, answered 2026-12-21: a call claims an unassigned lead ("sure but do give the option to unassign to the admin if not already present") and a call to a do-not-call lead also raises a Review item ("yes") → unit 2.11.
 - Answered 2026-12-21: 2.10b (one Email entry point) not built, "that might get confusing or someone in a hurry might click on instantly instead of workspace so two buttons"; "Use as working email": "yes", built in 2.13.
+- From 2.12: when a blocked lead shares its JustCall contact with a lead that is still being called, the contact is kept and the blocked lead's timeline names the other organization ("… because “B” uses it too"), even if the rep can't open that organization. Keep, or hide the name?
 - From 2.13: the "Use as working email" button also shows on a lead that is itself do-not-email; the server refuses with the reason and writes nothing. Hide it there instead?
 
 ## Fixed since

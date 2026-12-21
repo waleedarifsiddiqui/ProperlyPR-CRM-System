@@ -4,6 +4,8 @@ import { startTransition, useCallback, useState } from "react";
 import { exportToJustCallAction } from "@/app/actions/justcall";
 import { describeJustCallExport, skipText, type JustCallExportResult } from "@/lib/justcall-export";
 import type { ActionResult, LeadSummary } from "@/lib/lead-types";
+import type { OutreachRemovals } from "@/lib/outreach-removals";
+import { RemovalStatusLine, useRefreshOnRemoval } from "@/components/leads/outreach-removal";
 import { formatEasternMoment } from "@/lib/time";
 import { useLocalChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
@@ -50,19 +52,29 @@ export function JustCallMark({ exportedAt }: { exportedAt: string }) {
 
 type RowLead = Pick<LeadSummary, "id" | "organizationName" | "phone" | "outreachBlock" | "justcallExportedAt"> & {
   canEdit: boolean;
+  /** Unit 2.12: the latest removal from JustCall, and whether the viewer may retry a failed one. */
+  outreachRemovals?: OutreachRemovals;
+  canRetryRemovals?: boolean;
 };
 
 /**
  * The JustCall row's value on the record and the slide-over: "In JustCall
  * since Dec 20, 2026, 3:10 PM ET" once exported, and the Export (or Update)
  * button for leads the person may work that have a phone and may be contacted.
+ * Unit 2.12: a do-not-call, paused or trashed lead is taken out of JustCall
+ * by the CRM; the row says "Being removed from JustCall…", the failure (with
+ * Retry for admins) or "Not in JustCall" once it is gone.
  */
 export function JustCallValue({ lead, onExported }: { lead: RowLead; onExported?: () => void }) {
   const exportLeads = useJustCallExport();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  useRefreshOnRemoval(lead.id);
   const blocked = lead.outreachBlock !== null;
   const since = lead.justcallExportedAt ? `In JustCall since ${formatEasternMoment(lead.justcallExportedAt)}` : null;
+  const stored = lead.outreachRemovals?.justcall ?? null;
+  // A done removal speaks only while the lead isn't in JustCall again (exported since).
+  const removal = stored && (stored.status !== "done" || !since) ? stored : null;
 
   let hint: string | null = null;
   if (blocked) {
@@ -70,7 +82,10 @@ export function JustCallValue({ lead, onExported }: { lead: RowLead; onExported?
       lead.outreachBlock === "do_not_call"
         ? "Do not call: the CRM won't send it to JustCall."
         : "Outreach paused: it can't be sent to JustCall until the Review item is resolved.";
-    if (since) hint += " The CRM doesn't remove contacts from JustCall; remove it there if needed.";
+    // Blocked before the CRM removed contacts (unit 2.12), and not queued since.
+    if (since && !removal) {
+      hint += " It is still in JustCall: an admin can queue its removal on Settings → Leaving outreach, or remove it in JustCall.";
+    }
   } else if (!lead.phone) {
     hint = "Add a phone number to send it to JustCall.";
   }
@@ -94,7 +109,7 @@ export function JustCallValue({ lead, onExported }: { lead: RowLead; onExported?
     <span className="flex flex-col gap-2" data-justcall-row>
       <span className="flex flex-wrap items-center justify-between gap-2">
         <span className={since ? "" : "text-copy"} data-justcall-since={lead.justcallExportedAt ?? undefined}>
-          {since ?? "Not in JustCall yet"}
+          {since ?? (removal?.status === "done" ? "Not in JustCall" : "Not in JustCall yet")}
         </span>
         {canExport ? (
           <button
@@ -107,6 +122,7 @@ export function JustCallValue({ lead, onExported }: { lead: RowLead; onExported?
           </button>
         ) : null}
       </span>
+      <RemovalStatusLine removal={removal} place="JustCall" canRetry={Boolean(lead.canRetryRemovals)} onRetried={onExported} />
       {hint ? <span className="text-sm text-copy">{hint}</span> : null}
     </span>
   );

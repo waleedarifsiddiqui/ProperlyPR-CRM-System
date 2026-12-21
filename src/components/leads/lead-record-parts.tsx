@@ -379,10 +379,17 @@ function TimelineItem({ entry }: { entry: TimelineEntry }) {
           ? "N8N"
           : entry.source === "instantly"
             ? "Instantly"
-            : "The CRM");
+            : entry.source === "crm"
+              ? "CRM (automatic)"
+              : "The CRM");
   let what: React.ReactNode;
   let note = entry.note;
-  if (entry.kind === "instantly_event") {
+  if (entry.kind === "outreach_removed") {
+    // Unit 2.12: "CRM (automatic): Removed from JustCall: marked do not call."; any further lines are the note.
+    const [first, ...rest] = (entry.note ?? "Removed from outreach").split("\n");
+    what = `${who}: ${first}`;
+    note = rest.join("\n").trim() || null;
+  } else if (entry.kind === "instantly_event") {
     // Unit 2.7: the event's own line is the headline ("Instantly: Replied: …"); the rest is the note.
     const [first, ...rest] = (entry.note ?? "Email event").split("\n");
     what = `${who}: ${first}`;

@@ -39,6 +39,8 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  *                                           would, with the headers it was created with; answers what the
  *                                           CRM said
  * - GET  /api/test/instantly/test/state     what the CRM sent, the webhooks, the leads, the campaigns and the emails
+ * - POST /api/test/instantly/test/fail-delete `{ email, times }` the next `times` deletes of a lead with that
+ *                                           address answer 422 (unit 2.12)
  *
  * Everything is kept in memory for the life of the dev server.
  */
@@ -78,11 +80,14 @@ interface FakeState {
   /** Answers already given per idempotency key (`POST /leads/add`). */
   idempotent: Record<string, unknown>;
   requests: { method: string; path: string; body: unknown }[];
+  /** Unit 2.12: how many more deletes of a lead with this address (lower case) answer 422. */
+  failDeletes: Record<string, number>;
 }
 
 const store = globalThis as unknown as { __fakeInstantly?: FakeState };
 function state(): FakeState {
-  store.__fakeInstantly ??= { webhooks: [], leads: [], campaigns: [], emails: [], idempotent: {}, requests: [] };
+  store.__fakeInstantly ??= { webhooks: [], leads: [], campaigns: [], emails: [], idempotent: {}, requests: [], failDeletes: {} };
+  store.__fakeInstantly.failDeletes ??= {};
   // A dev server started before unit 2.8 kept a state without these.
   store.__fakeInstantly.campaigns ??= [];
   store.__fakeInstantly.idempotent ??= {};
@@ -180,6 +185,12 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       added.push(email);
     }
     return json({ emails: added });
+  }
+  if (route === "test/fail-delete" && method === "POST") {
+    // Unit 2.12: the next `times` deletes of a lead with this address answer 422.
+    const body = await readJson(request);
+    if (typeof body.email === "string") s.failDeletes[body.email.toLowerCase()] = typeof body.times === "number" ? body.times : 1;
+    return json({ ok: true });
   }
   if (route === "test/deliver" && method === "POST") {
     const body = await readJson(request);
@@ -318,6 +329,12 @@ async function handle(request: Request, path: string[]): Promise<Response> {
   if (leadId && method === "DELETE") {
     const index = s.leads.findIndex((l) => l.id === leadId[1]);
     if (index < 0) return json({ statusCode: 404, error: "Not Found", message: "Lead not found" }, 404);
+    const address = s.leads[index].email.toLowerCase();
+    if ((s.failDeletes[address] ?? 0) > 0) {
+      // Unit 2.12: a refusing Instantly, for the failure tests.
+      s.failDeletes[address]--;
+      return json({ statusCode: 422, error: "Unprocessable Entity", message: "Lead can't be deleted right now" }, 422);
+    }
     const [gone] = s.leads.splice(index, 1);
     return json(gone);
   }

@@ -11,6 +11,7 @@ import {
 } from "@/lib/instantly-campaigns";
 import type { ActionResult, LeadDetail } from "@/lib/lead-types";
 import { formatEasternMoment } from "@/lib/time";
+import { RemovalStatusLine, useRefreshOnRemoval } from "@/components/leads/outreach-removal";
 import { useLocalChanges } from "@/components/workspace/live";
 import { closeDialogOf, Modal } from "@/components/workspace/modal";
 import { useToast } from "@/components/workspace/toasts";
@@ -175,7 +176,8 @@ export function CampaignPicker({
 type RowLead = Pick<
   LeadDetail,
   "id" | "organizationName" | "workingEmail" | "emailAllowed" | "doNotEmail" | "outreachBlock" | "canEdit" | "instantlyCampaigns"
->;
+> &
+  Partial<Pick<LeadDetail, "outreachRemovals" | "canRetryRemovals">>;
 
 /** Why the record offers no "Add to Instantly campaign" for this lead, or null. The server checks again. */
 export function campaignBlockText(lead: Omit<RowLead, "id" | "organizationName" | "canEdit" | "instantlyCampaigns">): string | null {
@@ -188,13 +190,18 @@ export function campaignBlockText(lead: Omit<RowLead, "id" | "organizationName" 
 }
 
 /**
- * Shown under the campaign lines of a lead that may no longer be added (do
- * not call, paused, do not email, Email allowed No, no working email): the
- * CRM takes a lead out of Instantly's campaigns only when Instantly reports
- * an unsubscribe, so Instantly may still be emailing it.
+ * Shown under the campaign lines of a lead that must leave its campaigns (do
+ * not call, paused, do not email, Email allowed No) when no removal is queued
+ * or done for it: one blocked before the CRM took leads out by itself (unit
+ * 2.12). An admin queues those with the back-fill on Settings.
  */
 const STILL_IN_CAMPAIGN_TEXT =
-  "Instantly may still be emailing it: the CRM takes a lead out of a campaign only when it unsubscribes. Remove it from the campaign in Instantly.";
+  "Instantly may still be emailing it: it isn't queued for removal. An admin can queue it on Settings → Leaving outreach, or remove it from the campaign in Instantly.";
+
+/** Whether the lead must leave its Instantly campaigns (unit 2.12's rule; the server's is the one that counts). */
+function mustLeaveCampaigns(lead: Pick<RowLead, "outreachBlock" | "doNotEmail" | "emailAllowed">): boolean {
+  return lead.outreachBlock !== null || lead.doNotEmail || lead.emailAllowed === "no";
+}
 
 /**
  * The Instantly row's value on the record and the slide-over: each campaign
@@ -208,6 +215,11 @@ export function InstantlyCampaignValue({ lead, onAdded }: { lead: RowLead; onAdd
   const [picking, setPicking] = useState(false);
   const hint = campaignBlockText(lead);
   const canAdd = !hint && lead.canEdit;
+  useRefreshOnRemoval(lead.id);
+  const stored = lead.outreachRemovals?.instantly ?? null;
+  // A done removal speaks only while the lead is in no campaign the CRM knows of (added again since).
+  const removal = stored && (stored.status !== "done" || !lead.instantlyCampaigns.length) ? stored : null;
+  const stillIn = mustLeaveCampaigns(lead) && lead.instantlyCampaigns.length > 0 && !removal;
 
   const pick = async (campaignId: string) => {
     const result = await add([lead.id], campaignId);
@@ -244,8 +256,9 @@ export function InstantlyCampaignValue({ lead, onAdded }: { lead: RowLead; onAdd
           </button>
         ) : null}
       </span>
+      <RemovalStatusLine removal={removal} place="Instantly" canRetry={Boolean(lead.canRetryRemovals)} onRetried={onAdded} />
       {hint ? <span className="text-sm text-copy">{hint}</span> : null}
-      {hint && lead.instantlyCampaigns.length ? (
+      {stillIn ? (
         <span className="text-sm font-semibold wrap-break-word text-stop" data-instantly-still-in>
           {STILL_IN_CAMPAIGN_TEXT}
         </span>

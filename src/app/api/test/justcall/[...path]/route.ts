@@ -11,6 +11,9 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * - GET  /api/test/justcall/v2.1/contacts/<id>               one contact, its notes included
  * - POST /api/test/justcall/v2.1/contacts                    create
  * - PUT  /api/test/justcall/v2.1/contacts                    update by id
+ * - DELETE /api/test/justcall/v2.1/contacts?id=…             delete by id (unit 2.12; 404 when unknown)
+ * - POST /api/test/justcall/test/contacts                    add a contact (for a fixture to link to)
+ * - POST /api/test/justcall/test/fail-delete `{ id, times }` the next `times` deletes of it answer 422
  * - GET  /api/test/justcall/requests                         what the CRM sent, and the contacts (for assertions)
  *
  * Notes work as on the live API (unit 2.4c): a create's `notes` string is the
@@ -52,11 +55,15 @@ interface FakeState {
   nextId: number;
   contacts: FakeContact[];
   requests: { method: string; path: string; query: Record<string, string>; rawQuery?: string; body: unknown }[];
+  /** Unit 2.12: how many more deletes of a contact (by id) answer 422. */
+  failDeletes: Record<string, number>;
 }
 
 const store = globalThis as unknown as { __fakeJustCall?: FakeState };
 function state(): FakeState {
-  store.__fakeJustCall ??= { nextId: 5000, contacts: [], requests: [] };
+  store.__fakeJustCall ??= { nextId: 5000, contacts: [], requests: [], failDeletes: {} };
+  // A dev server started before unit 2.12 kept a state without it.
+  store.__fakeJustCall.failDeletes ??= {};
   return store.__fakeJustCall;
 }
 
@@ -104,6 +111,30 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       { headers: { "content-type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
     );
   }
+  if (route === "test/contacts" && request.method === "POST") {
+    // Unit 2.12: a contact already in JustCall (as an export would have made), for a fixture to link to.
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const contact: FakeContact = {
+      id: s.nextId++,
+      first_name: text(body?.first_name) || "Test",
+      last_name: text(body?.last_name),
+      name: `${text(body?.first_name) || "Test"} ${text(body?.last_name)}`.trim(),
+      contact_number: text(body?.contact_number),
+      email: "",
+      company: text(body?.company),
+      notes: [],
+      parent_contact_id: null,
+      agent_id: 1,
+    };
+    s.contacts.push(contact);
+    return Response.json({ contact }, { headers: { "Cache-Control": "no-store" } });
+  }
+  if (route === "test/fail-delete" && request.method === "POST") {
+    // Unit 2.12: the next `times` deletes of this contact answer 422, as a refusing JustCall would.
+    const body = (await request.json().catch(() => null)) as { id?: unknown; times?: unknown } | null;
+    s.failDeletes[String(body?.id)] = typeof body?.times === "number" ? body.times : 1;
+    return Response.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
+  }
   if (route === "sdk/dial" && request.method === "POST") {
     // The embedded dialer's fake (unit 2.6b) reports each number it was handed.
     s.requests.push({ method: "POST", path: route, query: Object.fromEntries(url.searchParams), rawQuery: url.search, body: null });
@@ -120,6 +151,20 @@ async function handle(request: Request, path: string[]): Promise<Response> {
     const contact = s.contacts.find((c) => c.id === Number(byId[1]));
     if (!contact) return Response.json({ status: "failed", message: "Contact not found" }, { status: 400, headers: rateHeaders() });
     return Response.json({ status: "success", data: [contact] }, { headers: rateHeaders() });
+  }
+
+  if (request.method === "DELETE") {
+    // Unit 2.12: `DELETE /v2.1/contacts?id=` (no body), as JustCall documents it.
+    const id = url.searchParams.get("id") ?? "";
+    s.requests.push({ method: "DELETE", path: route, query: Object.fromEntries(url.searchParams), body: null });
+    if ((s.failDeletes[id] ?? 0) > 0) {
+      s.failDeletes[id]--;
+      return Response.json({ status: "failed", message: "Contact can't be deleted right now" }, { status: 422, headers: rateHeaders() });
+    }
+    const index = s.contacts.findIndex((c) => c.id === Number(id));
+    if (index === -1) return Response.json({ status: "failed", message: "Contact not found" }, { status: 404, headers: rateHeaders() });
+    s.contacts.splice(index, 1);
+    return Response.json({ status: "success" }, { headers: rateHeaders() });
   }
 
   const body = request.method === "GET" ? null : ((await request.json().catch(() => null)) as Record<string, unknown> | null);
@@ -185,5 +230,9 @@ export async function POST(request: Request, { params }: Context) {
 }
 
 export async function PUT(request: Request, { params }: Context) {
+  return handle(request, (await params).path);
+}
+
+export async function DELETE(request: Request, { params }: Context) {
   return handle(request, (await params).path);
 }

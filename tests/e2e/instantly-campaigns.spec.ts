@@ -126,19 +126,23 @@ test("an admin assigns a campaign; the rep adds leads from the record and the bu
   let state = await fakeState(page);
   expect(state.leads.filter((l) => l.email === mail("record") && l.campaign === campaign.id)).toHaveLength(1);
 
-  // Marked do not call after it was added: no Add button, and the row warns
-  // that Instantly may still be emailing it from the campaign it is in.
+  // Marked do not call after it was added: no Add button, and (unit 2.12) the
+  // CRM takes it out of the campaign by itself, so no warning stays.
   await page.getByRole("button", { name: "Mark do not call" }).click();
   const confirm = page.getByRole("group", { name: `Mark ${record.name} do not call?` });
   await confirm.getByRole("button", { name: "Mark do not call" }).click();
   await expect(page.getByRole("note", { name: "Do not call" })).toBeVisible();
   await expect(instantlyRow).toContainText("Do not call: the CRM won't add it to a campaign.");
-  await expect(instantlyRow.locator(`[data-instantly-campaign="${campaign.id}"]`)).toBeVisible();
-  await expect(instantlyRow.locator("[data-instantly-still-in]")).toHaveText(
-    "Instantly may still be emailing it: the CRM takes a lead out of a campaign only when it unsubscribes. Remove it from the campaign in Instantly.",
+  await expect(instantlyRow.locator('[data-removal-state="done"]')).toContainText(
+    `Removed from Instantly campaign “${campaignName}” on`,
   );
+  await expect(instantlyRow.locator(`[data-instantly-campaign="${campaign.id}"]`)).toHaveCount(0);
+  await expect(instantlyRow.locator("[data-instantly-still-in]")).toHaveCount(0);
   await expect(instantlyRow.getByRole("button")).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
+  await expect
+    .poll(async () => (await fakeState(page)).leads.filter((l) => l.email === mail("record")).length, { timeout: 15_000 })
+    .toBe(0);
 
   // A do-not-email record: the row says why, and there is no Add button.
   await page.goto(`/organizations/${dne.organizationId}`);

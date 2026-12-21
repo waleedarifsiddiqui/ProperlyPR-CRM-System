@@ -122,6 +122,13 @@ export function createFakeJustCall({ key, secret }: { key: string; secret: strin
       for (const n of Array.isArray(body?.notes) ? body.notes : []) contact.notes.push(newNote(str((n as { note?: unknown }).note)));
       return json(200, { status: "success", data: [view(contact)] });
     }
+    if (method === "DELETE") {
+      // Unit 2.12: `DELETE /v2.1/contacts?id=` (no body), as JustCall documents it.
+      const index = contacts.findIndex((c) => c.id === Number(url.searchParams.get("id")));
+      if (index === -1) return json(404, { status: "failed", message: "Contact not found" });
+      contacts.splice(index, 1);
+      return json(200, { status: "success" });
+    }
     return json(405, { status: "failed", message: "Method not allowed" });
   };
 
@@ -131,7 +138,7 @@ export function createFakeJustCall({ key, secret }: { key: string; secret: strin
     requests,
     options,
     /** The next request with this method gets this answer instead. */
-    answerNext(method: "GET" | "POST" | "PUT", reply: Override) {
+    answerNext(method: "GET" | "POST" | "PUT" | "DELETE", reply: Override) {
       overrides.push({ method, reply });
     },
     /** A contact already in JustCall (e.g. from an older import); `notes` as text, oldest first. */

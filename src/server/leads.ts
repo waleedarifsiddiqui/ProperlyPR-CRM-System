@@ -48,6 +48,8 @@ import { publishLeadChange } from "./events";
 import { displayName, loadLeadCampaigns, loadSummary, summaryColumns, summaryQuery, toSummary } from "./lead-summary";
 import { canAssignReps, canClaimLead, canEditLead, canEditLeadWork, canUnassignLead, isCallClaimant } from "./lead-access";
 import { hasOpenDncPhoneItem, pauseLeadsSharingPhone, type PausedLead } from "./outreach";
+import { CRM_ACTOR_LABEL, type RemovalReason } from "@/lib/outreach-removals";
+import { kickOutreachRemovals, loadOutreachRemovals, queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -288,6 +290,7 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     .orderBy(desc(leadStatusHistory.createdAt), desc(leadStatusHistory.id))
     .limit(200);
   const instantlyCampaigns = await loadLeadCampaigns(db, leadId);
+  const outreachRemovals = await loadOutreachRemovals(db, leadId);
 
   return {
     ...toSummary(row),
@@ -309,6 +312,8 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     canUnassign: canUnassignLead(user),
     canClearDoNotEmail: user.role === "admin",
     instantlyCampaigns,
+    outreachRemovals,
+    canRetryRemovals: user.role === "admin",
   };
 }
 
@@ -454,11 +459,27 @@ export interface InstantlyActor {
   system: "instantly";
 }
 
+/**
+ * The CRM itself, acting on its own after a change (unit 2.12, "Leaving
+ * outreach automatically", src/server/outreach-removals.ts). Its timeline
+ * rows have no `changedById`, `source: "crm"` and `actorLabel`
+ * "CRM (automatic)". It may only record that it took the lead out of JustCall
+ * or an Instantly campaign, and clear the JustCall link fields when the
+ * contact is gone: never the status, the rep, do not call or do not email.
+ */
+export interface CrmActor {
+  system: "crm";
+}
+
 /** An integration acting without a session. */
-export type SystemActor = JustCallActor | N8nActor | InstantlyActor;
+export type SystemActor = JustCallActor | N8nActor | InstantlyActor | CrmActor;
 
 export const JUSTCALL_ACTOR: JustCallActor = Object.freeze({ system: "justcall" });
 export const INSTANTLY_ACTOR: InstantlyActor = Object.freeze({ system: "instantly" });
+export const CRM_ACTOR: CrmActor = Object.freeze({ system: "crm" });
+
+/** The lead columns the CRM's own removal may set (unit 2.12): the JustCall link, cleared. */
+export const CRM_LEAD_COLUMNS: ReadonlySet<string> = new Set(["justcallContactId", "justcallExportedAt", "justcallExportedById"]);
 
 /** The lead columns Instantly's webhook may set (unit 2.7). */
 export const INSTANTLY_LEAD_COLUMNS: ReadonlySet<string> = new Set([
@@ -480,6 +501,7 @@ export const N8N_LEAD_COLUMNS: ReadonlySet<string> = new Set([
 
 /** The author shown for an integration's change: "JustCall", "N8N (workflow name)" or "Instantly". */
 export function systemActorLabel(actor: SystemActor): string {
+  if (actor.system === "crm") return CRM_ACTOR_LABEL;
   return actor.system === "n8n" ? actor.label : actor.system === "instantly" ? "Instantly" : "JustCall";
 }
 
@@ -520,6 +542,12 @@ export interface AppliedLeadChange {
    * `pauseLeadsSharingPhone`). Each gets its own `lead.changed`.
    */
   paused?: PausedLead[];
+  /**
+   * Unit 2.12: removals from JustCall or Instantly this change queued (it
+   * made the lead do not call, trashed, do not email or Email allowed = No);
+   * `publishAppliedChange` asks for them to run after the response.
+   */
+  removals?: number;
 }
 
 /**
@@ -630,6 +658,14 @@ export async function applyLeadChangeInTx(
       throw new ForbiddenError("Instantly can only record email events and move the status.");
     }
   }
+  // The CRM's own removal (unit 2.12): clears the JustCall link and records the removal, nothing else.
+  if (system && user.system === "crm") {
+    const refused = Object.keys(set).filter((k) => !CRM_LEAD_COLUMNS.has(k) || set[k as keyof typeof set] != null);
+    if (refused.length) throw new ForbiddenError(`The CRM's automatic removal can't change ${refused.join(", ")}.`);
+    if (history && history.kind !== "outreach_removed") {
+      throw new ForbiddenError("The CRM's automatic removal can only record a removal.");
+    }
+  }
   if (!history) return { previousAssignedRepId: lead.assignedRepId, row: null };
 
   // Sticky: nothing clears the do-not-call flag once set (docs/architecture.md),
@@ -701,13 +737,47 @@ export async function applyLeadChangeInTx(
       // N8N can't turn the flag on (refused above); JustCall and people can.
       // N8N can give a do-not-call lead a phone (an empty one, done rule n8n.md 4).
       // Instantly can do neither (refused above); typed for completeness.
-      via: (markedNow && row.source === "n8n") || row.source === "instantly" ? "manual" : row.source,
+      via: (markedNow && row.source === "n8n") || row.source === "instantly" || row.source === "crm" ? "manual" : row.source,
       cause: markedNow ? "mark" : "phone_change",
       at: row.createdAt,
     });
-    if (paused.length) return { previousAssignedRepId: lead.assignedRepId, row, paused };
+    const removals = await queueRemovalsForChange(tx, user, lead, set, markedNow);
+    if (paused.length) return { previousAssignedRepId: lead.assignedRepId, row, paused, ...(removals ? { removals } : {}) };
+    return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}) };
   }
-  return { previousAssignedRepId: lead.assignedRepId, row };
+  const removals = await queueRemovalsForChange(tx, user, lead, set, markedNow);
+  return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}) };
+}
+
+/**
+ * Unit 2.12 (done rule phase2-followups.md 3): a change that blocks the lead
+ * queues its removal from JustCall and its Instantly campaigns, in the same
+ * transaction (the API calls run after the response; src/server/outreach-removals.ts):
+ *  - marked do not call, or moved to Trash: JustCall and Instantly;
+ *  - marked do not email by a person, or Email allowed set to No: Instantly.
+ *    (Instantly's own unsubscribe already takes the address out of its
+ *    campaigns, unit 2.7; that follow-up records its removal itself.)
+ * Paused leads are queued where they are paused (`pauseLeadsSharingPhone`).
+ */
+async function queueRemovalsForChange(
+  tx: Tx,
+  user: Actor,
+  before: typeof leads.$inferSelect,
+  set: Partial<typeof leads.$inferInsert>,
+  markedNow: boolean,
+): Promise<number> {
+  const trashed = !before.deletedAt && set.deletedAt instanceof Date;
+  const reason: RemovalReason | null = markedNow ? "do_not_call" : trashed ? "trashed" : null;
+  let queued = reason ? await queueOutreachRemovalsInTx(tx, [before.id], reason) : 0;
+  const byInstantly = isSystemActor(user) && user.system === "instantly";
+  const emailReason: RemovalReason | null =
+    !before.doNotEmail && set.doNotEmail === true && !byInstantly
+      ? "do_not_email"
+      : before.emailAllowed !== "no" && set.emailAllowed === "no"
+        ? "email_not_allowed"
+        : null;
+  if (emailReason && !reason) queued += await queueOutreachRemovalsInTx(tx, [before.id], emailReason, { targets: ["instantly"] });
+  return queued;
 }
 
 /**
@@ -749,6 +819,8 @@ export async function publishAppliedChange(
     trashed?: boolean;
   } = {},
 ): Promise<WriteResult> {
+  // Unit 2.12: removals this change queued (its own, or its paused leads') run after the response.
+  if (outcome.removals || outcome.paused?.length) kickOutreachRemovals();
   const summary = await loadSummary(db, leadId, { includeDeleted: trashed });
   if (!summary) throw new NotFoundError();
   if (!outcome.row) return { lead: summary, change: null, previousAssignedRepId: outcome.previousAssignedRepId };

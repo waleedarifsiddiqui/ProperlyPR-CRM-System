@@ -366,6 +366,14 @@ function ReviewRow({
             Do not call
           </p>
         ) : null}
+        {item.reason === "removal_failed" ? (
+          <p
+            data-removal-failed={typeof item.details.target === "string" ? item.details.target : undefined}
+            className="mt-1 inline-block rounded-chip border border-stop px-2 py-0.5 text-xs font-bold text-stop"
+          >
+            {item.details.target === "justcall" ? "May still be in JustCall" : "Instantly may still be emailing it"}
+          </p>
+        ) : null}
         {item.dncMark && !onRecord ? (
           <p data-dnc-mark className="mt-1 text-[0.9375rem] font-semibold break-words">
             {dncMarkHeadline(item.dncMark)}
