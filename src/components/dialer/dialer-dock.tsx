@@ -2,14 +2,18 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useReducer,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
+import { createPortal } from "react-dom";
+import { DialEntry } from "@/components/dock/dial-entry";
 import { isHandheld } from "@/lib/click-to-call";
 import {
   DIALER_FRAME,
@@ -18,6 +22,7 @@ import {
   DIALER_SIGNED_OUT_POLL_MS,
   ENDED_CALL_SHOWN_MS,
   callLine,
+  dockNotReadyReason,
   dockPillLabel,
   dockReducer,
   dockStatusLine,
@@ -36,8 +41,8 @@ import {
  * of every signed-in page on a computer, holding JustCall's own dialer (the
  * Dialer SDK's iframe). It is mounted once in the workspace shell
  * (WorkspaceProvider, in the (app) layout), so moving between pages keeps the
- * same frame and an ongoing call. Phones and tablets get no dock: "Call" opens
- * the JustCall app there, as in unit 2.6.
+ * same frame and an ongoing call. Phones and tablets get no JustCall frame:
+ * "Call" opens the JustCall app there, as in unit 2.6 (see unit 2.14 below).
  *
  * "Call" (CallButton) asks the server first; only when the server agrees does
  * it hand the returned number to the dock (`dial`), which opens the dock.
@@ -55,6 +60,15 @@ import {
  * above a page boundary that is still streaming in would make React drop the
  * server's HTML for that boundary and render it again in the browser (the
  * same reason the live hooks use `useStoreView`, docs/architecture.md).
+ *
+ * Unit 2.14 (the always-on dock; docs/done/dock.md): the "JustCall" pill is
+ * on every signed-in page on a computer and on a phone, in one row with the
+ * "Email" pill (`[data-dock-pills]`, a row the compose panel puts its pill
+ * in too, `useDockPills`). The dock has its own number field with suggestions
+ * (src/components/dock/dial-entry.tsx) above JustCall's frame. On a phone or
+ * tablet there is no JustCall frame: the pill opens the same number field in
+ * a panel (the whole screen on a phone), and Call opens the JustCall app, as
+ * the record's Call does there. "c" (when not typing) opens the number field.
  */
 
 const STORAGE_KEY = "ppcrm:dialer-dock";
@@ -73,13 +87,24 @@ export interface DockView {
 /** What the server rendered, and what every Call button sees while it hydrates: no dock. */
 const SERVER_VIEW: DockView = { state: initialDockState, now: 0, usable: false };
 
-type DialInput = { leadId: string; label: string; number: string };
+type DialInput = { leadId: string | null; label: string; number: string };
 
 /** The dock as the Call buttons see it; one per workspace, never replaced. */
 export class DockStore {
   private view: DockView = SERVER_VIEW;
   private listeners = new Set<() => void>();
   private dialer: (input: DialInput) => boolean = () => false;
+  private opener: () => void = () => {};
+
+  /** The provider's "open the dock at its number field" (the pill, and the "c" key). */
+  setOpener(opener: () => void) {
+    this.opener = opener;
+  }
+
+  /** Opens the dock (turning it on if it was off) with the cursor in its number field. */
+  openToDial() {
+    this.opener();
+  }
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -113,8 +138,46 @@ export class DockStore {
 }
 
 const DockContext = createContext<DockStore | null>(null);
+/**
+ * Unit 2.14: the row the dock's pills sit in (the compose panel puts its pill
+ * here too). Handed down as a store that never changes identity: the provider
+ * wraps the page, and a context value that changed when the row mounted would
+ * reach every Suspense boundary still hydrating, which React then throws away
+ * and renders again in the browser (the server's copy stayed hidden in the page).
+ */
+class PillsSlot {
+  private element: HTMLElement | null = null;
+  private listeners = new Set<() => void>();
+  getSnapshot = (): HTMLElement | null => this.element;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+  /** The row's ref callback. */
+  set = (element: HTMLElement | null): void => {
+    if (this.element === element) return;
+    this.element = element;
+    for (const listener of this.listeners) listener();
+  };
+}
+
+const PillsContext = createContext<PillsSlot | null>(null);
 const noSubscribe = () => () => {};
 const serverView = () => SERVER_VIEW;
+const noPills = (): HTMLElement | null => null;
+
+/** The element the dock's pills go in, or null (before hydration, and outside the workspace). */
+export function useDockPills(): HTMLElement | null {
+  const slot = useContext(PillsContext);
+  return useSyncExternalStore(slot?.subscribe ?? noSubscribe, slot?.getSnapshot ?? noPills, noPills);
+}
+
+/** How this browser calls: JustCall's frame in the dock (a computer), or the JustCall app (a phone or tablet). Null on the server. */
+type DockMode = "embedded" | "app";
+const modeSnapshot = (): DockMode => (isHandheld(navigator) ? "app" : "embedded");
+const noMode = (): DockMode | null => null;
 
 /** The dock's controls, or null outside the workspace. Stable: reading it never re-renders anything. */
 export function useDialerDock(): DockStore | null {
@@ -162,10 +225,11 @@ async function loadFactory(testDialer: boolean): Promise<DialerFactory> {
 }
 
 export function DialerDockProvider({ testDialer, children }: { testDialer: boolean; children: React.ReactNode }) {
-  // The server and the first render in the browser have no dock; it appears right after hydration on a computer.
-  const handheld = useSyncExternalStore(noSubscribe, () => isHandheld(navigator), () => true);
+  // The server and the first render in the browser have no dock; it appears right after hydration
+  // (JustCall's frame on a computer, the number field and the JustCall app on a phone).
+  const mode = useSyncExternalStore(noSubscribe, modeSnapshot, noMode);
   const off = useSyncExternalStore(subscribeOff, readOff, () => false);
-  const enabled = !handheld;
+  const enabled = mode === "embedded";
 
   const [store] = useState(() => new DockStore());
   const [reduced, dispatch] = useReducer(dockReducer, initialDockState);
@@ -173,6 +237,10 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
   const [expanded, setExpanded] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [now, setNow] = useState(0);
+  const [focusKey, setFocusKey] = useState(0);
+  const [slot] = useState(() => new PillsSlot());
+  const pills = useSyncExternalStore(slot.subscribe, slot.getSnapshot, noPills);
+  const setPillsRow = useCallback((element: HTMLDivElement | null) => slot.set(element), [slot]);
   const containerRef = useRef<HTMLDivElement>(null);
   const clientRef = useRef<DialerClient | null>(null);
   const checkRef = useRef<() => void>(() => {});
@@ -309,8 +377,9 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
   }, [endedSid]);
 
   // Toasts move out of the open dock's way (src/components/workspace/toasts.tsx),
-  // and the table's bulk bar sits above the pill (src/components/leads/smart-table.tsx).
-  const dockOpen = enabled && !off && expanded;
+  // and the table's bulk bar sits above the pills (src/components/leads/smart-table.tsx).
+  // Unit 2.14: the pills are on every page on phones too, so `data-dialer-docked` is always set once hydrated.
+  const dockOpen = (enabled && !off && expanded) || (mode === "app" && expanded);
   useEffect(() => {
     const root = document.documentElement;
     if (dockOpen) root.dataset.dialerOpen = "";
@@ -320,13 +389,26 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
     };
   }, [dockOpen]);
   useEffect(() => {
-    if (!enabled) return;
+    if (mode === null) return;
     const root = document.documentElement;
     root.dataset.dialerDocked = "";
     return () => {
       delete root.dataset.dialerDocked;
     };
-  }, [enabled]);
+  }, [mode]);
+
+  // The pill and the "c" key: open the dock at its number field (turning it back on if it was off).
+  useEffect(() => {
+    store.setOpener(() => {
+      if (readOff()) {
+        dispatch({ type: "start" });
+        writeOff(false);
+      }
+      setExpanded(true);
+      setFocusKey((n) => n + 1);
+    });
+    return () => store.setOpener(() => {});
+  }, [store]);
 
   useEffect(() => {
     store.setDialer(({ leadId, label, number }) => {
@@ -351,33 +433,141 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
     store.publish(enabled ? { state, now, usable } : SERVER_VIEW);
   }, [store, enabled, state, now, usable]);
 
+  const dialFromField = (input: DialInput) => store.dial(input);
+  const notReady = dockNotReadyReason(state) ?? "";
+
   return (
     <DockContext.Provider value={store}>
-      {children}
-      {enabled ? (
-        <Dock
-          state={state}
-          now={now}
-          expanded={expanded}
-          containerRef={containerRef}
-          onExpand={() => setExpanded(true)}
-          onCollapse={() => setExpanded(false)}
-          onTurnOff={() => {
-            setExpanded(false);
-            writeOff(true);
-          }}
-          onTurnOn={() => {
-            dispatch({ type: "start" });
-            writeOff(false);
-            setExpanded(true);
-          }}
-          onRetry={() => {
-            dispatch({ type: "start" });
-            setAttempt((n) => n + 1);
-          }}
-        />
-      ) : null}
+      <PillsContext.Provider value={slot}>
+        {children}
+        {enabled ? (
+          <Dock
+            state={state}
+            now={now}
+            expanded={expanded}
+            containerRef={containerRef}
+            onCollapse={() => setExpanded(false)}
+            onTurnOff={() => {
+              setExpanded(false);
+              writeOff(true);
+            }}
+            onRetry={() => {
+              dispatch({ type: "start" });
+              setAttempt((n) => n + 1);
+            }}
+            entry={<DialEntry mode="embedded" ready={usable} notReady={notReady} dial={dialFromField} focusKey={focusKey} />}
+          />
+        ) : null}
+        {mode === "app" && expanded ? (
+          <AppDock
+            onCollapse={() => setExpanded(false)}
+            entry={
+              <DialEntry
+                mode="app"
+                ready
+                notReady=""
+                dial={() => false}
+                focusKey={focusKey}
+                onNavigate={() => setExpanded(false)}
+              />
+            }
+          />
+        ) : null}
+        {/*
+          Unit 2.14: the dock's pills, bottom right on every signed-in page: JustCall (here) and
+          Email (the compose panel's, put in this row from src/components/email/email-composer.tsx).
+          Left of the open dialer on wider screens. Empty until hydrated.
+        */}
+        <div
+          ref={setPillsRow}
+          data-dock-pills
+          className="pointer-events-none fixed right-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 flex max-w-[calc(100vw-1.5rem)] items-end justify-end gap-2 sm:in-data-dialer-open:right-[calc(367px+1.5rem)] sm:in-data-dialer-open:max-w-[calc(100vw-367px-3rem)]"
+        >
+          {pills && mode !== null && !dockOpen
+            ? createPortal(
+                <DialerPill
+                  state={state}
+                  now={now}
+                  mode={mode}
+                  onOpen={() => store.openToDial()}
+                />,
+                pills,
+              )
+            : null}
+        </div>
+      </PillsContext.Provider>
     </DockContext.Provider>
+  );
+}
+
+/** The dock's own pill: "JustCall" with its state (or "Turn on JustCall dialer" when turned off). */
+function DialerPill({ state, now, mode, onOpen }: { state: DockState; now: number; mode: DockMode; onOpen: () => void }) {
+  const off = mode === "embedded" && state.availability === "off";
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-expanded={off ? undefined : false}
+      // On a phone the panel only exists while open (and the pill is hidden then), so there's nothing to point at.
+      aria-controls={off || mode === "app" ? undefined : "dialer-dock-panel"}
+      aria-keyshortcuts="c"
+      title={off ? undefined : "Call a number (C)"}
+      data-dialer-pill={mode === "app" ? "app" : state.availability}
+      className="pointer-events-auto order-2 inline-flex min-h-11 max-w-full min-w-0 items-center gap-2 rounded-full border border-ruling bg-sheet px-4 text-sm font-semibold text-carbon shadow-[0_6px_20px_rgb(18_21_49/0.22)] hover:bg-wash"
+    >
+      {mode === "app" ? <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full bg-focus" /> : <Dot state={state} />}
+      <span className="shrink-0">{off ? "Turn on JustCall dialer" : "JustCall"}</span>
+      {off ? null : (
+        <span className="truncate font-normal text-copy" data-dialer-pill-label>
+          {mode === "app" ? "Call" : state.call ? callLine(state.call, now) : dockPillLabel(state, now)}
+        </span>
+      )}
+    </button>
+  );
+}
+
+/**
+ * Unit 2.14: the dock on a phone or tablet, where JustCall's frame doesn't
+ * load: the number field and Call (which opens the JustCall app). The whole
+ * screen on a phone; a panel in the corner on a tablet.
+ */
+function AppDock({ onCollapse, entry }: { onCollapse: () => void; entry: React.ReactNode }) {
+  const titleId = useId();
+  return (
+    <section
+      id="dialer-dock-panel"
+      aria-labelledby={titleId}
+      data-dialer-dock="open"
+      data-dialer-availability="app"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          onCollapse();
+        }
+      }}
+      className="fixed inset-0 z-[41] flex animate-rise flex-col bg-sheet text-carbon sm:inset-auto sm:right-3 sm:bottom-3 sm:max-h-[calc(100dvh-1.5rem)] sm:w-[367px] sm:max-w-[calc(100vw-1.5rem)] sm:rounded-panel sm:border sm:border-ruling sm:shadow-[0_12px_40px_rgb(18_21_49/0.28)]"
+    >
+      <div className="flex items-center gap-2 border-b border-ruling py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] pr-1.5 pl-3">
+        <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full bg-focus" />
+        <h2 id={titleId} className="min-w-0 flex-1 text-sm font-semibold">
+          JustCall dialer
+        </h2>
+        <button
+          type="button"
+          onClick={onCollapse}
+          aria-label="Minimise the dialer"
+          className="inline-flex size-10 items-center justify-center rounded-chip hover:bg-wash"
+        >
+          <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <path d="M3 11h10" />
+          </svg>
+        </button>
+      </div>
+      <p role="status" data-dialer-status className="border-b border-ruling px-3 py-2 text-sm leading-snug wrap-break-word text-copy">
+        Calls open in the JustCall app with the number filled in. Sign in to the JustCall app on this phone first.
+      </p>
+      {entry}
+    </section>
   );
 }
 
@@ -399,110 +589,96 @@ function Dock({
   now,
   expanded,
   containerRef,
-  onExpand,
   onCollapse,
   onTurnOff,
-  onTurnOn,
   onRetry,
+  entry,
 }: {
   state: DockState;
   now: number;
   expanded: boolean;
   containerRef: React.RefObject<HTMLDivElement | null>;
-  onExpand: () => void;
   onCollapse: () => void;
   onTurnOff: () => void;
-  onTurnOn: () => void;
   onRetry: () => void;
+  /** Unit 2.14: the number field (src/components/dock/dial-entry.tsx). */
+  entry: React.ReactNode;
 }) {
   const off = state.availability === "off";
   const live = state.call !== null && state.call.phase !== "ended";
   const open = expanded && !off;
 
+  // Off: no panel (the pill offers to turn it on). Collapsed, the frame stays loaded (and a call goes on)
+  // but is out of sight and out of reach; the pill is in the dock's row (`DialerPill`).
+  if (off) return null;
   return (
-    <>
-      {off ? null : (
-        <section
-          id="dialer-dock-panel"
-          aria-label="JustCall dialer"
-          data-dialer-dock={open ? "open" : "collapsed"}
-          data-dialer-availability={state.availability}
-          // Collapsed, the frame stays loaded (and a call goes on) but is out of sight and out of reach.
-          className={`fixed right-3 bottom-3 z-40 flex max-h-[calc(100dvh-1.5rem)] w-[calc(365px+2px)] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-panel border border-ruling bg-sheet text-carbon shadow-[0_12px_40px_rgb(18_21_49/0.28)] ${
-            open ? "" : "invisible pointer-events-none"
-          }`}
-        >
-          <div className="flex items-center gap-2 border-b border-ruling py-1.5 pr-1.5 pl-3">
-            <Dot state={state} />
-            <h2 className="text-sm font-semibold">JustCall</h2>
-            <span className="min-w-0 flex-1" />
-            <button
-              type="button"
-              onClick={onCollapse}
-              aria-label="Minimise the dialer"
-              className="inline-flex size-9 items-center justify-center rounded-chip hover:bg-wash"
-            >
-              <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <path d="M3 11h10" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              onClick={onTurnOff}
-              disabled={live}
-              aria-label="Turn off the dialer"
-              title={live ? "End the call first" : "Turn off the dialer (Call opens JustCall in its own window)"}
-              className="inline-flex size-9 items-center justify-center rounded-chip hover:bg-wash disabled:opacity-40"
-            >
-              <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <path d="M4 4l8 8M12 4l-8 8" />
-              </svg>
-            </button>
-          </div>
-          <p role="status" data-dialer-status className="border-b border-ruling px-3 py-2 text-sm leading-snug break-words">
-            {dockStatusLine(state, now)}
-          </p>
-          {state.availability === "unavailable" ? (
-            <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm text-copy">
-              <span className="min-w-0 flex-1">Check that you can open app.justcall.io in this browser.</span>
-              <button
-                type="button"
-                onClick={onRetry}
-                className="min-h-9 rounded-chip border border-ruling px-3 font-semibold text-carbon hover:bg-wash"
-              >
-                Try again
-              </button>
-            </div>
-          ) : null}
-          {/* JustCall's frame goes in here (the SDK appends it); React never renders children into it. */}
-          <div className="min-h-0 overflow-auto">
-            <div
-              id={CONTAINER_ID}
-              ref={containerRef}
-              style={{ width: DIALER_FRAME.width + 2, height: DIALER_FRAME.height + 2 }}
-              className="max-w-full"
-            />
-          </div>
-        </section>
-      )}
-      {open ? null : (
+    <section
+      id="dialer-dock-panel"
+      aria-label="JustCall dialer"
+      data-dialer-dock={open ? "open" : "collapsed"}
+      data-dialer-availability={state.availability}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          onCollapse();
+        }
+      }}
+      className={`fixed right-3 bottom-3 z-40 flex max-h-[calc(100dvh-1.5rem)] w-[calc(365px+2px)] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-panel border border-ruling bg-sheet text-carbon shadow-[0_12px_40px_rgb(18_21_49/0.28)] ${
+        open ? "" : "invisible pointer-events-none"
+      }`}
+    >
+      <div className="flex items-center gap-2 border-b border-ruling py-1.5 pr-1.5 pl-3">
+        <Dot state={state} />
+        <h2 className="text-sm font-semibold">JustCall</h2>
+        <span className="min-w-0 flex-1" />
         <button
           type="button"
-          onClick={off ? onTurnOn : onExpand}
-          aria-expanded={off ? undefined : false}
-          aria-controls={off ? undefined : "dialer-dock-panel"}
-          data-dialer-pill={state.availability}
-          className="fixed right-3 bottom-3 z-40 inline-flex min-h-11 max-w-[calc(100vw-1.5rem)] items-center gap-2 rounded-full border border-ruling bg-sheet px-4 text-sm font-semibold text-carbon shadow-[0_6px_20px_rgb(18_21_49/0.22)] hover:bg-wash"
+          onClick={onCollapse}
+          aria-label="Minimise the dialer"
+          className="inline-flex size-9 items-center justify-center rounded-chip hover:bg-wash"
         >
-          <Dot state={state} />
-          <span>{off ? "Turn on JustCall dialer" : "JustCall"}</span>
-          {off ? null : (
-            <span className="truncate font-normal text-copy" data-dialer-pill-label>
-              {state.call ? callLine(state.call, now) : dockPillLabel(state, now)}
-            </span>
-          )}
+          <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <path d="M3 11h10" />
+          </svg>
         </button>
-      )}
-    </>
+        <button
+          type="button"
+          onClick={onTurnOff}
+          disabled={live}
+          aria-label="Turn off the dialer"
+          title={live ? "End the call first" : "Turn off the dialer (Call opens JustCall in its own window)"}
+          className="inline-flex size-9 items-center justify-center rounded-chip hover:bg-wash disabled:opacity-40"
+        >
+          <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </div>
+      <p role="status" data-dialer-status className="border-b border-ruling px-3 py-2 text-sm leading-snug break-words">
+        {dockStatusLine(state, now)}
+      </p>
+      {entry}
+      {state.availability === "unavailable" ? (
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm text-copy">
+          <span className="min-w-0 flex-1">Check that you can open app.justcall.io in this browser.</span>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="min-h-9 rounded-chip border border-ruling px-3 font-semibold text-carbon hover:bg-wash"
+          >
+            Try again
+          </button>
+        </div>
+      ) : null}
+      {/* JustCall's frame goes in here (the SDK appends it); React never renders children into it. */}
+      <div className="min-h-0 overflow-auto">
+        <div
+          id={CONTAINER_ID}
+          ref={containerRef}
+          style={{ width: DIALER_FRAME.width + 2, height: DIALER_FRAME.height + 2 }}
+          className="max-w-full"
+        />
+      </div>
+    </section>
   );
 }

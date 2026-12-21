@@ -113,6 +113,21 @@ async function SettingsIndex() {
 
       {/* Unit 2.10: the person's own permission to send from their Gmail, and Disconnect. */}
       <GmailConnection initial={gmail} />
+
+      {/* Unit 2.14: the dock's calls and emails that matched no lead. */}
+      <Link
+        href="/settings/calls-and-emails"
+        className="group flex min-w-0 flex-col gap-1 rounded-panel border border-ruling bg-sheet px-5 py-4 hover:border-copy"
+      >
+        <span className="text-lg font-bold group-hover:underline group-hover:underline-offset-2">
+          {admin ? "Calls and emails from the dock" : "My calls and emails"}
+        </span>
+        <span className="text-[0.9375rem] leading-relaxed text-copy">
+          {admin
+            ? "Everyone's calls and emails from the JustCall and Email pills to numbers and addresses that aren't on any lead."
+            : "Your calls and emails from the JustCall and Email pills to numbers and addresses that aren't on any lead."}
+        </span>
+      </Link>
     </div>
   );
 }

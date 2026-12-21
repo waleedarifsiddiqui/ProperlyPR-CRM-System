@@ -1011,6 +1011,50 @@ export const leadEmailMessages = pgTable(
   ],
 );
 
+/**
+ * Unit 2.14 (docs/done/dock.md rule 4): the always-on dock's calls and emails
+ * to a number or address that matched no lead. Those are not on any lead's
+ * timeline, so they are kept here, in the person's own history ("My calls and
+ * emails"; admins see everyone's). A call or email that matched a lead is on
+ * that lead's timeline instead and is not repeated here.
+ *
+ * - `channel` `call`: `phone` is the ten digits handed to JustCall (the call
+ *   itself comes back through the JustCall webhook and, matching no lead,
+ *   goes to Review for admins as before).
+ * - `channel` `email`: `email` is the address, `subject` and Gmail's ids; the
+ *   body isn't kept (the copy is in the sender's Gmail Sent folder).
+ * `userEmail` keeps the person's address if their account is later removed.
+ */
+export const outreachLog = pgTable(
+  "outreach_log",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    userEmail: text("user_email").notNull(),
+    channel: text("channel").notNull(),
+    /** Ten US digits (calls). */
+    phone: text("phone"),
+    /** The address, lowercase (emails). */
+    email: text("email"),
+    subject: text("subject"),
+    gmailMessageId: text("gmail_message_id"),
+    gmailThreadId: text("gmail_thread_id"),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    ...timestamps,
+  },
+  (table) => [
+    index("outreach_log_user_idx").on(table.userId, table.at),
+    index("outreach_log_at_idx").on(table.at),
+    check("outreach_log_channel_known", sql`${table.channel} IN ('call', 'email')`),
+    check("outreach_log_call_phone", sql`${table.channel} <> 'call' OR ${table.phone} ~ '^[0-9]{10}$'`),
+    check(
+      "outreach_log_email_fields",
+      sql`${table.channel} <> 'email' OR (${table.email} IS NOT NULL AND ${table.subject} IS NOT NULL AND ${table.gmailMessageId} IS NOT NULL)`,
+    ),
+  ],
+);
+
+export type OutreachLogRow = typeof outreachLog.$inferSelect;
 export type LeadEmailMessage = typeof leadEmailMessages.$inferSelect;
 export type GmailConnection = typeof gmailConnections.$inferSelect;
 export type LeadEmail = typeof leadEmails.$inferSelect;

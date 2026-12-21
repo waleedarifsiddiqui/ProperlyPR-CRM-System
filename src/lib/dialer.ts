@@ -103,8 +103,9 @@ export type DockAvailability = "off" | "loading" | "checking" | "signed-out" | "
 export type UnavailableReason = "load-failed" | "timeout" | "no-answer";
 
 export interface DialedNumber {
-  leadId: string;
-  /** The organization's name, for the dock's status line. */
+  /** The lead whose number it is; null for a number the dock's own field dialled that no lead has (unit 2.14). */
+  leadId: string | null;
+  /** The organization's name (or the number), for the dock's status line. */
   label: string;
   number: string;
   at: number;
@@ -289,6 +290,26 @@ export function dockStatusLine(state: DockState, now: number): string {
       return state.reason === "no-answer"
         ? "JustCall's dialer isn't answering here. Call opens JustCall in its own window."
         : "JustCall's dialer couldn't load here. Call opens JustCall in its own window.";
+  }
+}
+
+/**
+ * Unit 2.14: why the dock's own number field can't call yet (it never opens
+ * JustCall's window), or null when it can.
+ */
+export function dockNotReadyReason(state: DockState): string | null {
+  switch (state.availability) {
+    case "ready":
+      return null;
+    case "loading":
+    case "checking":
+      return "JustCall's dialer is still connecting. Wait until it says Ready, then press Call.";
+    case "signed-out":
+      return "Sign in to JustCall in the dialer below first, then press Call.";
+    case "unavailable":
+      return "JustCall's dialer couldn't load here. Press Try again, then Call.";
+    case "off":
+      return "The dialer is off. Turn it on to call from here.";
   }
 }
 

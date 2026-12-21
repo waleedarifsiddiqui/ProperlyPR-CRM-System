@@ -235,6 +235,24 @@ A rep's call to an unassigned lead now claims it for that rep ("Assigned to <rep
 5. As an admin, mark the test lead do not call, then dial it by hand in JustCall as the rep. The timeline gets "Call received for a do-not-call lead." and Review → "Calls with do-not-call leads" lists the lead ("<rep> called (…) through JustCall, …"). Signed in as the rep, Review and the record don't show it. **Mark resolved** as the admin: the timeline says who resolved it, and the lead stays do not call.
 6. An admin's own JustCall call to an unassigned lead leaves it unassigned.
 
+### Always-on dock (unit 2.14)
+
+Every signed-in page now has a **JustCall** pill and an **Email** pill in the bottom-right corner, on computers and phones. From them a rep can call any number or email any address, with suggestions from the leads they can see; what is typed is checked against every lead first (do not call, paused, Trash, do not email, unsubscribed, another rep's lead), a lead's number or address goes on that lead's timeline exactly as from the record, and anything else is saved to **Settings → My calls and emails** (docs/architecture.md, "Always-on dock (unit 2.14)").
+
+**1. Nothing to set on `crm-app`.** No new variable. Gmail sending uses the 2.10 permission; JustCall uses the 2.6b dock and the 2.6 app link.
+
+**2. Migration.** `drizzle/0021_dock_outreach_log.sql`: one new table `outreach_log` with its foreign key to `users` (on delete set null) and two indexes; nothing existing changes, safe in Railway's pre-deploy step. A rolled-back app simply doesn't use the table.
+
+**3. Check it on staging** (a rep account signed in to JustCall in the dock on a computer and to the JustCall app on a phone, Gmail connected, a number and an address you own):
+
+1. On a computer, on Today, Organizations, a record, Review and Settings: both pills sit in the bottom-right corner and nothing on the page is hidden under them once you scroll to the end. Press `?`: the shortcuts list "c" and "e". Check dark mode too.
+2. Press the **JustCall** pill (or `c`). Type part of a test organization's name whose phone is your own number: the suggestion shows the organization, contact and number. Pick it, press **Call**: the number appears in JustCall's dialer in the dock (note whether it dials by itself or needs JustCall's call button, as in 2.6b). The record's timeline says "Call started by <you> through JustCall" (and "Assigned to <you> by their call" if it was unassigned and you are a rep).
+3. Type a second number you own that is on no lead and press **Call**: it reaches JustCall's dialer; **My calls and emails** (link in the dock, or Settings) lists it. When JustCall's webhook reports that call, it shows on Review → unmatched calls for admins, as before.
+4. Type the number of a do-not-call test lead (by hand, any format): the dock says "That number belongs to a do-not-call lead. The CRM won't call it." and nothing reaches JustCall. Its suggestion shows "Do not call" and can't be picked. As a rep, type the number of another rep's test lead: "That number belongs to a lead assigned to another rep."
+5. On an Android phone and an iPhone: tap the **JustCall** pill, pick the test organization, tap **Call**: the JustCall app opens with the number (the dock never opens a browser tab). Note what each phone does.
+6. Press the **Email** pill (or `e`). Type part of the test organization's name in To, pick it, write and **Send**: it arrives from your own properlypr.com mailbox, a copy is in your Gmail Sent folder, and the record's timeline shows "Email sent by <you>". Then send one to an address of yours that no lead has: it arrives from your mailbox and shows in **My calls and emails**. Then type a do-not-call or do-not-email test lead's address by hand: Send is refused with the reason and nothing arrives.
+7. As an admin, open Settings → **Calls and emails from the dock**: everyone's unmatched calls and emails, with who.
+
 ## Instantly webhook
 
 Unit 2.7 (docs/architecture.md, "Instantly"). Nothing to register by hand in Instantly: an admin opens Settings → Instantly on that environment and clicks "Connect webhooks". The CRM creates one subscription for every event, pointing at `AUTH_URL` + `/api/instantly/webhook`, with a secret header only that environment can check. Staging and production each connect their own. "Remove" deletes it in Instantly.

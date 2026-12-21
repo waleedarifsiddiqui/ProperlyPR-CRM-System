@@ -69,7 +69,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     <section
       aria-label="Notifications"
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:items-end sm:px-5 sm:pb-5 sm:in-data-dialer-open:pr-[calc(367px+2rem)]"
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] in-data-dialer-docked:pb-[calc(max(0.75rem,env(safe-area-inset-bottom))+3.25rem)] sm:items-end sm:px-5 sm:pb-5 sm:in-data-dialer-docked:pb-[4.25rem] sm:in-data-dialer-open:pr-[calc(367px+2rem)]"
     >
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} dismiss={dismiss} />

@@ -13,9 +13,10 @@ import { areTestRoutesEnabled } from "@/server/test-routes";
  * Shell for every signed-in section: a sidebar and a top bar (search, live
  * signal, Eastern clock) on desktop (lg and up); on phones and tablets a top
  * bar with Search and a "Menu" drawer. WorkspaceProvider adds live updates,
- * the lead slide-over, the command palette, toasts, keyboard shortcuts and,
- * on computers, the JustCall dialer dock (unit 2.6b; the e2e tests' fake
- * dialer only where the test-only routes are on, never in a production build).
+ * the lead slide-over, the command palette, toasts, keyboard shortcuts and
+ * the always-on dock for calling and email (units 2.6b, 2.10 and 2.14; the
+ * e2e tests' fake dialer only where the test-only routes are on, never in a
+ * production build).
  *
  * Sign-in gate: only approved users see the page content. Signed-out visitors
  * are sent to /sign-in (by src/proxy.ts when they have no session cookie at
@@ -66,7 +67,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             </div>
           </header>
           <DesktopTopBar />
-          <main id="main" tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
+          {/* Room at the bottom so the dock's pills (unit 2.14, bottom right on every page) never cover the last controls. */}
+          <main id="main" tabIndex={-1} className="min-w-0 flex-1 pb-16 focus:outline-none">
             <Suspense fallback={<PageSkeleton />}>
               <ApprovedOnly>{children}</ApprovedOnly>
             </Suspense>

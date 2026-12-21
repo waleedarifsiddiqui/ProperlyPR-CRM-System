@@ -282,7 +282,7 @@ export function FilterMenu({
           id={panelId}
           role="group"
           aria-label={label}
-          className="fixed inset-x-3 bottom-3 z-40 max-h-[60dvh] animate-rise overflow-y-auto rounded-panel border border-ruling bg-sheet p-2 shadow-[0_16px_40px_rgb(18_21_49/0.25)] sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-0 sm:mt-1 sm:w-64"
+          className="fixed inset-x-3 bottom-3 z-[41] max-h-[60dvh] animate-rise overflow-y-auto rounded-panel border border-ruling bg-sheet p-2 shadow-[0_16px_40px_rgb(18_21_49/0.25)] sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-0 sm:mt-1 sm:w-64"
         >
           <ul>
             {options.length === 0 ? <li className="px-2 py-2 text-sm text-copy">Nothing to filter by yet.</li> : null}

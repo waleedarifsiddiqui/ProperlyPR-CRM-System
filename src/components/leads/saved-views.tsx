@@ -118,7 +118,7 @@ export function SavedViews({ userId, basePath, params }: { userId: string; baseP
           id={panelId}
           role="group"
           aria-label="Saved views"
-          className="fixed inset-x-3 bottom-3 z-40 animate-rise rounded-panel border border-ruling bg-sheet p-3 shadow-[0_16px_40px_rgb(18_21_49/0.25)] sm:absolute sm:inset-x-auto sm:right-0 sm:bottom-auto sm:mt-1 sm:w-72"
+          className="fixed inset-x-3 bottom-3 z-[41] animate-rise rounded-panel border border-ruling bg-sheet p-3 shadow-[0_16px_40px_rgb(18_21_49/0.25)] sm:absolute sm:inset-x-auto sm:right-0 sm:bottom-auto sm:mt-1 sm:w-72"
         >
           {views.length === 0 ? (
             <p className="text-sm text-copy">No saved views yet. Set the filters you use often, then save them here.</p>

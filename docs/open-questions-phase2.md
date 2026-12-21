@@ -37,4 +37,10 @@ Kept by the orchestrator, to go through with the user when Phase 2 (2, 2b, 2c) i
 25. Instantly replies, staging steps 1–7: does the reply show once or twice (settles the `email_id` question); does the CRM's reply land in the same thread and in Unibox. (2.9)
 26. Automatic removal, staging steps 1–5: does deleting a JustCall contact remove it for every agent; then press the back-fill once per environment. (2.12)
 
-Added after this list was started are appended below.
+Added after this list was started:
+
+27. **JustCall's own keypad (2.14).** The dock's number field checks every number before calling, but the keypad inside JustCall's own frame doesn't, so a rep can still dial a do-not-call number there (an admin gets a Review item afterwards). Accept, or ask JustCall / hide their keypad if their SDK allows it?
+28. **Tablet width with both panels open (2.14).** Between 640 and 1023 px the email panel covers the dialer when both are open; minimising the email shows the dialer. Accept, or have opening one minimise the other?
+29. **Typed numbers and addresses of another rep's lead (2.14).** The dock refuses them ("That number belongs to a lead assigned to another rep.") without naming the lead. Keep, or allow the call and log it?
+30. **Dock details to confirm (2.14):** US 10-digit numbers only; a number or address that also belongs to a trashed lead is refused; an address that is only a published candidate is refused; keys C (call) and E (email); "My calls and emails" under Settings, admins see everyone's.
+31. Real-world check: the dock on staging, seven steps in `docs/deployment.md` ("Always-on dock"): phone hand-off to the JustCall app on iPhone and Android, a call and an email from Today, a refused do-not-call number.

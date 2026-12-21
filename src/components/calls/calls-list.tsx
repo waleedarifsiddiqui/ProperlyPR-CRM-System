@@ -432,7 +432,7 @@ function DateFilter({
             onChange(draftFrom || null, draftTo || null);
             setOpen(false);
           }}
-          className="fixed inset-x-3 bottom-3 z-40 animate-rise rounded-panel border border-ruling bg-sheet p-3 shadow-[0_16px_40px_rgb(18_21_49/0.25)] sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-0 sm:mt-1 sm:w-72"
+          className="fixed inset-x-3 bottom-3 z-[41] animate-rise rounded-panel border border-ruling bg-sheet p-3 shadow-[0_16px_40px_rgb(18_21_49/0.25)] sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-0 sm:mt-1 sm:w-72"
         >
           <p className="text-sm text-copy">Calls on these days, US Eastern time.</p>
           <div className="mt-2 grid grid-cols-2 gap-2">

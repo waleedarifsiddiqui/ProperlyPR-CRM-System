@@ -198,8 +198,10 @@ test("Call on Today's Next up, the record and the slide-over hands JustCall the 
   await expect(nextUp.locator('[data-contact="phone"]')).toHaveText(formatted(phone));
   await expect(page.locator('a[href^="tel:"]')).toHaveCount(0);
   if (!desktop) {
-    // Phones keep the JustCall app: no dock at all.
-    await expect(page.locator("[data-dialer-dock], [data-dialer-pill]")).toHaveCount(0);
+    // Phones keep the JustCall app: no embedded JustCall dialer. Since unit 2.14 the dock's pill is
+    // there too (it opens a number field that also opens the app), but no dialer frame and no open dock.
+    await expect(page.locator("[data-fake-justcall-dialer], [data-dialer-dock]")).toHaveCount(0);
+    await expect(page.locator("[data-dialer-pill]")).toHaveAttribute("data-dialer-pill", "app");
   }
   await expectNoHorizontalOverflow(page);
   await callThrough(page, nextUp, phone, testInfo);

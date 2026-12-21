@@ -80,6 +80,8 @@ Same-instant races (two people acting on the same number within the same second)
 | A replaced stand-in counts as an added email in the "Check Instantly" toast. | 2.9 |
 | Removal jobs run after the response through `after()`, which is best-effort: a deploy or restart can leave rows on "Being removed". Settings → Leaving outreach → "Queue removals for existing blocked leads" restarts them; check it after each deploy. | 2.12 |
 | A concurrent unsubscribe and a queued removal for the same lead can leave a duplicate timeline line; a removal event refreshes an open record twice. | 2.12 |
+| JustCall's own keypad inside its frame can dial any number without the CRM's checks (the dock's field does check). A do-not-call call made that way still raises an admin Review item through the webhook (2.11). | 2.6b, 2.14 |
+| A lead given a number at the same instant as an unmatched dock call or email to it leaves an unmatched row in "My calls and emails". | 2.14 |
 
 ## UI and layout
 
@@ -88,6 +90,7 @@ Same-instant races (two people acting on the same number within the same second)
 | `/interested`'s Rep column does not wrap a long name with no spaces; long unbroken words in an organization name make the page about 25 px too wide at 1366 px. Real names are short, so it has not shown in use. | 2.4d, 2.7 |
 | Rows written in one transaction share a timestamp, so a call's do-not-call note and its disposition row can show in either order. | 2.2 |
 | The Interested table overflows sideways on desktop when a rep's display name is one long unbroken string (same fragility as the organization-name and Rep-column cases). | 2.10 |
+| At 640–1023 px with the dialer and the email both open, the compose panel covers the dialer; minimise the email. | 2.10, 2.14 |
 
 ## Not verified against the real service
 
@@ -101,6 +104,7 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | Instantly: the custom Authorization header sent on every delivery; real payload fields and timestamp format; `reply_text` line breaks; whether a "stop" reply also arrives as `lead_unsubscribed`; the retry policy; `leads/list` with `contacts` matching by address; what `DELETE /leads/{id}` removes; `/leads/add` counts for a lead already in the campaign; `custom_variables` accepted as sent; `website` taking a bare domain; the campaign list returning every status. | 2.7, 2.8 |
 | Real Postgres: advisory locks, `FOR UPDATE` order and deadlocks under concurrent load; multi-instance live delivery of paused-lead events; `live:smoke` against staging; a Server Action on one instance reaching another. Migrations 0001–0015 have applied cleanly on staging. | 1.10, 2.4b, 2.4d |
 | A real Excel Windows-1252 CSV file; `db:wipe` against real Postgres. | 1.4, 1.8 |
+| Dock: the JustCall frame and the `justcall://` hand-off on iOS and Android; tablet widths in app mode. | 2.14 |
 | JustCall: whether deleting a contact by id removes a contact created with `across_team: true` for every agent (JustCall's docs say "only for the associated agent"); the real JustCall and Instantly delete responses; migration 0020 on real Postgres. | 2.12 |
 | Instantly replies: the real `GET /emails` item shape for a campaign (`lead`, `eaccount`, `ue_type`, `thread_id`, `body`); whether the delivery's `email_id` is the reply's id or the replied email's; the `POST /emails/reply` success body and its `send_outcome_unknown` answer; `email_list` on the campaign list; whether Instantly's list ever lags its webhook. | 2.9 |
 | Instantly add: `/leads/add` counts for a lead already in the campaign; whether the `custom_variables` keys are accepted; `website` as a bare domain; whether the campaign list returns campaigns of every status. (`campaigns:read` on the key was verified by the orchestrator on 2026-12-20.) | 2.8 |
@@ -113,6 +117,7 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | Next's `agentRules` / `agentUpgrade` are off. | 1.1 |
 | The e2e stub sign-in renames users to their address's local part, so tests create their own reps. | 1.6 |
 | Ctrl+C in `npm run test:watch` through the Vitest launcher is unverified. | 2.4d |
+| `click-to-call.spec.ts:297` flakes on the phone project when the slide-over is slow on the dev server's first compile; passes on rerun. | 2.14 |
 | `organization.spec.ts:104` [desktop] failed once in a full e2e run (a status-change toast never appeared) and passed 33/33 alone; treated as flaky. | 2.12 |
 | `click-to-call.spec.ts` and `justcall-export.spec.ts` open the slide-over with a click pattern that can retry onto a covered row when the sheet takes over 2 s on the phone project; 2.11's spec got an `openSheet` helper, the older specs did not. | 2.11 |
 | The `next dev` badge covers the phone compose panel's Send button in e2e runs; the spec clicks the button's left edge (no badge in production). | 2.10 |

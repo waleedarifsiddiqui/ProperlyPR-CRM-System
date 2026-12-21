@@ -2,9 +2,10 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { DialerDockProvider } from "@/components/dialer/dialer-dock";
-import { EmailComposerProvider } from "@/components/email/email-composer";
+import { DialerDockProvider, useDialerDock, type DockStore } from "@/components/dialer/dialer-dock";
+import { EmailComposerProvider, useEmailComposer, type ComposerStore } from "@/components/email/email-composer";
 import { LeadSlideOver } from "@/components/leads/lead-slide-over";
+import { DOCK_KEYS } from "@/lib/dock";
 import { CommandPalette } from "./command-palette";
 import { LiveProvider } from "./live";
 import { ShortcutsSheet } from "./shortcuts-sheet";
@@ -21,6 +22,7 @@ import { ToastProvider } from "./toasts";
  *   Ctrl/Cmd+K or /   search
  *   g then t / o / i / b   Today / Organizations / Interested leads / the board
  *   ?                 the shortcuts sheet
+ *   c / e             the always-on dock (unit 2.14): call a number / write an email
  */
 
 interface WorkspaceContextValue {
@@ -66,6 +68,9 @@ export function WorkspaceProvider({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const pushedLead = useRef(false);
+  // The dock and the compose panel live below this provider; their stores reach the shortcuts through these.
+  const dockRef = useRef<DockStore | null>(null);
+  const composerRef = useRef<ComposerStore | null>(null);
 
   const openLead = useCallback((leadId: string) => {
     const url = new URL(window.location.href);
@@ -122,6 +127,13 @@ export function WorkspaceProvider({
       } else if (event.key === "?") {
         event.preventDefault();
         setShortcutsOpen(true);
+      } else if (event.key === DOCK_KEYS.call && dockRef.current) {
+        // Unit 2.14: the always-on dock (src/lib/dock.ts, DOCK_KEYS).
+        event.preventDefault();
+        dockRef.current.openToDial();
+      } else if (event.key === DOCK_KEYS.email && composerRef.current) {
+        event.preventDefault();
+        composerRef.current.openNew();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -138,6 +150,7 @@ export function WorkspaceProvider({
           {/* The email compose panel (unit 2.10) lives here too, so a draft survives moving between pages. */}
           <EmailComposerProvider>
             <WorkspaceContext.Provider value={value}>
+              <DockHandles dockRef={dockRef} composerRef={composerRef} />
               {children}
               <Suspense fallback={null}>
                 <SlideOverHost onClose={closeLead} />
@@ -150,6 +163,23 @@ export function WorkspaceProvider({
       </LiveProvider>
     </ToastProvider>
   );
+}
+
+/** Hands the dock's and the compose panel's stores up to the keyboard shortcuts. Renders nothing. */
+function DockHandles({
+  dockRef,
+  composerRef,
+}: {
+  dockRef: React.RefObject<DockStore | null>;
+  composerRef: React.RefObject<ComposerStore | null>;
+}) {
+  const dock = useDialerDock();
+  const composer = useEmailComposer();
+  useEffect(() => {
+    dockRef.current = dock;
+    composerRef.current = composer;
+  }, [dock, composer, dockRef, composerRef]);
+  return null;
 }
 
 /** Shows the slide-over for ?lead=<id>. Reads search params, so it sits in <Suspense>. */

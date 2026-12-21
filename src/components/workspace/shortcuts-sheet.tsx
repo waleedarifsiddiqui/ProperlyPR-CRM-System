@@ -9,6 +9,8 @@ const SHORTCUTS: { keys: string[]; what: string }[] = [
   { keys: ["g", "o"], what: "Go to Organizations" },
   { keys: ["g", "i"], what: "Go to Interested leads" },
   { keys: ["g", "b"], what: "Go to the pipeline board" },
+  { keys: ["c"], what: "Call a number (the JustCall dock)" },
+  { keys: ["e"], what: "Write an email" },
   { keys: ["?"], what: "Show these shortcuts" },
   { keys: ["Esc"], what: "Close a sheet or the search" },
 ];

@@ -1,8 +1,15 @@
 "use client";
 
 import { createContext, startTransition, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import Link from "next/link";
+import { createPortal } from "react-dom";
+import { dockComposeInfoAction, sendDockEmailAction } from "@/app/actions/dock";
 import { emailComposeInfoAction, sendLeadEmailAction } from "@/app/actions/email";
 import { instantlyReplyInfoAction, sendInstantlyReplyAction } from "@/app/actions/instantly-replies";
+import { useDockPills } from "@/components/dialer/dialer-dock";
+import { DockSearchField } from "@/components/dock/dock-search";
+import { HISTORY_HREF } from "@/components/dock/dial-entry";
+import { ADDRESS_INPUT_ERROR, parseAddressInput, type DockEmailSent, type DockSuggestion } from "@/lib/dock";
 import {
   BODY_MAX,
   checkDraft,
@@ -55,13 +62,28 @@ import { useToast } from "@/components/workspace/toasts";
  * it, the subject is "Re: …"; sending is `sendInstantlyReplyAction` with a key
  * made when the draft starts, so pressing Send again after a lost answer
  * never sends twice. No Google step: Instantly sends it.
+ *
+ * Unit 2.14 (the always-on dock; docs/done/dock.md): the "Email" pill is on
+ * every signed-in page, in the dock's row next to the JustCall pill. With no
+ * draft it starts a new email (`dock: true`, no lead yet) whose To is a
+ * field with suggestions (src/components/dock/dock-search.tsx). Picking a
+ * lead ties the draft to it, and from then on it is exactly the record's
+ * email (`emailComposeInfoAction`, `sendLeadEmailAction`); "Change" unties
+ * it. An address typed by hand is sent with `sendDockEmailAction`, which
+ * checks it against every lead first, sends a lead's address through that
+ * lead's own path, and saves an address no lead has to "My calls and
+ * emails". Always from the person's own Gmail; Instantly isn't offered here.
+ * "e" (when not typing) opens it.
  */
 
 export interface ComposeTarget {
-  leadId: string;
+  /** The lead; null for a new email from the dock to an address typed by hand (unit 2.14). */
+  leadId: string | null;
   organizationName: string;
   toName: string | null;
   toEmail: string;
+  /** Unit 2.14: started from the dock's Email pill, so To can be changed. */
+  dock?: boolean;
   /** Unit 2.9: answering a received Instantly email instead of a new email from the person's Gmail. */
   reply?: {
     messageId: string;
@@ -91,17 +113,32 @@ function isDirty(compose: { subject: string; body: string; initialSubject: strin
   return Boolean(compose.body.trim() || (compose.subject.trim() && compose.subject.trim() !== compose.initialSubject.trim()));
 }
 
+/** Who a draft is to, for its title and pill: the organization, else the address, else "New email". */
+function draftLabel(target: ComposeTarget): string {
+  return target.organizationName || target.toEmail.trim() || "New email";
+}
+
+/** Unit 2.14: a new email from the dock, to nobody yet. */
+const NEW_DOCK_TARGET: ComposeTarget = { leadId: null, organizationName: "", toName: null, toEmail: "", dock: true };
+
 /** What "Email" uses: one per workspace, never replaced. */
 export class ComposerStore {
   private opener: (target: ComposeTarget) => void = () => {};
+  private newOpener: () => void = () => {};
 
-  setOpener(opener: (target: ComposeTarget) => void) {
+  setOpener(opener: (target: ComposeTarget) => void, newOpener: () => void) {
     this.opener = opener;
+    this.newOpener = newOpener;
   }
 
   /** Opens the panel for this lead (or brings back the unfinished draft to another lead, and says so). */
   open(target: ComposeTarget) {
     this.opener(target);
+  }
+
+  /** Unit 2.14: the dock's Email pill and the "e" key: the draft there is, else a new email to anyone. */
+  openNew() {
+    this.newOpener();
   }
 }
 
@@ -137,7 +174,7 @@ function takeDraft(): SavedDraft | null {
     window.sessionStorage.removeItem(DRAFT_KEY);
     if (!raw) return null;
     const draft = JSON.parse(raw) as SavedDraft;
-    if (!draft?.target?.leadId || Date.now() - draft.savedAt > DRAFT_TTL_MS) return null;
+    if (!draft?.target || (!draft.target.leadId && !draft.target.dock) || Date.now() - draft.savedAt > DRAFT_TTL_MS) return null;
     return { ...draft, subject: String(draft.subject ?? ""), body: String(draft.body ?? "") };
   } catch {
     return null;
@@ -176,6 +213,7 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
   const [compose, setCompose] = useState<Compose | null>(null);
   const composeRef = useRef(compose);
   const toast = useToast();
+  const pills = useDockPills();
   useEffect(() => {
     composeRef.current = compose;
   });
@@ -200,7 +238,8 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
       }
       let result: Awaited<ReturnType<typeof emailComposeInfoAction>>;
       try {
-        result = await emailComposeInfoAction(target.leadId);
+        // Unit 2.14: a new email from the dock with no lead picked asks only who it is from.
+        result = target.leadId ? await emailComposeInfoAction(target.leadId) : await dockComposeInfoAction();
       } catch {
         result = { ok: false, error: "The email couldn't be started. Check your connection and try again." };
       }
@@ -235,22 +274,56 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
   );
 
   useEffect(() => {
-    store.setOpener((target) => {
-      const current = composeRef.current;
-      if (current && sameTarget(current.target, target)) {
-        setCompose({ ...current, minimised: false, focusKey: current.focusKey + 1 });
-        return;
-      }
-      if (current && isDirty(current)) {
-        // One email at a time: an unfinished draft to someone else comes back first.
-        setCompose({ ...current, minimised: false, focusKey: current.focusKey + 1 });
-        toast({ message: `Send or discard your email to ${current.target.organizationName} first.`, tone: "error" });
-        return;
-      }
-      begin(target);
-    });
-    return () => store.setOpener(() => {});
+    store.setOpener(
+      (target) => {
+        const current = composeRef.current;
+        if (current && sameTarget(current.target, target)) {
+          setCompose({ ...current, minimised: false, focusKey: current.focusKey + 1 });
+          return;
+        }
+        if (current && isDirty(current)) {
+          // One email at a time: an unfinished draft to someone else comes back first.
+          setCompose({ ...current, minimised: false, focusKey: current.focusKey + 1 });
+          const to = current.target.organizationName || current.target.toEmail.trim();
+          toast({ message: to ? `Send or discard your email to ${to} first.` : "Send or discard your new email first.", tone: "error" });
+          return;
+        }
+        begin(target);
+      },
+      () => {
+        // Unit 2.14: the Email pill and "e": the draft there is, or a new one to anyone.
+        const current = composeRef.current;
+        if (current) setCompose({ ...current, minimised: false, focusKey: current.focusKey + 1 });
+        else begin(NEW_DOCK_TARGET);
+      },
+    );
+    return () => store.setOpener(() => {}, () => {});
   }, [store, begin, toast]);
+
+  /** Unit 2.14: the dock's To field. Typing unties the draft from a lead; picking ties it to one. */
+  const retarget = useCallback(
+    (next: ComposeTarget) => {
+      setCompose((current) => {
+        if (!current) return current;
+        const keepSender = current.info ? { ...current.info, leadId: "", organizationName: "", toName: null, toEmail: "", blocked: null } : null;
+        if (next.leadId) {
+          // Exactly the record's email from here: the lead's own compose info (why the server would refuse, if it would).
+          return { ...current, target: next, info: null, phase: { kind: "loading" }, notice: null };
+        }
+        return {
+          ...current,
+          target: next,
+          info: keepSender,
+          phase: keepSender ? (current.phase.kind === "sending" || current.phase.kind === "connecting" ? current.phase : { kind: "ready" }) : current.phase,
+        };
+      });
+      // A picked lead loads its own info; going back to an address keeps the sender's (asked again only if
+      // the lead's hadn't arrived). Typing an address asks nothing: the first load is in flight or done.
+      const before = composeRef.current;
+      if (next.leadId || (before?.target.leadId && !before.info)) load(next);
+    },
+    [load],
+  );
 
   // Back from Google (the result cookie): reopen the kept draft and say how it went. Read once:
   // the cookie is cleared at once, so React running this twice in development finds nothing the second time.
@@ -340,22 +413,37 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
       update({ phase: { kind: "error", message: checked.error, refusal: "error" } });
       return;
     }
+    const leadId = current.target.leadId;
+    // Unit 2.14: an address typed by hand in the dock; the server checks it against every lead.
+    const typed = leadId ? null : parseAddressInput(current.target.toEmail);
+    if (!leadId && !typed) {
+      update({ phase: { kind: "error", message: ADDRESS_INPUT_ERROR, refusal: "error" } });
+      return;
+    }
     if (!current.info.connected) {
       connect();
       return;
     }
-    const leadId = current.target.leadId;
     update({ phase: { kind: "sending" }, notice: null, confirmDiscard: false });
     startTransition(async () => {
-      let result: Awaited<ReturnType<typeof sendLeadEmailAction>>;
+      let result: Awaited<ReturnType<typeof sendDockEmailAction>> | Awaited<ReturnType<typeof sendLeadEmailAction>>;
       try {
-        result = await sendLeadEmailAction(leadId, checked.draft);
+        result = leadId ? await sendLeadEmailAction(leadId, checked.draft) : await sendDockEmailAction({ to: typed!, ...checked.draft });
       } catch {
         result = { ok: false, error: "The email may not have been sent: the connection dropped. Check your Gmail Sent folder before sending again.", refusal: "error" };
       }
       if (result.ok) {
         setCompose((now) => (now && now.target.leadId === leadId && !now.target.reply ? null : now));
-        toast({ message: `Email sent to ${result.data.toEmail} from your Gmail.` });
+        // Unit 2.14: where a dock email went (a lead's timeline, or the person's own history); undefined from the record.
+        const matched = (result.data as Partial<DockEmailSent>).matched;
+        toast({
+          message:
+            matched === null
+              ? `Email sent to ${result.data.toEmail} from your Gmail. It isn't on any lead, so it's saved to My calls and emails.`
+              : matched
+                ? `Email sent to ${result.data.toEmail} from your Gmail. It's on ${matched.organizationName}'s timeline.`
+                : `Email sent to ${result.data.toEmail} from your Gmail.`,
+        });
         return;
       }
       const { error, refusal } = result;
@@ -373,7 +461,9 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
       {compose ? (
         <ComposePanel
           compose={compose}
+          pills={pills}
           onChange={update}
+          onRetarget={retarget}
           onSend={send}
           onConnect={connect}
           onRetryLoad={() => {
@@ -382,8 +472,34 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
           }}
           onClose={() => setCompose(null)}
         />
+      ) : pills ? (
+        // Unit 2.14: the Email pill is always there; with no draft it starts a new email to anyone.
+        createPortal(<NewEmailPill onOpen={() => store.openNew()} />, pills)
       ) : null}
     </ComposerContext.Provider>
+  );
+}
+
+const PILL_CLASS =
+  "pointer-events-auto order-1 inline-flex min-h-11 max-w-full min-w-0 animate-rise items-center gap-2 rounded-full border border-ruling bg-sheet px-4 text-sm font-semibold text-carbon shadow-[0_6px_20px_rgb(18_21_49/0.22)] hover:bg-wash";
+
+function NewEmailPill({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label="Write an email"
+      aria-keyshortcuts="e"
+      title="Write an email (E)"
+      data-email-pill="new"
+      className={PILL_CLASS}
+    >
+      <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+        <rect x="2" y="3.5" width="12" height="9" rx="1.5" />
+        <path d="m2.5 4.5 5.5 4.3 5.5-4.3" />
+      </svg>
+      <span>Email</span>
+    </button>
   );
 }
 
@@ -421,7 +537,7 @@ function statusLine(compose: Compose): { text: string; tone: "plain" | "good" | 
   }
   if (phase.kind === "sending") return { text: `Sending from ${info?.fromEmail ?? "your Gmail"}…`, tone: "plain" };
   if (phase.kind === "connecting") return { text: "Opening Google… your draft is kept.", tone: "plain" };
-  if (phase.kind === "loading") return { text: "Checking this lead and your Gmail…", tone: "plain" };
+  if (phase.kind === "loading") return { text: target.leadId ? "Checking this lead and your Gmail…" : "Checking your Gmail…", tone: "plain" };
   if (info?.blocked) return { text: info.blocked, tone: "bad" };
   if (notice) return { text: notice.text, tone: notice.tone };
   if (info && !info.connected) {
@@ -430,19 +546,31 @@ function statusLine(compose: Compose): { text: string; tone: "plain" | "good" | 
       tone: "plain",
     };
   }
+  if (!target.leadId) {
+    return {
+      text: "Type an address, or a name or organization to pick a lead. Sends from your own Google Workspace mailbox; to a lead, it goes on the lead's timeline.",
+      tone: "plain",
+    };
+  }
   return { text: "Sends from your own Google Workspace mailbox. A copy goes to your Gmail Sent folder.", tone: "plain" };
 }
 
 function ComposePanel({
   compose,
+  pills,
   onChange,
+  onRetarget,
   onSend,
   onConnect,
   onRetryLoad,
   onClose,
 }: {
   compose: Compose;
+  /** The dock's pill row (unit 2.14), where the minimised pill goes. */
+  pills: HTMLElement | null;
   onChange: (patch: Partial<Compose>) => void;
+  /** Unit 2.14: the dock's To field changed who the draft is to. */
+  onRetarget: (target: ComposeTarget) => void;
   onSend: () => void;
   onConnect: () => void;
   onRetryLoad: () => void;
@@ -452,6 +580,7 @@ function ComposePanel({
   const subjectRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const pillRef = useRef<HTMLButtonElement>(null);
+  const toRef = useRef<HTMLInputElement>(null);
   const { target, info, replyInfo, phase, minimised } = compose;
   const reply = target.reply ?? null;
   const busy = phase.kind === "sending" || phase.kind === "connecting";
@@ -463,6 +592,9 @@ function ComposePanel({
   const toLabel = (reply ? replyInfo?.toName : info?.toName) ?? target.toName;
   const toEmail = (reply ? replyInfo?.toEmail : info?.toEmail) ?? target.toEmail;
   const what = reply ? "Reply" : "Email";
+  // Unit 2.14: a draft started from the dock, To not yet a lead (typed by hand, or empty).
+  const freeTo = Boolean(target.dock && !target.leadId && !reply);
+  const title = freeTo && !target.toEmail.trim() ? "New email" : `${what} to ${draftLabel(target)}`;
 
   // The cursor goes to Subject when the panel opens (or to the message once there is a subject).
   // The fields are disabled while the lead and the Gmail connection load, so this runs again
@@ -472,6 +604,11 @@ function ComposePanel({
   useEffect(() => {
     if (minimised) {
       if (!wasMinimised.current) pillRef.current?.focus();
+    } else if (freeTo) {
+      // Unit 2.14: a new email from the dock starts in To, and Gmail's answer arriving while the person
+      // types there never moves the cursor away; once they are in Subject or the message, it stays there.
+      const active = document.activeElement;
+      if (active !== subjectRef.current && active !== bodyRef.current) toRef.current?.focus({ preventScroll: true });
     } else if (ready) {
       const field = compose.subject.trim() ? bodyRef.current : subjectRef.current;
       field?.focus({ preventScroll: true });
@@ -516,7 +653,8 @@ function ComposePanel({
         aria-modal="false"
         aria-labelledby={titleId}
         data-email-composer={minimised ? "minimised" : "open"}
-        data-email-lead={target.leadId}
+        data-email-lead={target.leadId ?? undefined}
+        data-email-dock={target.dock ? (target.leadId ? "lead" : "address") : undefined}
         data-email-phase={phase.kind}
         data-email-channel={reply ? "instantly" : "gmail"}
         onKeyDown={onKeyDown}
@@ -527,7 +665,7 @@ function ComposePanel({
         <div className="flex items-center gap-2 border-b border-ruling py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] pr-1.5 pl-3">
           <Dot compose={compose} />
           <h2 id={titleId} className="min-w-0 flex-1 truncate text-sm font-semibold">
-            {what} to {target.organizationName}
+            {title}
           </h2>
           <button
             type="button"
@@ -576,7 +714,7 @@ function ComposePanel({
 
         <form
           className="flex min-h-0 flex-1 flex-col"
-          aria-label={`${what} to ${target.organizationName}`}
+          aria-label={title}
           onSubmit={(event) => {
             event.preventDefault();
             if (needsGoogle) onConnect();
@@ -610,14 +748,58 @@ function ComposePanel({
                 )}
               </dd>
             </div>
-            <div className="flex min-w-0 items-baseline gap-3 px-3 py-2">
-              <dt className="w-14 shrink-0 text-sm text-copy">To</dt>
-              <dd className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2" data-email-to>
-                {toLabel ? <span className="font-semibold">{toLabel}</span> : null}
-                <span className="break-all">{toEmail}</span>
-                <span className="text-xs text-copy">{reply ? "the address in this conversation" : "the lead's working email"}</span>
-              </dd>
-            </div>
+            {freeTo ? (
+              // Unit 2.14: any address, or a lead picked from the suggestions.
+              <div className="flex min-w-0 items-center gap-3 px-3">
+                <dt className="w-14 shrink-0 text-sm text-copy">To</dt>
+                <dd className="flex min-w-0 flex-1" data-email-to>
+                  <DockSearchField
+                    channel="email"
+                    name="to"
+                    label="To: an address, or a lead's name or organization"
+                    placeholder="Address, organization or name"
+                    value={target.toEmail}
+                    picked={false}
+                    inputRef={toRef}
+                    readOnly={busy}
+                    onChange={(value) => {
+                      onRetarget({ ...NEW_DOCK_TARGET, toEmail: value });
+                      if (phase.kind === "error" && phase.refusal === "error") onChange({ phase: info ? { kind: "ready" } : phase });
+                    }}
+                    onPick={(s: DockSuggestion) =>
+                      onRetarget({
+                        leadId: s.leadId,
+                        organizationName: s.organizationName,
+                        toName: s.personName,
+                        toEmail: s.workingEmail ?? "",
+                        dock: true,
+                      })
+                    }
+                  />
+                </dd>
+              </div>
+            ) : (
+              <div className="flex min-w-0 items-baseline gap-3 px-3 py-2">
+                <dt className="w-14 shrink-0 text-sm text-copy">To</dt>
+                <dd className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2" data-email-to>
+                  {toLabel ? <span className="font-semibold">{toLabel}</span> : null}
+                  <span className="break-all">{toEmail}</span>
+                  <span className="text-xs text-copy">
+                    {reply ? "the address in this conversation" : target.dock ? `${target.organizationName}'s working email` : "the lead's working email"}
+                  </span>
+                  {target.dock && !busy ? (
+                    <button
+                      type="button"
+                      onClick={() => onRetarget({ ...NEW_DOCK_TARGET })}
+                      data-email-change-to
+                      className="min-h-9 rounded-chip px-2 text-sm font-semibold text-copy underline underline-offset-2 hover:text-carbon"
+                    >
+                      Change
+                    </button>
+                  ) : null}
+                </dd>
+              </div>
+            )}
           </dl>
 
           <label className="flex min-w-0 items-center gap-3 border-b border-ruling px-3">
@@ -665,8 +847,26 @@ function ComposePanel({
           <div className="flex flex-wrap items-center gap-2 border-t border-ruling px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
             <span className="hidden min-w-0 flex-1 text-xs text-copy sm:block">
               {needsGoogle ? "Your draft is kept while Google asks." : "Ctrl+Enter to send · Esc to minimise"}
+              {target.dock ? (
+                <>
+                  {" · "}
+                  <Link href={HISTORY_HREF} className="font-semibold underline underline-offset-2 hover:text-carbon">
+                    My calls and emails
+                  </Link>
+                </>
+              ) : null}
             </span>
-            <span className="min-w-0 flex-1 sm:hidden" />
+            <span className="min-w-0 flex-1 sm:hidden">
+              {target.dock ? (
+                <Link
+                  href={HISTORY_HREF}
+                  onClick={() => onChange({ minimised: true })}
+                  className="text-xs font-semibold text-copy underline underline-offset-2"
+                >
+                  My calls and emails
+                </Link>
+              ) : null}
+            </span>
             <button
               type="button"
               onClick={discard}
@@ -701,20 +901,24 @@ function ComposePanel({
         </form>
       </section>
 
-      {minimised ? (
-        <button
-          ref={pillRef}
-          type="button"
-          onClick={() => onChange({ minimised: false, focusKey: compose.focusKey + 1 })}
-          aria-label={`${what} to ${target.organizationName} (minimised): open`}
-          data-email-pill={phase.kind}
-          className={`fixed right-3 bottom-3 z-[41] inline-flex min-h-11 max-w-[calc(100vw-1.5rem)] animate-rise items-center gap-2 rounded-full border border-ruling bg-sheet px-4 text-sm font-semibold text-carbon shadow-[0_6px_20px_rgb(18_21_49/0.22)] hover:bg-wash ${placement}`}
-        >
-          <Dot compose={compose} />
-          <span>{what}</span>
-          <span className="truncate font-normal text-copy">{phase.kind === "sending" ? "Sending…" : target.organizationName}</span>
-        </button>
-      ) : null}
+      {/* Minimised: a pill in the dock's row (unit 2.14), next to the JustCall pill. */}
+      {minimised && pills
+        ? createPortal(
+            <button
+              ref={pillRef}
+              type="button"
+              onClick={() => onChange({ minimised: false, focusKey: compose.focusKey + 1 })}
+              aria-label={`${title} (minimised): open`}
+              data-email-pill={phase.kind}
+              className={PILL_CLASS}
+            >
+              <Dot compose={compose} />
+              <span className="shrink-0">{what}</span>
+              <span className="truncate font-normal text-copy">{phase.kind === "sending" ? "Sending…" : freeTo && !target.toEmail.trim() ? "New" : draftLabel(target)}</span>
+            </button>,
+            pills,
+          )
+        : null}
     </>
   );
 }

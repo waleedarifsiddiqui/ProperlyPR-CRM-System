@@ -125,6 +125,52 @@ function reconnectFor(error: GoogleApiError): GmailReconnectError | null {
 }
 
 /**
+ * Gmail's `users.messages.send` as `userId`, with one retry on a refused
+ * access token (revoked early) with a fresh one. Shared by the record's email
+ * and the dock's email to an address no lead has (unit 2.14).
+ */
+export async function sendThroughGmail(
+  reader: Tx,
+  userId: string,
+  client: GoogleClient,
+  accessToken: string,
+  raw: string,
+  now: () => number,
+): Promise<{ id: string; threadId: string | null }> {
+  try {
+    return await client.sendMessage(accessToken, raw);
+  } catch (error) {
+    if (!(error instanceof GoogleApiError) || error.kind !== "unauthorized") throw error;
+    const fresh = await gmailAccessToken(reader, userId, client, { force: true, now: now() });
+    return client.sendMessage(fresh, raw);
+  }
+}
+
+/**
+ * After a send failed (the transaction rolled back, nothing recorded): a
+ * permission Google no longer accepts is forgotten and the person is asked to
+ * connect again; a timeout says to check the Sent folder; anything else is
+ * thrown as it is.
+ */
+export async function rethrowFailedSend(db: Database, userId: string, error: unknown): Promise<never> {
+  if (error instanceof GoogleApiError) {
+    const reconnect = reconnectFor(error);
+    if (reconnect) {
+      await forgetGmailConnection(db, userId);
+      throw reconnect;
+    }
+    if (error.kind === "timeout") {
+      throw new GoogleApiError(
+        "timeout",
+        "Gmail didn't answer in time, so the CRM didn't record this email. Check your Gmail Sent folder before sending it again.",
+      );
+    }
+  }
+  if (error instanceof GmailReconnectError) await forgetGmailConnection(db, userId);
+  throw error;
+}
+
+/**
  * Sends one email to the lead from the person's own Gmail (see the module
  * comment). Throws NotFoundError, InvalidInputError, DoNotCallError (and
  * OutreachPausedError), DoNotEmailError (and AddressUnsubscribedError),
@@ -151,7 +197,7 @@ export async function sendLeadEmail(leadId: string, draft: { subject?: unknown; 
   if (!(await hasGmailConnection(db, user.id))) throw new GmailNotConnectedError();
 
   // 3. The access token, outside the transaction (a refresh is a Google call).
-  let accessToken = await gmailAccessToken(db, user.id, client, { now: now() });
+  const accessToken = await gmailAccessToken(db, user.id, client, { now: now() });
 
   // 4. Under the lead's lock: the checks that count, the timeline row, Gmail, Gmail's ids.
   let outcome;
@@ -194,15 +240,7 @@ export async function sendLeadEmail(leadId: string, draft: { subject?: unknown; 
         },
       }));
 
-      let sent: { id: string; threadId: string | null };
-      try {
-        sent = await client.sendMessage(accessToken, raw);
-      } catch (error) {
-        if (!(error instanceof GoogleApiError) || error.kind !== "unauthorized") throw error;
-        // The stored access token was refused (revoked early): once more with a fresh one.
-        accessToken = await gmailAccessToken(tx, user.id, client, { force: true, now: now() });
-        sent = await client.sendMessage(accessToken, raw);
-      }
+      const sent = await sendThroughGmail(tx, user.id, client, accessToken, raw, now);
 
       const sentAt = new Date(now());
       await tx.insert(leadEmails).values({
@@ -223,21 +261,7 @@ export async function sendLeadEmail(leadId: string, draft: { subject?: unknown; 
       return { applied, toEmail, sentAt };
     });
   } catch (error) {
-    if (error instanceof GoogleApiError) {
-      const reconnect = reconnectFor(error);
-      if (reconnect) {
-        await forgetGmailConnection(db, user.id);
-        throw reconnect;
-      }
-      if (error.kind === "timeout") {
-        throw new GoogleApiError(
-          "timeout",
-          "Gmail didn't answer in time, so the CRM didn't record this email. Check your Gmail Sent folder before sending it again.",
-        );
-      }
-    }
-    if (error instanceof GmailReconnectError) await forgetGmailConnection(db, user.id);
-    throw error;
+    return rethrowFailedSend(db, user.id, error);
   }
 
   // 5. Committed: sent and recorded. A failed publish only costs open screens the live update.
