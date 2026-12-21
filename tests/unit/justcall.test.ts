@@ -556,8 +556,12 @@ describe("do not call", () => {
     expect(rows[1].note).toBe("Call received for a do-not-call lead. JustCall call by Sehar.");
     expect(events).toHaveLength(2);
     expect((events[1] as LeadChangeEvent).lead.doNotCall).toBe(true);
-    // No new review reason for it (not decided by the user).
-    expect(await reviewFor(id)).toHaveLength(0);
+    // Unit 2.11 (done rule phase2-followups.md 2): it also goes on Review, once, for admins.
+    const items = await reviewFor(id);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ reason: "dnc_call", leadId: lead.id, resolvedAt: null });
+    // A do-not-call lead is never claimed, though Sehar is a rep and it has no rep.
+    expect(after.assignedRepId).toBeNull();
   });
 
   it("nothing from JustCall can clear the flag: not a disposition, and not the clear option", async () => {

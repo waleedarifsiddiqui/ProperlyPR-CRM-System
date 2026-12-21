@@ -21,7 +21,15 @@ import { loadCallChange } from "./call-audience";
 import { NotFoundError } from "./errors";
 import { publishCallChanged } from "./events";
 import { displayName } from "./lead-summary";
-import { applyLeadChangeInTx, JUSTCALL_ACTOR, publishAppliedChange, type Actor, type LeadChange, type Tx } from "./leads";
+import {
+  applyLeadChangeInTx,
+  claimLeadByCallInTx,
+  JUSTCALL_ACTOR,
+  publishAppliedChange,
+  type Actor,
+  type LeadChange,
+  type Tx,
+} from "./leads";
 
 /**
  * JustCall webhook (unit 2.1; docs/architecture.md, "JustCall").
@@ -58,8 +66,10 @@ import { applyLeadChangeInTx, JUSTCALL_ACTOR, publishAppliedChange, type Actor, 
  *    `applyLeadChangeInTx` as `JUSTCALL_ACTOR` (timeline source "justcall",
  *    no author), so the change is published live exactly like a manual one.
  *    Do-not-call stays sticky: nothing here can clear it. A call to a lead
- *    that is already do-not-call is recorded with a timeline note. The lead's
- *    rep is never changed here. `applyCallToLead` is that step on its own, so
+ *    that is already do-not-call is recorded with a timeline note and (unit
+ *    2.11) a `dnc_call` Review item for admins. The lead's rep is never
+ *    changed here, except that a rep's call to a lead with no rep claims it
+ *    for that rep (unit 2.11). `applyCallToLead` is that step on its own, so
  *    a person attaching a call from Review (src/server/call-review.ts, unit
  *    2.2) goes through exactly the same code.
  * 6. AI reports (unit 2.3): "Call AI report generated" (`jc.call_ai_generated`,
@@ -747,6 +757,8 @@ export interface CallLeadWork {
   set: Partial<typeof calls.$inferInsert>;
   applied: AppliedCallChange[];
   notes: string[];
+  /** Unit 2.11: the call claimed the lead for its agent rep (the last entry of `applied`). */
+  claimed?: boolean;
 }
 
 /** One lead change to publish after the commit (`publishAppliedChange`). */
@@ -772,9 +784,16 @@ export type AppliedCallChange = Applied;
  * - one that isn't mapped: a `note` saying so (plus new notes);
  * - new notes with no new disposition: a `note` with them.
  *
- * Every row has `source: justcall`. The lead's rep is never changed. Throws
- * `NotFoundError` if the lead is in Trash. The caller saves `set` on the call
- * and publishes `applied` after its commit.
+ * Unit 2.11: a newly matched call with a do-not-call lead also adds a
+ * `dnc_call` Review item (once per lead per call, `addDncCallItem`). And a
+ * newly matched call that wasn't a missed incoming one claims a lead with no
+ * rep for the call's agent when the agent is a CRM rep
+ * (`claimLeadByCallInTx`, the only way the rep changes here; never a lead
+ * that has a rep, is do not call, paused or in Trash).
+ *
+ * Every row has `source: justcall`. Throws `NotFoundError` if the lead is in
+ * Trash. The caller saves `set` on the call and publishes `applied` after its
+ * commit.
  */
 export async function applyCallToLead(
   tx: Tx,
@@ -792,8 +811,11 @@ export async function applyCallToLead(
     const dncNote = `Call received for a do-not-call lead.${
       agent ? ` JustCall call by ${agent}${attached}.` : attachedBy ? ` Attached by ${attachedBy}.` : ""
     }`;
-    const outcome = await applyLeadChangeInTx(tx, actor, leadId, (lead) =>
-      call.missed
+    // Unit 2.11: a call with a do-not-call lead also goes on Review (admins).
+    let dncLead: { organizationId: string } | null = null;
+    const outcome = await applyLeadChangeInTx(tx, actor, leadId, (lead) => {
+      if (lead.doNotCall) dncLead = { organizationId: lead.organizationId };
+      return call.missed
         ? {
             // Unit 2.3b: a missed incoming call on a lead is a timeline entry
             // (author JustCall), with no status change; a disposition, if
@@ -818,18 +840,105 @@ export async function applyCallToLead(
                 note: clip(dncNote),
               },
             }
-          : { set: {}, history: null },
-    );
+          : { set: {}, history: null };
+    });
     if (outcome.row) {
       work.applied.push({ leadId, outcome });
       work.notes.push(call.missed ? "missed call noted" : "do-not-call lead noted");
+    }
+    const flagged = dncLead as { organizationId: string } | null;
+    if (flagged && (await addDncCallItem(tx, call, leadId, flagged.organizationId, agent, attachedBy))) {
+      work.notes.push("do-not-call call; review item added");
     }
   }
   const dispositionWork = await applyDisposition(tx, actor, call, agent, attachedBy);
   Object.assign(work.set, dispositionWork.set);
   work.applied.push(...dispositionWork.applied);
   work.notes.push(...dispositionWork.notes);
+
+  // Unit 2.11 (done rule phase2-followups.md 1): a rep's call to a lead with
+  // no rep claims it for that rep: the call's agent (never the person who
+  // attached it), when the agent is a CRM rep. After the disposition, so a
+  // call whose disposition marks the lead do not call doesn't claim it. A
+  // missed incoming call isn't the rep's call, so it never claims.
+  if (newlyMatched && !call.missed) {
+    const claim = await claimLeadByCallInTx(tx, actor, leadId, call.agentUserId, { source: "justcall" });
+    if (claim) {
+      work.applied.push({ leadId, outcome: claim });
+      work.claimed = true;
+      work.notes.push(`claimed for the agent ${call.agentUserId}`);
+    }
+  }
   return work;
+}
+
+/** The Review reason for a call with a do-not-call lead (unit 2.11). */
+export const DNC_CALL_REASON = "dnc_call" as const;
+
+/**
+ * Unit 2.11 (done rule phase2-followups.md 2): a call JustCall reports with a
+ * lead that is do not call (dialled by hand in JustCall, an incoming call, or
+ * a missed one) puts the lead on Review as well as on its timeline, so an
+ * admin sees it. One open item per lead per call: a repeated event, or the
+ * same call attached again, adds none. Admins only see and resolve these
+ * (src/server/review.ts). Returns whether an item was added.
+ */
+async function addDncCallItem(
+  tx: Tx,
+  call: Call,
+  leadId: string,
+  organizationId: string,
+  agent: string | null,
+  attachedBy: string | null,
+): Promise<boolean> {
+  const [open] = await tx
+    .select({ id: reviewItems.id })
+    .from(reviewItems)
+    .where(
+      and(
+        eq(reviewItems.reason, DNC_CALL_REASON),
+        eq(reviewItems.leadId, leadId),
+        isNull(reviewItems.resolvedAt),
+        sql`${reviewItems.details} ->> 'callId' = ${call.id}`,
+      ),
+    )
+    .limit(1);
+  if (open) return false;
+  await tx.insert(reviewItems).values({
+    organizationId,
+    leadId,
+    reason: DNC_CALL_REASON,
+    details: dncCallDetails(call, agent, attachedBy),
+  });
+  return true;
+}
+
+/** A `dnc_call` item's details: the call, who made or took it, and a sentence for Review. */
+function dncCallDetails(call: Call, agent: string | null, attachedBy: string | null): Record<string, unknown> {
+  const number = call.contactPhone ? formatPhone(call.contactPhone) : (call.contactNumberRaw ?? "an unknown number");
+  const at = (call.startedAt ?? new Date()).toISOString();
+  const when = formatEasternMoment(at);
+  const what = call.missed
+    ? `Missed call from ${number}, ${when}${agent ? ` (to ${agent})` : ""}.`
+    : call.direction === "outgoing"
+      ? `${agent ?? "Someone"} called ${number} through JustCall, ${when}.`
+      : call.direction === "incoming"
+        ? `${number} called in and ${agent ?? "someone"} took the call, ${when}.`
+        : `A JustCall call with ${number}${agent ? ` by ${agent}` : ""}, ${when}.`;
+  return {
+    callId: call.id,
+    justcallCallId: call.justcallCallId,
+    source: call.source,
+    phone: call.contactPhone ?? call.contactNumberRaw,
+    direction: call.direction,
+    missed: call.missed,
+    agentEmail: call.agentEmail,
+    agentName: agent,
+    agentUserId: call.agentUserId,
+    at,
+    ...(attachedBy ? { attachedBy } : {}),
+    note: `${what}${attachedBy ? ` Attached by ${attachedBy}.` : ""} The lead is marked do not call. Check with the rep, then mark this resolved.`,
+  };
 }
 
 /** The disposition and notes part of `applyCallToLead`. */

@@ -23,7 +23,12 @@ export type ReviewReason =
   /** Unit 2.7: an Instantly event for an email address no lead has (no lead, so admins only). */
   | "instantly_unmatched"
   /** Unit 2.7: Instantly couldn't deliver a campaign email to the lead's address. */
-  | "email_bounced";
+  | "email_bounced"
+  /**
+   * Unit 2.11: JustCall reported a call with a do-not-call lead (dialled by
+   * hand in JustCall, or an incoming call). Admins only see and resolve it.
+   */
+  | "dnc_call";
 
 /** What happens to one row of the file. */
 export type ImportRowAction =
@@ -287,6 +292,7 @@ export function batchLabel(batch: Pick<ImportBatchOption, "createdAt"> | undefin
 /** In the order Review lists them: the one that stops outreach first. */
 export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
   dnc_phone: "Phone matches a do-not-call lead",
+  dnc_call: "Calls with do-not-call leads",
   possible_duplicate: "Possible duplicate organization",
   rep_not_matched: "Rep not matched",
   duplicate_phone: "Phone shared with another organization",
@@ -303,6 +309,8 @@ export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
 export const REVIEW_REASON_HINTS: Record<ReviewReason, string> = {
   dnc_phone:
     "Their phone is also the number of a lead marked do not call. The CRM won't call, text, email or export them to JustCall until someone checks who the number belongs to and marks the item resolved, or marks the lead do not call too.",
+  dnc_call:
+    "JustCall reported a call with a lead that is marked do not call: dialled by hand in JustCall, or a call the lead made to us. The CRM's own Call button never calls them. Check with the rep, then mark it resolved. Only admins see these.",
   possible_duplicate:
     "Added by hand with the same EIN, or the same name and domain, as an organization already in the CRM. Check whether they are the same; the CRM never merges them by itself.",
   rep_not_matched: "The file named a rep that isn't exactly one approved user. Assign a rep, then mark it resolved.",

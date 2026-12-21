@@ -218,6 +218,23 @@ Since unit 2.6, **Call** on the organization record, the lead slide-over and Tod
 4. On an Android phone and on an iPhone, press **Call** on the record and on Today's Next up: the JustCall app should open with the number. Note what happens on each (JustCall's team reported this link failing on iOS in one other app; the "Open JustCall's dialer" link is the fallback).
 5. Mark the test lead do not call: the Call button disappears, and the record shows the do-not-call banner.
 
+### Calls and assignment (unit 2.11)
+
+A rep's call to an unassigned lead now claims it for that rep ("Assigned to <rep> by their call" on the timeline); admins can unassign from the record and the slide-over; a call JustCall reports with a do-not-call lead also goes on Review for admins ("Calls with do-not-call leads"). How it works: `docs/architecture.md`, "Claiming by a call", "Unassign" and "Review", "Unit 2.11".
+
+**1. Nothing to set on `crm-app`.** No new variable.
+
+**2. Migration.** `drizzle/0019_dnc_call.sql`: one `ALTER TYPE "review_reason" ADD VALUE 'dnc_call'`, nothing else, safe in Railway's pre-deploy step. The code before 2.11 doesn't know the `dnc_call` reason, so resolve open "Calls with do-not-call leads" items before rolling the app back.
+
+**3. Check it on staging** (a rep account whose JustCall login is their CRM sign-in address, and a number you own):
+
+1. As an admin, make a test organization with your number unassigned (Organizations → select it → bulk bar "Nobody (unassign)", or the record's **Unassign**). Its Rep row says "Unassigned".
+2. Sign in as the rep, open the record and press **Call**. The Rep row shows the rep at once, and the timeline "Assigned to <rep> by their call" above "Call started by <rep> through JustCall". An admin with the same record open sees the rep appear without a refresh.
+3. As the admin, press **Unassign** on the record (and on the slide-over for another lead): the toast says "Unassigned <org> from <rep>." with Undo, the Rep row says "Unassigned" and the timeline "Unassigned". The rep's own screens have no Unassign button.
+4. Dial the same number by hand in JustCall as the rep (not from the CRM). When JustCall's webhook reports the call, the lead is the rep's (if it was unassigned), with the same timeline row by "JustCall".
+5. As an admin, mark the test lead do not call, then dial it by hand in JustCall as the rep. The timeline gets "Call received for a do-not-call lead." and Review → "Calls with do-not-call leads" lists the lead ("<rep> called (…) through JustCall, …"). Signed in as the rep, Review and the record don't show it. **Mark resolved** as the admin: the timeline says who resolved it, and the lead stays do not call.
+6. An admin's own JustCall call to an unassigned lead leaves it unassigned.
+
 ## Instantly webhook
 
 Unit 2.7 (docs/architecture.md, "Instantly"). Nothing to register by hand in Instantly: an admin opens Settings → Instantly on that environment and clicks "Connect webhooks". The CRM creates one subscription for every event, pointing at `AUTH_URL` + `/api/instantly/webhook`, with a secret header only that environment can check. Staging and production each connect their own. "Remove" deletes it in Instantly.

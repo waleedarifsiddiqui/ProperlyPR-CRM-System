@@ -109,12 +109,14 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | Next's `agentRules` / `agentUpgrade` are off. | 1.1 |
 | The e2e stub sign-in renames users to their address's local part, so tests create their own reps. | 1.6 |
 | Ctrl+C in `npm run test:watch` through the Vitest launcher is unverified. | 2.4d |
+| `click-to-call.spec.ts` and `justcall-export.spec.ts` open the slide-over with a click pattern that can retry onto a covered row when the sheet takes over 2 s on the phone project; 2.11's spec got an `openSheet` helper, the older specs did not. | 2.11 |
 | The `next dev` badge covers the phone compose panel's Send button in e2e runs; the spec clicks the button's left edge (no badge in production). | 2.10 |
 
 ## Open questions still waiting for the user
 
 - CSV re-import of a Download CSV adds a second copy of any organization with neither EIN nor domain. Accept, or should name alone match when both are empty? (1.4)
 - The worker's judgement calls listed in each unit note from 1.8 onwards (each unit's "Judgement calls to confirm").
+- From 2.11 (2026-12-21): (a) an answered **incoming** call from an unassigned lead also claims it for the rep who answered; rule 1 says "a rep calling". Keep, or outgoing calls only? (b) resolving an admin-only "call with a do-not-call lead" Review item writes a timeline note the lead's rep can read, so the rep can tell such an item existed. Keep, or hide the note from reps?
 - From 2.1, answered 2026-12-21: a call claims an unassigned lead ("sure but do give the option to unassign to the admin if not already present") and a call to a do-not-call lead also raises a Review item ("yes") → unit 2.11.
 - Answered 2026-12-21: 2.10b (one Email entry point) not built, "that might get confusing or someone in a hurry might click on instantly instead of workspace so two buttons"; "Use as working email": "yes" → unit 2.13.
 

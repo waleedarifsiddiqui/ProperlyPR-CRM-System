@@ -308,9 +308,13 @@ async function resolveItem(tx: Tx, user: CurrentUser, itemId: string): Promise<v
  * WAITING FOR THE USER TO CONFIRM (unit 2.2): attaching applies the call
  * exactly as if the webhook had matched its number to this lead
  * (`applyCallToLead` in src/server/justcall.ts, the same code): the
- * disposition sets the status (do-not-call stays sticky; the rep never
- * changes), the call's notes go on the timeline, a do-not-call lead gets
- * "Call received for a do-not-call lead.", and `lead.changed` is published.
+ * disposition sets the status (do-not-call stays sticky), the call's notes go
+ * on the timeline, a do-not-call lead gets "Call received for a do-not-call
+ * lead." and (unit 2.11) a `dnc_call` Review item, and `lead.changed` is
+ * published. Unit 2.11: a lead with no rep is claimed for the call's agent
+ * when the agent is a CRM rep, not for the person attaching (so an admin
+ * attaching a rep's call gives the lead to that rep, and an admin's own call
+ * claims nothing); a lead that has a rep keeps it.
  *
  * The person who attached it is the author of those timeline rows
  * (`changedById`), with `source: justcall`, and the notes say both who set
@@ -327,7 +331,8 @@ async function resolveItem(tx: Tx, user: CurrentUser, itemId: string): Promise<v
 export async function applyAttachedCall(tx: Tx, person: CurrentUser, call: Call): Promise<CallLeadWork> {
   const name = displayName(person) ?? "someone";
   const work = await applyCallToLead(tx, person, call, { newlyMatched: true, attachedBy: name });
-  if (work.applied.length === 0) {
+  // A claim alone (unit 2.11) doesn't say the call was attached, so it still gets its note.
+  if (work.applied.length === (work.claimed ? 1 : 0)) {
     const agent = await agentLabel(tx, call);
     const number = callNumberLabel(call.contactPhone ?? call.contactNumberRaw);
     const direction = call.direction === "incoming" || call.direction === "outgoing" ? call.direction : null;

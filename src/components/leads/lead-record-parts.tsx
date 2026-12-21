@@ -468,6 +468,10 @@ export function DetailRow({ term, children }: { term: string; children: React.Re
  * The Rep row's value: the rep's name, or "Unassigned" with "Assign to me"
  * (unit 1.6) when the viewer may take the lead. Claiming needs no "Can assign
  * reps" permission; the server refuses it if someone took the lead first.
+ *
+ * Unit 2.11 (done rule phase2-followups.md 1): an admin also gets "Unassign"
+ * next to the rep's name, the table's "Nobody (unassign)" for one lead, with
+ * Undo in the toast. Reps never get it; the server refuses them anyway.
  */
 export function LeadRepValue({
   lead,
@@ -475,12 +479,38 @@ export function LeadRepValue({
 }: {
   lead: Pick<LeadSummary, "id" | "organizationName" | "status" | "assignedRepId" | "assignedRepName"> & {
     canClaim?: boolean;
+    canUnassign?: boolean;
   };
   onChanged?: () => void;
 }) {
-  const { claim } = useLeadActions();
+  const { claim, unassign } = useLeadActions();
   const [busy, setBusy] = useState(false);
-  if (lead.assignedRepId !== null) return <>{lead.assignedRepName ?? "A teammate"}</>;
+  if (lead.assignedRepId !== null) {
+    const name = lead.assignedRepName ?? "A teammate";
+    if (!lead.canUnassign) return <>{name}</>;
+    return (
+      <span className="flex flex-wrap items-center justify-between gap-2">
+        <span className="min-w-0 break-words" data-rep-name>
+          {name}
+        </span>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            startTransition(async () => {
+              const updated = await unassign(lead);
+              setBusy(false);
+              if (updated) onChanged?.();
+            });
+          }}
+          className="inline-flex min-h-10 items-center rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash disabled:opacity-60"
+        >
+          {busy ? "Unassigning…" : "Unassign"}
+        </button>
+      </span>
+    );
+  }
   return (
     <span className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-copy">Unassigned</span>

@@ -446,7 +446,8 @@ describe("the Calls list: who sees which call", () => {
 
   it("a rep sees calls on unassigned leads", async () => {
     const { lead, org } = await makeLead({ repId: null });
-    const { call, number } = await callIn({ number: lead.phone!, agentEmail: "eman@properlypr.com" });
+    // An admin's call: a rep's call would claim the lead for that rep (unit 2.11).
+    const { call, number } = await callIn({ number: lead.phone!, agentEmail: "waleed@properlypr.com" });
     expect((await rowAs(sehar, call.id, number))?.organization).toMatchObject({ state: "visible", organizationName: org.name });
   });
 

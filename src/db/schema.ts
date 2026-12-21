@@ -197,6 +197,9 @@ export const reviewReason = pgEnum("review_reason", [
   "instantly_unmatched",
   // Unit 2.7 (migration `0015`): Instantly reported a bounce for the lead's address; a person fixes it.
   "email_bounced",
+  // Unit 2.11 (migration `0019`): JustCall reported a call with a lead that is do not call (dialled by
+  // hand in JustCall, or an incoming call). One per lead per call; admins only see and resolve it.
+  "dnc_call",
 ]);
 
 /**

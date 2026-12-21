@@ -13,6 +13,7 @@ import {
   changeLeadStatus,
   claimLead,
   markLeadDoNotCall,
+  unassignLead,
   updateLeadWork,
 } from "@/server/leads";
 
@@ -77,6 +78,11 @@ export async function markDoNotCallAction(leadId: string, note?: string): Promis
 /** "Assign to me": take an unassigned lead (any approved user). */
 export async function claimLeadAction(leadId: string): Promise<ActionResult<LeadSummary>> {
   return run(() => claimLead(leadId));
+}
+
+/** "Unassign" on the record and the slide-over (admins only, unit 2.11). */
+export async function unassignLeadAction(leadId: string): Promise<ActionResult<LeadSummary>> {
+  return run(() => unassignLead(leadId));
 }
 
 export async function assignRepAction(

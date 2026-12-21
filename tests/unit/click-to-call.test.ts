@@ -307,13 +307,14 @@ describe("do-not-call and paused leads are refused on the server (done rules 2 a
 // --- Who may call ---------------------------------------------------------------------
 
 describe("who may call", () => {
-  it("a rep calls their own and unassigned leads; calling doesn't assign the unassigned one", async () => {
+  it("a rep calls their own and unassigned leads; calling the unassigned one claims it for them (unit 2.11)", async () => {
     const own = await makeLead({ repId: sehar.id });
     const unassigned = await makeLead();
     session.user = sehar;
     expect((await startJustCallCall(own.lead.id)).leadId).toBe(own.lead.id);
+    expect(await leadRow(own.lead.id)).toMatchObject({ assignedRepId: sehar.id });
     expect((await startJustCallCall(unassigned.lead.id)).leadId).toBe(unassigned.lead.id);
-    expect(await leadRow(unassigned.lead.id)).toMatchObject({ assignedRepId: null });
+    expect(await leadRow(unassigned.lead.id)).toMatchObject({ assignedRepId: sehar.id });
   });
 
   it("another rep's lead is not found for a rep (no name, no link), and nothing is written", async () => {

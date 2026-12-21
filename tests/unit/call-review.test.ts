@@ -355,9 +355,13 @@ describe("Attach to lead", () => {
     await attachCallToLead(first.item.id, own.lead.id);
     await attachCallToLead(second.item.id, open.lead.id);
     expect((await storedLead(own.lead.id)).status).toBe("no_answer");
-    // Attaching never changes the rep: the unassigned lead stays unassigned.
-    expect(await storedLead(open.lead.id)).toMatchObject({ status: "voicemail", assignedRepId: null });
-    expect((await historyOf(open.lead.id))[0]).toMatchObject({ changedById: sehar.id, source: "justcall" });
+    // Unit 2.11: the agent's call claims the unassigned lead for the agent (Sehar).
+    expect(await storedLead(open.lead.id)).toMatchObject({ status: "voicemail", assignedRepId: sehar.id });
+    const [claim, disposition] = await historyOf(open.lead.id);
+    expect(claim).toMatchObject({ kind: "assignment", note: "Assigned to Sehar by their call", changedById: sehar.id, source: "justcall" });
+    expect(disposition).toMatchObject({ kind: "status_change", changedById: sehar.id, source: "justcall" });
+    // The lead she already had keeps her, with no assignment row.
+    expect((await historyOf(own.lead.id)).some((r) => r.kind === "assignment")).toBe(false);
   });
 
   it("another rep gets ForbiddenError even for a lead they could see; a pending or signed-out person is sent away", async () => {
@@ -567,19 +571,21 @@ describe("Add organization from this call", () => {
     const { result, events } = await capture(() =>
       createOrganization({ values: { name: "Callreview Added From Call", phone: number }, fromCallId: call.id }),
     );
-    // Unassigned by default since unit 2.3c (1.7 gave it to the person adding it).
-    expect(result).toMatchObject({ state: "created", attachedCall: true, lead: { status: "meeting_booked", assignedRepId: null } });
+    // Unassigned by default since unit 2.3c (1.7 gave it to the person adding it); unit 2.11:
+    // the call is Sehar's (a rep), so attaching it to the new unassigned lead claims it for her.
+    expect(result).toMatchObject({ state: "created", attachedCall: true, lead: { status: "meeting_booked", assignedRepId: sehar.id } });
     if (result.state !== "created") throw new Error("not created");
     const leadId = result.lead.id;
-    expect(await storedLead(leadId)).toMatchObject({ phone: number, status: "meeting_booked", assignedRepId: null });
+    expect(await storedLead(leadId)).toMatchObject({ phone: number, status: "meeting_booked", assignedRepId: sehar.id });
     const history = await historyOf(leadId);
     expect(history.map((r) => r.note)).toEqual([
+      "Assigned to Sehar by their call",
       "JustCall disposition 'Meeting booked' set by Sehar, attached by Sehar.\nCall notes: Thursday 2pm.",
       "Added by Sehar.",
     ]);
     expect(await storedCall(call.id)).toMatchObject({ leadId, matchStatus: "matched", resolution: "new_organization" });
     expect(await storedItem(item.id)).toMatchObject({ resolvedById: sehar.id });
-    expect(events.map((e) => (e as LeadChangeEvent).change.kind)).toEqual(["status_change", "status_change"]);
+    expect(events.map((e) => (e as LeadChangeEvent).change.kind)).toEqual(["status_change", "status_change", "assignment"]);
   });
 
   it("still warns about a possible duplicate first; adding anyway attaches", async () => {
@@ -651,7 +657,8 @@ describe("Add organization from this call", () => {
   });
 
   it("an admin may add it for nobody; giving it to another rep while attaching is refused for a rep", async () => {
-    const one = await callIn({ disposition: "Interested" });
+    // An admin's own call (unit 2.11: an admin's call never claims), so the new lead stays unassigned.
+    const one = await callIn({ disposition: "Interested", agentEmail: "waleed@properlypr.com" });
     as(admin);
     const created = await createOrganization({ values: { name: "Callreview For Nobody" }, assignedRepId: null, fromCallId: one.call.id });
     expect(created).toMatchObject({ state: "created", lead: { assignedRepId: null, status: "interested" } });
@@ -678,8 +685,10 @@ describe("applyAttachedCall", () => {
     const { call } = await callIn({ disposition: "No answer" });
     const work = await db().transaction((tx) => applyAttachedCall(tx, admin, { ...call, leadId: lead.id, matchStatus: "matched" }));
     expect(work.set).toMatchObject({ handledDisposition: "No answer" });
-    expect(work.applied).toHaveLength(1);
-    expect((await storedLead(lead.id)).status).toBe("no_answer");
+    // The disposition, then (unit 2.11) the claim for Sehar, the call's agent, not the admin attaching.
+    expect(work.applied).toHaveLength(2);
+    expect(work.claimed).toBe(true);
+    expect(await storedLead(lead.id)).toMatchObject({ status: "no_answer", assignedRepId: sehar.id });
   });
 });
 

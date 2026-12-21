@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
 import { leads, organizations, reviewItems, users } from "@/db/schema";
 import {
@@ -11,10 +11,11 @@ import {
 } from "@/lib/import-types";
 import { isUuid } from "@/lib/lead-query";
 import { DNC_PROPAGATION_SOURCE } from "@/lib/outreach";
-import { addDays, easternDate } from "@/lib/time";
+import { addDays, easternDate, formatEasternMoment } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { CALL_REVIEW_REASONS, isCallAgentItem, isCallReviewReason, loadCallViews } from "./call-review";
 import { ForbiddenError, NotFoundError } from "./errors";
+import { DNC_CALL_REASON } from "./justcall";
 import { canEditLeadWork, canViewLead } from "./lead-access";
 import { applyLeadChangeInTx, displayName, publishAppliedChange } from "./leads";
 import { DNC_PHONE_REASON, hasOpenDncPhoneItem } from "./outreach";
@@ -38,6 +39,11 @@ import { DNC_PHONE_REASON, hasOpenDncPhoneItem } from "./outreach";
  * Who resolves: an admin, or the rep the lead is assigned to; for those call
  * items, an admin or that rep.
  *
+ * Unit 2.11: `dnc_call` items (JustCall reported a call with a do-not-call
+ * lead, src/server/justcall.ts) are for admins only: reps don't see them,
+ * here or on the organization record, and can't resolve them. Resolving one
+ * writes a timeline note on the lead saying who did.
+ *
  * Unit 2.2: call items carry the call itself (`ReviewItemView.call`, read by
  * `loadCallViews` in src/server/call-review.ts), and that module has the
  * actions that sort them out (attach to a lead, add an organization, wrong
@@ -59,6 +65,8 @@ function visibleTo(user: CurrentUser): SQL {
   return and(
     isNull(reviewItems.resolvedAt),
     notDeleted,
+    // Unit 2.11: calls with do-not-call leads are for admins only.
+    ne(reviewItems.reason, DNC_CALL_REASON),
     or(
       and(
         sql`${reviewItems.leadId} is not null`,
@@ -78,7 +86,10 @@ function canResolve(
   assignedRepId: string | null,
   item: { leadId: string | null; reason: string; details: Record<string, unknown> | null },
 ): boolean {
-  return user.role === "admin" || (assignedRepId !== null && assignedRepId === user.id) || isCallAgentItem(user, item);
+  if (user.role === "admin") return true;
+  // Unit 2.11: resolving a call with a do-not-call lead is an admin's action.
+  if (item.reason === DNC_CALL_REASON) return false;
+  return (assignedRepId !== null && assignedRepId === user.id) || isCallAgentItem(user, item);
 }
 
 /**
@@ -425,6 +436,10 @@ export async function reviewItemsForOrganization(
  * its lead (src/server/outreach.ts), so it also writes a timeline note saying
  * who lifted it, bumps the lead's version and publishes `lead.changed`, and
  * open screens show the Call and Email links again.
+ *
+ * Unit 2.11: a `dnc_call` item is resolved by admins only (a rep gets
+ * ForbiddenError); it writes a timeline note naming the admin, bumps the
+ * version and publishes `lead.changed`. The lead stays do not call.
  */
 export async function resolveReviewItem(itemId: string): Promise<{ id: string }> {
   const user = await requireUser();
@@ -440,7 +455,7 @@ export async function resolveReviewItem(itemId: string): Promise<{ id: string }>
       .from(reviewItems)
       .where(eq(reviewItems.id, itemId))
       .limit(1);
-    if (peek?.reason === DNC_PHONE_REASON && peek.leadId) {
+    if ((peek?.reason === DNC_PHONE_REASON || peek?.reason === DNC_CALL_REASON) && peek.leadId) {
       await tx.select({ id: leads.id }).from(leads).where(eq(leads.id, peek.leadId)).for("update");
     }
     const [item] = await tx
@@ -464,19 +479,38 @@ export async function resolveReviewItem(itemId: string): Promise<{ id: string }>
     if (!item || item.resolvedAt || item.leadDeletedAt || item.organizationDeletedAt) throw new NotFoundError(gone);
     if (!canResolve(user, item.assignedRepId, item)) {
       throw new ForbiddenError(
-        item.leadId
-          ? "Only an admin or the rep this lead is assigned to can resolve it."
-          : "Only an admin, or the rep who made or took this call, can resolve it.",
+        item.reason === DNC_CALL_REASON
+          ? "Only an admin can resolve this item."
+          : item.leadId
+            ? "Only an admin or the rep this lead is assigned to can resolve it."
+            : "Only an admin, or the rep who made or took this call, can resolve it.",
       );
     }
     await tx
       .update(reviewItems)
       .set({ resolvedAt: new Date(), resolvedById: user.id, updatedAt: new Date() })
       .where(eq(reviewItems.id, itemId));
+    const name = displayName(user);
+    if (item.reason === DNC_CALL_REASON && item.leadId) {
+      // Unit 2.11: who resolved it goes on the lead's timeline. Nothing else
+      // changes: the lead stays do not call.
+      const applied = await applyLeadChangeInTx(tx, user, item.leadId, (lead) => ({
+        set: {},
+        history: {
+          kind: "note",
+          fromStatus: lead.status,
+          toStatus: lead.status,
+          source: "manual",
+          note: `${name} resolved the Review item "${REVIEW_REASON_LABELS.dnc_call}" for a call on ${
+            typeof item.details?.at === "string" ? formatEasternMoment(item.details.at) : "an earlier date"
+          }. The lead is still do not call.`,
+        },
+      }));
+      return { leadId: item.leadId, applied };
+    }
     if (item.reason !== DNC_PHONE_REASON || !item.leadId) return { leadId: null, applied: null };
 
     const stillOpen = await hasOpenDncPhoneItem(tx, item.leadId);
-    const name = displayName(user);
     const applied = await applyLeadChangeInTx(tx, user, item.leadId, (lead) => ({
       set: {},
       history: {

@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 };
 
 const DESCRIPTION =
-  "Records that need a person to look at them, grouped by reason: phone numbers that match a do-not-call lead (outreach to that lead is paused until the item is resolved), organizations that may already be in the CRM, reps the CSV named but who aren't in the team, missing or shared phone numbers, rows that couldn't be imported, and JustCall calls whose number matched no organization or several. Fix the record, or attach the call, then it leaves this list.";
+  "Records that need a person to look at them, grouped by reason: phone numbers that match a do-not-call lead (outreach to that lead is paused until the item is resolved), organizations that may already be in the CRM, reps the CSV named but who aren't in the team, missing or shared phone numbers, rows that couldn't be imported, and JustCall calls whose number matched no organization or several (admins also see JustCall calls made with a lead marked do not call). Fix the record, or attach the call, then it leaves this list.";
 
 /**
  * Review (unit 1.4, filter by reason in 1.7). Admins see every unresolved
@@ -22,7 +22,8 @@ const DESCRIPTION =
  * organization names (src/server/review.ts). Items on organizations in Trash
  * are left out. Calls that matched no lead or several are for admins and the
  * rep who made or took the call, with the call and the ways to sort it out
- * (unit 2.2, src/server/call-review.ts).
+ * (unit 2.2, src/server/call-review.ts). Calls with do-not-call leads
+ * (`dnc_call`, unit 2.11) are for admins only.
  */
 export default function ReviewPage({ searchParams }: PageProps<"/review">) {
   return (

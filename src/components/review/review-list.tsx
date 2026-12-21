@@ -361,6 +361,11 @@ function ReviewRow({
             Outreach paused
           </p>
         ) : null}
+        {item.reason === "dnc_call" ? (
+          <p className="mt-1 inline-block rounded-chip border border-stop px-2 py-0.5 text-xs font-bold text-stop">
+            Do not call
+          </p>
+        ) : null}
         {item.dncMark && !onRecord ? (
           <p data-dnc-mark className="mt-1 text-[0.9375rem] font-semibold break-words">
             {dncMarkHeadline(item.dncMark)}

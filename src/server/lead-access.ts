@@ -15,6 +15,9 @@
  *   reps" permission (Settings → Users). Such a rep still only reaches the
  *   leads they can see (their own and unassigned ones).
  * - Clearing do-not-call: nobody from these rules (admins only, unit 1.7).
+ * - Unit 2.11: a rep's call to an unassigned lead claims it for that rep
+ *   (`isCallClaimant`, `claimLeadByCallInTx` in leads.ts); unassigning from
+ *   the record and the slide-over is for admins only (`canUnassignLead`).
  */
 
 export interface Viewer {
@@ -63,4 +66,23 @@ export function canClaimLead(viewer: Viewer, assignedRepId: string | null): bool
 
 export function canAssignReps(viewer: Viewer): boolean {
   return viewer.role === "admin" || viewer.canAssignReps === true;
+}
+
+/**
+ * "Unassign" on the lead record and the slide-over (unit 2.11, done rule
+ * phase2-followups.md 1): admins only. Reps can't, whatever their "Can assign
+ * reps" permission (the table's bulk bar keeps its own rule, `canAssignReps`).
+ */
+export function canUnassignLead(viewer: Pick<Viewer, "role">): boolean {
+  return viewer.role === "admin";
+}
+
+/**
+ * Unit 2.11 (done rule phase2-followups.md 1): whose call claims an unassigned
+ * lead. A rep: `role` "rep" and approved (`status`). Admins are not reps for
+ * assignment purposes, so their calls never claim; nor do the calls of a
+ * pending or disabled user (their leads would vanish from everyone's view).
+ */
+export function isCallClaimant(user: { role: "admin" | "rep"; status: string }): boolean {
+  return user.role === "rep" && user.status === "approved";
 }

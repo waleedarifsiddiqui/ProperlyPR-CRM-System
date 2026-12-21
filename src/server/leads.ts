@@ -46,8 +46,8 @@ import { requireUser, type CurrentUser } from "@/server/auth";
 import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange } from "./events";
 import { displayName, loadLeadCampaigns, loadSummary, summaryColumns, summaryQuery, toSummary } from "./lead-summary";
-import { canAssignReps, canClaimLead, canEditLead, canEditLeadWork } from "./lead-access";
-import { pauseLeadsSharingPhone, type PausedLead } from "./outreach";
+import { canAssignReps, canClaimLead, canEditLead, canEditLeadWork, canUnassignLead, isCallClaimant } from "./lead-access";
+import { hasOpenDncPhoneItem, pauseLeadsSharingPhone, type PausedLead } from "./outreach";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -306,6 +306,7 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     canEditWork: canEditLeadWork(user, row.assignedRepId),
     canClaim: canClaimLead(user, row.assignedRepId),
     canAssign: canAssignReps(user),
+    canUnassign: canUnassignLead(user),
     canClearDoNotEmail: user.role === "admin",
     instantlyCampaigns,
   };
@@ -399,7 +400,12 @@ export type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 export type LeadChange = (current: typeof leads.$inferSelect) => {
   set: Partial<typeof leads.$inferInsert>;
-  history: Omit<typeof leadStatusHistory.$inferInsert, "leadId" | "changedById"> | null;
+  history:
+    | (Omit<typeof leadStatusHistory.$inferInsert, "leadId" | "changedById" | "createdAt"> & {
+        /** Default: the transaction's start (`now()`). SQL for a time relative to it (unit 2.11). */
+        createdAt?: Date | SQL<Date>;
+      })
+    | null;
   organizationRep?: string | null;
 };
 
@@ -410,6 +416,11 @@ export type LeadChange = (current: typeof leads.$inferSelect) => {
  * "JustCall" as the author. It may change any lead's status and notes (the
  * rep set the disposition in JustCall), but it can never clear do-not-call:
  * `clearDoNotCall` is refused for it like for any non-admin.
+ *
+ * It never changes the rep, with one exception (unit 2.11): a call by a rep
+ * to an unassigned lead claims the lead for that rep, through
+ * `claimLeadByCallInTx` only (the `CALL_CLAIM` option below can't be built
+ * outside this module).
  */
 export interface JustCallActor {
   system: "justcall";
@@ -480,6 +491,19 @@ function storedActorLabel(actor: SystemActor): string | null {
 /** A person (signed in, approved) or an integration. */
 export type Actor = CurrentUser | SystemActor;
 
+/**
+ * Unit 2.11: the key of `applyLeadChangeInTx`'s option that lets a call claim
+ * an unassigned lead for the rep who made it. Not exported, so the only code
+ * that can pass it is `claimLeadByCallInTx` below: everywhere else an
+ * integration (JustCall included) still can't change the rep.
+ */
+const CALL_CLAIM: unique symbol = Symbol("callClaim");
+
+/** What a call claim may do: give an unassigned lead (and its organization) to `repId`, nothing else. */
+interface CallClaim {
+  repId: string;
+}
+
 export function isSystemActor(actor: Actor): actor is SystemActor {
   return "system" in actor;
 }
@@ -538,6 +562,8 @@ export async function applyLeadChangeInTx(
      * only; anyone else (Instantly included) gets ForbiddenError here.
      */
     clearDoNotEmail?: boolean;
+    /** Only from `claimLeadByCallInTx` (unit 2.11); see `CALL_CLAIM`. */
+    [CALL_CLAIM]?: CallClaim;
   } = {},
 ): Promise<AppliedLeadChange> {
   if (!isUuid(leadId)) throw new NotFoundError();
@@ -566,9 +592,23 @@ export async function applyLeadChangeInTx(
   if (options.doNotCallOnly && (organizationRep !== undefined || Object.keys(set).some((k) => k !== "doNotCall"))) {
     throw new Error("A do-not-call-only change may only set doNotCall.");
   }
-  // An integration never changes who the lead belongs to (JustCall acts for
-  // the rep who called; N8N only adds information).
-  if (system && (organizationRep !== undefined || "assignedRepId" in set)) {
+  const changesRep = organizationRep !== undefined || "assignedRepId" in set;
+  const callClaim = options[CALL_CLAIM];
+  if (changesRep && callClaim) {
+    // Unit 2.11: a call claims an unassigned lead for the rep who made it, and
+    // nothing more: no other column, no lead that has a rep or is do not call.
+    const onlyTheClaim =
+      lead.assignedRepId === null &&
+      !lead.doNotCall &&
+      Object.keys(set).every((k) => k === "assignedRepId") &&
+      set.assignedRepId === callClaim.repId &&
+      organizationRep === callClaim.repId &&
+      history?.kind === "assignment";
+    if (!onlyTheClaim) throw new ForbiddenError("A call can only claim an unassigned lead for the rep who made it.");
+  } else if (system && changesRep) {
+    // An integration never changes who the lead belongs to (JustCall acts for
+    // the rep who called; N8N only adds information), except through the call
+    // claim above.
     throw new ForbiddenError("An integration can't change the rep.");
   }
   // N8N (unit 2.5, done rule n8n.md 1): notes and the contact's fields only.
@@ -922,6 +962,30 @@ export async function markLeadDoNotCall(leadId: string, note?: string | null): P
 }
 
 /**
+ * The change that gives a lead (and its organization) to `repId`, or to nobody
+ * with null: one "assignment" timeline row, "Assigned to Sehar" or
+ * "Unassigned". Nothing when the lead already has that rep.
+ */
+function assignmentChange(
+  lead: typeof leads.$inferSelect,
+  repId: string | null,
+  repName: string | null,
+): ReturnType<LeadChange> {
+  if (lead.assignedRepId === repId) return { set: {}, history: null };
+  return {
+    set: { assignedRepId: repId },
+    organizationRep: repId,
+    history: {
+      kind: "assignment",
+      fromStatus: lead.status,
+      toStatus: lead.status,
+      note: repId && repName ? `Assigned to ${repName}` : "Unassigned",
+      source: "manual",
+    },
+  };
+}
+
+/**
  * Assigns leads (and their organizations) to a rep, or unassigns them with
  * `repId = null`. Admins, and reps an admin has allowed to assign reps
  * (`users.canAssignReps`); such a rep reaches only the leads they can edit
@@ -954,20 +1018,7 @@ export async function assignRep(leadIds: string[], repId: string | null): Promis
   const updated: LeadSummary[] = [];
   for (const leadId of new Set(leadIds)) {
     try {
-      const result = await writeLeadChange(db, user, leadId, (lead) => {
-        if (lead.assignedRepId === repId) return { set: {}, history: null };
-        return {
-          set: { assignedRepId: repId },
-          organizationRep: repId,
-          history: {
-            kind: "assignment",
-            fromStatus: lead.status,
-            toStatus: lead.status,
-            note: repName ? `Assigned to ${repName}` : "Unassigned",
-            source: "manual",
-          },
-        };
-      });
+      const result = await writeLeadChange(db, user, leadId, (lead) => assignmentChange(lead, repId, repName));
       updated.push(result.lead);
     } catch (error) {
       if (!(error instanceof NotFoundError)) throw error;
@@ -1009,6 +1060,118 @@ export async function claimLead(leadId: string): Promise<LeadSummary> {
     };
   });
   return result.lead;
+}
+
+/**
+ * "Unassign" on the lead record and the slide-over (unit 2.11, done rule
+ * phase2-followups.md 1: "do give the option to unassign to the admin"):
+ * admins only (`canUnassignLead`); a rep gets ForbiddenError whatever their
+ * "Can assign reps" permission. The same change as the table's "Nobody
+ * (unassign)": the lead and its organization lose their rep, one "Unassigned"
+ * timeline row, `lead.changed` (the lead now shows for every rep). A lead
+ * that has no rep is left as it is.
+ */
+export async function unassignLead(leadId: string): Promise<LeadSummary> {
+  const user = await requireUser();
+  if (!canUnassignLead(user)) throw new ForbiddenError("Only admins can unassign a lead.");
+  const db = await getDb();
+  const result = await writeLeadChange(db, user, leadId, (lead) => assignmentChange(lead, null, null));
+  return result.lead;
+}
+
+/** "Assigned to Sehar by their call": the timeline row of a call claim (unit 2.11). */
+export function callClaimNote(repName: string): string {
+  return `Assigned to ${repName} by their call`;
+}
+
+/**
+ * Unit 2.11 (done rule phase2-followups.md 1): a rep's call to a lead that
+ * has no rep claims the lead (and its organization) for that rep, inside the
+ * transaction that records the call. The three places a call is recorded call
+ * this after their own work on the lead:
+ *
+ * - click-to-call (src/server/click-to-call.ts): `actor` is the person who
+ *   pressed Call, who is also `callerId`;
+ * - the JustCall webhook matching a call to one lead (src/server/justcall.ts,
+ *   `applyCallToLead`): `actor` is `JUSTCALL_ACTOR`, `callerId` the call's
+ *   agent (`calls.agentUserId`, the CRM user whose sign-in email is the agent's);
+ * - attaching a call from Review (src/server/call-review.ts): `actor` is the
+ *   person attaching, `callerId` still the call's agent, never the person
+ *   attaching (an admin who attaches a rep's call gives the lead to that rep).
+ *
+ * Nothing happens (null) unless all of these hold, checked under the lead's
+ * row lock: the caller is a rep (`isCallClaimant`: role rep, approved; an
+ * admin's call never claims); the lead exists outside Trash; it has no rep;
+ * it is not do not call; its outreach is not paused (no open `dnc_phone`
+ * item). A lead with a rep is never reassigned.
+ *
+ * This is the one way `JUSTCALL_ACTOR` may change a rep: the `CALL_CLAIM`
+ * option it passes to `applyLeadChangeInTx` can't be built elsewhere, and
+ * `applyLeadChangeInTx` refuses anything with it but this exact change.
+ *
+ * The timeline row ("Assigned to Sehar by their call", kind `assignment`) is
+ * dated a millisecond after the transaction's other rows, so it shows above
+ * the call that caused it. The caller publishes the returned change after its
+ * commit (its `previousAssignedRepId` of null makes other reps' screens drop
+ * the lead).
+ */
+export async function claimLeadByCallInTx(
+  tx: Tx,
+  actor: Actor,
+  leadId: string,
+  callerId: string | null,
+  { source }: { source: "manual" | "justcall" },
+): Promise<AppliedLeadChange | null> {
+  if (!callerId || !isUuid(callerId) || !isUuid(leadId)) return null;
+  const [caller] = await tx
+    .select({ id: users.id, name: users.name, email: users.email, role: users.role, status: users.status })
+    .from(users)
+    .where(eq(users.id, callerId))
+    .limit(1);
+  if (!caller || !isCallClaimant(caller)) return null;
+
+  // The lead's lock first (as every lead writer), then the pause check.
+  const [current] = await tx
+    .select({
+      assignedRepId: leads.assignedRepId,
+      doNotCall: leads.doNotCall,
+      deletedAt: leads.deletedAt,
+      orgDeletedAt: organizations.deletedAt,
+    })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .where(eq(leads.id, leadId))
+    .for("update", { of: leads })
+    .limit(1);
+  if (!current || current.deletedAt || current.orgDeletedAt) return null;
+  if (current.assignedRepId !== null || current.doNotCall) return null;
+  if (await hasOpenDncPhoneItem(tx, leadId)) return null;
+
+  const repName = displayName(caller) ?? "a rep";
+  const outcome = await applyLeadChangeInTx(
+    tx,
+    actor,
+    leadId,
+    (lead) =>
+      lead.assignedRepId !== null || lead.doNotCall
+        ? { set: {}, history: null }
+        : {
+            set: { assignedRepId: caller.id },
+            organizationRep: caller.id,
+            history: {
+              kind: "assignment",
+              fromStatus: lead.status,
+              toStatus: lead.status,
+              source,
+              note: callClaimNote(repName),
+              // Rows written in one transaction share its start time; the claim
+              // comes after the call that caused it.
+              createdAt: sql<Date>`now() + interval '1 millisecond'`,
+            },
+          },
+    { [CALL_CLAIM]: { repId: caller.id } },
+  );
+  return outcome.row ? outcome : null;
 }
 
 // --- Download CSV ---------------------------------------------------------------

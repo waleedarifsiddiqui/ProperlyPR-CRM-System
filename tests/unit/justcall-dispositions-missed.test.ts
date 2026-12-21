@@ -224,10 +224,10 @@ describe("the team's disposition list (decisions.md, 2026-12-19)", () => {
 
 // --- Dispositions through the webhook -----------------------------------------------
 
-async function matchedCall(repId: string | null = sehar.id, status: LeadStatus = "new") {
+async function matchedCall(repId: string | null = sehar.id, status: LeadStatus = "new", agentEmail = "sehar@properlypr.com") {
   const made = await makeLead({ repId, status });
   const id = nextCallId();
-  await deliver(callCompletedBody(URL_, { id, contactNumber: `1${made.lead.phone}`, agentEmail: "sehar@properlypr.com" }));
+  await deliver(callCompletedBody(URL_, { id, contactNumber: `1${made.lead.phone}`, agentEmail }));
   return { ...made, id, call: await storedCall(id) };
 }
 
@@ -341,12 +341,13 @@ describe("\"Wrong / Bad Number\"", () => {
   });
 
   it("adds the item (with a timeline note) when the lead is already Not connected", async () => {
-    const { lead, id } = await matchedCall(null, "not_connected");
+    // An admin's call, so the lead stays unassigned (unit 2.11: only a rep's call claims a lead).
+    const { lead, id } = await matchedCall(null, "not_connected", "waleed@properlypr.com");
     await deliver(callUpdatedBody(URL_, { id, disposition: WRONG }));
     const [row] = await historyOf(lead.id);
     expect(row).toMatchObject({ kind: "note", toStatus: "not_connected" });
     expect(row.note).toBe(
-      `JustCall disposition '${WRONG}' set by Sehar; the status was already Not connected. The number is on Review as a wrong number.`,
+      `JustCall disposition '${WRONG}' set by Waleed; the status was already Not connected. The number is on Review as a wrong number.`,
     );
     expect(await itemsFor((await storedCall(id)).id)).toHaveLength(1);
     // An unassigned lead's item: any rep sees it; resolving is the admin's (the 1.4 rule: admin or assigned rep).

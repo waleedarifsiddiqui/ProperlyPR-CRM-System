@@ -144,6 +144,8 @@ export interface LeadDetail extends LeadSummary {
   canClaim: boolean;
   /** Whether the viewer may change the rep (admins, and reps allowed to assign reps). */
   canAssign: boolean;
+  /** Whether the viewer may unassign the lead from the record and the slide-over (admins only, unit 2.11). */
+  canUnassign: boolean;
   /** Whether the viewer may clear do not email (admins only, unit 2.7). */
   canClearDoNotEmail: boolean;
   /** The Instantly campaigns the CRM put the lead in and it hasn't left (unit 2.8), oldest first. */

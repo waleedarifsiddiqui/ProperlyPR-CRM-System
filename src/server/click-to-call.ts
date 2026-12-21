@@ -8,7 +8,7 @@ import { formatPhone } from "@/lib/phone";
 import { requireUser } from "@/server/auth";
 import { InvalidInputError, NotFoundError } from "./errors";
 import { canViewLead } from "./lead-access";
-import { applyLeadChangeInTx, publishAppliedChange } from "./leads";
+import { applyLeadChangeInTx, claimLeadByCallInTx, publishAppliedChange } from "./leads";
 import { assertOutreachAllowed } from "./outreach";
 import { areTestRoutesEnabled } from "./test-routes";
 
@@ -35,7 +35,10 @@ import { areTestRoutesEnabled } from "./test-routes";
  *  4. a lead with no phone is refused (InvalidInputError);
  *  5. a `justcall_call` timeline row "Call started by Sehar through JustCall"
  *     is written and the lead's version bumped (`applyLeadChangeInTx`, which
- *     checks `canEditLead` again: the same scope).
+ *     checks `canEditLead` again: the same scope);
+ *  6. unit 2.11: when the person is a rep and the lead has no rep, the lead
+ *     (and its organization) becomes theirs, with an "Assigned to Sehar by
+ *     their call" row (`claimLeadByCallInTx`; an admin's call never claims).
  * After the commit `lead.changed` is published (open timelines show the row),
  * and only then are the links returned. A refused lead gets an error and no
  * links, and nothing is written or published.
@@ -66,7 +69,7 @@ export async function startJustCallCall(leadId: string): Promise<ClickToCallResu
   if (typeof leadId !== "string" || !isUuid(leadId)) throw new NotFoundError();
   const db = await getDb();
 
-  const { outcome, organizationName, phone } = await db.transaction(async (tx) => {
+  const { outcome, claim, organizationName, phone } = await db.transaction(async (tx) => {
     const [row] = await tx
       .select({
         organizationName: organizations.name,
@@ -96,16 +99,22 @@ export async function startJustCallCall(leadId: string): Promise<ClickToCallResu
         note: callStartedNote(formatPhone(phone)),
       },
     }));
-    return { outcome, organizationName: row.organizationName, phone };
+    // Unit 2.11: a rep's call to an unassigned lead claims it for them, in
+    // this transaction (an admin's call doesn't; see `claimLeadByCallInTx`).
+    const claim = await claimLeadByCallInTx(tx, user, leadId, user.id, { source: "manual" });
+    return { outcome, claim, organizationName: row.organizationName, phone };
   });
 
   // Committed. If the lead can't be read back (moved to Trash a moment later),
   // the call may still go ahead: it was allowed and recorded.
   let lead: LeadSummary | null = null;
-  try {
-    lead = (await publishAppliedChange(db, user, leadId, outcome)).lead;
-  } catch (error) {
-    console.error("Click-to-call: recorded, but the change wasn't published", error instanceof Error ? error.message : error);
+  for (const applied of [outcome, claim]) {
+    if (!applied) continue;
+    try {
+      lead = (await publishAppliedChange(db, user, leadId, applied)).lead;
+    } catch (error) {
+      console.error("Click-to-call: recorded, but the change wasn't published", error instanceof Error ? error.message : error);
+    }
   }
 
   return {

@@ -3,9 +3,11 @@
 import { startTransition, useCallback } from "react";
 import {
   addNoteAction,
+  assignRepAction,
   changeStatusAction,
   claimLeadAction,
   markDoNotCallAction,
+  unassignLeadAction,
   updateLeadWorkAction,
 } from "@/app/actions/leads";
 import type { ActionResult, LeadSummary } from "@/lib/lead-types";
@@ -143,5 +145,43 @@ export function useLeadActions() {
     [local, toast],
   );
 
-  return { changeStatus, addNote, markDoNotCall, saveWork, claim };
+  /**
+   * "Unassign" (admins, unit 2.11): the lead and its organization lose their
+   * rep. Undo gives it back to the rep it had.
+   */
+  const unassign = useCallback(
+    async (lead: LeadRef & Pick<LeadSummary, "assignedRepId" | "assignedRepName">): Promise<LeadSummary | null> => {
+      local.begin(lead.id);
+      const result = await unassignLeadAction(lead.id);
+      if (!result.ok) {
+        toast({ message: result.error, tone: "error" });
+        return null;
+      }
+      local.apply(result.data);
+      const previous = lead.assignedRepId;
+      toast({
+        message: `Unassigned ${lead.organizationName}${lead.assignedRepName ? ` from ${lead.assignedRepName}` : ""}.`,
+        action: previous
+          ? {
+              label: "Undo",
+              run: () =>
+                startTransition(async () => {
+                  local.begin(lead.id);
+                  const undo = await assignRepAction([lead.id], previous);
+                  if (!undo.ok) {
+                    toast({ message: undo.error, tone: "error" });
+                    return;
+                  }
+                  for (const row of undo.data) local.apply(row);
+                  toast({ message: `${lead.organizationName} is back with ${lead.assignedRepName ?? "its rep"}.` });
+                }),
+            }
+          : undefined,
+      });
+      return result.data;
+    },
+    [local, toast],
+  );
+
+  return { changeStatus, addNote, markDoNotCall, saveWork, claim, unassign };
 }
