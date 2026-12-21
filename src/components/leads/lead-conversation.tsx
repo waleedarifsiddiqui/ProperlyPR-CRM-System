@@ -2,6 +2,7 @@
 
 import { startTransition, useEffect, useRef, useState } from "react";
 import { refreshConversationAction } from "@/app/actions/instantly-replies";
+import { refreshWaitText } from "@/lib/conversation-cooldown";
 import { messageHeading, replySubject, type ConversationMessage, type LeadConversation } from "@/lib/instantly-replies";
 import { formatEasternMoment } from "@/lib/time";
 import { useEmailComposer } from "@/components/email/email-composer";
@@ -24,7 +25,9 @@ import { useToast } from "@/components/workspace/toasts";
  *
  * "Check Instantly" reads the conversation from Instantly again (for a reply
  * whose copy couldn't be read when it arrived, or replies from before this
- * screen existed).
+ * screen existed). The server allows each person one check per lead per 30 s
+ * and ten a minute (unit 2.13); a refused check turns the button into
+ * "Check again in 18 s", counting down, and a toast says why.
  *
  * Fetches GET /api/leads/[id]/conversation, and again when the lead changes or
  * a conversation is stored for it (`conversation.changed`), on any screen.
@@ -110,6 +113,7 @@ function LeadConversationPanel({
   const headingId = `lead-conversation-${data.leadId}`;
   const toast = useToast();
   const [checking, setChecking] = useState(false);
+  const wait = useCountdown();
 
   const check = () => {
     setChecking(true);
@@ -122,6 +126,12 @@ function LeadConversationPanel({
       }
       setChecking(false);
       if (!result.ok) {
+        // Unit 2.13: the server's cooldown. The button counts down; the toast says why.
+        if ("retryAfterSeconds" in result) {
+          wait.start(result.retryAfterSeconds);
+          toast({ message: result.reason });
+          return;
+        }
         toast({ message: result.error, tone: "error" });
         return;
       }
@@ -147,11 +157,12 @@ function LeadConversationPanel({
           <button
             type="button"
             onClick={check}
-            disabled={checking}
+            disabled={checking || wait.seconds > 0}
             data-conversation-check
+            data-conversation-wait={wait.seconds > 0 ? wait.seconds : undefined}
             className="inline-flex min-h-10 items-center rounded-chip border border-ruling px-3 text-sm font-semibold hover:bg-wash disabled:opacity-50"
           >
-            {checking ? "Checking Instantly…" : "Check Instantly"}
+            {checking ? "Checking Instantly…" : wait.seconds > 0 ? refreshWaitText(wait.seconds) : "Check Instantly"}
           </button>
         ) : null}
       </div>
@@ -182,6 +193,34 @@ function LeadConversationPanel({
       )}
     </section>
   );
+}
+
+/**
+ * A countdown in whole seconds (unit 2.13): `start(18)` makes `seconds` 18,
+ * then 17, … down to 0. Ticks a few times a second so it never shows a second
+ * too many after the browser throttled a timer.
+ */
+function useCountdown(): { seconds: number; start: (seconds: number) => void } {
+  const [until, setUntil] = useState<number | null>(null);
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    if (until === null) return;
+    const timer = setInterval(() => {
+      const t = Date.now();
+      setNow(t);
+      if (t >= until) setUntil(null);
+    }, 250);
+    return () => clearInterval(timer);
+  }, [until]);
+  const seconds = until === null ? 0 : Math.max(0, Math.ceil((until - now) / 1000));
+  return {
+    seconds,
+    start: (wait: number) => {
+      const t = Date.now();
+      setNow(t);
+      setUntil(t + Math.max(1, wait) * 1000);
+    },
+  };
 }
 
 function MessageEntry({

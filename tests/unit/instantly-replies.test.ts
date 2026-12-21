@@ -14,7 +14,7 @@ import {
   splitReply,
 } from "@/lib/instantly-replies";
 import type { LeadStatus } from "@/lib/status-values";
-import { sendInstantlyReplyAction } from "@/app/actions/instantly-replies";
+import { refreshConversationAction, sendInstantlyReplyAction } from "@/app/actions/instantly-replies";
 import {
   AddressUnsubscribedError,
   DoNotCallError,
@@ -24,6 +24,7 @@ import {
   NotConfiguredError,
   NotFoundError,
   OutreachPausedError,
+  RateLimitedError,
 } from "@/server/errors";
 import { subscribeToEvents, type WorkspaceEvent } from "@/server/events";
 import { handleInstantlyWebhook, resetInstantlyLimits } from "@/server/instantly";
@@ -36,6 +37,7 @@ import {
   getLeadConversation,
   refreshLeadConversation,
   replyFailure,
+  resetConversationRefreshLimits,
   sendInstantlyReply,
   storeInstantlyThread,
 } from "@/server/instantly-replies";
@@ -269,6 +271,7 @@ beforeEach(() => {
   fake.replyAnswer = null;
   fake.ready = async () => {};
   resetInstantlyLimits();
+  resetConversationRefreshLimits();
   vi.stubEnv("AUTH_URL", BASE);
   vi.stubGlobal(
     "fetch",
@@ -831,9 +834,114 @@ describe("review notes: what Check Instantly counts, and a later reply Instantly
       ueType: 2,
       at: new Date(clock - 60_000).toISOString(),
     });
+    // The second check of this lead within 30 s would wait out the cooldown (unit 2.13).
+    resetConversationRefreshLimits();
     await refreshLeadConversation(lead.id, { log: silent });
     rows = await messagesOf(lead.id);
     expect(rows.map((m) => m.source)).toEqual(["instantly", "instantly", "instantly"]);
     expect(rows[2].instantlyEmailId).toBe(latest.id);
+  });
+});
+
+// --- Unit 2.13: the cooldown on "Check Instantly" (done rule phase2-followups.md 6) ---------------
+
+describe("Check Instantly's cooldown (unit 2.13)", () => {
+  const T = Date.parse("2026-12-21T16:00:00Z");
+  const listCalls = () => fake.calls.filter((c) => c.method === "listEmails").length;
+
+  it("a second check of the same lead within 30 s is refused on the server, asks Instantly nothing, and says how long to wait", async () => {
+    const { lead, address } = await makeLead({ repId: sehar.id });
+    conversation(address, solo.id);
+    session.user = sehar;
+    expect(await refreshLeadConversation(lead.id, { log: silent, now: T })).toEqual({ messages: 2, added: 2 });
+    const before = listCalls();
+    expect(before).toBe(1);
+
+    const refused = await refreshLeadConversation(lead.id, { log: silent, now: T + 12_000 }).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(RateLimitedError);
+    expect(refused).toMatchObject({
+      retryAfterSeconds: 18,
+      reason: "Instantly was checked for this lead less than 30 seconds ago.",
+      message: "Instantly was checked for this lead less than 30 seconds ago. Check again in 18 s.",
+    });
+    expect(listCalls()).toBe(before);
+
+    // Another person may check the same lead meanwhile; after 30 s the rep may again.
+    session.user = admin;
+    await expect(refreshLeadConversation(lead.id, { log: silent, now: T + 13_000 })).resolves.toMatchObject({ messages: 2 });
+    session.user = sehar;
+    await expect(refreshLeadConversation(lead.id, { log: silent, now: T + 30_000 })).resolves.toEqual({ messages: 2, added: 0 });
+  });
+
+  it("at most 10 checks a minute per person across leads; the 11th is refused with the wait", async () => {
+    session.user = admin;
+    const made = [];
+    for (let i = 0; i < 11; i++) made.push(await makeLead());
+    for (let i = 0; i < 10; i++) {
+      await expect(refreshLeadConversation(made[i].lead.id, { log: silent, now: T + i * 1_000 })).resolves.toBeDefined();
+    }
+    const calls = listCalls();
+    const refused = await refreshLeadConversation(made[10].lead.id, { log: silent, now: T + 20_000 }).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(RateLimitedError);
+    expect(refused).toMatchObject({ retryAfterSeconds: 40, message: expect.stringMatching(/10 times in the last minute.*Check again in 40 s\.$/) });
+    expect(listCalls()).toBe(calls);
+    // Another person isn't held back by this one's checks.
+    session.user = sehar;
+    const own = await makeLead({ repId: sehar.id });
+    await expect(refreshLeadConversation(own.lead.id, { log: silent, now: T + 20_000 })).resolves.toBeDefined();
+    // A minute after the first check, the admin's 11th goes through.
+    session.user = admin;
+    await expect(refreshLeadConversation(made[10].lead.id, { log: silent, now: T + 60_000 })).resolves.toBeDefined();
+  });
+
+  it("a check Instantly failed still counts (it cost a read); refusals before Instantly would be asked don't", async () => {
+    const { lead } = await makeLead();
+    // Not set up: refused before the cooldown, so it doesn't use it up.
+    await expect(refreshLeadConversation(lead.id, { client: null, now: T })).rejects.toBeInstanceOf(NotConfiguredError);
+    fake.failNextWith(new InstantlyApiError("server", "Instantly had a problem (HTTP 502).", 502), "listEmails");
+    await expect(refreshLeadConversation(lead.id, { log: silent, now: T + 1 })).rejects.toThrow("Instantly had a problem (HTTP 502).");
+    await expect(refreshLeadConversation(lead.id, { log: silent, now: T + 2 })).rejects.toBeInstanceOf(RateLimitedError);
+    // A lead with no address never reaches Instantly and isn't counted either.
+    const bare = await makeLead();
+    await db().update(leads).set({ workingEmail: null }).where(eq(leads.id, bare.lead.id));
+    await expect(refreshLeadConversation(bare.lead.id, { log: silent, now: T + 3 })).rejects.toBeInstanceOf(InvalidInputError);
+    await db().update(leads).set({ workingEmail: bare.address }).where(eq(leads.id, bare.lead.id));
+    await expect(refreshLeadConversation(bare.lead.id, { log: silent, now: T + 4 })).resolves.toBeDefined();
+  });
+
+  it("the read after a reply webhook is never refused and doesn't use up the person's checks", async () => {
+    const { lead, address } = await makeLead({ repId: sehar.id });
+    session.user = sehar;
+    await refreshLeadConversation(lead.id, { log: silent });
+    await expect(refreshLeadConversation(lead.id, { log: silent })).rejects.toBeInstanceOf(RateLimitedError);
+    // Instantly delivers a reply now: its conversation is read and stored all the same.
+    conversation(address, solo.id);
+    const result = await deliver(replyPayload(address, solo.id));
+    await result.fetchThread!();
+    expect((await messagesOf(lead.id)).map((m) => m.source)).toEqual(["instantly", "instantly"]);
+    // And the next webhook for another lead too, however many arrive.
+    for (let i = 0; i < 12; i++) {
+      const other = await makeLead({ repId: sehar.id });
+      conversation(other.address, solo.id);
+      const delivered = await deliver(replyPayload(other.address, solo.id));
+      await delivered.fetchThread!();
+      expect(await messagesOf(other.lead.id)).toHaveLength(2);
+    }
+  });
+
+  it("the action hands the refusal to the button: why, and the wait in seconds", async () => {
+    const { lead } = await makeLead();
+    const first = await refreshConversationAction(lead.id);
+    expect(first.ok).toBe(true);
+    const second = await refreshConversationAction(lead.id);
+    expect(second).toMatchObject({
+      ok: false,
+      reason: "Instantly was checked for this lead less than 30 seconds ago.",
+      retryAfterSeconds: expect.any(Number),
+    });
+    if (second.ok || !("retryAfterSeconds" in second)) throw new Error("expected a cooldown refusal");
+    expect(second.retryAfterSeconds).toBeGreaterThanOrEqual(29);
+    expect(second.retryAfterSeconds).toBeLessThanOrEqual(30);
+    expect(second.error).toBe(`${second.reason} Check again in ${second.retryAfterSeconds} s.`);
   });
 });

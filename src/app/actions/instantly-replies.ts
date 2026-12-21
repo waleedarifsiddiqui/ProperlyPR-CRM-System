@@ -4,7 +4,7 @@ import { refresh } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import type { InstantlyReplyInfo, InstantlyReplySentView } from "@/lib/instantly-replies";
 import type { ActionResult } from "@/lib/lead-types";
-import { isExpectedError } from "@/server/errors";
+import { isExpectedError, RateLimitedError } from "@/server/errors";
 import { InstantlyApiError } from "@/server/instantly-api";
 import { getInstantlyReplyInfo, refreshLeadConversation, sendInstantlyReply } from "@/server/instantly-replies";
 
@@ -48,12 +48,24 @@ export async function sendInstantlyReplyAction(
   }
 }
 
-/** "Check Instantly": reads the lead's campaign conversations from Instantly now. */
-export async function refreshConversationAction(leadId: string): Promise<ActionResult<{ messages: number; added: number }>> {
+/** What "Check Instantly" answers: a refusal by the cooldown (unit 2.13) also says why and how long to wait. */
+export type RefreshConversationResult =
+  | ActionResult<{ messages: number; added: number }>
+  | { ok: false; error: string; reason: string; retryAfterSeconds: number };
+
+/**
+ * "Check Instantly": reads the lead's campaign conversations from Instantly
+ * now. The server's cooldown (unit 2.13, `refreshLeadConversation`) refuses
+ * a check too soon after the last one, with the wait in seconds.
+ */
+export async function refreshConversationAction(leadId: string): Promise<RefreshConversationResult> {
   try {
     return { ok: true, data: await refreshLeadConversation(leadId) };
   } catch (error) {
     unstable_rethrow(error);
+    if (error instanceof RateLimitedError) {
+      return { ok: false, error: error.message, reason: error.reason, retryAfterSeconds: error.retryAfterSeconds };
+    }
     if (isExpectedError(error)) return { ok: false, error: error.message };
     if (error instanceof InstantlyApiError) return { ok: false, error: `Instantly couldn't be read: ${error.message}` };
     console.error("Reading a conversation from Instantly failed", error instanceof Error ? error.name : "error");

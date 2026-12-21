@@ -12,7 +12,7 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * Creates one organization with one lead, so that each test works on a lead
  * of its own and parallel tests don't disturb each other.
  *
- * Body: { name, status?, dueToday?, agreedTodayAt?: "HH:MM", repEmail?, phone? (null: none), email? (null: none), ein?, deleted?,
+ * Body: { name, status?, dueToday?, agreedTodayAt?: "HH:MM", repEmail?, phone? (null: none), email? (null: none), publishedEmail?, ein?, deleted?,
  *         doNotCall?, doNotEmail?, emailAllowed?: "yes" | "no" | "unknown", review?: { reason, details? } }
  */
 export async function POST(request: Request) {
@@ -61,6 +61,8 @@ export async function POST(request: Request) {
       phone: typeof body.phone === "string" ? body.phone : body.phone === null ? null : "6095550100",
       // `email: null` for a lead with no working email (unit 2.8).
       workingEmail: typeof body.email === "string" ? body.email : body.email === null ? null : "contact@example.org",
+      // Unit 2.13: a published email candidate ("Use as working email").
+      publishedEmailCandidate: typeof body.publishedEmail === "string" ? body.publishedEmail : null,
       emailAllowed: body.emailAllowed === "no" || body.emailAllowed === "unknown" ? body.emailAllowed : "yes",
       // Unit 2.8: a lead Instantly marked do not email (an unsubscribe).
       ...(body.doNotEmail === true

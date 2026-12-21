@@ -3,6 +3,7 @@
 import { startTransition, useId, useOptimistic, useRef, useState } from "react";
 import { parseEmailSentNote } from "@/lib/email";
 import { parseInstantlyReplyNote } from "@/lib/instantly-replies";
+import { parsePromotedEmailNote } from "@/lib/promote-email";
 import type { LeadSummary, TimelineEntry } from "@/lib/lead-types";
 import { PIPELINE_ORDER, STATUS_META, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
@@ -17,6 +18,17 @@ import { useLeadActions } from "./use-lead-actions";
  * status change or a note behaves the same in both places.
  */
 
+/**
+ * The site's outlined buttons (unit 2.13: "add buttons here like the rest of
+ * the site"): the same classes as "Mark resolved", "Check Instantly" and the
+ * Settings screens' secondary buttons, and the red outline of Review's "Mark
+ * do not call" and Settings' Disconnect / Remove.
+ */
+const SECONDARY_BUTTON =
+  "inline-flex min-h-10 items-center justify-center rounded-chip border border-ruling bg-sheet px-3 text-sm font-semibold hover:border-copy disabled:opacity-50";
+const DANGER_BUTTON =
+  "inline-flex min-h-10 items-center justify-center rounded-chip border border-stop bg-sheet px-3 text-sm font-semibold text-stop hover:bg-stop-wash disabled:opacity-50";
+
 type StatusLead = Pick<LeadSummary, "id" | "organizationName" | "status" | "version"> & {
   canEdit: boolean;
   /** Admins, and reps on their own and unassigned leads: may mark it do not call (unit 1.6). */
@@ -29,7 +41,9 @@ type StatusLead = Pick<LeadSummary, "id" | "organizationName" | "status" | "vers
  *
  * Below it (unit 1.6): "Change status with a note", which saves the new status
  * and a note as one timeline entry, and "Mark do not call", which asks first
- * and then sets the status and the sticky flag.
+ * and then sets the status and the sticky flag. Both are outlined buttons
+ * like the rest of the site (unit 2.13), "Mark do not call" in red; they wrap
+ * onto two lines on a narrow phone.
  */
 export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onChanged?: () => void }) {
   const { changeStatus, markDoNotCall } = useLeadActions();
@@ -86,20 +100,12 @@ export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onCha
       {!lead.canEdit ? (
         <p className="mt-2 text-sm text-copy">This lead belongs to another rep. Only they or an admin can change it.</p>
       ) : panel === "none" ? (
-        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
-          <button
-            type="button"
-            onClick={() => setPanel("note")}
-            className="min-h-10 text-sm font-semibold underline underline-offset-2 hover:text-copy"
-          >
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => setPanel("note")} data-status-action="note" className={SECONDARY_BUTTON}>
             Change status with a note
           </button>
           {canMarkDnc ? (
-            <button
-              type="button"
-              onClick={() => setPanel("dnc")}
-              className="min-h-10 text-sm font-semibold text-stop underline underline-offset-2"
-            >
+            <button type="button" onClick={() => setPanel("dnc")} data-status-action="dnc" className={DANGER_BUTTON}>
               Mark do not call
             </button>
           ) : null}
@@ -402,6 +408,9 @@ function TimelineItem({ entry }: { entry: TimelineEntry }) {
     what = `${who} added a note`;
   } else if (entry.kind === "assignment") {
     what = `${who}: ${entry.note ?? "changed the rep"}`;
+  } else if (entry.kind === "edit" && parsePromotedEmailNote(entry.note)) {
+    // Unit 2.13: "Use as working email".
+    what = `Working email set from the published candidate by ${who}: ${parsePromotedEmailNote(entry.note)}`;
   } else if (entry.kind === "edit") {
     what = `${who}: ${entry.note ?? "edited the details"}`;
   } else if (entry.kind === "trashed") {

@@ -10,9 +10,10 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 | --- | --- | --- |
 | Address-level email suppression: an address that unsubscribed on one lead does not mark a lead added later with the same address. 2.8 refuses adding such an address to a campaign; the lead itself is not marked. Every email channel (2.9 replies, 2.10 Gmail) must run the address check. | 2.7 | later unit (user: "fo the full addressl level suppression late") |
 | Removing a lead from an Instantly campaign from the CRM. | 2.8 | later |
-| A limit on how often "Check Instantly" can be pressed (Instantly allows 20 `GET /emails` a minute; today 1–2 requests per press, a 429 is waited out). User 2026-12-21: "add cooldown for sure". | 2.9 | unit 2.13 |
+| A limit on how often "Check Instantly" can be pressed (Instantly allows 20 `GET /emails` a minute; today 1–2 requests per press, a 429 is waited out). User 2026-12-21: "add cooldown for sure". Built in 2.13: per person (30 s per lead, 10 a minute), in memory per instance; Instantly's 20-a-minute limit is per workspace, so several people together can still reach it (then the client waits out the 429). | 2.9, 2.13 | done; a shared counter only if it ever bites |
 | Matching a delivered reply to Instantly's listed copy more robustly (on `timestamp_created` or the reply's own id, and checking that the delivery's `email_id` isn't the campaign email's), showing why Reply is hidden for an address mismatch, paging long conversations (over 200 emails) from the newest. Staging step 3 of "Replies from Instantly" settles what `email_id` is. | 2.9 | after the staging check |
 | Editing an organization can create a duplicate name or EIN with no Review item (phone-vs-DNC is covered since 2.3c). | 1.5 | 3.4 duplicates |
+| Edit details accepts a working email that has unsubscribed (sending to it is still refused; "Use as working email" refuses it up front). | 2.13 | with the suppression unit |
 | "Add a note" after drag-and-drop on the board. | 1.6, 1.8 | 3.x |
 | Polling fallback for Instantly events if webhooks ever stop (the account is on Hyper Growth, so webhooks are used). | 2.7 | only if needed |
 | Not built on purpose: Sales Dialer campaigns, syncing changes back from JustCall. Removing the JustCall contact when a lead is trashed or marked do-not-call: user 2026-12-21 "yes". | 2.4 | 2.12 (contact removal); the rest later |
@@ -118,7 +119,8 @@ Checked against documentation and the test fakes only. Staging checks for the us
 - The worker's judgement calls listed in each unit note from 1.8 onwards (each unit's "Judgement calls to confirm").
 - From 2.11 (2026-12-21): (a) an answered **incoming** call from an unassigned lead also claims it for the rep who answered; rule 1 says "a rep calling". Keep, or outgoing calls only? (b) resolving an admin-only "call with a do-not-call lead" Review item writes a timeline note the lead's rep can read, so the rep can tell such an item existed. Keep, or hide the note from reps?
 - From 2.1, answered 2026-12-21: a call claims an unassigned lead ("sure but do give the option to unassign to the admin if not already present") and a call to a do-not-call lead also raises a Review item ("yes") → unit 2.11.
-- Answered 2026-12-21: 2.10b (one Email entry point) not built, "that might get confusing or someone in a hurry might click on instantly instead of workspace so two buttons"; "Use as working email": "yes" → unit 2.13.
+- Answered 2026-12-21: 2.10b (one Email entry point) not built, "that might get confusing or someone in a hurry might click on instantly instead of workspace so two buttons"; "Use as working email": "yes", built in 2.13.
+- From 2.13: the "Use as working email" button also shows on a lead that is itself do-not-email; the server refuses with the reason and writes nothing. Hide it there instead?
 
 ## Fixed since
 

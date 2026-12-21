@@ -106,6 +106,23 @@ export class NotConfiguredError extends Error {
   }
 }
 
+/**
+ * Refused because the person did this too often just now (unit 2.13: "Check
+ * Instantly"'s cooldown). Nothing was done. `reason` says why in one
+ * sentence; `retryAfterSeconds` is how long until it would be allowed; the
+ * message is both ("… Check again in 18 s.").
+ */
+export class RateLimitedError extends Error {
+  readonly reason: string;
+  readonly retryAfterSeconds: number;
+  constructor(reason: string, retryAfterSeconds: number, message: string) {
+    super(message);
+    this.name = "RateLimitedError";
+    this.reason = reason;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
 /** Errors whose message is safe and useful to show to the person. */
 export function isExpectedError(error: unknown): error is Error {
   return (
@@ -115,6 +132,7 @@ export function isExpectedError(error: unknown): error is Error {
     error instanceof ConflictError ||
     error instanceof DoNotCallError ||
     error instanceof DoNotEmailError ||
-    error instanceof NotConfiguredError
+    error instanceof NotConfiguredError ||
+    error instanceof RateLimitedError
   );
 }

@@ -267,6 +267,18 @@ Replies from Instantly (unit 2.9; needs `emails:read` and `emails:create` on the
 6. Reply "stop" from the mailbox: the lead becomes do not email; the conversation keeps the messages, the Reply buttons are gone and it says "No replies from the CRM: …".
 7. As a rep without the campaign assigned, the lead's conversation shows none of that campaign's messages.
 
+### Small follow-ups (unit 2.13)
+
+A cooldown on "Check Instantly", "Use as working email" next to the published email, and the Status field's two links turned into buttons. How it works: `docs/architecture.md`, "Check Instantly cooldown", "Use as working email" and "Lead record". No new variable and no migration. The cooldown is counted in each instance's memory: with more than one `crm-app` instance a person could check a little more often than the limit, and a deploy forgets the counts. The limit is per person, while Instantly's 20 reads a minute are shared by the whole workspace, so several people pressing hard in the same minute can still reach Instantly's limit (the CRM then waits it out).
+
+Check it on staging:
+
+1. On a lead with a working email, press **Check Instantly**, wait for its toast, and press it again at once. The button says "Check again in N s", is greyed out, counts down, and a toast says "Instantly was checked for this lead less than 30 seconds ago."; after the count it says "Check Instantly" again and works. Another person can check the same lead meanwhile.
+2. Press **Check Instantly** on ten different leads within a minute; the eleventh says "You've checked Instantly 10 times in the last minute …" with the wait. A reply arriving from Instantly in that minute still shows on its lead's record by itself.
+3. On a test lead with no working email and a published email (set one with Edit details, or import one), the Published email row has **Use as working email**. Press it: "Use info@… as the working email? The CRM will send to it." with Cancel and **Use as working email**. Confirm: the toast says "… is now the working email.", the Working email row shows it with **Email**, the Instantly row has **Add to Instantly campaign**, the Published email row is unchanged, and the timeline says "Working email set from the published candidate by <you>: …". Do the same in the slide-over on another lead.
+4. On a lead whose published email is a do-not-email lead's address (unsubscribe a test address first), confirming says the address unsubscribed and nothing changes.
+5. On a record and in the slide-over, "Change status with a note" and "Mark do not call" under Status are outlined buttons (the second in red) and work as before. On a phone they sit on one or two rows, nothing scrolls sideways.
+
 ## Known limits
 
 - Click-to-call (unit 2.6) opens JustCall; it can't tell whether the rep then dialled. "Call started by …" on the timeline means the CRM allowed the call and opened JustCall; the call itself appears on the Calls panel when JustCall's webhook reports it. The phone deep link (`justcall://app/call?number=`) comes from JustCall's team on a public forum, not JustCall's developer docs, and wasn't tried on a real phone.

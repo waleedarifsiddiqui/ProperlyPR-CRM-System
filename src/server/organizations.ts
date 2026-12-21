@@ -17,10 +17,18 @@ import type { CreateOrganizationResult, DuplicateMatch, DuplicateReason } from "
 import type { LeadStatus } from "@/lib/status-values";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { assertCallCanBeSortedOut, attachCallToNewLeadInTx, publishAttachedCall } from "./call-review";
-import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
+import { promotedEmailNote } from "@/lib/promote-email";
+import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { canAssignReps, canEditOrganization, canViewLead } from "./lead-access";
-import { applyLeadChangeInTx, displayName, loadLeadDetail, publishAppliedChange, type Tx } from "./leads";
-import { doNotCallLeadsWithPhone, hasOpenDncPhoneItem } from "./outreach";
+import {
+  applyLeadChangeInTx,
+  displayName,
+  loadLeadDetail,
+  publishAppliedChange,
+  type AppliedLeadChange,
+  type Tx,
+} from "./leads";
+import { doNotCallLeadsWithPhone, emailKey, hasOpenDncPhoneItem, unsubscribedAddresses } from "./outreach";
 import {
   missingPhoneReview,
   possibleDuplicateReview,
@@ -261,70 +269,153 @@ export async function updateOrganizationDetails(
   const parsed = parseOrganizationEdit(changes);
   if (!parsed.ok) throw new InvalidInputError(parsed.error);
 
-  const outcome = await db.transaction(async (tx) => {
-    // Lead first, then organization: the same order as every other writer
-    // (applyLeadChangeInTx, the CSV import), so two of them can't deadlock.
-    const [lead] = await tx
-      .select()
-      .from(leads)
-      .where(and(eq(leads.organizationId, organizationId), isNull(leads.deletedAt)))
-      .orderBy(asc(leads.createdAt), asc(leads.id))
-      .for("update")
-      .limit(1);
-    const [org] = await tx.select().from(organizations).where(eq(organizations.id, organizationId)).for("update").limit(1);
-    if (!org || !canViewLead(user, org.assignedRepId)) throw new NotFoundError(NOT_FOUND);
-    if (lead && !canViewLead(user, lead.assignedRepId)) throw new NotFoundError(NOT_FOUND);
-    if (org.deletedAt) throw new InvalidInputError("This organization is in Trash, so it can't be edited.");
-    if (!canEditOrganization(user, lead ? lead.assignedRepId : org.assignedRepId)) {
-      throw new ForbiddenError("This organization is assigned to another rep. Only they or an admin can edit it.");
-    }
-
-    // Only what really differs from what is stored now.
-    const orgSet: Record<string, ParsedValue> = {};
-    for (const [field, value] of Object.entries(parsed.organization)) {
-      if ((org as Record<string, unknown>)[field] !== value) orgSet[field] = value as ParsedValue;
-    }
-    const leadSet: Record<string, ParsedValue> = {};
-    if (Object.keys(parsed.lead).length && !lead) {
-      throw new InvalidInputError("This organization has no lead, so there is no contact to edit.");
-    }
-    for (const [field, value] of Object.entries(parsed.lead)) {
-      if ((lead as Record<string, unknown>)[field] !== value) leadSet[field] = value as ParsedValue;
-    }
-    // In the form's order, so the timeline reads the way the page does.
-    const changed = ORGANIZATION_FIELD_NAMES.filter((f) => f in orgSet || f in leadSet);
-    if (!changed.length) return { changed, leadId: lead?.id ?? null, applied: null };
-
-    if (Object.keys(orgSet).length) {
-      await tx
-        .update(organizations)
-        .set({ ...(orgSet as Partial<typeof organizations.$inferInsert>), updatedAt: new Date() })
-        .where(eq(organizations.id, organizationId));
-    }
-    if (!lead) return { changed, leadId: null, applied: null };
-    const applied = await applyLeadChangeInTx(tx, user, lead.id, (current) => ({
-      set: leadSet as Partial<typeof leads.$inferInsert>,
-      history: {
-        kind: "edit",
-        fromStatus: current.status,
-        toStatus: current.status,
-        source: "manual",
-        note: `Edited ${describeFields(changed)}.`,
-      },
-    }));
-    // Unit 2.3c: a new phone that is a do-not-call lead's number puts the lead
-    // on Review, and outreach to it is refused until that is resolved.
-    if (typeof leadSet.phone === "string" && !lead.doNotCall) {
-      await reviewDoNotCallPhone(tx, user, organizationId, lead.id, leadSet.phone);
-    }
-    return { changed, leadId: lead.id, applied };
-  });
-
+  const outcome = await db.transaction((tx) => editOrganizationInTx(tx, user, organizationId, async () => parsed));
   if (!outcome.leadId || !outcome.applied) {
     return { changed: outcome.changed, lead: null };
   }
   const result = await publishAppliedChange(db, user, outcome.leadId, outcome.applied);
   return { changed: outcome.changed, lead: result.lead };
+}
+
+/** What an edit sets, read and checked: `parseOrganizationEdit`'s result, and the timeline note if not the usual one. */
+interface EditPlan {
+  organization: Partial<Record<OrganizationField, ParsedValue>>;
+  lead: Partial<Record<OrganizationField, ParsedValue>>;
+  /** Replaces "Edited working email." on the timeline. */
+  note?: string;
+}
+
+/**
+ * The body of every edit of an organization's details (`updateOrganizationDetails`
+ * and "Use as working email", `promoteEmailCandidate`), inside the
+ * caller's transaction: locks the lead and the organization, checks the
+ * person may see and edit them and that they aren't in Trash, then asks
+ * `plan` what to set (with the locked rows, so it can check them), writes
+ * what differs through `applyLeadChangeInTx` (one "edit" timeline row; unit
+ * 2.4d's phone rule runs there) and runs unit 2.3c's do-not-call phone check.
+ * Publishing is the caller's, after the commit.
+ */
+async function editOrganizationInTx(
+  tx: Tx,
+  user: CurrentUser,
+  organizationId: string,
+  plan: (lead: typeof leads.$inferSelect | null, org: typeof organizations.$inferSelect) => Promise<EditPlan>,
+): Promise<{ changed: OrganizationField[]; leadId: string | null; applied: AppliedLeadChange | null }> {
+  // Lead first, then organization: the same order as every other writer
+  // (applyLeadChangeInTx, the CSV import), so two of them can't deadlock.
+  const [lead] = await tx
+    .select()
+    .from(leads)
+    .where(and(eq(leads.organizationId, organizationId), isNull(leads.deletedAt)))
+    .orderBy(asc(leads.createdAt), asc(leads.id))
+    .for("update")
+    .limit(1);
+  const [org] = await tx.select().from(organizations).where(eq(organizations.id, organizationId)).for("update").limit(1);
+  if (!org || !canViewLead(user, org.assignedRepId)) throw new NotFoundError(NOT_FOUND);
+  if (lead && !canViewLead(user, lead.assignedRepId)) throw new NotFoundError(NOT_FOUND);
+  if (org.deletedAt) throw new InvalidInputError("This organization is in Trash, so it can't be edited.");
+  if (!canEditOrganization(user, lead ? lead.assignedRepId : org.assignedRepId)) {
+    throw new ForbiddenError("This organization is assigned to another rep. Only they or an admin can edit it.");
+  }
+  const parsed = await plan(lead ?? null, org);
+
+  // Only what really differs from what is stored now.
+  const orgSet: Record<string, ParsedValue> = {};
+  for (const [field, value] of Object.entries(parsed.organization)) {
+    if ((org as Record<string, unknown>)[field] !== value) orgSet[field] = value as ParsedValue;
+  }
+  const leadSet: Record<string, ParsedValue> = {};
+  if (Object.keys(parsed.lead).length && !lead) {
+    throw new InvalidInputError("This organization has no lead, so there is no contact to edit.");
+  }
+  for (const [field, value] of Object.entries(parsed.lead)) {
+    if ((lead as Record<string, unknown>)[field] !== value) leadSet[field] = value as ParsedValue;
+  }
+  // In the form's order, so the timeline reads the way the page does.
+  const changed = ORGANIZATION_FIELD_NAMES.filter((f) => f in orgSet || f in leadSet);
+  if (!changed.length) return { changed, leadId: lead?.id ?? null, applied: null };
+
+  if (Object.keys(orgSet).length) {
+    await tx
+      .update(organizations)
+      .set({ ...(orgSet as Partial<typeof organizations.$inferInsert>), updatedAt: new Date() })
+      .where(eq(organizations.id, organizationId));
+  }
+  if (!lead) return { changed, leadId: null, applied: null };
+  const applied = await applyLeadChangeInTx(tx, user, lead.id, (current) => ({
+    set: leadSet as Partial<typeof leads.$inferInsert>,
+    history: {
+      kind: "edit",
+      fromStatus: current.status,
+      toStatus: current.status,
+      source: "manual",
+      note: parsed.note ?? `Edited ${describeFields(changed)}.`,
+    },
+  }));
+  // Unit 2.3c: a new phone that is a do-not-call lead's number puts the lead
+  // on Review, and outreach to it is refused until that is resolved.
+  if (typeof leadSet.phone === "string" && !lead.doNotCall) {
+    await reviewDoNotCallPhone(tx, user, organizationId, lead.id, leadSet.phone);
+  }
+  return { changed, leadId: lead.id, applied };
+}
+
+/**
+ * "Use as working email" (unit 2.13; done rule phase2-followups.md 8): copies
+ * the lead's published email candidate into its working email, so the CRM
+ * can email it. The same path as Edit (`editOrganizationInTx`): the same
+ * permission (`canEditLead`, admins and reps on their own and unassigned
+ * leads), Trash, locks, the address read with Edit's rules
+ * (`parseOrganizationEdit`), every check Edit runs, one "edit" timeline row
+ * ("Working email set from the published candidate: …", shown as "… by
+ * <person>"), and `lead.changed` after the commit. The candidate stays as it is.
+ *
+ * Refused, with nothing written:
+ *  - the lead has a working email already (someone set one meanwhile);
+ *  - it has no published email candidate, or not the one the person
+ *    confirmed (`expected`: it changed since the page showed it);
+ *  - the candidate isn't an email address by Edit's rules;
+ *  - the address unsubscribed: a lead with it (this one or another, in Trash
+ *    or not) is marked do not email, or Instantly reported an unsubscribe for
+ *    it (`unsubscribedAddresses`, unit 2.8); the CRM would refuse to send to
+ *    it anyway, so it isn't made the working email.
+ */
+export async function promoteEmailCandidate(leadId: string, expected: string): Promise<{ lead: LeadSummary; email: string }> {
+  const user = await requireUser();
+  const db = await getDb();
+  if (typeof leadId !== "string" || !isUuid(leadId)) throw new NotFoundError();
+  const [row] = await db.select({ organizationId: leads.organizationId }).from(leads).where(eq(leads.id, leadId)).limit(1);
+  if (!row) throw new NotFoundError();
+  let email = "";
+  const outcome = await db.transaction((tx) =>
+    editOrganizationInTx(tx, user, row.organizationId, async (lead) => {
+      if (!lead || lead.id !== leadId) throw new NotFoundError();
+      if (lead.workingEmail?.trim()) {
+        throw new InvalidInputError(
+          `This lead already has a working email (${lead.workingEmail.trim()}). Use Edit details to change it.`,
+        );
+      }
+      const candidate = lead.publishedEmailCandidate?.trim() ?? "";
+      if (!candidate) throw new InvalidInputError("This lead has no published email to use.");
+      if (typeof expected !== "string" || emailKey(expected) !== emailKey(candidate)) {
+        throw new InvalidInputError(`The published email has changed to ${candidate}. Check it, then try again.`);
+      }
+      const parsed = parseOrganizationEdit({ workingEmail: candidate });
+      if (!parsed.ok || typeof parsed.lead.workingEmail !== "string") {
+        throw new InvalidInputError(`${candidate} isn't an email address the CRM can send to. Correct it with Edit details.`);
+      }
+      email = parsed.lead.workingEmail;
+      if ((await unsubscribedAddresses(tx, [email])).size) {
+        throw new AddressUnsubscribedError(
+          `${email} unsubscribed: a lead with this address is marked do not email, so the CRM won't send to it and won't make it the working email.`,
+        );
+      }
+      return { organization: {}, lead: { workingEmail: email }, note: promotedEmailNote(email) };
+    }),
+  );
+  if (!outcome.leadId || !outcome.applied) throw new InvalidInputError("Nothing changed.");
+  const result = await publishAppliedChange(db, user, outcome.leadId, outcome.applied);
+  return { lead: result.lead, email };
 }
 
 /**

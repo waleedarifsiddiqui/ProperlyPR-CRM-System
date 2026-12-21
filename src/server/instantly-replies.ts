@@ -10,6 +10,7 @@ import {
   users,
   type LeadEmailMessage,
 } from "@/db/schema";
+import { RefreshLimiter, refreshRefusalMessage, refreshRefusalReason, waitSeconds } from "@/lib/conversation-cooldown";
 import { checkDraft } from "@/lib/email";
 import {
   CONVERSATION_LIMIT,
@@ -27,7 +28,15 @@ import {
 } from "@/lib/instantly-replies";
 import { isUuid } from "@/lib/lead-query";
 import { requireUser, type CurrentUser } from "./auth";
-import { DoNotCallError, DoNotEmailError, ForbiddenError, InvalidInputError, NotConfiguredError, NotFoundError } from "./errors";
+import {
+  DoNotCallError,
+  DoNotEmailError,
+  ForbiddenError,
+  InvalidInputError,
+  NotConfiguredError,
+  NotFoundError,
+  RateLimitedError,
+} from "./errors";
 import { publishConversationChanged } from "./events";
 import { INSTANTLY_NOT_CONFIGURED_MESSAGE, InstantlyApiError, type InstantlyClient, type InstantlyEmail } from "./instantly-api";
 import { currentInstantlyClient } from "./instantly-settings";
@@ -624,15 +633,38 @@ export async function getLeadConversation(leadId: string): Promise<LeadConversat
 }
 
 /**
+ * Unit 2.13 (done rule phase2-followups.md 6): "Check Instantly"'s cooldown,
+ * per person, in this server instance's memory (like the N8N limits; with
+ * several instances each has its own count). Only `refreshLeadConversation`
+ * takes from it; the read after a reply webhook never does. Kept on
+ * globalThis, like the event bus (src/server/events.ts): Server Actions can be
+ * compiled into separate module graphs, and hot reloads re-evaluate modules,
+ * but there must be one count per instance.
+ */
+const globalForRefreshes = globalThis as typeof globalThis & { __properlyprConversationRefreshes?: RefreshLimiter };
+const conversationRefreshes = (globalForRefreshes.__properlyprConversationRefreshes ??= new RefreshLimiter());
+
+/** Forgets every "Check Instantly" cooldown (tests). */
+export function resetConversationRefreshLimits(): void {
+  conversationRefreshes.reset();
+}
+
+/**
  * "Check Instantly" on the record: reads every campaign conversation with the
  * lead's working and published email from Instantly now. Anyone who may see
  * the lead; what they then see follows the campaign rule, and so do the
  * counts it answers with (the messages this person sees now, and how many of
  * them are new).
+ *
+ * Cooldown (unit 2.13): once the request is known to be one Instantly would
+ * be asked (signed in, Instantly set up, the lead visible, an address to look
+ * for), a check counts against the person's limits, whatever Instantly then
+ * answers: one per lead per 30 s, ten a minute across leads. A refused check
+ * asks Instantly nothing and throws `RateLimitedError` with the wait.
  */
 export async function refreshLeadConversation(
   leadId: string,
-  deps: { client?: InstantlyClient | null; waitMs?: number; log?: RepliesLog } = {},
+  deps: { client?: InstantlyClient | null; waitMs?: number; log?: RepliesLog; now?: number } = {},
 ): Promise<{ messages: number; added: number }> {
   const user = await requireUser();
   if (typeof leadId !== "string" || !isUuid(leadId)) throw new NotFoundError();
@@ -643,6 +675,11 @@ export async function refreshLeadConversation(
   if (!lead || lead.deletedAt || lead.orgDeletedAt || !canViewLead(user, lead.assignedRepId)) throw new NotFoundError();
   const addresses = [...new Set([emailKey(lead.workingEmail), emailKey(lead.publishedEmail)].filter((a): a is string => a !== null))];
   if (!addresses.length) throw new InvalidInputError("This lead has no email address to look for in Instantly.");
+  const allowed = conversationRefreshes.take(user.id, leadId, deps.now ?? Date.now());
+  if (!allowed.ok) {
+    const seconds = waitSeconds(allowed.waitMs);
+    throw new RateLimitedError(refreshRefusalReason(allowed.limit), seconds, refreshRefusalMessage(allowed.limit, seconds));
+  }
   // What it says is counted in what this person sees: a rep, the campaigns assigned to them.
   const campaigns = await visibleCampaigns(db, user);
   const visibleIds = async () =>

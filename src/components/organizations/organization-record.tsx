@@ -24,6 +24,7 @@ import { InstantlyCampaignValue } from "@/components/leads/instantly-campaign";
 import { JustCallValue } from "@/components/leads/justcall-export";
 import { LeadWork } from "@/components/leads/lead-work";
 import { OutreachBanner } from "@/components/leads/outreach-banner";
+import { PublishedEmailValue } from "@/components/leads/promote-email";
 import { LeadCallsPanel } from "@/components/calls/lead-calls-panel";
 import { LeadConversationLoader } from "@/components/leads/lead-conversation";
 import { OrganizationReviewItems } from "@/components/review/review-list";
@@ -303,8 +304,9 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
                 none
               )}
             </Row>
+            {/* Unit 2.13: "Use as working email" when there is no working email and the person may edit the lead. */}
             <Row term="Published email">
-              {lead.publishedEmailCandidate ? <span className="break-all">{lead.publishedEmailCandidate}</span> : none}
+              <PublishedEmailValue lead={lead} />
             </Row>
             <Row term="Email allowed">{{ yes: "Yes", no: "No", unknown: "Not known yet" }[lead.emailAllowed]}</Row>
             {/* Unit 2.7: set by Instantly (unsubscribe or a "stop" reply); no email link while it is. */}

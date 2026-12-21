@@ -6,7 +6,12 @@ import type { ActionResult, LeadSummary } from "@/lib/lead-types";
 import type { OrganizationField } from "@/lib/organization-record";
 import type { CreateOrganizationResult } from "@/lib/record-sections";
 import { isExpectedError } from "@/server/errors";
-import { createOrganization, updateOrganizationDetails, type NewOrganizationInput } from "@/server/organizations";
+import {
+  createOrganization,
+  promoteEmailCandidate,
+  updateOrganizationDetails,
+  type NewOrganizationInput,
+} from "@/server/organizations";
 
 /**
  * "Add organization" (unit 1.7). `createOrganization` runs `requireUser()`,
@@ -26,6 +31,28 @@ export async function createOrganizationAction(
     if (isExpectedError(error)) return { ok: false, error: error.message };
     console.error("Adding an organization failed", error);
     return { ok: false, error: "The organization wasn't added. Check your connection and try again." };
+  }
+}
+
+/**
+ * "Use as working email" on the record and the slide-over (unit 2.13). A
+ * thin wrapper: `promoteEmailCandidate` runs `requireUser()`, the edit
+ * permission and every check Edit runs, under the lead's lock. `expected` is
+ * the address the person confirmed.
+ */
+export async function promoteEmailCandidateAction(
+  leadId: string,
+  expected: string,
+): Promise<ActionResult<{ lead: LeadSummary; email: string }>> {
+  try {
+    const data = await promoteEmailCandidate(leadId, expected);
+    refresh();
+    return { ok: true, data };
+  } catch (error) {
+    unstable_rethrow(error);
+    if (isExpectedError(error)) return { ok: false, error: error.message };
+    console.error("Using the published email failed", error instanceof Error ? error.name : "error");
+    return { ok: false, error: "The working email wasn't set. Check your connection and try again." };
   }
 }
 

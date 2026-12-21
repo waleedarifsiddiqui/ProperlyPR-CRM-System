@@ -27,6 +27,7 @@ import { InstantlyCampaignValue } from "./instantly-campaign";
 import { JustCallValue } from "./justcall-export";
 import { LeadWork } from "./lead-work";
 import { OutreachBanner } from "./outreach-banner";
+import { PublishedEmailValue } from "./promote-email";
 
 /**
  * The lead record as a sheet over the current page: organization, contact,
@@ -222,8 +223,9 @@ function LeadRecord({
             )}
           </Row>
           {lead.publishedEmailCandidate ? (
+            // Unit 2.13: "Use as working email" when there is no working email and the person may edit the lead.
             <Row term="Published email">
-              <span className="break-all">{lead.publishedEmailCandidate}</span>
+              <PublishedEmailValue lead={lead} onChanged={onChanged} />
             </Row>
           ) : null}
           <Row term="Email allowed">{{ yes: "Yes", no: "No", unknown: "Not known yet" }[lead.emailAllowed]}</Row>
