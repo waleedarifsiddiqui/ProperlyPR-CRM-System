@@ -119,6 +119,8 @@ Checked against documentation and the test fakes only. Staging checks for the us
 
 ## Open questions still waiting for the user
 
+The full list to go through at the end of Phase 2 is `docs/open-questions-phase2.md`.
+
 - CSV re-import of a Download CSV adds a second copy of any organization with neither EIN nor domain. Accept, or should name alone match when both are empty? (1.4)
 - The worker's judgement calls listed in each unit note from 1.8 onwards (each unit's "Judgement calls to confirm").
 - From 2.11 (2026-12-21): (a) an answered **incoming** call from an unassigned lead also claims it for the rep who answered; rule 1 says "a rep calling". Keep, or outgoing calls only? (b) resolving an admin-only "call with a do-not-call lead" Review item writes a timeline note the lead's rep can read, so the rep can tell such an item existed. Keep, or hide the note from reps?
