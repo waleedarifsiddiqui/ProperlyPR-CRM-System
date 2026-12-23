@@ -30,6 +30,12 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 | Split states (TX, FL, IN, KY, MI, TN, KS, NE, ND, SD, ID, OR, NV, AK) use their main zone even when the area code or city says otherwise, since the rule puts the address state first; refining by city or area code. | 3.0 | if El Paso-style leads matter |
 | The inline agreed-time views (board cards, Today rail, Next up) show no date when the lead's calendar day differs from Eastern's (Hawaii, early-morning ET). | 3.0 | later |
 | ZIP-prefix exceptions (El Paso 885xx fails the ZIP-fits-state check and falls back to the area code, which happens to give the right MT). | 3.0 | later |
+| Tasks stay with their owner when the lead is reassigned; the old owner can still act on them. | 3.1a | if it confuses reps |
+| Tasks on a lead in Trash are not shown anywhere (no record or slide-over there) until 3.1b's Today list. | 3.1a | 3.1b |
+| Every `task.changed` refreshes the page (debounced) for everyone who can see the lead; for admins that is every task change. | 3.1a | if it gets slow |
+| "Change status with a note" set to Do not call with the default Call back task still in the form is refused with the do-not-call task message and nothing saved. | 3.1a | later |
+| Past due times are accepted. | 3.1a | later |
+| The "Do not call: no call or email from this task." line shows only to people who can manage the task; others have no actions there and see the lead's do-not-call banner. | 3.1a | later |
 
 ## Accepted by the user as built
 
@@ -113,6 +119,7 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | Instantly replies: the real `GET /emails` item shape for a campaign (`lead`, `eaccount`, `ue_type`, `thread_id`, `body`); whether the delivery's `email_id` is the reply's id or the replied email's; the `POST /emails/reply` success body and its `send_outcome_unknown` answer; `email_list` on the campaign list; whether Instantly's list ever lags its webhook. | 2.9 |
 | Instantly add: `/leads/add` counts for a lead already in the campaign; whether the `custom_variables` keys are accepted; `website` as a bare domain; whether the campaign list returns campaigns of every status. (`campaigns:read` on the key was verified by the orchestrator on 2026-12-20.) | 2.8 |
 | The lead's-time clocks in Safari and Firefox and on real devices (only Chromium ran). The area-code table was checked against Wikipedia's NANP list, not code by code against NANPA. | 3.0 |
+| Live task updates between two open browsers and across two server instances on real Postgres; migration 0022 on real Postgres (applied on PGlite only; production applies it on the first release). | 3.1a |
 
 ## Tooling
 

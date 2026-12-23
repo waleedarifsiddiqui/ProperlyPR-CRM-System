@@ -8,6 +8,8 @@ import type { LeadSummary, TimelineEntry } from "@/lib/lead-types";
 import { PIPELINE_ORDER, STATUS_META, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { easternDate, formatEasternTime, formatShortDate } from "@/lib/time";
+import { taskInputFromValues, type TaskField, type TaskFormValues, type TaskInput } from "@/lib/tasks";
+import { AlsoAddTask, checkTaskValues } from "./lead-tasks";
 import { StatusLamp, StatusTag } from "./status";
 import { useLeadActions } from "./use-lead-actions";
 
@@ -33,7 +35,17 @@ type StatusLead = Pick<LeadSummary, "id" | "organizationName" | "status" | "vers
   canEdit: boolean;
   /** Admins, and reps on their own and unassigned leads: may mark it do not call (unit 1.6). */
   canEditWork?: boolean;
-};
+} & Partial<Pick<LeadSummary, "doNotCall" | "mailingAddress" | "phone">> & {
+    /** Unit 3.1a: may add a task ("Also add a task" under "Change status with a note"). */
+    canAddTask?: boolean;
+  };
+
+/** What "Also add a task" needs of the lead (unit 3.1a). */
+type TaskRowLead = Partial<Pick<LeadSummary, "doNotCall" | "mailingAddress" | "phone">> & { canAddTask?: boolean };
+
+function taskRowLead(lead: TaskRowLead) {
+  return { mailingAddress: lead.mailingAddress ?? null, phone: lead.phone ?? null, canAddTask: lead.canAddTask };
+}
 
 /**
  * The status select. Changes save at once (with a toast and Undo); the select
@@ -113,9 +125,10 @@ export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onCha
       ) : panel === "note" ? (
         <StatusWithNoteForm
           current={confirmed}
+          lead={lead}
           onCancel={() => setPanel("none")}
-          onSave={async (to, note) => {
-            const ok = await run(to, () => changeStatus(current, to, { note }));
+          onSave={async (to, note, task) => {
+            const ok = await run(to, () => changeStatus(current, to, { note, task }));
             if (ok) setPanel("none");
           }}
         />
@@ -139,11 +152,13 @@ export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onCha
  */
 function StatusWithNoteForm({
   current,
+  lead,
   onSave,
   onCancel,
 }: {
   current: LeadStatus;
-  onSave: (to: LeadStatus, note: string) => Promise<void>;
+  lead: TaskRowLead;
+  onSave: (to: LeadStatus, note: string, task?: TaskInput) => Promise<void>;
   onCancel: () => void;
 }) {
   const id = useId();
@@ -151,6 +166,9 @@ function StatusWithNoteForm({
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // Unit 3.1a: "Also add a task", saved with the change in one request.
+  const [task, setTask] = useState<TaskFormValues | null>(null);
+  const [taskField, setTaskField] = useState<TaskField | null>(null);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -158,9 +176,19 @@ function StatusWithNoteForm({
       setProblem("Choose the new status.");
       return;
     }
+    if (task) {
+      // Marking it do not call takes no Call back, Send info or Follow up task (the server refuses it too).
+      const taskProblem = checkTaskValues(task, { doNotCall: Boolean(lead.doNotCall) || to === "do_not_call" });
+      if (taskProblem) {
+        setProblem(taskProblem.message);
+        setTaskField(taskProblem.field);
+        return;
+      }
+    }
     setProblem(null);
+    setTaskField(null);
     setBusy(true);
-    await onSave(to, note);
+    await onSave(to, note, task ? taskInputFromValues(task) : undefined);
     setBusy(false);
   }
 
@@ -203,13 +231,20 @@ function StatusWithNoteForm({
           className="mt-1 block w-full rounded-chip border border-ruling bg-sheet px-3 py-2 text-base placeholder:text-copy"
         />
       </div>
+      <AlsoAddTask
+        lead={taskRowLead(lead)}
+        value={task}
+        onChange={setTask}
+        errorField={taskField}
+        doNotCall={Boolean(lead.doNotCall)}
+      />
       <div className="flex flex-wrap gap-2">
         <button
           type="submit"
           disabled={busy}
           className="min-h-11 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet disabled:opacity-60"
         >
-          {busy ? "Saving" : "Save status and note"}
+          {busy ? "Saving" : task ? "Save status, note and task" : "Save status and note"}
         </button>
         <button
           type="button"
@@ -293,13 +328,16 @@ export function LeadNoteForm({
   lead,
   onAdded,
 }: {
-  lead: Pick<LeadSummary, "id" | "organizationName" | "status"> & { canEdit: boolean };
+  lead: Pick<LeadSummary, "id" | "organizationName" | "status"> & { canEdit: boolean } & TaskRowLead;
   onAdded?: () => void;
 }) {
   const { addNote } = useLeadActions();
   const id = useId();
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
+  // Unit 3.1a (done rule tasks.md 3): "Also add a task", saved with the note in one request.
+  const [task, setTask] = useState<TaskFormValues | null>(null);
+  const [problem, setProblem] = useState<{ message: string; field: TaskField | null } | null>(null);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -308,17 +346,26 @@ export function LeadNoteForm({
       noteRef.current?.focus();
       return;
     }
+    if (task) {
+      const taskProblem = checkTaskValues(task, { doNotCall: Boolean(lead.doNotCall) });
+      if (taskProblem) {
+        setProblem(taskProblem);
+        return;
+      }
+    }
+    setProblem(null);
     setBusy(true);
-    const saved = await addNote(lead, text);
+    const saved = await addNote(lead, text, task ? taskInputFromValues(task) : undefined);
     setBusy(false);
     if (saved) {
       if (noteRef.current) noteRef.current.value = "";
+      setTask(null);
       onAdded?.();
     }
   }
 
   return (
-    <form onSubmit={onSubmit}>
+    <form onSubmit={onSubmit} data-note-form noValidate>
       <label htmlFor={id} className="text-sm font-semibold text-copy">
         Add a note
       </label>
@@ -331,12 +378,31 @@ export function LeadNoteForm({
         placeholder="What happened on the call?"
         className="mt-2 block w-full rounded-chip border border-ruling bg-sheet px-3 py-2 text-base placeholder:text-copy disabled:opacity-60"
       />
+      {problem ? (
+        <p role="alert" className="mt-2 text-sm font-semibold text-stop">
+          {problem.message}
+        </p>
+      ) : null}
+      {lead.canEdit ? (
+        <div className="mt-2">
+          <AlsoAddTask
+            lead={taskRowLead(lead)}
+            value={task}
+            onChange={(next) => {
+              setTask(next);
+              if (!next) setProblem(null);
+            }}
+            errorField={problem?.field ?? null}
+            doNotCall={Boolean(lead.doNotCall)}
+          />
+        </div>
+      ) : null}
       <button
         type="submit"
         disabled={busy || !lead.canEdit}
         className="mt-2 min-h-11 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet disabled:opacity-60"
       >
-        {busy ? "Adding note" : "Add note"}
+        {busy ? "Adding note" : task ? "Add note and task" : "Add note"}
       </button>
     </form>
   );
@@ -349,7 +415,16 @@ export function LeadNoteForm({
  * Instantly's email events and do not email being cleared (unit 2.7), and
  * emails sent from the CRM through the sender's Gmail (unit 2.10).
  */
-export function LeadTimeline({ entries, headingId }: { entries: TimelineEntry[]; headingId: string }) {
+export function LeadTimeline({
+  entries,
+  headingId,
+  entryAction,
+}: {
+  entries: TimelineEntry[];
+  headingId: string;
+  /** Unit 3.1a: something to offer under an entry ("Call back" on a JustCall row). */
+  entryAction?: (entry: TimelineEntry) => React.ReactNode;
+}) {
   return (
     <>
       <h3 id={headingId} className="text-sm font-semibold text-copy">
@@ -360,7 +435,7 @@ export function LeadTimeline({ entries, headingId }: { entries: TimelineEntry[];
       ) : (
         <ol aria-label="Timeline" className="mt-3 space-y-0">
           {entries.map((entry) => (
-            <TimelineItem key={entry.id} entry={entry} />
+            <TimelineItem key={entry.id} entry={entry} action={entryAction?.(entry)} />
           ))}
         </ol>
       )}
@@ -368,7 +443,30 @@ export function LeadTimeline({ entries, headingId }: { entries: TimelineEntry[];
   );
 }
 
-function TimelineItem({ entry }: { entry: TimelineEntry }) {
+/**
+ * Unit 3.1a: a task row's headline. The note's first line names the task
+ * ("Call back (due Dec 24, 2026 at 11:00 AM PKT)"); any further lines are
+ * shown as the note.
+ */
+function taskHeadline(entry: TimelineEntry, who: string): { what: string; note: string | null } | null {
+  const verbs: Partial<Record<TimelineEntry["kind"], string>> = {
+    task_created: "Task added",
+    task_completed: "Task completed",
+    task_edited: "Task edited",
+    task_deleted: "Task deleted",
+  };
+  const [first, ...rest] = (entry.note ?? "A task").split("\n");
+  const note = rest.join("\n").trim() || null;
+  if (entry.kind === "task_cancelled") return { what: `${first} (${who})`, note };
+  const verb = verbs[entry.kind];
+  if (!verb) return null;
+  if (entry.kind === "task_edited" && first.startsWith("Reopened: ")) {
+    return { what: `Task reopened by ${who}: ${first.slice("Reopened: ".length)}`, note };
+  }
+  return { what: `${verb} by ${who}: ${first}`, note };
+}
+
+function TimelineItem({ entry, action }: { entry: TimelineEntry; action?: React.ReactNode }) {
   const who =
     entry.actorName ??
     (entry.source === "import"
@@ -384,7 +482,11 @@ function TimelineItem({ entry }: { entry: TimelineEntry }) {
               : "The CRM");
   let what: React.ReactNode;
   let note = entry.note;
-  if (entry.kind === "outreach_removed") {
+  const task = taskHeadline(entry, who);
+  if (task) {
+    what = task.what;
+    note = task.note;
+  } else if (entry.kind === "outreach_removed") {
     // Unit 2.12: "CRM (automatic): Removed from JustCall: marked do not call."; any further lines are the note.
     const [first, ...rest] = (entry.note ?? "Removed from outreach").split("\n");
     what = `${who}: ${first}`;
@@ -466,6 +568,7 @@ function TimelineItem({ entry }: { entry: TimelineEntry }) {
           {formatShortDate(easternDate(at))}, {formatEasternTime(at)} ET
         </time>
       </p>
+      {action}
     </li>
   );
 }

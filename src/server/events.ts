@@ -111,7 +111,31 @@ export interface ConversationChangedEvent {
   leadAssignedRepId: string | null;
 }
 
-export type WorkspaceEvent = LeadChangeEvent | UsersChangedEvent | LeadsImportedEvent | CallChangedEvent | ConversationChangedEvent;
+/**
+ * Tasks on a lead changed (unit 3.1a): one was added, completed, edited,
+ * reopened or deleted, or the lead became do not call and its open outreach
+ * tasks were cancelled. Carries ids only: open records re-read the lead's
+ * tasks (and timeline), and unit 3.1b's Today list and bell re-read the
+ * viewer's own. Nothing on the lead itself changed, so there is no
+ * `lead.changed` (tasks never bump the lead's `version`).
+ */
+export interface TaskChangedEvent {
+  type: "task.changed";
+  id: string;
+  leadId: string;
+  /** The lead's rep (null: unassigned). */
+  leadAssignedRepId: string | null;
+  /** The owners of the tasks that changed, before and after (a task given to someone else names both). */
+  ownerIds: string[];
+}
+
+export type WorkspaceEvent =
+  | LeadChangeEvent
+  | UsersChangedEvent
+  | LeadsImportedEvent
+  | CallChangedEvent
+  | ConversationChangedEvent
+  | TaskChangedEvent;
 export type EventListener = (event: WorkspaceEvent) => void;
 
 /** The seam between publishers and the transport (see the module comment). */
@@ -194,6 +218,12 @@ export function publishConversationChanged(event: Omit<ConversationChangedEvent,
   return full;
 }
 
+export function publishTaskChanged(event: Omit<TaskChangedEvent, "type" | "id">): TaskChangedEvent {
+  const full: TaskChangedEvent = { type: "task.changed", id: crypto.randomUUID(), ...event, ownerIds: [...new Set(event.ownerIds)] };
+  transport().publish(full);
+  return full;
+}
+
 export function subscribeToEvents(listener: EventListener): () => void {
   return transport().subscribe(listener);
 }
@@ -219,8 +249,16 @@ export function subscribeToEvents(listener: EventListener): () => void {
  * who may see the lead.
  *
  * Conversations (unit 2.9): anyone who may see the lead, with its id only.
+ *
+ * Tasks (unit 3.1a): anyone who may see the lead, and the tasks' owners
+ * (`mine: true`), with the lead's id only.
  */
 export function eventForViewer(event: WorkspaceEvent, viewer: Viewer): ClientEvent | null {
+  if (event.type === "task.changed") {
+    const mine = event.ownerIds.includes(viewer.id);
+    if (!mine && !canViewLead(viewer, event.leadAssignedRepId)) return null;
+    return { type: "task.changed", id: event.id, leadId: event.leadId, mine };
+  }
   if (event.type === "conversation.changed") {
     // Unit 2.9: those who may see the lead; the conversation they re-read is filtered by campaign.
     if (!canViewLead(viewer, event.leadAssignedRepId)) return null;

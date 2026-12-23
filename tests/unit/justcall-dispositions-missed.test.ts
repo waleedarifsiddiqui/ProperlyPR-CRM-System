@@ -1,6 +1,6 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { calls, leadStatusHistory, leads, organizations, reviewItems } from "@/db/schema";
+import { calls, leadStatusHistory, leads, organizations, reviewItems, tasks } from "@/db/schema";
 import { seedDatabase } from "@/db/seed-data";
 import { parseCsv } from "@/lib/csv";
 import { EMPTY_CALL_QUERY, isMissedIncomingCall, MISSED_CALL_TYPES, missedCallLabel, type CallQuery } from "@/lib/calls";
@@ -396,6 +396,40 @@ describe("\"DNC Request\" (JustCall may set the flag, never clear it)", () => {
       ),
     ).rejects.toThrow(ForbiddenError);
     expect((await storedLead(lead.id)).doNotCall).toBe(true);
+  });
+
+  it("unit 3.1a: cancels the lead's open Call back, Send info and Follow up tasks with one timeline row; Custom stays open", async () => {
+    const { lead, org, id } = await matchedCall();
+    const due = new Date(Date.now() + 86_400_000);
+    const made = await db()
+      .insert(tasks)
+      .values(
+        (["call_back", "follow_up", "custom"] as const).map((type) => ({
+          leadId: lead.id,
+          organizationId: org.id,
+          ownerId: sehar.id,
+          createdById: sehar.id,
+          type,
+          title: type === "custom" ? "Send the card" : type,
+          dueAt: due,
+        })),
+      )
+      .returning();
+
+    const { events } = await capture(() => deliver(callUpdatedBody(URL_, { id, disposition: "ProperlyPR Sales: DNC Request" })));
+    const after = await db().select().from(tasks).where(eq(tasks.leadId, lead.id));
+    const byType = Object.fromEntries(after.map((t) => [t.type, t]));
+    expect(byType.call_back).toMatchObject({ status: "cancelled", cancelReason: "do_not_call" });
+    expect(byType.follow_up).toMatchObject({ status: "cancelled", cancelReason: "do_not_call" });
+    expect(byType.custom).toMatchObject({ status: "open", cancelReason: null });
+    expect(after).toHaveLength(made.length);
+    const cancelledRows = (await historyOf(lead.id)).filter((h) => h.kind === "task_cancelled");
+    expect(cancelledRows).toHaveLength(1);
+    expect(cancelledRows[0]).toMatchObject({ source: "justcall", changedById: null });
+    expect(cancelledRows[0].note?.split("\n")[0]).toBe("Cancelled 2 open tasks: the lead is do not call");
+    expect(events.filter((e) => e.type === "task.changed")).toEqual([
+      expect.objectContaining({ leadId: lead.id, ownerIds: [sehar.id] }),
+    ]);
   });
 
   it("unit 2.4b: pauses the other leads with the lead's phone, with JustCall as the author, and tells their open screens", async () => {

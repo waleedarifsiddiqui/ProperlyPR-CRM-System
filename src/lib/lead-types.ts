@@ -1,6 +1,7 @@
 import type { OutreachBlock } from "./outreach";
 import type { OutreachRemovals } from "./outreach-removals";
 import type { LeadStatus } from "./status-values";
+import type { TaskOwnerChoice, TaskView } from "./tasks";
 
 /**
  * Shapes the server sends to the browser. Types only, so client components
@@ -102,7 +103,12 @@ export type TimelineKind =
   | "instantly_campaign_add"
   | "email_sent"
   | "instantly_reply_sent"
-  | "outreach_removed";
+  | "outreach_removed"
+  | "task_created"
+  | "task_completed"
+  | "task_edited"
+  | "task_deleted"
+  | "task_cancelled";
 
 /** Where a timeline entry came from. `instantly` (unit 2.7): Instantly.ai's webhook. */
 export type TimelineSource = "manual" | "justcall" | "import" | "n8n" | "instantly" | "crm";
@@ -161,6 +167,12 @@ export interface LeadDetail extends LeadSummary {
   outreachRemovals: OutreachRemovals;
   /** Whether the viewer may retry a failed removal (admins only, unit 2.12). */
   canRetryRemovals: boolean;
+  /** Unit 3.1a: the lead's tasks, open ones soonest first, then done and cancelled ones. */
+  tasks: TaskView[];
+  /** Unit 3.1a: whether the viewer may add a task to it (the same people who may change the lead). */
+  canAddTask: boolean;
+  /** Unit 3.1a: who an admin may give a task to (approved people who can see the lead); empty for reps. */
+  taskOwnerChoices: TaskOwnerChoice[];
 }
 
 /** "In Instantly campaign X since …" on the record and the slide-over (unit 2.8). */
@@ -283,4 +295,16 @@ export type ClientEvent =
       type: "conversation.changed";
       id: string;
       leadId: string;
+    }
+  | {
+      /**
+       * Tasks on the lead changed (unit 3.1a): added, completed, edited,
+       * reopened, deleted, or cancelled because the lead became do not call.
+       * Open records re-read the lead; `mine` says the change touched a task
+       * of this person's (unit 3.1b's Today list and bell listen for it).
+       */
+      type: "task.changed";
+      id: string;
+      leadId: string;
+      mine: boolean;
     };

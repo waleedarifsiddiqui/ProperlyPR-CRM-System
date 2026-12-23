@@ -62,11 +62,61 @@ export function easternOffsetMinutes(instant: Date): number {
  * easternInstant("2026-12-19", 9, 30) is 14:30 UTC. Handles daylight saving.
  */
 export function easternInstant(date: string, hour = 0, minute = 0): Date {
+  return zoneInstant(EASTERN, date, hour, minute);
+}
+
+/** Pakistan (unit 3.1a, done rule tasks.md 7): task due times are entered and shown in it. UTC+5, no daylight saving. */
+export const KARACHI = "Asia/Karachi";
+
+const zonePartsFormatters = new Map<string, Intl.DateTimeFormat>([[EASTERN, partsFormatter]]);
+
+/** The wall-clock date and time in any IANA zone for an instant. */
+export function zoneParts(instant: Date, zone: string): EasternParts {
+  let formatter = zonePartsFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+    zonePartsFormatters.set(zone, formatter);
+  }
+  const parts: Record<string, string> = {};
+  for (const part of formatter.formatToParts(instant)) parts[part.type] = part.value;
+  return {
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
+    hour: Number(parts.hour) % 24,
+    minute: Number(parts.minute),
+    second: Number(parts.second),
+  };
+}
+
+/** Minutes the zone is ahead of UTC at that instant (Eastern -300 or -240, Karachi 300). */
+export function zoneOffsetMinutes(instant: Date, zone: string): number {
+  const p = zoneParts(instant, zone);
+  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  return Math.round((asUtc - Math.floor(instant.getTime() / 1000) * 1000) / 60_000);
+}
+
+/**
+ * The instant at which a wall-clock time in `zone` happens, e.g.
+ * zoneInstant("Asia/Karachi", "2026-12-24", 11, 0) is 06:00 UTC. Handles
+ * daylight saving where the zone has it (`easternInstant` is this for
+ * Eastern).
+ */
+export function zoneInstant(zone: string, date: string, hour = 0, minute = 0): Date {
   const [y, m, d] = date.split("-").map(Number);
   const guess = Date.UTC(y, m - 1, d, hour, minute);
   // Two passes settle the offset even on the day the clocks change.
-  let instant = new Date(guess - easternOffsetMinutes(new Date(guess)) * 60_000);
-  instant = new Date(guess - easternOffsetMinutes(instant) * 60_000);
+  let instant = new Date(guess - zoneOffsetMinutes(new Date(guess), zone) * 60_000);
+  instant = new Date(guess - zoneOffsetMinutes(instant, zone) * 60_000);
   return instant;
 }
 

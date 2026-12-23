@@ -303,6 +303,21 @@ Check it on staging:
 
 Nothing to set: no migration, no variable. The lead's zone is worked out from the mailing address and the phone on each screen; yours is the browser's. To check on staging: open an organization with a full US address and see both clocks under Contact, then one with no address and no phone ("Lead's time unknown"), and set an agreed time on a lead to see it in the lead's zone and yours.
 
+### Tasks (unit 3.1a)
+
+Tasks on a lead, due in Pakistan time. How it works: `docs/architecture.md`, "Tasks (unit 3.1a)". No new variable.
+
+**1. Migration.** `drizzle/0022_tasks.sql`: five new `history_kind` values (`task_created`, `task_completed`, `task_edited`, `task_deleted`, `task_cancelled`; `ALTER TYPE … ADD VALUE`, none used in the same migration, so it runs inside the migration's transaction) and one new table `tasks` with check constraints, two indexes and foreign keys to `leads` and `organizations` (`ON DELETE CASCADE`) and to `users` (`ON DELETE SET NULL`). Nothing existing is rewritten, so it is safe in Railway's pre-deploy step (`npx tsx src/db/migrate.ts`). A rolled-back app ignores the table. It doesn't know the five new timeline kinds, so it shows each task row as "<person> moved it from <status> to <same status>" with the task's text under it; misleading, but nothing breaks, and the rows read correctly again after a redeploy.
+
+**2. Check it on localhost** (release flow above):
+
+1. On an organization with a US address, press **New task**. The form says "Due (PKT)" and "Enter it in Pakistan time (PKT), wherever you are.", starts at Call back, tomorrow 10:00 AM, and the preview shows the time in PKT and for the lead. Save it: it is under Tasks, soonest first.
+2. **Complete** it: it moves under "Show completed (1)", and the timeline says "Task completed by <you>: Call back (due … PKT)". **Reopen** it from there.
+3. Add a note with **Also add a task**: one submit adds both, and the status doesn't change.
+4. Sign in as a rep on an unassigned lead with an admin's task: it shows, with no Complete, Edit or Delete. The rep's own task has them.
+5. **Mark do not call** on a lead with a Call back and a Custom task: the Call back task shows as cancelled with one timeline line "Cancelled 1 open task: the lead is do not call"; the Custom task stays open and says "Do not call: no call or email from this task."
+6. On a phone, the Tasks section and its form don't scroll sideways.
+
 ### Leaving outreach automatically (unit 2.12)
 
 When a lead becomes do not call, paused or trashed (and, for Instantly, do not email or Email allowed No), the CRM deletes its JustCall contact and takes it out of the Instantly campaigns it put it in, after the response, with three attempts; a failure is shown on the record and goes on Review for admins. How it works: `docs/architecture.md`, "Leaving outreach automatically". No new variable: it uses `JUSTCALL_API_KEY` / `JUSTCALL_API_SECRET` and `INSTANTLY_API_KEY` as they are (the Instantly key's `leads:all` scope covers deleting a lead).

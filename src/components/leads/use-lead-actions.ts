@@ -14,6 +14,7 @@ import type { ActionResult, LeadSummary } from "@/lib/lead-types";
 import type { LeadWorkField } from "@/lib/lead-work";
 import { statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
+import type { TaskInput } from "@/lib/tasks";
 import { useLocalChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
 
@@ -34,19 +35,19 @@ export function useLeadActions() {
     async function change(
       lead: LeadRef,
       to: LeadStatus,
-      options: { note?: string; isUndo?: boolean } = {},
+      options: { note?: string; isUndo?: boolean; task?: TaskInput } = {},
     ): Promise<LeadSummary | null> {
       const note = options.note?.trim() || undefined;
-      if (lead.status === to && !note) return null;
+      if (lead.status === to && !note && !options.task) return null;
       local.begin(lead.id);
-      const result = await changeStatusAction(lead.id, to, note);
+      const result = await changeStatusAction(lead.id, to, note, options.task);
       if (!result.ok) {
         toast({ message: result.error, tone: "error" });
         return null;
       }
       local.apply(result.data);
       const stillDnc = result.data.doNotCall && to !== "do_not_call" ? " It stays do-not-call." : "";
-      const withNote = note ? " with a note" : "";
+      const withNote = note && options.task ? " with a note and a task" : note ? " with a note" : options.task ? " with a task" : "";
       toast({
         message: options.isUndo
           ? `Moved ${lead.organizationName} back to ${statusLabel(to)}.${stillDnc}`
@@ -67,15 +68,15 @@ export function useLeadActions() {
   );
 
   const addNote = useCallback(
-    async (lead: LeadRef, note: string): Promise<LeadSummary | null> => {
+    async (lead: LeadRef, note: string, task?: TaskInput): Promise<LeadSummary | null> => {
       local.begin(lead.id);
-      const result = await addNoteAction(lead.id, note);
+      const result = await addNoteAction(lead.id, note, task);
       if (!result.ok) {
         toast({ message: result.error, tone: "error" });
         return null;
       }
       local.apply(result.data);
-      toast({ message: `Added a note to ${lead.organizationName}.` });
+      toast({ message: task ? `Added a note and a task to ${lead.organizationName}.` : `Added a note to ${lead.organizationName}.` });
       return result.data;
     },
     [local, toast],

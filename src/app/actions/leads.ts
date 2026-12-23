@@ -5,6 +5,7 @@ import { unstable_rethrow } from "next/navigation";
 import type { ActionResult, LeadSummary } from "@/lib/lead-types";
 import type { LeadWorkField } from "@/lib/lead-work";
 import type { LeadStatus } from "@/lib/status-values";
+import type { TaskInput } from "@/lib/tasks";
 import { isExpectedError } from "@/server/errors";
 import {
   addLeadNote,
@@ -43,12 +44,14 @@ async function run<T>(work: () => Promise<T>): Promise<ActionResult<T>> {
   }
 }
 
+/** `task`: unit 3.1a's "Also add a task", saved in the same transaction (or nothing is). */
 export async function changeStatusAction(
   leadId: string,
   toStatus: LeadStatus,
   note?: string,
+  task?: TaskInput,
 ): Promise<ActionResult<LeadSummary>> {
-  return run(() => changeLeadStatus(leadId, toStatus, note));
+  return run(() => changeLeadStatus(leadId, toStatus, note, task));
 }
 
 export async function bulkChangeStatusAction(
@@ -58,8 +61,9 @@ export async function bulkChangeStatusAction(
   return run(() => bulkChangeLeadStatus(leadIds, toStatus));
 }
 
-export async function addNoteAction(leadId: string, note: string): Promise<ActionResult<LeadSummary>> {
-  return run(() => addLeadNote(leadId, note));
+/** `task`: unit 3.1a's "Also add a task", saved in the same transaction (or nothing is). */
+export async function addNoteAction(leadId: string, note: string, task?: TaskInput): Promise<ActionResult<LeadSummary>> {
+  return run(() => addLeadNote(leadId, note, task));
 }
 
 /** Next step, due date, agreed time and work tab (admins; reps on their own and unassigned leads). */

@@ -2,7 +2,8 @@
 
 import { useMemo } from "react";
 import { leadZone, zoneLabel, type LeadZone } from "@/lib/lead-zone";
-import { EASTERN, dateIn, formatDayIn, formatTimeIn, formatWeekdayIn } from "@/lib/time";
+import { formatPkt } from "@/lib/tasks";
+import { EASTERN, KARACHI, dateIn, formatDayIn, formatTimeIn, formatWeekdayIn } from "@/lib/time";
 import { useNow, useViewerZone } from "./use-now";
 
 /**
@@ -72,6 +73,46 @@ export function LeadClocks({ lead, className = "" }: { lead: ZoneSource; classNa
         </span>
       </p>
     </div>
+  );
+}
+
+/**
+ * A task's due time (unit 3.1a, done rules tasks.md 7 and lead-time.md 5):
+ * Pakistan time first, "Dec 24, 2026, 11:00 AM PKT", because tasks are
+ * entered and shown in PKT, then the lead's own time in muted text, "Dec 23,
+ * 2:00 AM ET for the lead" (its date only when it is another day than in
+ * Pakistan). With no known lead zone the second line says so; nothing is
+ * guessed. Pakistan is a fixed zone, so the server's HTML and the browser's
+ * agree (no hydration placeholder).
+ */
+export function PktDueTime({
+  instant,
+  zone,
+  className = "",
+  pktClassName = "",
+}: {
+  instant: string;
+  zone: LeadZone | null;
+  className?: string;
+  /** Extra classes for the PKT line (e.g. red for overdue). */
+  pktClassName?: string;
+}) {
+  const pktDay = dateIn(instant, KARACHI);
+  const pkt = formatPkt(instant);
+  let forLead = "lead's time unknown";
+  if (zone) {
+    const otherDay = dateIn(instant, zone.zone) !== pktDay;
+    forLead = `${otherDay ? `${formatDayIn(instant, zone.zone)}, ` : ""}${formatTimeIn(instant, zone.zone)} ${zone.label} for the lead`;
+  }
+  return (
+    <span data-two-zone data-pkt-due className={`block ${className}`}>
+      <span data-zone-time="pkt" className={`block ${pktClassName}`}>
+        {pkt}
+      </span>
+      <span data-zone-time="lead" className="block text-sm font-normal text-copy">
+        {forLead}
+      </span>
+    </span>
   );
 }
 

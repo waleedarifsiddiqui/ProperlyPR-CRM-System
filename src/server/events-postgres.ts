@@ -37,6 +37,8 @@ import {
  *   call.changed    call id (its lead, the lead's rep and its agent are
  *                   re-read, unit 2.3)
  *   conversation.changed  lead id (its rep is re-read, unit 2.9)
+ *   task.changed    lead id and the tasks' owner ids (the lead's rep is
+ *                   re-read, unit 3.1a)
  *
  * Envelopes from other instances are handled one at a time, in the order they
  * arrive, so a slow re-read can't reorder two changes to the same lead.
@@ -99,7 +101,24 @@ export type Envelope =
       origin: string;
       /** The lead (unit 2.9); its rep is re-read. */
       leadId: string;
+    }
+  | {
+      v: 1;
+      type: "task.changed";
+      id: string;
+      origin: string;
+      /** The lead (unit 3.1a); its rep is re-read. */
+      leadId: string;
+      /** The owners of the tasks that changed (ids only, at most `MAX_TASK_OWNERS`). */
+      ownerIds: string[];
     };
+
+/**
+ * At most this many owner ids travel in a `task.changed` envelope (37 bytes
+ * each, so the envelope stays far under the NOTIFY limit). A lead's open
+ * tasks belong to one or two people in practice.
+ */
+export const MAX_TASK_OWNERS = 50;
 
 export class EnvelopeTooLargeError extends Error {
   constructor(readonly bytes: number) {
@@ -137,6 +156,8 @@ export function toEnvelope(event: WorkspaceEvent, origin: string): Envelope {
       return { v: 1, type: "call.changed", id: event.id, origin, callId: event.callId };
     case "conversation.changed":
       return { v: 1, type: "conversation.changed", id: event.id, origin, leadId: event.leadId };
+    case "task.changed":
+      return { v: 1, type: "task.changed", id: event.id, origin, leadId: event.leadId, ownerIds: event.ownerIds.slice(0, MAX_TASK_OWNERS) };
   }
 }
 
@@ -196,6 +217,10 @@ export function decodeEnvelope(payload: string | undefined): Envelope | null {
     case "conversation.changed":
       if (!isUuid(e.leadId)) return null;
       return { ...base, type: "conversation.changed", leadId: e.leadId };
+    case "task.changed":
+      if (!isUuid(e.leadId)) return null;
+      if (!Array.isArray(e.ownerIds) || e.ownerIds.length > MAX_TASK_OWNERS || !e.ownerIds.every(isUuid)) return null;
+      return { ...base, type: "task.changed", leadId: e.leadId, ownerIds: e.ownerIds as string[] };
     default:
       return null;
   }

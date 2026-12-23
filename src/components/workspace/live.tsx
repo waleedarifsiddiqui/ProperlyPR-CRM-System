@@ -36,6 +36,7 @@ type ChangeListener = (event: Extract<ClientEvent, { type: "lead.changed" }>) =>
 type UsersListener = (event: Extract<ClientEvent, { type: "users.changed" }>) => void;
 type CallListener = (event: Extract<ClientEvent, { type: "call.changed" }>) => void;
 type ConversationListener = (event: Extract<ClientEvent, { type: "conversation.changed" }>) => void;
+type TaskListener = (event: Extract<ClientEvent, { type: "task.changed" }>) => void;
 
 export class LeadStore {
   private patches = new Map<string, LeadSummary>();
@@ -58,6 +59,7 @@ export class LeadStore {
   private userListeners = new Set<UsersListener>();
   private callListeners = new Set<CallListener>();
   private conversationListeners = new Set<ConversationListener>();
+  private taskListeners = new Set<TaskListener>();
   connection: ConnectionState = "connecting";
   lastRemoteAt: number | null = null;
   /** People waiting for approval (admins only; null when unknown or not an admin). */
@@ -102,6 +104,13 @@ export class LeadStore {
     this.conversationListeners.add(listener);
     return () => {
       this.conversationListeners.delete(listener);
+    };
+  }
+
+  onTaskChange(listener: TaskListener) {
+    this.taskListeners.add(listener);
+    return () => {
+      this.taskListeners.delete(listener);
     };
   }
 
@@ -191,6 +200,16 @@ export class LeadStore {
       // refresh; the record's conversation panel re-reads it.
       for (const listener of [...this.conversationListeners]) listener(event);
       return false;
+    }
+    if (event.type === "task.changed") {
+      // Tasks on a lead (unit 3.1a): nothing to patch (the lead's version
+      // doesn't change). The slide-over re-reads the lead through
+      // onTaskChange; the page's server data (the organization record's
+      // tasks and timeline) refreshes like after any remote change.
+      this.lastRemoteAt = Date.now();
+      this.notify();
+      for (const listener of [...this.taskListeners]) listener(event);
+      return true;
     }
     const fromHere =
       (this.localVersions.get(event.lead.id) ?? 0) >= event.lead.version ||
@@ -320,6 +339,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       source.addEventListener("leads.imported", handle as EventListener);
       source.addEventListener("call.changed", handle as EventListener);
       source.addEventListener("conversation.changed", handle as EventListener);
+      source.addEventListener("task.changed", handle as EventListener);
       source.onerror = () => {
         store.setConnection("offline");
         if (source?.readyState === EventSource.CLOSED) {
@@ -470,6 +490,19 @@ export function useConversationChanges(handler: ConversationListener) {
     ref.current = handler;
   });
   useEffect(() => store.onConversationChange((event) => ref.current(event)), [store]);
+}
+
+/**
+ * Calls `handler` for every task change this tab hears about (unit 3.1a):
+ * tasks on a lead the person may see, or their own tasks (`mine`).
+ */
+export function useTaskChanges(handler: TaskListener) {
+  const store = useStore();
+  const ref = useRef(handler);
+  useEffect(() => {
+    ref.current = handler;
+  });
+  useEffect(() => store.onTaskChange((event) => ref.current(event)), [store]);
 }
 
 /** For code that changes leads from this tab: announce the change, then apply the reply. */

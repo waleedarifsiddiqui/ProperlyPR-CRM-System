@@ -188,6 +188,15 @@ export const historyKind = pgEnum("history_kind", [
   // because it became do not call, paused, trashed (or, for Instantly, do not email or Email allowed = No).
   // The note says which and why ("Removed from JustCall: marked do not call.").
   "outreach_removed",
+  // Unit 3.1a (migration `0022`): a task on the lead was added, completed, edited (or reopened) or deleted
+  // by a person. The note's first line names the task ("Call back (due Dec 24, 2026 at 11:00 AM PKT)").
+  "task_created",
+  "task_completed",
+  "task_edited",
+  "task_deleted",
+  // Unit 3.1a (migration `0022`): the lead became do not call, so its open outreach tasks were cancelled
+  // (one row for all of them: "Cancelled 2 open tasks: the lead is do not call").
+  "task_cancelled",
 ]);
 /**
  * Why a record is on Review. Unit 2.3c (migration `0010`) adds
@@ -1054,6 +1063,58 @@ export const outreachLog = pgTable(
   ],
 );
 
+// --- Tasks (unit 3.1a; docs/architecture.md, "Tasks (unit 3.1a)") -----------
+
+/**
+ * A reminder on one lead for one person (done rules `docs/done/tasks.md`):
+ * call back, send information, follow up, or a custom task, due at an
+ * instant. Due times are entered and shown in Pakistan time (Asia/Karachi)
+ * and stored here in UTC (rule 7).
+ *
+ * - `ownerId`: the person it is assigned to (the creator, or a person an
+ *   admin chose). Null only if that account was removed since; then only
+ *   admins can act on it.
+ * - `title`: the type's label ("Call back"), or the person's own words for
+ *   a `custom` task.
+ * - `status`: `open`, `done` (with `completedAt`/`completedById`) or
+ *   `cancelled` (with `cancelledAt` and `cancelReason`, `do_not_call` when the
+ *   lead became do not call; unit 3.1a cancels only call back, send info and
+ *   follow up tasks, never custom ones).
+ * Deleting a task removes its row; the timeline keeps a "Task deleted" entry.
+ */
+export const tasks = pgTable(
+  "tasks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references(() => leads.id, { onDelete: "cascade" }),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    type: text("type").notNull(),
+    title: text("title").notNull(),
+    note: text("note"),
+    dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
+    status: text("status").notNull().default("open"),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    completedById: uuid("completed_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    cancelReason: text("cancel_reason"),
+    ...timestamps,
+  },
+  (table) => [
+    index("tasks_owner_status_due_idx").on(table.ownerId, table.status, table.dueAt),
+    index("tasks_lead_idx").on(table.leadId),
+    check("tasks_type_known", sql`${table.type} IN ('call_back', 'send_info', 'follow_up', 'custom')`),
+    check("tasks_status_known", sql`${table.status} IN ('open', 'done', 'cancelled')`),
+    check("tasks_title_present", sql`length(btrim(${table.title})) > 0`),
+  ],
+);
+
+export type Task = typeof tasks.$inferSelect;
 export type OutreachLogRow = typeof outreachLog.$inferSelect;
 export type LeadEmailMessage = typeof leadEmailMessages.$inferSelect;
 export type GmailConnection = typeof gmailConnections.$inferSelect;

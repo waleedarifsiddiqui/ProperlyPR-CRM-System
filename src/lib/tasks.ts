@@ -1,0 +1,310 @@
+import { OUTREACH_BLOCK_TEXT, type OutreachBlock } from "./outreach";
+import { addDays, dateIn, formatDayIn, formatTimeIn, KARACHI, zoneInstant, zoneParts } from "./time";
+
+/**
+ * Tasks and reminders (unit 3.1a; done rules `docs/done/tasks.md`). Pure and
+ * safe in the browser: the form runs these rules first so a message can point
+ * at the field, and the server (src/server/tasks.ts) runs them again, which is
+ * the check that counts. Unit 3.1b's Today list and bell reuse the same
+ * predicates (`isTaskOverdue`, `isTaskDueToday`) so every screen agrees.
+ *
+ * Time (rule 7, "use PKT"): a due time is entered as Pakistan wall-clock time
+ * (Asia/Karachi, "YYYY-MM-DDTHH:mm" from a datetime-local input), stored as
+ * an instant in UTC, and shown in PKT first, then the lead's own time.
+ * Overdue means the instant has passed; "due today" is the Karachi calendar day.
+ */
+
+export const TASK_TYPES = ["call_back", "send_info", "follow_up", "custom"] as const;
+export type TaskType = (typeof TASK_TYPES)[number];
+
+export const TASK_STATUSES = ["open", "done", "cancelled"] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export const TASK_TYPE_LABELS: Record<TaskType, string> = {
+  call_back: "Call back",
+  send_info: "Send info",
+  follow_up: "Follow up",
+  custom: "Custom",
+};
+
+/**
+ * The types that contact the lead, so marking the lead do not call cancels
+ * them (rule 4). `custom` stays open: it may be anything (unit 3.1a's
+ * judgement, reported to the user).
+ */
+export const OUTREACH_TASK_TYPES: readonly TaskType[] = ["call_back", "send_info", "follow_up"];
+
+/** `tasks.cancelReason` when the lead became do not call. */
+export const CANCEL_REASON_DO_NOT_CALL = "do_not_call";
+
+/** Why a call back, send info or follow up task can't be added to (or reopened on) a do-not-call lead. */
+export const DO_NOT_CALL_TASK_MESSAGE =
+  "This lead is do not call, so it can't have a Call back, Send info or Follow up task. A Custom task is still allowed.";
+
+export const TASK_TITLE_MAX = 120;
+export const TASK_NOTE_MAX = 1000;
+
+export function isTaskType(value: unknown): value is TaskType {
+  return typeof value === "string" && (TASK_TYPES as readonly string[]).includes(value);
+}
+
+export function isOutreachTaskType(type: TaskType): boolean {
+  return OUTREACH_TASK_TYPES.includes(type);
+}
+
+/** A task as the browser sees it (plain JSON). */
+export interface TaskView {
+  id: string;
+  leadId: string;
+  type: TaskType;
+  title: string;
+  note: string | null;
+  /** ISO instant (UTC). */
+  dueAt: string;
+  status: TaskStatus;
+  ownerId: string | null;
+  ownerName: string | null;
+  createdByName: string | null;
+  /** ISO instant. */
+  createdAt: string;
+  completedAt: string | null;
+  completedByName: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  /** Whether the viewer may complete, edit, reopen or delete it: its owner or an admin (rule 1). */
+  canManage: boolean;
+}
+
+/** Someone an admin may give a task to: an approved person who can see the lead. */
+export interface TaskOwnerChoice {
+  id: string;
+  name: string;
+  /** The person looking (an admin's own name, listed first). */
+  you: boolean;
+}
+
+// --- Time ---------------------------------------------------------------------
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** An instant as Karachi wall-clock "YYYY-MM-DDTHH:mm" (the datetime-local input's value). */
+export function pktInputValue(instant: Date | string): string {
+  const p = zoneParts(new Date(instant), KARACHI);
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`;
+}
+
+const INPUT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})$/;
+
+/**
+ * "YYYY-MM-DDTHH:mm" read as Pakistan time; null when it isn't a real date
+ * and time (Feb 30, 25:00, text).
+ */
+export function parsePktInput(value: string): Date | null {
+  const match = INPUT_PATTERN.exec(value.trim());
+  if (!match) return null;
+  const [y, m, d, h, min] = match.slice(1).map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31 || h > 23 || min > 59) return null;
+  const date = `${match[1]}-${match[2]}-${match[3]}`;
+  const check = new Date(Date.UTC(y, m - 1, d));
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return null;
+  return zoneInstant(KARACHI, date, h, min);
+}
+
+/** The Karachi calendar date of an instant, YYYY-MM-DD. */
+export function pktDate(instant: Date | string): string {
+  return dateIn(instant, KARACHI);
+}
+
+/** "Dec 24, 2026, 11:00 AM PKT": a due time on screens (PKT first, rule 7). */
+export function formatPkt(instant: Date | string): string {
+  const at = new Date(instant);
+  return `${formatDayIn(at, KARACHI)}, ${zoneParts(at, KARACHI).year}, ${formatTimeIn(at, KARACHI)} PKT`;
+}
+
+/** "Dec 24, 2026 at 11:00 AM PKT": a due time inside a sentence (the timeline). */
+export function formatPktInSentence(instant: Date | string): string {
+  const at = new Date(instant);
+  return `${formatDayIn(at, KARACHI)}, ${zoneParts(at, KARACHI).year} at ${formatTimeIn(at, KARACHI)} PKT`;
+}
+
+/** Overdue: still open and its due instant has passed (an instant comparison, not a calendar one). */
+export function isTaskOverdue(task: { status: TaskStatus; dueAt: string | Date }, now: Date): boolean {
+  return task.status === "open" && new Date(task.dueAt).getTime() < now.getTime();
+}
+
+/** Due today: still open and its due instant falls on today's Karachi calendar day (rule 7, PKT). */
+export function isTaskDueToday(task: { status: TaskStatus; dueAt: string | Date }, now: Date): boolean {
+  return task.status === "open" && pktDate(task.dueAt) === pktDate(now);
+}
+
+/** Open tasks soonest first (overdue ones are the soonest), then by when they were added. */
+export function compareOpenTasks(a: Pick<TaskView, "dueAt" | "createdAt" | "id">, b: Pick<TaskView, "dueAt" | "createdAt" | "id">): number {
+  return (
+    new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime() ||
+    new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() ||
+    a.id.localeCompare(b.id)
+  );
+}
+
+export type QuickDue = "in_1_hour" | "tomorrow_10" | "in_3_days" | "next_week";
+
+export const QUICK_DUE_LABELS: Record<QuickDue, string> = {
+  in_1_hour: "In 1 hour",
+  tomorrow_10: "Tomorrow 10 AM",
+  in_3_days: "In 3 days",
+  next_week: "Next week",
+};
+
+/**
+ * The form's quick choices as PKT input values: an hour from now (to the
+ * minute), or 10:00 AM PKT tomorrow, in three days or in seven.
+ */
+export function quickDueValue(choice: QuickDue, now: Date): string {
+  if (choice === "in_1_hour") return pktInputValue(new Date(Math.floor(now.getTime() / 60_000) * 60_000 + 3_600_000));
+  const days = choice === "tomorrow_10" ? 1 : choice === "in_3_days" ? 3 : 7;
+  return `${addDays(pktDate(now), days)}T10:00`;
+}
+
+/** The form's default due time: tomorrow at 10:00 AM PKT. */
+export function defaultDueValue(now: Date): string {
+  return quickDueValue("tomorrow_10", now);
+}
+
+// --- Input --------------------------------------------------------------------
+
+export type TaskField = "type" | "title" | "note" | "due" | "owner";
+
+/** What the form sends: text as typed. `ownerId` only from an admin's form. */
+export interface TaskInput {
+  type: string;
+  title?: string;
+  note?: string;
+  /** Pakistan wall-clock "YYYY-MM-DDTHH:mm". */
+  due: string;
+  ownerId?: string | null;
+}
+
+export interface ParsedTask {
+  type: TaskType;
+  title: string;
+  note: string | null;
+  dueAt: Date;
+  /** Undefined: the person saving it (or, for an edit, unchanged). */
+  ownerId?: string;
+}
+
+export type ParsedTaskResult = { ok: true; task: ParsedTask } | { ok: false; field: TaskField | null; error: string };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Reads a task from the form. The title is the type's label unless the type
+ * is Custom, which needs one; the due time is required and read as PKT.
+ */
+export function parseTaskInput(input: unknown): ParsedTaskResult {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, field: null, error: "Nothing to save." };
+  const raw = input as Record<string, unknown>;
+  if (!isTaskType(raw.type)) return { ok: false, field: "type", error: "Choose what kind of task it is." };
+  const type = raw.type;
+  if (raw.title !== undefined && typeof raw.title !== "string") return { ok: false, field: "title", error: "The title must be text." };
+  if (raw.note !== undefined && raw.note !== null && typeof raw.note !== "string") {
+    return { ok: false, field: "note", error: "The note must be text." };
+  }
+  const typed = ((raw.title as string | undefined) ?? "").replace(/\s+/g, " ").trim();
+  let title = TASK_TYPE_LABELS[type];
+  if (type === "custom") {
+    if (!typed) return { ok: false, field: "title", error: "Give the custom task a title." };
+    if (typed.length > TASK_TITLE_MAX) {
+      return { ok: false, field: "title", error: `The title can be up to ${TASK_TITLE_MAX} characters.` };
+    }
+    title = typed;
+  }
+  const note = ((raw.note as string | null | undefined) ?? "").trim();
+  if (note.length > TASK_NOTE_MAX) return { ok: false, field: "note", error: `The note can be up to ${TASK_NOTE_MAX} characters.` };
+  if (typeof raw.due !== "string" || !raw.due.trim()) {
+    return { ok: false, field: "due", error: "Choose when it is due (Pakistan time, PKT)." };
+  }
+  const dueAt = parsePktInput(raw.due);
+  if (!dueAt) return { ok: false, field: "due", error: "The due time must be a date and a time in Pakistan time (PKT), like 2026-12-24 11:00." };
+  let ownerId: string | undefined;
+  if (raw.ownerId !== undefined && raw.ownerId !== null && raw.ownerId !== "") {
+    if (typeof raw.ownerId !== "string" || !UUID.test(raw.ownerId)) return { ok: false, field: "owner", error: "Choose who the task is for." };
+    ownerId = raw.ownerId;
+  }
+  return { ok: true, task: { type, title, note: note || null, dueAt, ...(ownerId ? { ownerId } : {}) } };
+}
+
+/** The task form's values, as text. `ownerId` "" means the person saving it. */
+export interface TaskFormValues {
+  type: TaskType;
+  title: string;
+  due: string;
+  note: string;
+  ownerId: string;
+}
+
+/**
+ * A new task's starting values: Call back, due tomorrow at 10:00 AM PKT. On a
+ * do-not-call lead only a Custom task is possible, so it starts as one.
+ */
+export function newTaskValues(now: Date, { doNotCall = false }: { doNotCall?: boolean } = {}): TaskFormValues {
+  return { type: doNotCall ? "custom" : "call_back", title: "", due: defaultDueValue(now), note: "", ownerId: "" };
+}
+
+/** An existing task as the edit form's values. */
+export function taskFormValues(task: Pick<TaskView, "type" | "title" | "dueAt" | "note" | "ownerId">): TaskFormValues {
+  return {
+    type: task.type,
+    title: task.type === "custom" ? task.title : "",
+    due: pktInputValue(task.dueAt),
+    note: task.note ?? "",
+    ownerId: task.ownerId ?? "",
+  };
+}
+
+/** What the form sends (the server reads it with `parseTaskInput` again). */
+export function taskInputFromValues(values: TaskFormValues): TaskInput {
+  return {
+    type: values.type,
+    title: values.type === "custom" ? values.title : "",
+    note: values.note,
+    due: values.due,
+    ...(values.ownerId ? { ownerId: values.ownerId } : {}),
+  };
+}
+
+// --- Rules on the lead ----------------------------------------------------------
+
+/**
+ * Of a lead's tasks, the ones marking it do not call cancels (rule 4): open,
+ * and a call back, send info or follow up. The server's UPDATE uses the same
+ * `OUTREACH_TASK_TYPES`; this is the same choice for tests and screens.
+ */
+export function tasksCancelledByDoNotCall<T extends { status: TaskStatus; type: TaskType }>(tasks: T[]): T[] {
+  return tasks.filter((t) => t.status === "open" && isOutreachTaskType(t.type));
+}
+
+/**
+ * Why a task's Call and Email can't be used (rule 4), in the outreach guard's
+ * own words (`OUTREACH_BLOCK_TEXT`, `assertOutreachAllowed`): the lead is do
+ * not call, paused, or in Trash. Null when they can. Completing or deleting
+ * the task stays allowed either way.
+ */
+export function taskOutreachBlock(lead: { outreachBlock: OutreachBlock | null; doNotCall?: boolean; inTrash?: boolean }): string | null {
+  if (lead.inTrash) return "In Trash: no call or email from this task.";
+  const block: OutreachBlock | null = lead.doNotCall ? "do_not_call" : lead.outreachBlock;
+  if (!block) return null;
+  return `${OUTREACH_BLOCK_TEXT[block].title}: no call or email from this task.`;
+}
+
+// --- Timeline -------------------------------------------------------------------
+
+/** "Call back (due Dec 24, 2026 at 11:00 AM PKT)": how the timeline names a task. */
+export function describeTaskForTimeline(task: { title: string; dueAt: Date | string }): string {
+  return `${task.title} (due ${formatPktInSentence(task.dueAt)})`;
+}
+
+/** "Cancelled 2 open tasks: the lead is do not call" (one timeline row for all of them). */
+export function doNotCallCancellationLine(count: number): string {
+  return `Cancelled ${count} open ${count === 1 ? "task" : "tasks"}: the lead is do not call`;
+}

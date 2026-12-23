@@ -411,6 +411,12 @@ function ChangeLine({ change, fresh }: { change: ChangeEntry; fresh: boolean }) 
   else if (change.kind === "email_sent") what = <>sent an email to</>;
   else if (change.kind === "instantly_reply_sent") what = <>replied through Instantly to</>;
   else if (change.kind === "outreach_removed") what = <>took out of outreach (JustCall or Instantly):</>;
+  // Unit 3.1a: tasks on the lead.
+  else if (change.kind === "task_created") what = <>added a task to</>;
+  else if (change.kind === "task_completed") what = <>completed a task on</>;
+  else if (change.kind === "task_edited") what = <>changed a task on</>;
+  else if (change.kind === "task_deleted") what = <>deleted a task on</>;
+  else if (change.kind === "task_cancelled") what = <>cancelled open tasks (do not call) on</>;
   else if (change.fromStatus === null) what = <>added</>;
   else what = <>moved</>;
   return (

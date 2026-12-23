@@ -50,6 +50,15 @@ import { canAssignReps, canClaimLead, canEditLead, canEditLeadWork, canUnassignL
 import { hasOpenDncPhoneItem, pauseLeadsSharingPhone, type PausedLead } from "./outreach";
 import { CRM_ACTOR_LABEL, type RemovalReason } from "@/lib/outreach-removals";
 import { kickOutreachRemovals, loadOutreachRemovals, queueOutreachRemovalsInTx } from "./outreach-removal-queue";
+import type { ParsedTask, TaskInput } from "@/lib/tasks";
+import {
+  cancelOutreachTasksInTx,
+  createTaskInTx,
+  loadLeadTasks,
+  loadTaskOwnerChoices,
+  parseTaskOrThrow,
+  publishTaskChange,
+} from "./tasks";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -291,6 +300,9 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     .limit(200);
   const instantlyCampaigns = await loadLeadCampaigns(db, leadId);
   const outreachRemovals = await loadOutreachRemovals(db, leadId);
+  // Unit 3.1a: anyone who may see the lead sees its tasks.
+  const leadTasks = await loadLeadTasks(db, user, leadId);
+  const taskOwnerChoices = await loadTaskOwnerChoices(db, user, row.assignedRepId);
 
   return {
     ...toSummary(row),
@@ -314,6 +326,9 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     instantlyCampaigns,
     outreachRemovals,
     canRetryRemovals: user.role === "admin",
+    tasks: leadTasks,
+    canAddTask: canEditLead(user, row.assignedRepId),
+    taskOwnerChoices,
   };
 }
 
@@ -548,6 +563,13 @@ export interface AppliedLeadChange {
    * `publishAppliedChange` asks for them to run after the response.
    */
   removals?: number;
+  /**
+   * Unit 3.1a (done rule tasks.md 4): the change made the lead do not call,
+   * which cancelled this many of its open outreach tasks (one timeline row,
+   * `cancelOutreachTasksInTx`). `publishAppliedChange` publishes
+   * `task.changed` for them; the CSV import does it itself.
+   */
+  tasksCancelled?: { count: number; ownerIds: string[] };
 }
 
 /**
@@ -707,6 +729,7 @@ export async function applyLeadChangeInTx(
     })
     .returning();
   const markedNow = !lead.doNotCall && doNotCall;
+  let tasksCancelled: AppliedLeadChange["tasksCancelled"] | null = null;
   if (markedNow) {
     // Unit 2.3c: a lead paused because its phone is a do-not-call lead's
     // number is now do not call itself, which settles that question; the flag
@@ -716,7 +739,20 @@ export async function applyLeadChangeInTx(
       .update(reviewItems)
       .set({ resolvedAt: now, resolvedById: system ? null : user.id, updatedAt: now })
       .where(and(eq(reviewItems.leadId, leadId), eq(reviewItems.reason, "dnc_phone"), isNull(reviewItems.resolvedAt)));
+    // Unit 3.1a (done rule tasks.md 4): every path that turns the flag on
+    // passes here (a status change or "Mark do not call", the CSV import's
+    // flag, a JustCall disposition), so this is where the lead's open Call
+    // back, Send info and Follow up tasks are cancelled, with one timeline
+    // row by the same author, just after this change's row.
+    tasksCancelled = await cancelOutreachTasksInTx(tx, {
+      leadId,
+      status: row.toStatus,
+      changedById: row.changedById,
+      source: row.source,
+      actorLabel: row.actorLabel,
+    });
   }
+  const cancelled = tasksCancelled ? { tasksCancelled } : {};
   // Unit 2.4d (user decision 2026-12-20, option "b"): a lead that was already
   // do not call and stays so, given a new phone by any path (the record's
   // Edit, a CSV import or N8N filling an empty phone). Its own open
@@ -742,11 +778,13 @@ export async function applyLeadChangeInTx(
       at: row.createdAt,
     });
     const removals = await queueRemovalsForChange(tx, user, lead, set, markedNow);
-    if (paused.length) return { previousAssignedRepId: lead.assignedRepId, row, paused, ...(removals ? { removals } : {}) };
-    return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}) };
+    if (paused.length) {
+      return { previousAssignedRepId: lead.assignedRepId, row, paused, ...(removals ? { removals } : {}), ...cancelled };
+    }
+    return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}), ...cancelled };
   }
   const removals = await queueRemovalsForChange(tx, user, lead, set, markedNow);
-  return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}) };
+  return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}), ...cancelled };
 }
 
 /**
@@ -790,11 +828,28 @@ export async function writeLeadChange(
   user: CurrentUser,
   leadId: string,
   apply: LeadChange,
-  options: { clearDoNotCall?: boolean } = {},
+  {
+    alsoTask,
+    ...options
+  }: {
+    clearDoNotCall?: boolean;
+    /**
+     * Unit 3.1a (done rule tasks.md 3): a task to add in the same
+     * transaction, after the change (the note form's and "Change status with
+     * a note"'s "Also add a task"). If it is refused, nothing is saved.
+     */
+    alsoTask?: ParsedTask;
+  } = {},
 ): Promise<WriteResult> {
   if (!isUuid(leadId)) throw new NotFoundError();
-  const outcome = await db.transaction((tx) => applyLeadChangeInTx(tx, user, leadId, apply, options));
-  return publishAppliedChange(db, user, leadId, outcome);
+  const { outcome, task } = await db.transaction(async (tx) => {
+    const outcome = await applyLeadChangeInTx(tx, user, leadId, apply, options);
+    const task = alsoTask ? await createTaskInTx(tx, user, leadId, alsoTask, { afterLeadChange: Boolean(outcome.row) }) : null;
+    return { outcome, task };
+  });
+  const result = await publishAppliedChange(db, user, leadId, outcome);
+  if (task) publishTaskChange(task.change);
+  return result;
 }
 
 /**
@@ -846,6 +901,10 @@ export async function publishAppliedChange(
     previousAssignedRepId: outcome.previousAssignedRepId,
     ...(trashed ? { trashed: true } : {}),
   });
+  // Unit 3.1a: the change made the lead do not call and cancelled its open outreach tasks.
+  if (outcome.tasksCancelled) {
+    publishTaskChange({ leadId, leadAssignedRepId: summary.assignedRepId, ownerIds: outcome.tasksCancelled.ownerIds });
+  }
   // Unit 2.4b: the leads this change paused, so their open screens hide Call
   // and Export at once. Their pause is saved either way; a lead that can't be
   // published (moved to Trash since the commit) only misses the live update.
@@ -873,27 +932,34 @@ async function changeStatusAs(
   leadId: string,
   toStatus: LeadStatus,
   note: string | null,
+  alsoTask?: ParsedTask,
 ): Promise<LeadSummary> {
   if (!isLeadStatus(toStatus)) throw new InvalidInputError("Choose one of the listed statuses.");
-  const result = await writeLeadChange(db, user, leadId, (lead) => {
-    if (lead.status === toStatus) {
-      // The status it already has: nothing to change. A note sent with it is
-      // kept as a plain note, not a "moved it from X to X" entry.
-      if (!note) return { set: {}, history: null };
+  const result = await writeLeadChange(
+    db,
+    user,
+    leadId,
+    (lead) => {
+      if (lead.status === toStatus) {
+        // The status it already has: nothing to change. A note sent with it is
+        // kept as a plain note, not a "moved it from X to X" entry.
+        if (!note) return { set: {}, history: null };
+        return {
+          set: {},
+          history: { kind: "note", fromStatus: lead.status, toStatus: lead.status, note, source: "manual" },
+        };
+      }
       return {
-        set: {},
-        history: { kind: "note", fromStatus: lead.status, toStatus: lead.status, note, source: "manual" },
+        set: {
+          status: toStatus,
+          // Sticky: once do-not-call, always do-not-call (docs/architecture.md).
+          doNotCall: lead.doNotCall || toStatus === "do_not_call",
+        },
+        history: { kind: "status_change", fromStatus: lead.status, toStatus, note, source: "manual" },
       };
-    }
-    return {
-      set: {
-        status: toStatus,
-        // Sticky: once do-not-call, always do-not-call (docs/architecture.md).
-        doNotCall: lead.doNotCall || toStatus === "do_not_call",
-      },
-      history: { kind: "status_change", fromStatus: lead.status, toStatus, note, source: "manual" },
-    };
-  });
+    },
+    alsoTask ? { alsoTask } : {},
+  );
   return result.lead;
 }
 
@@ -903,15 +969,21 @@ async function changeStatusAs(
  * clears. An optional note is saved on the same timeline row, so the timeline
  * shows it as part of the change (unit 1.6). Choosing the status it already
  * has changes nothing; with a note, the note is added as a plain note.
+ *
+ * Unit 3.1a (done rule tasks.md 3): `task` ("Also add a task") is added in
+ * the same transaction, after the change; a task that is refused refuses the
+ * whole change. The task itself changes nothing on the lead.
  */
 export async function changeLeadStatus(
   leadId: string,
   toStatus: LeadStatus,
   note?: string | null,
+  task?: TaskInput | null,
 ): Promise<LeadSummary> {
   const user = await requireUser();
   const db = await getDb();
-  return changeStatusAs(db, user, leadId, toStatus, cleanNote(note));
+  const alsoTask = task ? parseTaskOrThrow(task) : undefined;
+  return changeStatusAs(db, user, leadId, toStatus, cleanNote(note), alsoTask);
 }
 
 /** Changes the status of several leads; each is checked on its own. */
@@ -939,16 +1011,27 @@ export async function bulkChangeLeadStatus(
   return { changed, refused };
 }
 
-/** Adds a note to the lead's timeline without changing its status. */
-export async function addLeadNote(leadId: string, note: string): Promise<LeadSummary> {
+/**
+ * Adds a note to the lead's timeline without changing its status. Unit 3.1a
+ * (done rule tasks.md 3): `task` ("Also add a task") is added in the same
+ * transaction; if it is refused, the note isn't saved either.
+ */
+export async function addLeadNote(leadId: string, note: string, task?: TaskInput | null): Promise<LeadSummary> {
   const user = await requireUser();
   const db = await getDb();
   const text = cleanNote(note);
   if (!text) throw new InvalidInputError("Write a note first.");
-  const result = await writeLeadChange(db, user, leadId, (lead) => ({
-    set: {},
-    history: { kind: "note", fromStatus: lead.status, toStatus: lead.status, note: text, source: "manual" },
-  }));
+  const alsoTask = task ? parseTaskOrThrow(task) : undefined;
+  const result = await writeLeadChange(
+    db,
+    user,
+    leadId,
+    (lead) => ({
+      set: {},
+      history: { kind: "note", fromStatus: lead.status, toStatus: lead.status, note: text, source: "manual" },
+    }),
+    alsoTask ? { alsoTask } : {},
+  );
   return result.lead;
 }
 

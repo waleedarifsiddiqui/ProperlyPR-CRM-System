@@ -8,7 +8,8 @@ import { formatPhone } from "@/lib/phone";
 import { LeadCallsLoader } from "@/components/calls/lead-calls-panel";
 import { LeadConversationLoader } from "@/components/leads/lead-conversation";
 import { MoveToTrash } from "@/components/trash/move-to-trash";
-import { useFlashKey, useLeadChanges, useLeadHidden } from "@/components/workspace/live";
+import { useFlashKey, useLeadChanges, useLeadHidden, useTaskChanges } from "@/components/workspace/live";
+import { callBackAction, LeadTasks, NewTaskButton } from "./lead-tasks";
 import { Modal } from "@/components/workspace/modal";
 import { rememberRecent } from "@/components/workspace/recent";
 import {
@@ -95,6 +96,10 @@ export function LeadSlideOver({ leadId, onClose }: { leadId: string; onClose: ()
   useLeadChanges((event) => {
     if (event.lead.id === leadId) fetchLead();
   });
+  // Unit 3.1a: a task on this lead was added, completed, changed or cancelled anywhere.
+  useTaskChanges((event) => {
+    if (event.leadId === leadId) fetchLead();
+  });
 
   const title = load.state === "ready" ? load.lead.organizationName : "Lead";
 
@@ -171,23 +176,31 @@ function LeadRecord({
 }) {
   const flashKey = useFlashKey(lead.id);
   const websiteHref = lead.website ? webLink(lead.website) : null;
+  // Unit 3.1a: the header's "New task" opens the form in the Tasks section.
+  const [taskFormOpen, setTaskFormOpen] = useState(false);
 
   return (
     <article aria-labelledby="lead-title" className="pb-10">
-      <header key={flashKey} className={`px-4 pt-5 pb-4 sm:px-5 ${flashKey ? "animate-flash" : ""}`}>
-        <h2 id="lead-title" className="text-xl leading-tight font-bold break-words">
-          {lead.organizationName}
-        </h2>
-        <p className="mt-1 text-base text-copy">
-          {lead.personName ? (
-            <>
-              {lead.personName}
-              {lead.contactRole ? `, ${titleCase(lead.contactRole)}` : ""}
-            </>
-          ) : (
-            "No contact name yet"
-          )}
-        </p>
+      <header
+        key={flashKey}
+        className={`flex flex-wrap items-start justify-between gap-3 px-4 pt-5 pb-4 sm:px-5 ${flashKey ? "animate-flash" : ""}`}
+      >
+        <div className="min-w-0">
+          <h2 id="lead-title" className="text-xl leading-tight font-bold break-words">
+            {lead.organizationName}
+          </h2>
+          <p className="mt-1 text-base text-copy">
+            {lead.personName ? (
+              <>
+                {lead.personName}
+                {lead.contactRole ? `, ${titleCase(lead.contactRole)}` : ""}
+              </>
+            ) : (
+              "No contact name yet"
+            )}
+          </p>
+        </div>
+        <NewTaskButton lead={lead} onClick={() => setTaskFormOpen(true)} />
       </header>
 
       <OutreachBanner block={lead.outreachBlock} className="mx-4 mb-4 sm:mx-5" />
@@ -260,6 +273,17 @@ function LeadRecord({
         />
       </section>
 
+      {/* Unit 3.1a: the lead's tasks, near Work. */}
+      <section aria-label="Tasks" className="mt-5 px-4 sm:px-5">
+        <LeadTasks
+          lead={lead}
+          heading={<h3 className="text-sm font-semibold text-copy">Tasks</h3>}
+          formOpen={taskFormOpen}
+          onFormOpenChange={setTaskFormOpen}
+          onChanged={onChanged}
+        />
+      </section>
+
       <section aria-label="Notes" className="mt-5 px-4 sm:px-5">
         <LeadNoteForm lead={lead} onAdded={onChanged} />
       </section>
@@ -280,7 +304,11 @@ function LeadRecord({
       </div>
 
       <section aria-labelledby="timeline-title" className="mt-6 px-4 sm:px-5">
-        <LeadTimeline entries={lead.timeline} headingId="timeline-title" />
+        <LeadTimeline
+          entries={lead.timeline}
+          headingId="timeline-title"
+          entryAction={(entry) => callBackAction(lead, entry, onChanged)}
+        />
       </section>
 
       <section aria-label="Organization" className="mt-6 px-4 sm:px-5">

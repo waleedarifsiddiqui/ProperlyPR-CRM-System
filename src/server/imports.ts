@@ -39,7 +39,8 @@ import { requireUser, type CurrentUser } from "@/server/auth";
 import { InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadsImported, type ReassignedLead } from "./events";
 import { canEditLead, type Viewer } from "./lead-access";
-import { applyLeadChangeInTx, displayName, type Actor, type N8nActor, type Tx } from "./leads";
+import { applyLeadChangeInTx, displayName, type Actor, type AppliedLeadChange, type N8nActor, type Tx } from "./leads";
+import { publishTaskChange, type TaskChange } from "./tasks";
 import { kickOutreachRemovals, queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import { pauseLeadsSharingPhone } from "./outreach";
 import { missingPhoneReview, sharedPhoneReview, type PhoneSharer, type ReviewPlan } from "./record-checks";
@@ -782,9 +783,11 @@ export async function importOrganizations(input: ImportInput): Promise<ImportRes
     return writePlan(tx, { kind: "file", user, fileName }, plan);
   });
 
-  const { reassigned, written: _written, ...summary } = result;
+  const { reassigned, written: _written, tasksCancelled, ...summary } = result;
   void _written;
   publishLeadsImported({ batchId: summary.batchId, reassigned });
+  // Unit 3.1a (done rule tasks.md 4): leads this file marked do not call had their open outreach tasks cancelled.
+  for (const change of tasksCancelled) publishTaskChange(change);
   // Unit 2.12: leads this file marked do not call or paused leave JustCall and Instantly.
   kickOutreachRemovals();
   return summary;
@@ -899,12 +902,17 @@ async function writePlan(
   tx: Tx,
   origin: ImportOrigin,
   plan: Plan,
-): Promise<ImportResult & { reassigned: ReassignedLead[]; written: WrittenTarget[] }> {
+): Promise<ImportResult & { reassigned: ReassignedLead[]; written: WrittenTarget[]; tasksCancelled: TaskChange[] }> {
   const fileName = batchNameOf(origin);
   const actor = actorOf(origin);
   const personId = personIdOf(origin);
   // Existing leads this import gives to a rep, for the live event (who must hide them).
   const reassigned: ReassignedLead[] = [];
+  // Unit 3.1a: existing leads this file marked do not call whose open outreach tasks were cancelled.
+  const tasksCancelled: TaskChange[] = [];
+  const noteCancelled = (leadId: string, outcome: AppliedLeadChange, rep: string | null) => {
+    if (outcome.tasksCancelled) tasksCancelled.push({ leadId, leadAssignedRepId: rep, ownerIds: outcome.tasksCancelled.ownerIds });
+  };
   const written: WrittenTarget[] = [];
   const [batch] = await tx
     .insert(importBatches)
@@ -987,7 +995,7 @@ async function writePlan(
       // Another rep's organization: only "do not call" from the file applies
       // (done rules 2 and 5); nothing else of the row is written.
       if (t.lead.doNotCall && e.lead) {
-        await applyLeadChangeInTx(
+        const outcome = await applyLeadChangeInTx(
           tx,
           actor,
           e.lead.id,
@@ -1006,6 +1014,7 @@ async function writePlan(
                 },
           { doNotCallOnly: true },
         );
+        noteCancelled(e.lead.id, outcome, outcome.previousAssignedRepId);
       }
       continue;
     }
@@ -1057,6 +1066,7 @@ async function writePlan(
       if (outcome.row && assigned.to) {
         reassigned.push({ leadId, assignedRepId: assigned.to, previousAssignedRepId: outcome.previousAssignedRepId });
       }
+      noteCancelled(leadId, outcome, assigned.to ?? outcome.previousAssignedRepId);
     }
     reviewFor(t, e.id, leadId, false, filledKeys);
   }
@@ -1078,7 +1088,7 @@ async function writePlan(
   // Skipped rows that say do not call, for organizations already in the CRM:
   // the rest of the row isn't imported, but the flag is set (done rules 2 and 5).
   for (const { row, existing } of plan.dncOnly) {
-    await applyLeadChangeInTx(tx, actor, existing.lead!.id, (current) =>
+    const outcome = await applyLeadChangeInTx(tx, actor, existing.lead!.id, (current) =>
       current.doNotCall
         ? { set: {}, history: null }
         : {
@@ -1094,6 +1104,7 @@ async function writePlan(
       // Allowed on any lead, another rep's too: it only protects people.
       { doNotCallOnly: true },
     );
+    noteCancelled(existing.lead!.id, outcome, outcome.previousAssignedRepId);
   }
 
   // Rows that couldn't be read: listed in Review, with what the file said.
@@ -1180,7 +1191,7 @@ async function writePlan(
   for (const w of written) {
     if (w.leadId && alreadyPaused.has(w.leadId)) w.reviewReasons = w.reviewReasons.filter((r) => r !== "dnc_phone");
   }
-  return { batchId, fileName, counts: { ...plan.counts, reviewItems: toInsert.length }, reasons, reassigned, written };
+  return { batchId, fileName, counts: { ...plan.counts, reviewItems: toInsert.length }, reasons, reassigned, written, tasksCancelled };
 }
 
 // --- Batches --------------------------------------------------------------------

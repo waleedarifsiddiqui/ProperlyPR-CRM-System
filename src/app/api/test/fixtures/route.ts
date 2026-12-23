@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { connection } from "next/server";
 import { getDb } from "@/db/client";
-import { leadCampaigns, leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
+import { leadCampaigns, leadStatusHistory, leads, organizations, reviewItems, tasks, users } from "@/db/schema";
+import { isTaskType, TASK_TYPE_LABELS } from "@/lib/tasks";
 import { REVIEW_REASON_LABELS, type ReviewReason } from "@/lib/import-types";
 import { isLeadStatus } from "@/lib/statuses";
 import { easternDate, easternInstant } from "@/lib/time";
@@ -15,7 +16,9 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * Body: { name, status?, dueToday?, agreedTodayAt?: "HH:MM", repEmail?, phone? (null: none), email? (null: none), publishedEmail?, ein?, deleted?,
  *         address? (the mailing address; null: none; unit 3.0),
  *         doNotCall?, doNotEmail?, emailAllowed?: "yes" | "no" | "unknown", review?: { reason, details? },
- *         justcallContactId?, instantlyCampaign?: { id, name } }
+ *         justcallContactId?, instantlyCampaign?: { id, name },
+ *         justcallNote? (a timeline row from JustCall; unit 3.1a),
+ *         tasks?: { type?, title?, dueAt?, ownerEmail?, status?: "open" | "done" }[] (unit 3.1a) }
  */
 export async function POST(request: Request) {
   await connection();
@@ -99,6 +102,39 @@ export async function POST(request: Request) {
     marksDoNotCall: lead.doNotCall,
     note: lead.doNotCall ? "Asked not to be called again." : null,
   });
+  // Unit 3.1a: a row JustCall's webhook would have written (a call's disposition), for "Call back" on it.
+  if (typeof body.justcallNote === "string") {
+    await db.insert(leadStatusHistory).values({
+      leadId: lead.id,
+      kind: "note",
+      fromStatus: status,
+      toStatus: status,
+      source: "justcall",
+      note: body.justcallNote,
+      createdAt: new Date(Date.now() + 1000),
+    });
+  }
+  // Unit 3.1a: tasks on the lead: [{ type?, title?, dueAt (ISO), ownerEmail, status? }].
+  if (Array.isArray(body.tasks)) {
+    for (const raw of body.tasks as Record<string, unknown>[]) {
+      const type = isTaskType(raw.type) ? raw.type : "call_back";
+      const [owner] =
+        typeof raw.ownerEmail === "string"
+          ? await db.select({ id: users.id }).from(users).where(eq(users.email, raw.ownerEmail)).limit(1)
+          : [];
+      await db.insert(tasks).values({
+        leadId: lead.id,
+        organizationId: org.id,
+        ownerId: owner?.id ?? null,
+        createdById: owner?.id ?? null,
+        type,
+        title: typeof raw.title === "string" ? raw.title : TASK_TYPE_LABELS[type],
+        dueAt: typeof raw.dueAt === "string" ? new Date(raw.dueAt) : new Date(Date.now() + 86_400_000),
+        status: raw.status === "done" ? "done" : "open",
+        ...(raw.status === "done" ? { completedAt: new Date(), completedById: owner?.id ?? null } : {}),
+      });
+    }
+  }
   // An open review item on the lead, for Review's tests (unit 1.7).
   const review = body.review as { reason?: unknown; details?: unknown } | undefined;
   if (review && typeof review.reason === "string" && Object.prototype.hasOwnProperty.call(REVIEW_REASON_LABELS, review.reason)) {

@@ -24,6 +24,7 @@ import { DoNotEmailValue } from "@/components/leads/do-not-email";
 import { InstantlyCampaignValue } from "@/components/leads/instantly-campaign";
 import { JustCallValue } from "@/components/leads/justcall-export";
 import { LeadWork } from "@/components/leads/lead-work";
+import { callBackAction, LeadTasks, NewTaskButton } from "@/components/leads/lead-tasks";
 import { OutreachBanner } from "@/components/leads/outreach-banner";
 import { PublishedEmailValue } from "@/components/leads/promote-email";
 import { LeadCallsPanel } from "@/components/calls/lead-calls-panel";
@@ -92,6 +93,7 @@ function ReadyRecord({
   const trashed = useLeadTrashed(record.lead?.id ?? "");
   const flashKey = useFlashKey(record.lead?.id ?? "");
   const [editing, setEditing] = useState(false);
+  const [taskFormOpen, setTaskFormOpen] = useState(false);
   const lost = Boolean(record.lead && !trashed && (hidden || !liveSummary));
   useRememberOrganizationLost(record.organization.id, lost);
 
@@ -141,15 +143,19 @@ function ReadyRecord({
             )}
           </p>
         </div>
-        {record.canEdit && !editing ? (
-          <button
-            type="button"
-            onClick={() => setEditing(true)}
-            className="min-h-11 shrink-0 self-start rounded-chip border border-ruling bg-sheet px-4 text-sm font-semibold hover:border-copy"
-          >
-            Edit details
-          </button>
-        ) : null}
+        <div className="flex shrink-0 flex-wrap items-center gap-2 self-start">
+          {/* Unit 3.1a: opens the form in the Tasks section. */}
+          {lead ? <NewTaskButton lead={lead} onClick={() => setTaskFormOpen(true)} /> : null}
+          {record.canEdit && !editing ? (
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              className="min-h-11 shrink-0 self-start rounded-chip border border-ruling bg-sheet px-4 text-sm font-semibold hover:border-copy"
+            >
+              Edit details
+            </button>
+          ) : null}
+        </div>
       </header>
 
       <OutreachBanner block={lead?.outreachBlock ?? null} className="mt-4" />
@@ -187,6 +193,15 @@ function ReadyRecord({
                     }
                   />
                 </div>
+                {/* Unit 3.1a: the lead's tasks, near Work. */}
+                <section aria-label="Tasks" className="mt-5">
+                  <LeadTasks
+                    lead={lead}
+                    heading={<h2 className="text-sm font-semibold text-copy">Tasks</h2>}
+                    formOpen={taskFormOpen}
+                    onFormOpenChange={setTaskFormOpen}
+                  />
+                </section>
               </>
             ) : (
               <p className="text-[0.9375rem]">
@@ -255,7 +270,11 @@ function ReadyRecord({
                 <LeadNoteForm lead={lead} />
               </section>
               <section aria-labelledby="record-timeline-title">
-                <LeadTimeline entries={lead.timeline} headingId="record-timeline-title" />
+                <LeadTimeline
+                  entries={lead.timeline}
+                  headingId="record-timeline-title"
+                  entryAction={(entry) => callBackAction(lead, entry)}
+                />
               </section>
             </>
           ) : null}

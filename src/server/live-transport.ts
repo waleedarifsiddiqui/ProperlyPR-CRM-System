@@ -71,6 +71,19 @@ export async function rehydrateEvent(db: Database, envelope: Envelope): Promise<
       if (!lead) return null;
       return { type: "conversation.changed", id: envelope.id, leadId: lead.id, leadAssignedRepId: lead.assignedRepId };
     }
+    case "task.changed": {
+      // Unit 3.1a: the lead's rep as it is now. A lead since gone to Trash
+      // still tells its tasks' owners (they may complete or delete them).
+      const lead = await loadSummary(db, envelope.leadId, { includeDeleted: true });
+      if (!lead) return null;
+      return {
+        type: "task.changed",
+        id: envelope.id,
+        leadId: lead.id,
+        leadAssignedRepId: lead.assignedRepId,
+        ownerIds: envelope.ownerIds,
+      };
+    }
     case "lead.changed": {
       const trashed = envelope.trashed === true;
       const lead = await loadSummary(db, envelope.leadId, { includeDeleted: trashed });
