@@ -16,7 +16,8 @@ import type { LeadSummary } from "@/lib/lead-types";
 import { formatPhone } from "@/lib/phone";
 import { PIPELINE_ORDER, STATUS_META } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
-import { describeDue, easternDate, formatEasternTime } from "@/lib/time";
+import { describeDue, easternDate } from "@/lib/time";
+import { TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
 import { useFlashKey, useLiveLeads } from "@/components/workspace/live";
 import { Modal } from "@/components/workspace/modal";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
@@ -394,13 +395,15 @@ function CardBody({
 }) {
   const overdue = lead.dueDate !== null && lead.dueDate < today && !lead.doNotCall && lead.status !== "not_interested";
   const agreedToday = lead.agreedTime && easternDate(new Date(lead.agreedTime)) === today;
+  const zone = useLeadZone(lead);
   return (
     <div className={`rounded-panel bg-sheet px-3 pt-2.5 pb-12 text-sm ${className}`}>
       {children ?? <p className="font-semibold leading-snug break-words">{lead.organizationName}</p>}
       {lead.personName ? <p className="mt-0.5 truncate text-copy">{lead.personName}</p> : null}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         {lead.doNotCall ? <DoNotCallMark /> : lead.phone ? <span className="tabular-nums">{formatPhone(lead.phone)}</span> : null}
-        {agreedToday ? <span className="font-semibold">{formatEasternTime(lead.agreedTime!)} ET</span> : null}
+        {/* Unit 3.0: the lead's zone first, the viewer's muted after it. */}
+        {agreedToday ? <TwoZoneTime instant={lead.agreedTime!} zone={zone} leadClassName="font-semibold" /> : null}
         {lead.dueDate && !agreedToday ? (
           <span className={overdue ? "font-semibold text-stop" : "text-copy"}>{describeDue(lead.dueDate, today)}</span>
         ) : null}

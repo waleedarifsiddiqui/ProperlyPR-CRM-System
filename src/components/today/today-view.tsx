@@ -8,14 +8,16 @@ import { CLOSED_STATUSES, statusLabel } from "@/lib/statuses";
 import { describeDue, easternDate, easternInstant, easternParts, formatEasternDay, formatEasternTime } from "@/lib/time";
 import { CallButton } from "@/components/leads/click-to-call";
 import { StatusLamp, StatusTag } from "@/components/leads/status";
-import { useNow } from "@/components/shell/top-bar";
+import { TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
+import { useNow } from "@/components/time/use-now";
 import Link from "next/link";
 import { useFlashKey, useLeadChanges, useLiveLeads, usePendingUsers } from "@/components/workspace/live";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 
 /**
  * Today, in US Eastern time: the day rail (agreed call-backs and meetings
- * placed on the working day, with a pink Now line), calls due today without a
+ * placed on the working day, with a pink Now line; each one also shows the
+ * agreed time in the lead's zone and the viewer's, unit 3.0), calls due today without a
  * time, overdue follow-ups, and what changed today across the team, which
  * streams in live.
  */
@@ -124,7 +126,9 @@ export function TodayView({
             <h2 id="rail-title" className="text-lg font-bold">
               Agreed times
             </h2>
-            <p className="text-sm text-copy">Call-backs and meetings set for today, Eastern time.</p>
+            <p className="text-sm text-copy">
+              Call-backs and meetings set for today, placed on Eastern time. Each shows the lead&apos;s time first, then yours.
+            </p>
             <DayRail leads={agreed} today={data.today} now={nowMs} />
           </section>
 
@@ -254,9 +258,15 @@ function DayRail({ leads, today, now }: { leads: LeadSummary[]; today: string; n
 function RailLead({ lead, past }: { lead: LeadSummary; past: boolean }) {
   const { openLead } = useWorkspace();
   const flashKey = useFlashKey(lead.id);
+  const zone = useLeadZone(lead);
   return (
     <li key={flashKey} className={`flex items-stretch gap-3 py-1 ${flashKey ? "animate-flash rounded-chip" : ""}`}>
-      <span className={`w-12 shrink-0 pt-2 text-right text-sm font-semibold tabular-nums ${past ? "text-copy" : ""}`}>
+      {/* Where it sits on the Eastern ruler; the card says the time in the lead's zone and the viewer's (unit 3.0). */}
+      <span
+        aria-hidden="true"
+        title="Eastern time"
+        className={`w-12 shrink-0 pt-2 text-right text-sm tabular-nums ${past ? "text-copy" : "font-semibold"}`}
+      >
         {formatEasternTime(lead.agreedTime!).replace(" AM", "a").replace(" PM", "p")}
       </span>
       <button
@@ -271,6 +281,10 @@ function RailLead({ lead, past }: { lead: LeadSummary; past: boolean }) {
             {statusLabel(lead.status)}
             {lead.personName ? `, ${lead.personName}` : ""}
           </span>
+          {/* Unit 3.0: the agreed time in the lead's zone first, then the viewer's. */}
+          <span className="block text-sm text-copy" data-rail-agreed>
+            <TwoZoneTime instant={lead.agreedTime!} zone={zone} leadClassName="font-semibold text-carbon" />
+          </span>
         </span>
         <span className="shrink-0 text-sm text-copy tabular-nums max-sm:hidden">{formatPhone(lead.phone)}</span>
       </button>
@@ -281,23 +295,22 @@ function RailLead({ lead, past }: { lead: LeadSummary; past: boolean }) {
 /** The next agreed time, with the actions a rep needs to make the call. */
 function NextUp({ lead, now }: { lead: LeadSummary; now: number | null }) {
   const { openLead } = useWorkspace();
+  const zone = useLeadZone(lead);
   const at = new Date(lead.agreedTime!).getTime();
   const minutes = now ? Math.round((at - now) / 60_000) : null;
   const when =
-    minutes === null
-      ? `at ${formatEasternTime(lead.agreedTime!)} ET`
-      : minutes <= 0
-        ? `now (agreed for ${formatEasternTime(lead.agreedTime!)} ET)`
-        : minutes < 60
-          ? `in ${minutes} min, at ${formatEasternTime(lead.agreedTime!)} ET`
-          : `at ${formatEasternTime(lead.agreedTime!)} ET`;
+    minutes === null ? "at" : minutes <= 0 ? "now, agreed for" : minutes < 60 ? `in ${minutes} min, at` : "at";
   return (
     <section
       aria-label="Next up"
       className="mt-5 flex flex-col gap-3 rounded-panel border-l-4 border-slip bg-sheet p-4 sm:flex-row sm:items-center sm:p-5"
     >
       <div className="min-w-0 flex-1">
-        <p className="text-sm text-copy">Next up {when}</p>
+        <p className="text-sm text-copy" data-next-up-when>
+          Next up {when}{" "}
+          {/* Unit 3.0: the lead's zone first, then the viewer's. */}
+          <TwoZoneTime instant={lead.agreedTime!} zone={zone} leadClassName="font-semibold text-carbon" />
+        </p>
         <p className="mt-0.5 text-xl leading-tight font-bold break-words">{lead.organizationName}</p>
         <p className="mt-0.5 text-[0.9375rem] text-copy">
           <StatusTag status={lead.status} className="text-carbon" />

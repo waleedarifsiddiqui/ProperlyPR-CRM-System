@@ -13,6 +13,7 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * of its own and parallel tests don't disturb each other.
  *
  * Body: { name, status?, dueToday?, agreedTodayAt?: "HH:MM", repEmail?, phone? (null: none), email? (null: none), publishedEmail?, ein?, deleted?,
+ *         address? (the mailing address; null: none; unit 3.0),
  *         doNotCall?, doNotEmail?, emailAllowed?: "yes" | "no" | "unknown", review?: { reason, details? },
  *         justcallContactId?, instantlyCampaign?: { id, name } }
  */
@@ -43,7 +44,8 @@ export async function POST(request: Request) {
     .values({
       name,
       industry: "Nonprofit",
-      mailingAddress: "1 TEST ST, TRENTON, NJ 08608",
+      // Unit 3.0: the lead's zone comes from this address first.
+      mailingAddress: typeof body.address === "string" ? body.address : body.address === null ? null : "1 TEST ST, TRENTON, NJ 08608",
       assignedRepId: repId,
       ein: typeof body.ein === "string" ? body.ein : null,
       // In Trash (soft-deleted), for the organization record's Trash state.

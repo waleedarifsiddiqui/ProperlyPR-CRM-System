@@ -2,22 +2,12 @@
 
 import { useSyncExternalStore } from "react";
 import { describeAgo, formatEasternTime } from "@/lib/time";
+import { useNow } from "@/components/time/use-now";
 import { useConnection } from "@/components/workspace/live";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 
-/** A clock that ticks every 15 seconds; null on the server (no hydration mismatch). */
-function subscribeClock(callback: () => void) {
-  const timer = setInterval(callback, 15_000);
-  return () => clearInterval(timer);
-}
-function clockSnapshot() {
-  return Math.floor(Date.now() / 15_000) * 15_000;
-}
-
-export function useNow(): number | null {
-  const now = useSyncExternalStore(subscribeClock, clockSnapshot, () => 0);
-  return now === 0 ? null : now;
-}
+// The clock moved to src/components/time/use-now.ts (unit 3.0), shared with the lead's clocks.
+export { useNow };
 
 /** The current time in US Eastern, for a team that works on Eastern time. */
 export function EasternClock() {

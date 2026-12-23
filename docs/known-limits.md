@@ -26,6 +26,10 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 | Closing a campaign row on unsubscribe publishes no live event; an open record keeps the campaign line until its next refresh. | 2.8 | with a removal timeline row |
 | `justcall_webhook_events`, `n8n_push_log` and `instantly_webhook_events` are never cleaned up. | 2.1, 2.5, 2.7 | housekeeping unit |
 | Full address-level matching of Instantly events uses `btrim` (spaces only), not all whitespace. | 2.7 | trivial, with the suppression unit |
+| A stored time zone per user (today the browser's zone) or per organization (today worked out from the address state, then the area code). | 3.0 | if reps travel or the derived zone is wrong too often |
+| Split states (TX, FL, IN, KY, MI, TN, KS, NE, ND, SD, ID, OR, NV, AK) use their main zone even when the area code or city says otherwise, since the rule puts the address state first; refining by city or area code. | 3.0 | if El Paso-style leads matter |
+| The inline agreed-time views (board cards, Today rail, Next up) show no date when the lead's calendar day differs from Eastern's (Hawaii, early-morning ET). | 3.0 | later |
+| ZIP-prefix exceptions (El Paso 885xx fails the ZIP-fits-state check and falls back to the area code, which happens to give the right MT). | 3.0 | later |
 
 ## Accepted by the user as built
 
@@ -108,6 +112,7 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | JustCall: whether deleting a contact by id removes a contact created with `across_team: true` for every agent (JustCall's docs say "only for the associated agent"); the real JustCall and Instantly delete responses; migration 0020 on real Postgres. | 2.12 |
 | Instantly replies: the real `GET /emails` item shape for a campaign (`lead`, `eaccount`, `ue_type`, `thread_id`, `body`); whether the delivery's `email_id` is the reply's id or the replied email's; the `POST /emails/reply` success body and its `send_outcome_unknown` answer; `email_list` on the campaign list; whether Instantly's list ever lags its webhook. | 2.9 |
 | Instantly add: `/leads/add` counts for a lead already in the campaign; whether the `custom_variables` keys are accepted; `website` as a bare domain; whether the campaign list returns campaigns of every status. (`campaigns:read` on the key was verified by the orchestrator on 2026-12-20.) | 2.8 |
+| The lead's-time clocks in Safari and Firefox and on real devices (only Chromium ran). The area-code table was checked against Wikipedia's NANP list, not code by code against NANPA. | 3.0 |
 
 ## Tooling
 
@@ -121,10 +126,11 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | `organization.spec.ts:104` [desktop] failed once in a full e2e run (a status-change toast never appeared) and passed 33/33 alone; treated as flaky. | 2.12 |
 | `click-to-call.spec.ts` and `justcall-export.spec.ts` open the slide-over with a click pattern that can retry onto a covered row when the sheet takes over 2 s on the phone project; 2.11's spec got an `openSheet` helper, the older specs did not. | 2.11 |
 | The `next dev` badge covers the phone compose panel's Send button in e2e runs; the spec clicks the button's left edge (no badge in production). | 2.10 |
+| `organization.spec.ts:104` (no toast after a status change) failed once in a full run, then passed 64 of 64 repeats; it changes the status before the record has hydrated. Not changed in 3.0. | 3.0 |
 
 ## Open questions still waiting for the user
 
-The full list to go through at the end of Phase 2 is `docs/open-questions-phase2.md`.
+The full list to go through at the end of Phase 2 is `docs/open-questions-phase2.md`; Phase 3's list is `docs/open-questions-phase3.md`.
 
 - CSV re-import of a Download CSV adds a second copy of any organization with neither EIN nor domain. Accept, or should name alone match when both are empty? (1.4)
 - The worker's judgement calls listed in each unit note from 1.8 onwards (each unit's "Judgement calls to confirm").

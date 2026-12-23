@@ -22,6 +22,7 @@ import {
 } from "./lead-record-parts";
 import { CallButton } from "./click-to-call";
 import { EmailButton } from "@/components/email/email-button";
+import { LeadClocks } from "@/components/time/two-zone";
 import { DoNotEmailValue } from "./do-not-email";
 import { InstantlyCampaignValue } from "./instantly-campaign";
 import { JustCallValue } from "./justcall-export";
@@ -197,6 +198,8 @@ function LeadRecord({
 
       <section aria-label="Contact" className="mt-5 px-4 sm:px-5">
         <h3 className="text-sm font-semibold text-copy">Contact</h3>
+        {/* Unit 3.0: the lead's local time beside the viewer's, before the number. */}
+        <LeadClocks lead={lead} className="mt-2" />
         <dl className="mt-2 divide-y divide-ruling border-y border-ruling">
           <Row term="Phone">
             {lead.phone ? (

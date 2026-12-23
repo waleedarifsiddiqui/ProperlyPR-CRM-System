@@ -9,7 +9,8 @@ import type { LeadPage, LeadSummary, TeamMember } from "@/lib/lead-types";
 import { formatPhone } from "@/lib/phone";
 import { PIPELINE_ORDER, STATUS_META, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
-import { describeDue, easternDate, formatEasternTime, formatShortDate } from "@/lib/time";
+import { describeDue, easternDate, formatShortDate } from "@/lib/time";
+import { TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
 import { useTrashActions } from "@/components/trash/use-trash-actions";
 import { useFlashKey, useLiveLeads, useLocalChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
@@ -45,8 +46,9 @@ interface Props {
   batches?: ImportBatchOption[];
   /**
    * The working columns (Interested leads, unit 1.6): next step, due date and
-   * agreed time (ET) each get a column, shown on phone cards too, and the
-   * agreed time can be sorted. The work tab column gives way to them.
+   * agreed time each get a column, shown on phone cards too, and the
+   * agreed time can be sorted. The work tab column gives way to them. The
+   * agreed time shows in the lead's zone, with the viewer's under it (unit 3.0).
    */
   workColumns?: boolean;
   /**
@@ -177,7 +179,7 @@ export function SmartTable({
                       Next step
                     </th>
                     <SortHeader sortKey="due" query={query} onSort={sortBy} />
-                    <SortHeader sortKey="agreed" query={query} onSort={sortBy} label="Agreed time (ET)" />
+                    <SortHeader sortKey="agreed" query={query} onSort={sortBy} label="Agreed time" />
                   </>
                 ) : (
                   <>
@@ -320,6 +322,7 @@ function LeadRow({
   const flashKey = useFlashKey(lead.id);
   const overdue = lead.dueDate !== null && lead.dueDate < today && !lead.doNotCall && lead.status !== "not_interested";
   const agreedToday = lead.agreedTime && easternDate(new Date(lead.agreedTime)) === today;
+  const zone = useLeadZone(lead);
   const cell = "border-b border-ruling px-2 py-2.5 align-top max-md:border-0 max-md:p-0";
 
   return (
@@ -399,12 +402,17 @@ function LeadRow({
               <span className="text-copy">No due date</span>
             )}
           </td>
-          <td className={`${cell} max-md:text-right max-md:text-sm md:whitespace-nowrap`} data-cell="agreed">
+          {/* The lead's time stays on one line; the viewer's line under it may wrap, so the column stays narrow (unit 3.0). */}
+          <td className={`${cell} max-md:text-right max-md:text-sm md:min-w-36`} data-cell="agreed">
             {lead.agreedTime ? (
-              <span className={agreedToday ? "font-semibold" : ""}>
-                <span className="text-copy md:hidden">Agreed </span>
-                {formatShortDate(easternDate(new Date(lead.agreedTime)))}, {formatEasternTime(lead.agreedTime)} ET
-              </span>
+              <TwoZoneTime
+                instant={lead.agreedTime}
+                zone={zone}
+                variant="cell"
+                withDate
+                leadClassName={agreedToday ? "font-semibold" : ""}
+                prefix={<span className="text-copy md:hidden">Agreed </span>}
+              />
             ) : (
               <span className="text-copy">No agreed time</span>
             )}
@@ -413,13 +421,14 @@ function LeadRow({
       ) : (
         <>
           <td className={`${cell} max-lg:hidden`}>{lead.workTab ?? <span className="text-copy">None</span>}</td>
-          <td className={`${cell} whitespace-nowrap max-md:text-sm`}>
+          {/* The agreed time's second line (the viewer's, unit 3.0) may wrap; the rest stays on one line. */}
+          <td className={`${cell} max-md:text-sm md:min-w-28`} data-cell="next">
             {agreedToday ? (
-              <span className="font-semibold">{formatEasternTime(lead.agreedTime!)} ET</span>
+              <TwoZoneTime instant={lead.agreedTime!} zone={zone} variant="cell" leadClassName="font-semibold" />
             ) : lead.dueDate ? (
-              <span className={overdue ? "font-semibold text-stop" : ""}>{describeDue(lead.dueDate, today)}</span>
+              <span className={`md:whitespace-nowrap ${overdue ? "font-semibold text-stop" : ""}`}>{describeDue(lead.dueDate, today)}</span>
             ) : (
-              <span className="text-copy">No due date</span>
+              <span className="text-copy md:whitespace-nowrap">No due date</span>
             )}
           </td>
           <td className={`${cell} max-w-56 max-xl:hidden`}>

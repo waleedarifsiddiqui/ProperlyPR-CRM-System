@@ -60,6 +60,7 @@ Order: 2.11, then 2.12, 2.13 and 2.14 (the dock, rules `docs/done/dock.md`), one
 
 | # | Unit | Status |
 | --- | --- | --- |
+| 3.0 | Lead's local time next to the rep's time (added 2026-12-23 from the user's request: "do a thing where it shows the time where the exact lead is from and your time as in the reps"): two ticking clocks on the record and slide-over, the lead's zone from the address state then the area code, the agreed time in both zones everywhere, a shared two-zone display for 3.1; `docs/done/lead-time.md` | done 2026-12-23 |
 | 3.1 | Tasks and reminders: a task list per rep (call back, send info, custom), due dates, overdue on Today, in-app notification bell; email reminders once phase 5 picks a provider | todo |
 | 3.2 | Notifications: lead assigned to you, mention, overdue follow-up, review item on your lead; in-app first, email/push later | todo |
 | 3.3 | Lead assignment rules: round-robin and by work tab/industry, applied on import and to unassigned leads; admins configure, reps see the result | todo |

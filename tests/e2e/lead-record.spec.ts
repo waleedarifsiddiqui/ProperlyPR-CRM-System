@@ -97,7 +97,7 @@ test("the slide-over edits the working fields, writes the timeline, and an open 
     await expect(form).toHaveCount(0);
     await expect(work.locator('[data-work="next-step"]')).toHaveText("Send the case studies");
     await expect(work.locator('[data-work="due"]')).toContainText("Dec 22");
-    await expect(work.locator('[data-work="agreed"]')).toHaveText("Dec 22, 2:30 PM ET");
+    await expect(work.locator('[data-work="agreed"] [data-zone-time="lead"]')).toHaveText("Dec 22, 2:30 PM ET");
     await expect(work).toContainText("Warm leads");
     await expect(sheet.getByRole("list", { name: "Timeline" })).toContainText(
       "Edited next step, due date, agreed time and work tab.",
@@ -107,7 +107,7 @@ test("the slide-over edits the working fields, writes the timeline, and an open 
     // The other person's record follows without a reload.
     const otherWork = record.getByRole("region", { name: "Status and work" });
     await expect(otherWork.locator('[data-work="next-step"]')).toHaveText("Send the case studies");
-    await expect(otherWork.locator('[data-work="agreed"]')).toHaveText("Dec 22, 2:30 PM ET");
+    await expect(otherWork.locator('[data-work="agreed"] [data-zone-time="lead"]')).toHaveText("Dec 22, 2:30 PM ET");
     await expect(record.getByRole("list", { name: "Timeline" })).toContainText("Edited next step");
     await expectNotReloaded(record);
 
@@ -115,7 +115,7 @@ test("the slide-over edits the working fields, writes the timeline, and an open 
     await page.reload();
     const reopened = page.getByRole("dialog", { name: lead.name }).getByRole("region", { name: "Work", exact: true });
     await expect(reopened.locator('[data-work="next-step"]')).toHaveText("Send the case studies");
-    await expect(reopened.locator('[data-work="agreed"]')).toHaveText("Dec 22, 2:30 PM ET");
+    await expect(reopened.locator('[data-work="agreed"] [data-zone-time="lead"]')).toHaveText("Dec 22, 2:30 PM ET");
   } finally {
     await other.close();
   }
@@ -381,7 +381,7 @@ test("Interested leads lists next step, due date and agreed time, opens the lead
 
   if (!isMobile) {
     // Sort by agreed time: the one with a time comes first.
-    await page.getByRole("button", { name: "Agreed time (ET)" }).click();
+    await page.getByRole("button", { name: "Agreed time", exact: true }).click();
     await expect(page).toHaveURL(/sort=agreed/);
     await expect(page.locator("[data-lead-row]").first()).toHaveAttribute("data-lead-row", interested.leadId);
   }

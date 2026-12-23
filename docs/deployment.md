@@ -297,6 +297,10 @@ Check it on staging:
 4. On a lead whose published email is a do-not-email lead's address (unsubscribe a test address first), confirming says the address unsubscribed and nothing changes.
 5. On a record and in the slide-over, "Change status with a note" and "Mark do not call" under Status are outlined buttons (the second in red) and work as before. On a phone they sit on one or two rows, nothing scrolls sideways.
 
+### The lead's time and yours (unit 3.0)
+
+Nothing to set: no migration, no variable. The lead's zone is worked out from the mailing address and the phone on each screen; yours is the browser's. To check on staging: open an organization with a full US address and see both clocks under Contact, then one with no address and no phone ("Lead's time unknown"), and set an agreed time on a lead to see it in the lead's zone and yours.
+
 ### Leaving outreach automatically (unit 2.12)
 
 When a lead becomes do not call, paused or trashed (and, for Instantly, do not email or Email allowed No), the CRM deletes its JustCall contact and takes it out of the Instantly campaigns it put it in, after the response, with three attempts; a failure is shown on the record and goes on Review for admins. How it works: `docs/architecture.md`, "Leaving outreach automatically". No new variable: it uses `JUSTCALL_API_KEY` / `JUSTCALL_API_SECRET` and `INSTANTLY_API_KEY` as they are (the Instantly key's `leads:all` scope covers deleting a lead).

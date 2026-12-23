@@ -89,15 +89,77 @@ export function daysBetween(from: string, to: string): number {
   return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000);
 }
 
-const timeFormatter = new Intl.DateTimeFormat("en-US", {
-  timeZone: EASTERN,
-  hour: "numeric",
-  minute: "2-digit",
-});
+/*
+ * Any IANA zone (unit 3.0, the lead's local time and the viewer's). The same
+ * Intl formatting as the Eastern helpers, one cached formatter per zone and
+ * kind. The Eastern time formatter below goes through it too.
+ */
+
+type ZonedKind = "time" | "day" | "weekday" | "date" | "zoneName";
+
+const ZONED_OPTIONS: Record<ZonedKind, Intl.DateTimeFormatOptions> = {
+  time: { hour: "numeric", minute: "2-digit" },
+  day: { month: "short", day: "numeric" },
+  weekday: { weekday: "short" },
+  date: { year: "numeric", month: "2-digit", day: "2-digit" },
+  zoneName: { hour: "numeric", timeZoneName: "short" },
+};
+
+const zonedFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function zonedFormatter(zone: string, kind: ZonedKind): Intl.DateTimeFormat {
+  const key = `${kind} ${zone}`;
+  let formatter = zonedFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", { timeZone: zone, ...ZONED_OPTIONS[kind] });
+    zonedFormatters.set(key, formatter);
+  }
+  return formatter;
+}
+
+/** Whether Intl knows the zone (an IANA name such as "America/Chicago"). */
+export function isValidTimeZone(zone: string): boolean {
+  try {
+    zonedFormatter(zone, "time");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** "9:30 AM" in the zone. */
+export function formatTimeIn(instant: Date | string, zone: string): string {
+  return zonedFormatter(zone, "time").format(new Date(instant));
+}
+
+/** "Dec 19" in the zone. */
+export function formatDayIn(instant: Date | string, zone: string): string {
+  return zonedFormatter(zone, "day").format(new Date(instant));
+}
+
+/** "Fri" in the zone. */
+export function formatWeekdayIn(instant: Date | string, zone: string): string {
+  return zonedFormatter(zone, "weekday").format(new Date(instant));
+}
+
+/** The calendar date in the zone, as YYYY-MM-DD. */
+export function dateIn(instant: Date | string, zone: string): string {
+  const parts: Record<string, string> = {};
+  for (const part of zonedFormatter(zone, "date").formatToParts(new Date(instant))) parts[part.type] = part.value;
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+/** Intl's short name for the zone at that instant: "EST", "CDT", "GMT+5". */
+export function shortZoneName(instant: Date | string, zone: string): string {
+  const part = zonedFormatter(zone, "zoneName")
+    .formatToParts(new Date(instant))
+    .find((p) => p.type === "timeZoneName");
+  return part?.value ?? zone;
+}
 
 /** "9:30 AM" in Eastern. */
 export function formatEasternTime(instant: Date | string): string {
-  return timeFormatter.format(new Date(instant));
+  return formatTimeIn(instant, EASTERN);
 }
 
 const dayFormatter = new Intl.DateTimeFormat("en-US", {

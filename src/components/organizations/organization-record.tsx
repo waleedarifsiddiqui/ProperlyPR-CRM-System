@@ -19,6 +19,7 @@ import {
 } from "@/components/leads/lead-record-parts";
 import { CallButton } from "@/components/leads/click-to-call";
 import { EmailButton } from "@/components/email/email-button";
+import { LeadClocks } from "@/components/time/two-zone";
 import { DoNotEmailValue } from "@/components/leads/do-not-email";
 import { InstantlyCampaignValue } from "@/components/leads/instantly-campaign";
 import { JustCallValue } from "@/components/leads/justcall-export";
@@ -277,6 +278,8 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
           <h2 id="contact-title" className="text-sm font-semibold text-copy">
             Contact
           </h2>
+          {/* Unit 3.0: the lead's local time beside the viewer's, before the number. */}
+          <LeadClocks lead={lead} className="mt-2" />
           <dl className="mt-2 divide-y divide-ruling border-y border-ruling">
             <Row term="Phone">
               {lead.phone ? (
