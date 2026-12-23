@@ -84,6 +84,9 @@ export async function rehydrateEvent(db: Database, envelope: Envelope): Promise<
         ownerIds: envelope.ownerIds,
       };
     }
+    case "tasks.seen":
+      // Unit 3.1b: the person's other screens recount their bell (the stream reads it).
+      return { type: "tasks.seen", id: envelope.id, userId: envelope.userId };
     case "lead.changed": {
       const trashed = envelope.trashed === true;
       const lead = await loadSummary(db, envelope.leadId, { includeDeleted: trashed });

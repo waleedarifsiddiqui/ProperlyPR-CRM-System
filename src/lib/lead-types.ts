@@ -1,6 +1,7 @@
 import type { OutreachBlock } from "./outreach";
 import type { OutreachRemovals } from "./outreach-removals";
 import type { LeadStatus } from "./status-values";
+import type { NotificationSummary } from "./task-summary";
 import type { TaskOwnerChoice, TaskView } from "./tasks";
 
 /**
@@ -307,4 +308,15 @@ export type ClientEvent =
       id: string;
       leadId: string;
       mine: boolean;
+    }
+  | {
+      /**
+       * This person's notification bell (unit 3.1b): their overdue, due-today
+       * and new tasks, counted by the server. Sent when the stream opens
+       * (`snapshot`) and again after every change that may move it.
+       */
+      type: "tasks.summary";
+      id: string;
+      summary: NotificationSummary;
+      snapshot?: boolean;
     };

@@ -129,13 +129,26 @@ export interface TaskChangedEvent {
   ownerIds: string[];
 }
 
+/**
+ * A person looked at their notification bell (unit 3.1b): the new tasks it
+ * showed are no longer new. Their own other screens (a phone and a desktop)
+ * recount their bell; nobody else hears of it, and no browser receives the
+ * event itself (`eventForViewer` drops it; the stream sends a new summary).
+ */
+export interface TasksSeenEvent {
+  type: "tasks.seen";
+  id: string;
+  userId: string;
+}
+
 export type WorkspaceEvent =
   | LeadChangeEvent
   | UsersChangedEvent
   | LeadsImportedEvent
   | CallChangedEvent
   | ConversationChangedEvent
-  | TaskChangedEvent;
+  | TaskChangedEvent
+  | TasksSeenEvent;
 export type EventListener = (event: WorkspaceEvent) => void;
 
 /** The seam between publishers and the transport (see the module comment). */
@@ -224,8 +237,44 @@ export function publishTaskChanged(event: Omit<TaskChangedEvent, "type" | "id">)
   return full;
 }
 
+export function publishTasksSeen(event: Omit<TasksSeenEvent, "type" | "id">): TasksSeenEvent {
+  const full: TasksSeenEvent = { type: "tasks.seen", id: crypto.randomUUID(), ...event };
+  transport().publish(full);
+  return full;
+}
+
 export function subscribeToEvents(listener: EventListener): () => void {
   return transport().subscribe(listener);
+}
+
+/**
+ * Unit 3.1b: whether an event may change this person's notification bell, so
+ * their live stream counts it again (`loadNotificationSummary`) and sends the
+ * new summary.
+ *
+ * - `task.changed` naming them among the owners: one of their tasks was
+ *   added, given to or taken from them, edited, completed, reopened, deleted,
+ *   or cancelled because its lead became do not call;
+ * - `tasks.seen` for them: they looked at the bell on another screen;
+ * - a lead change or an import touching a lead their bell lists
+ *   (`bellLeadIds`): it may have gone to Trash, to another rep or been
+ *   renamed, which the panel's row shows;
+ * - any import: it may have marked leads do not call (it publishes
+ *   `task.changed` for those too; this is a cheap second chance).
+ */
+export function touchesTaskSummary(event: WorkspaceEvent, viewerId: string, bellLeadIds: ReadonlySet<string>): boolean {
+  switch (event.type) {
+    case "task.changed":
+      return event.ownerIds.includes(viewerId);
+    case "tasks.seen":
+      return event.userId === viewerId;
+    case "lead.changed":
+      return bellLeadIds.has(event.lead.id);
+    case "leads.imported":
+      return true;
+    default:
+      return false;
+  }
 }
 
 /**
@@ -254,6 +303,8 @@ export function subscribeToEvents(listener: EventListener): () => void {
  * (`mine: true`), with the lead's id only.
  */
 export function eventForViewer(event: WorkspaceEvent, viewer: Viewer): ClientEvent | null {
+  // Unit 3.1b: only the stream acts on it (touchesTaskSummary); browsers get the new summary instead.
+  if (event.type === "tasks.seen") return null;
   if (event.type === "task.changed") {
     const mine = event.ownerIds.includes(viewer.id);
     if (!mine && !canViewLead(viewer, event.leadAssignedRepId)) return null;

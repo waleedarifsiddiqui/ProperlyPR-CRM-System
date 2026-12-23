@@ -39,6 +39,8 @@ import {
  *   conversation.changed  lead id (its rep is re-read, unit 2.9)
  *   task.changed    lead id and the tasks' owner ids (the lead's rep is
  *                   re-read, unit 3.1a)
+ *   tasks.seen      the person who looked at their bell (unit 3.1b; sent
+ *                   as it is, nothing to re-read)
  *
  * Envelopes from other instances are handled one at a time, in the order they
  * arrive, so a slow re-read can't reorder two changes to the same lead.
@@ -111,6 +113,14 @@ export type Envelope =
       leadId: string;
       /** The owners of the tasks that changed (ids only, at most `MAX_TASK_OWNERS`). */
       ownerIds: string[];
+    }
+  | {
+      v: 1;
+      type: "tasks.seen";
+      id: string;
+      origin: string;
+      /** The person who looked at their bell (unit 3.1b); sent as it is. */
+      userId: string;
     };
 
 /**
@@ -158,6 +168,8 @@ export function toEnvelope(event: WorkspaceEvent, origin: string): Envelope {
       return { v: 1, type: "conversation.changed", id: event.id, origin, leadId: event.leadId };
     case "task.changed":
       return { v: 1, type: "task.changed", id: event.id, origin, leadId: event.leadId, ownerIds: event.ownerIds.slice(0, MAX_TASK_OWNERS) };
+    case "tasks.seen":
+      return { v: 1, type: "tasks.seen", id: event.id, origin, userId: event.userId };
   }
 }
 
@@ -221,6 +233,9 @@ export function decodeEnvelope(payload: string | undefined): Envelope | null {
       if (!isUuid(e.leadId)) return null;
       if (!Array.isArray(e.ownerIds) || e.ownerIds.length > MAX_TASK_OWNERS || !e.ownerIds.every(isUuid)) return null;
       return { ...base, type: "task.changed", leadId: e.leadId, ownerIds: e.ownerIds as string[] };
+    case "tasks.seen":
+      if (!isUuid(e.userId)) return null;
+      return { ...base, type: "tasks.seen", userId: e.userId };
     default:
       return null;
   }

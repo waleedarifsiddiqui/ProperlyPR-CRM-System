@@ -1,0 +1,240 @@
+import { and, asc, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { getDb, type Database } from "@/db/client";
+import { leads, organizations, tasks, users } from "@/db/schema";
+import { isUuid } from "@/lib/lead-query";
+import { outreachBlock } from "@/lib/outreach";
+import {
+  NOTIFICATION_ITEM_LIMIT,
+  nextKarachiMidnight,
+  TODAY_TASK_LIMIT,
+  type NotificationItem,
+  type NotificationSummary,
+  type TodayTask,
+  type TodayTasks,
+} from "@/lib/task-summary";
+import { pktDate } from "@/lib/tasks";
+import { requireUser } from "@/server/auth";
+import { InvalidInputError } from "./errors";
+import { publishTasksSeen } from "./events";
+import { canViewLead, type Viewer } from "./lead-access";
+import { displayName, summaryColumns } from "./lead-summary";
+import type { Tx } from "./leads";
+import { completers, creators, owners, taskColumns, toView } from "./tasks";
+
+/**
+ * The viewer's open tasks on Today and the notification bell (unit 3.1b;
+ * done rules `docs/done/tasks.md` 2 and 5, docs/architecture.md "Today and
+ * the bell (unit 3.1b)").
+ *
+ * The bell (`loadNotificationSummary`): one query on the viewer's open tasks
+ * (the `(owner_id, status, due_at)` index) returns the panel's rows and, with
+ * window counts, the exact numbers: overdue, due later today (Karachi day)
+ * and new (given to them by someone else after `users.tasks_seen_at`). The
+ * live stream (src/app/api/events/route.ts) sends it when it opens and after
+ * every change to the viewer's tasks; `GET /api/tasks/summary` answers the
+ * browser's own recount at Karachi midnight.
+ *
+ * Only the owner's tasks count: a rep's bell is their own work, and an
+ * admin's bell is theirs too (everyone's tasks are on Today, for admins).
+ */
+
+type Reader = Database | Tx;
+
+const assigners = alias(users, "task_assigners");
+
+/** When the task was given to its current owner (tasks from before migration 0023: when it was made). */
+const assignedAtSql = sql<string>`coalesce(${tasks.assignedAt}, ${tasks.createdAt})`;
+/** Who gave it to them (before 0023: whoever made it). */
+const assignedBySql = sql`(case when ${tasks.assignedAt} is null then ${tasks.createdById} else ${tasks.assignedById} end)`;
+
+function seenAtSql(viewerId: string) {
+  return sql`(select ${users.tasksSeenAt} from ${users} where ${users.id} = ${viewerId})`;
+}
+
+/** New on the bell: given by someone else (or by an account since removed) after the owner last looked. */
+function isNewSql(viewerId: string) {
+  return sql`(${assignedBySql} is distinct from ${tasks.ownerId} and ${assignedAtSql} > coalesce(${seenAtSql(viewerId)}, '-infinity'::timestamptz))`;
+}
+
+const iso = (value: Date | string) => new Date(value).toISOString();
+
+/**
+ * The bell for one person, as of `now`. Rows: their open tasks that are
+ * overdue, due today (Karachi) or new, new ones first, then soonest due, at
+ * most `NOTIFICATION_ITEM_LIMIT`; the counts are exact whatever the limit.
+ * No session here (the live stream calls it for the person it serves); the
+ * caller passes the signed-in viewer.
+ */
+export async function loadNotificationSummary(reader: Reader, viewer: Viewer, now: Date = new Date()): Promise<NotificationSummary> {
+  const endOfToday = nextKarachiMidnight(now);
+  const isNew = isNewSql(viewer.id);
+  const nowSql = sql`${now.toISOString()}::timestamptz`;
+  const rows = await reader
+    .select({
+      id: tasks.id,
+      title: tasks.title,
+      dueAt: tasks.dueAt,
+      leadId: tasks.leadId,
+      leadName: organizations.name,
+      leadRepId: leads.assignedRepId,
+      leadDeletedAt: leads.deletedAt,
+      orgDeletedAt: organizations.deletedAt,
+      isNew: sql<boolean>`${isNew}`.mapWith(Boolean),
+      assignedAt: assignedAtSql,
+      fromName: assigners.name,
+      fromEmail: assigners.email,
+      overdue: sql<number>`count(*) filter (where not ${isNew} and ${tasks.dueAt} < ${nowSql}) over ()`.mapWith(Number),
+      dueToday: sql<number>`count(*) filter (where not ${isNew} and ${tasks.dueAt} >= ${nowSql}) over ()`.mapWith(Number),
+      assigned: sql<number>`count(*) filter (where ${isNew}) over ()`.mapWith(Number),
+      total: sql<number>`count(*) over ()`.mapWith(Number),
+    })
+    .from(tasks)
+    .innerJoin(leads, eq(tasks.leadId, leads.id))
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .leftJoin(assigners, sql`${assigners.id} = ${assignedBySql}`)
+    .where(
+      and(
+        eq(tasks.ownerId, viewer.id),
+        eq(tasks.status, "open"),
+        or(lt(tasks.dueAt, endOfToday), sql`${isNew}`),
+      ),
+    )
+    .orderBy(sql`${isNew} desc`, asc(tasks.dueAt), asc(tasks.createdAt), asc(tasks.id))
+    .limit(NOTIFICATION_ITEM_LIMIT);
+
+  const first = rows[0];
+  const items: NotificationItem[] = rows.map((r) => ({
+    kind: "task",
+    id: r.id,
+    title: r.title,
+    at: r.dueAt.toISOString(),
+    leadId: r.leadId,
+    leadName: r.leadName,
+    canOpen: !r.leadDeletedAt && !r.orgDeletedAt && canViewLead(viewer, r.leadRepId),
+    isNew: r.isNew,
+    fromName: r.fromEmail ? displayName({ name: r.fromName, email: r.fromEmail }) : null,
+    assignedAt: iso(r.assignedAt),
+  }));
+  return {
+    at: now.toISOString(),
+    day: pktDate(now),
+    counts: {
+      overdue: first?.overdue ?? 0,
+      dueToday: first?.dueToday ?? 0,
+      assigned: first?.assigned ?? 0,
+      total: first?.total ?? 0,
+    },
+    items,
+  };
+}
+
+/** The bell for the signed-in person (GET /api/tasks/summary). */
+export async function getNotificationSummary(): Promise<NotificationSummary> {
+  const user = await requireUser();
+  return loadNotificationSummary(await getDb(), user);
+}
+
+/**
+ * The bell's panel was opened and showed these new tasks: the person has now
+ * seen everything given to them up to the newest of them. `tasks_seen_at`
+ * moves to that task's assignment time (never back), so a task given to them
+ * a moment after the panel was drawn still counts as new. Only the person's
+ * own open tasks count. Their other screens (a phone and a desktop) are told
+ * (`tasks.seen`), so every badge drops together. Returns the new summary.
+ */
+export async function markTasksSeen(taskIds: unknown): Promise<NotificationSummary> {
+  const user = await requireUser();
+  const db = await getDb();
+  if (!Array.isArray(taskIds) || taskIds.length > NOTIFICATION_ITEM_LIMIT || !taskIds.every(isUuid)) {
+    throw new InvalidInputError("Those notifications couldn't be marked as seen.");
+  }
+  const ids = [...new Set(taskIds as string[])];
+  if (ids.length) {
+    const newest = sql`(select max(${assignedAtSql}) from ${tasks} where ${and(inArray(tasks.id, ids), eq(tasks.ownerId, user.id))})`;
+    // greatest() skips nulls: nothing matched leaves the mark as it was.
+    const [row] = await db
+      .update(users)
+      .set({ tasksSeenAt: sql`greatest(${users.tasksSeenAt}, ${newest})` })
+      .where(eq(users.id, user.id))
+      .returning({ id: users.id });
+    if (row) publishTasksSeen({ userId: user.id });
+  }
+  return loadNotificationSummary(db, user);
+}
+
+/**
+ * Today's Tasks section (rule 2): the viewer's open tasks, or, for an admin
+ * who asked (`everyone`), every open task, as for leads (admins see all).
+ * Tasks on leads in Trash are included and marked (rule 4: shown, no call or
+ * email). A task's owner sees their task on a lead since given to another
+ * rep (they may still complete it, 3.1a), without a link to the lead.
+ */
+export async function getTodayTasks({ everyone = false, now = new Date() }: { everyone?: boolean; now?: Date } = {}): Promise<TodayTasks> {
+  const user = await requireUser();
+  const db = await getDb();
+  const scope = everyone && user.role === "admin" ? "everyone" : "mine";
+  const rows = await db
+    .select({
+      ...taskColumns,
+      lead: {
+        id: summaryColumns.id,
+        organizationId: summaryColumns.organizationId,
+        organizationName: summaryColumns.organizationName,
+        personName: summaryColumns.personName,
+        phone: summaryColumns.phone,
+        workingEmail: summaryColumns.workingEmail,
+        emailAllowed: summaryColumns.emailAllowed,
+        doNotEmail: summaryColumns.doNotEmail,
+        doNotCall: summaryColumns.doNotCall,
+        dncPhoneReviewOpen: summaryColumns.dncPhoneReviewOpen,
+        mailingAddress: summaryColumns.mailingAddress,
+        assignedRepId: summaryColumns.assignedRepId,
+        deletedAt: leads.deletedAt,
+        orgDeletedAt: organizations.deletedAt,
+      },
+    })
+    .from(tasks)
+    .innerJoin(leads, eq(tasks.leadId, leads.id))
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .leftJoin(owners, eq(tasks.ownerId, owners.id))
+    .leftJoin(creators, eq(tasks.createdById, creators.id))
+    .leftJoin(completers, eq(tasks.completedById, completers.id))
+    .where(and(eq(tasks.status, "open"), scope === "mine" ? eq(tasks.ownerId, user.id) : undefined))
+    .orderBy(asc(tasks.dueAt), asc(tasks.createdAt), asc(tasks.id))
+    .limit(TODAY_TASK_LIMIT + 1);
+
+  const list: TodayTask[] = rows.slice(0, TODAY_TASK_LIMIT).map((row) => {
+    const l = row.lead;
+    const inTrash = Boolean(l.deletedAt || l.orgDeletedAt);
+    // A lead the viewer may no longer see (since given to another rep): only
+    // its name goes to the browser, not its contact details.
+    const sees = canViewLead(user, l.assignedRepId ?? null);
+    return {
+      task: toView(row, user),
+      lead: {
+        id: l.id,
+        organizationId: l.organizationId,
+        organizationName: l.organizationName,
+        personName: sees ? (l.personName ?? null) : null,
+        phone: sees ? (l.phone ?? null) : null,
+        workingEmail: sees ? (l.workingEmail ?? null) : null,
+        emailAllowed: l.emailAllowed ?? "unknown",
+        doNotEmail: Boolean(l.doNotEmail),
+        doNotCall: Boolean(l.doNotCall),
+        outreachBlock: outreachBlock({ doNotCall: Boolean(l.doNotCall), dncPhoneReviewOpen: Boolean(l.dncPhoneReviewOpen) }),
+        mailingAddress: sees ? (l.mailingAddress ?? null) : null,
+        assignedRepId: sees ? (l.assignedRepId ?? null) : null,
+        inTrash,
+        canOpen: !inTrash && sees,
+      },
+    };
+  });
+  return {
+    scope,
+    now: now.toISOString(),
+    tasks: list,
+    truncated: rows.length > TODAY_TASK_LIMIT,
+    canSeeEveryone: user.role === "admin",
+  };
+}

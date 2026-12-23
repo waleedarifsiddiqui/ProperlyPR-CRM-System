@@ -1,8 +1,10 @@
 import { connection } from "next/server";
 import { getDb } from "@/db/client";
 import { apiUser } from "@/server/api-auth";
+import { createBellFeed } from "@/server/bell-feed";
 import { eventForViewer, formatSse, subscribeToEvents } from "@/server/events";
 import type { Viewer } from "@/server/lead-access";
+import { loadNotificationSummary } from "@/server/task-summary";
 import { countPendingUsers, findUserById } from "@/server/users";
 
 /**
@@ -17,6 +19,11 @@ import { countPendingUsers, findUserById } from "@/server/users";
  * approval when the stream opens and whenever it changes (`users.changed`);
  * a person whose own account an admin changes is told at once (`you: true`)
  * so their screens re-check their access without waiting for the heartbeat.
+ *
+ * Notification bell (unit 3.1b): everyone gets their bell's summary
+ * (`tasks.summary`) when the stream opens, and again after each event that
+ * may move it (src/server/bell-feed.ts), counted for this person here, so it
+ * needs no extra request from the browser and never travels over NOTIFY.
  *
  * The browser's EventSource reconnects by itself (after `retry` ms).
  */
@@ -43,6 +50,14 @@ export async function GET(request: Request) {
     });
   const firstSnapshot = await snapshot();
   let stop = () => {};
+  let sendText: (text: string) => void = () => {};
+  // Unit 3.1b: the viewer's notification bell, counted now and after every change that may move it.
+  const bell = createBellFeed({
+    viewerId: () => viewer.id,
+    load: () => loadNotificationSummary(db, viewer),
+    send: (text) => sendText(text),
+  });
+  const firstBell = await bell.first();
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -55,6 +70,7 @@ export async function GET(request: Request) {
           stop();
         }
       };
+      sendText = send;
 
       /** Reads the viewer's row again: closes the stream if they lost access. */
       const recheck = async () => {
@@ -66,7 +82,11 @@ export async function GET(request: Request) {
             const roleChanged = row.role !== viewer.role;
             viewer = { id: row.id, role: row.role, canAssignReps: row.canAssignReps };
             // Made an admin (or a rep) since the stream opened: fix the badge.
-            if (roleChanged) send(await snapshot());
+            if (roleChanged) {
+              send(await snapshot());
+              // Which bell rows they may open (`canOpen`) depends on the role too.
+              bell.recount();
+            }
           }
         } catch (error) {
           console.error("Live updates: could not re-check the user", error);
@@ -75,9 +95,11 @@ export async function GET(request: Request) {
 
       const unsubscribe = subscribeToEvents((event) => {
         const forViewer = eventForViewer(event, viewer);
-        if (!forViewer) return;
-        send(formatSse(forViewer));
-        if (forViewer.type === "users.changed" && forViewer.you) void recheck();
+        if (forViewer) {
+          send(formatSse(forViewer));
+          if (forViewer.type === "users.changed" && forViewer.you) void recheck();
+        }
+        bell.onEvent(event);
       });
 
       const heartbeat = setInterval(() => {
@@ -101,6 +123,7 @@ export async function GET(request: Request) {
       send("retry: 3000\n\n");
       send("event: ready\ndata: {}\n\n");
       send(firstSnapshot);
+      if (firstBell) send(firstBell);
     },
     cancel() {
       stop();

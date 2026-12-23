@@ -11,6 +11,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { ClientEvent, LeadSummary } from "@/lib/lead-types";
+import { isNewerSummary, nextKarachiMidnight, type NotificationSummary } from "@/lib/task-summary";
+import { pktDate } from "@/lib/tasks";
 
 /**
  * Live updates in the browser (done rule 1).
@@ -64,6 +66,8 @@ export class LeadStore {
   lastRemoteAt: number | null = null;
   /** People waiting for approval (admins only; null when unknown or not an admin). */
   pendingUsers: number | null = null;
+  /** This person's notification bell (unit 3.1b); null until the stream has sent it. */
+  taskSummary: NotificationSummary | null = null;
   private snapshot = 0;
 
   subscribe = (listener: () => void) => {
@@ -165,6 +169,12 @@ export class LeadStore {
       const oldest = this.seen.values().next().value;
       if (oldest !== undefined) this.seen.delete(oldest);
     }
+    if (event.type === "tasks.summary") {
+      // The bell (unit 3.1b): the server's count for this person. Nothing to
+      // refresh: the task.changed event that caused it has done that.
+      this.setTaskSummary(event.summary);
+      return false;
+    }
     if (event.type === "users.changed") {
       this.pendingUsers = event.pendingCount;
       this.notify();
@@ -222,6 +232,17 @@ export class LeadStore {
     this.notify();
     for (const listener of [...this.changeListeners]) listener(event);
     return !fromHere;
+  }
+
+  /**
+   * A bell summary from the stream, the summary route (Karachi midnight) or
+   * the "seen" action. The newest count wins, so a slow reply can't put an
+   * old number back.
+   */
+  setTaskSummary(summary: NotificationSummary) {
+    if (!isNewerSummary(summary, this.taskSummary)) return;
+    this.taskSummary = summary;
+    this.notify();
   }
 
   setConnection(state: ConnectionState) {
@@ -340,6 +361,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       source.addEventListener("call.changed", handle as EventListener);
       source.addEventListener("conversation.changed", handle as EventListener);
       source.addEventListener("task.changed", handle as EventListener);
+      source.addEventListener("tasks.summary", handle as EventListener);
       source.onerror = () => {
         store.setConnection("offline");
         if (source?.readyState === EventSource.CLOSED) {
@@ -362,7 +384,71 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     };
   }, [store, router]);
 
+  useBellDayTurn(store);
+
   return <LeadStoreProvider store={store}>{children}</LeadStoreProvider>;
+}
+
+/** Asks the server for this person's bell (GET /api/tasks/summary) and keeps it if it is newer. */
+async function recountBell(store: LeadStore): Promise<NotificationSummary | null> {
+  try {
+    const response = await fetch("/api/tasks/summary", { cache: "no-store" });
+    if (!response.ok) return null;
+    const { summary } = (await response.json()) as { summary?: NotificationSummary };
+    if (!summary) return null;
+    store.setTaskSummary(summary);
+    return summary;
+  } catch {
+    // Offline: the stream's next summary (or the next day turn) fixes it.
+    return null;
+  }
+}
+
+/**
+ * Unit 3.1b: "due today" is the Karachi calendar day, which turns at
+ * Karachi midnight without any event. A timer recounts the bell just after
+ * it; a tab coming back into view on a new Karachi day (a sleeping laptop's
+ * timers are late) recounts at once. If the server's clock is still on the
+ * old day, it tries again a little later.
+ */
+function useBellDayTurn(store: LeadStore) {
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let stopped = false;
+
+    const recount = async (attempt = 0) => {
+      const summary = await recountBell(store);
+      if (stopped || attempt >= 3) return;
+      if (summary && summary.day !== pktDate(new Date())) {
+        retry = setTimeout(() => void recount(attempt + 1), 20_000);
+      }
+    };
+    const schedule = () => {
+      if (timer) clearTimeout(timer);
+      const now = new Date();
+      const wait = nextKarachiMidnight(now).getTime() - now.getTime() + 1000;
+      timer = setTimeout(() => {
+        void recount();
+        schedule();
+      }, wait);
+    };
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      const summary = store.taskSummary;
+      if (summary && summary.day !== pktDate(new Date())) void recount();
+      schedule();
+    };
+
+    schedule();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      if (retry) clearTimeout(retry);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [store]);
 }
 
 /** Never changed: what a render sees of the live store while it hydrates. */
@@ -545,6 +631,27 @@ export function usePendingUsers(initial: number | null = null): number | null {
     () => store?.pendingUsers ?? initial,
     () => initial,
   );
+}
+
+/**
+ * This person's notification bell (unit 3.1b), live. Null on the server, while
+ * hydrating and until the stream has sent it, so the count is drawn only in
+ * the browser, after hydration (like the clocks), and the HTML always matches.
+ */
+export function useTaskSummary(): NotificationSummary | null {
+  const value = useContext(LiveContext);
+  const store = value?.store ?? null;
+  return useSyncExternalStore(
+    store?.subscribe ?? noStore,
+    () => store?.taskSummary ?? null,
+    () => null,
+  );
+}
+
+/** Puts a bell summary this tab received itself (the "seen" action's reply) into the store. */
+export function useSetTaskSummary(): (summary: NotificationSummary) => void {
+  const store = useStore();
+  return useCallback((summary: NotificationSummary) => store.setTaskSummary(summary), [store]);
 }
 
 export function useConnection(): { state: ConnectionState; lastRemoteAt: number | null } {

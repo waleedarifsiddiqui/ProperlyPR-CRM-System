@@ -3,6 +3,7 @@ import { AccountArea, AccountAreaFallback } from "@/components/auth/account-area
 import { ApprovedOnly } from "@/components/auth/approved-only";
 import { Brand } from "@/components/shell/brand";
 import { MobileNav } from "@/components/shell/mobile-nav";
+import { NotificationBell } from "@/components/shell/notification-bell";
 import { PageSkeleton } from "@/components/shell/page";
 import { SectionNav } from "@/components/shell/section-nav";
 import { DesktopTopBar, EasternClock, LiveSignal, SearchButton } from "@/components/shell/top-bar";
@@ -58,6 +59,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               <Brand />
               <div className="flex items-center gap-2">
                 <SearchButton compact />
+                {/* Unit 3.1b: the same bell as the desktop top bar, with the same live number. */}
+                <NotificationBell />
                 <MobileNav account={account} />
               </div>
             </div>

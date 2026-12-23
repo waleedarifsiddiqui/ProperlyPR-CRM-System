@@ -166,7 +166,8 @@ export function LeadTasks({
   );
 }
 
-function useTaskActions(onChanged?: () => void) {
+/** Complete, reopen and delete with a toast (shared with Today's Tasks, unit 3.1b). Each resolves to whether it worked. */
+export function useTaskActions(onChanged?: () => void) {
   const toast = useToast();
   async function run<T>(work: () => Promise<{ ok: true; data: T } | { ok: false; error: string }>, message: string) {
     const result = await work();
@@ -223,11 +224,7 @@ function OpenTask({
     <li className="py-3" data-task-id={task.id} data-task-status="open" data-overdue={overdue ? "true" : undefined}>
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold break-words">
         <span data-task-title>{task.title}</span>
-        {overdue ? (
-          <span className="rounded-chip bg-stop px-2 py-0.5 text-xs font-bold text-sheet" data-task-overdue>
-            Overdue
-          </span>
-        ) : null}
+        {overdue ? <OverdueChip /> : null}
       </p>
       <PktDueTime
         instant={task.dueAt}
@@ -246,16 +243,7 @@ function OpenTask({
       ) : null}
       {task.canManage ? (
         <>
-          {blocked ? (
-            <p className="mt-2 text-sm font-semibold text-stop" data-task-blocked>
-              {blocked}
-            </p>
-          ) : (
-            <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden" data-task-outreach>
-              <CallButton lead={lead} onCalled={onChanged} />
-              <EmailButton lead={lead} />
-            </div>
-          )}
+          <TaskOutreach lead={lead} blocked={blocked} onCalled={onChanged} />
           {mode === "delete" ? (
             <div role="group" aria-label="Delete this task?" className="mt-2 rounded-panel border border-stop bg-sheet p-3">
               <p className="text-sm">Delete this task? The timeline keeps a line saying it was deleted.</p>
@@ -307,6 +295,47 @@ function OpenTask({
         </>
       ) : null}
     </li>
+  );
+}
+
+/** The red "Overdue" mark on an open task (with how long, on Today: unit 3.1b). */
+export function OverdueChip({ children }: { children?: React.ReactNode }) {
+  return (
+    <span className="rounded-chip bg-stop px-2 py-0.5 text-xs font-bold text-sheet" data-task-overdue>
+      Overdue{children}
+    </span>
+  );
+}
+
+/**
+ * A task's Call and Email (the lead's own buttons, which the server guards),
+ * or, on a do-not-call, paused or trashed lead, the line saying why there are
+ * none (rule 4, `taskOutreachBlock`). Shared with Today's Tasks (unit 3.1b).
+ */
+export function TaskOutreach({
+  lead,
+  blocked,
+  onCalled,
+}: {
+  lead: Pick<
+    TaskLead,
+    "id" | "organizationName" | "personName" | "phone" | "workingEmail" | "emailAllowed" | "doNotEmail" | "doNotCall" | "outreachBlock"
+  > & { canEdit?: boolean };
+  blocked: string | null;
+  onCalled?: () => void;
+}) {
+  if (blocked) {
+    return (
+      <p className="mt-2 text-sm font-semibold text-stop" data-task-blocked>
+        {blocked}
+      </p>
+    );
+  }
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden" data-task-outreach>
+      <CallButton lead={lead} onCalled={onCalled} />
+      <EmailButton lead={lead} />
+    </div>
   );
 }
 

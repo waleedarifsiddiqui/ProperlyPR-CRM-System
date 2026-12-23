@@ -18,7 +18,7 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  *         doNotCall?, doNotEmail?, emailAllowed?: "yes" | "no" | "unknown", review?: { reason, details? },
  *         justcallContactId?, instantlyCampaign?: { id, name },
  *         justcallNote? (a timeline row from JustCall; unit 3.1a),
- *         tasks?: { type?, title?, dueAt?, ownerEmail?, status?: "open" | "done" }[] (unit 3.1a) }
+ *         tasks?: { type?, title?, dueAt?, ownerEmail?, createdByEmail? (3.1b), status?: "open" | "done" }[] (unit 3.1a) }
  */
 export async function POST(request: Request) {
   await connection();
@@ -122,11 +122,18 @@ export async function POST(request: Request) {
         typeof raw.ownerEmail === "string"
           ? await db.select({ id: users.id }).from(users).where(eq(users.email, raw.ownerEmail)).limit(1)
           : [];
+      // Unit 3.1b: given by someone else (`createdByEmail`), it is new on the owner's bell.
+      const [creator] =
+        typeof raw.createdByEmail === "string"
+          ? await db.select({ id: users.id }).from(users).where(eq(users.email, raw.createdByEmail)).limit(1)
+          : [owner];
       await db.insert(tasks).values({
         leadId: lead.id,
         organizationId: org.id,
         ownerId: owner?.id ?? null,
-        createdById: owner?.id ?? null,
+        createdById: creator?.id ?? null,
+        assignedById: creator?.id ?? null,
+        assignedAt: new Date(),
         type,
         title: typeof raw.title === "string" ? raw.title : TASK_TYPE_LABELS[type],
         dueAt: typeof raw.dueAt === "string" ? new Date(raw.dueAt) : new Date(Date.now() + 86_400_000),

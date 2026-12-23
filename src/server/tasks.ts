@@ -69,11 +69,12 @@ export interface TaskChange {
   ownerIds: string[];
 }
 
-const owners = alias(users, "task_owners");
-const creators = alias(users, "task_creators");
-const completers = alias(users, "task_completers");
+export const owners = alias(users, "task_owners");
+export const creators = alias(users, "task_creators");
+export const completers = alias(users, "task_completers");
 
-const taskColumns = {
+/** A task with its people's names (join `owners`, `creators` and `completers`; unit 3.1b's Today reuses it). */
+export const taskColumns = {
   task: tasks,
   ownerName: owners.name,
   ownerEmail: owners.email,
@@ -83,7 +84,7 @@ const taskColumns = {
   completerEmail: completers.email,
 };
 
-type TaskRow = {
+export type TaskRow = {
   task: typeof tasks.$inferSelect;
   ownerName: string | null;
   ownerEmail: string | null;
@@ -100,7 +101,7 @@ export function canManageTask(viewer: Pick<CurrentUser, "id" | "role">, ownerId:
   return viewer.role === "admin" || (ownerId !== null && ownerId === viewer.id);
 }
 
-function toView(row: TaskRow, viewer: Pick<CurrentUser, "id" | "role">): TaskView {
+export function toView(row: TaskRow, viewer: Pick<CurrentUser, "id" | "role">): TaskView {
   const t = row.task;
   return {
     id: t.id,
@@ -282,6 +283,9 @@ export async function createTaskInTx(
       organizationId: lead.organizationId,
       ownerId: owner.id,
       createdById: user.id,
+      // Unit 3.1b: who gave it to its owner and when (the bell's "Assigned to you").
+      assignedById: user.id,
+      assignedAt: sql<Date>`now()`,
       type: task.type,
       title: task.title,
       note: task.note,
@@ -435,7 +439,8 @@ export async function updateTask(taskId: string, input: unknown): Promise<TaskVi
         title: parsed.title,
         note: parsed.note,
         dueAt: parsed.dueAt,
-        ...(owner ? { ownerId: owner.id } : {}),
+        // Unit 3.1b: given to someone else, it is new on their bell.
+        ...(owner ? { ownerId: owner.id, assignedById: user.id, assignedAt: sql<Date>`now()` } : {}),
         updatedAt: new Date(),
       })
       .where(eq(tasks.id, task.id));

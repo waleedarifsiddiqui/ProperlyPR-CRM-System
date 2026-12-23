@@ -1,0 +1,297 @@
+"use client";
+
+import Link from "next/link";
+import { startTransition, useMemo, useOptimistic, useState, useSyncExternalStore } from "react";
+import {
+  groupByOwner,
+  groupOpenTasks,
+  overdueFor,
+  TODAY_LATER_DAYS,
+  TODAY_TASK_LIMIT,
+  type TaskGroups,
+  type TodayTask,
+  type TodayTasks,
+} from "@/lib/task-summary";
+import { isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
+import { OverdueChip, TASK_SECONDARY_BUTTON, TaskOutreach, useTaskActions } from "@/components/leads/lead-tasks";
+import { PktDueTime, useLeadZone } from "@/components/time/two-zone";
+import { useNow } from "@/components/time/use-now";
+import { useWorkspace } from "@/components/workspace/workspace-provider";
+
+/**
+ * Today's Tasks (unit 3.1b; done rule tasks.md 2, "A rep's open tasks show on
+ * Today, overdue ones first and marked as such"): the viewer's open tasks,
+ * overdue first (red, "Overdue · 2 h"), then due today (Karachi day), then
+ * the next seven days, with the rest behind "Show all (n)". Admins can switch
+ * to everyone's open tasks, grouped by owner (`?tasks=everyone`).
+ *
+ * Each row: the organization (opens the slide-over), the task, its due time in
+ * PKT and the lead's time (`PktDueTime`, rule 7 and lead-time 5), and the
+ * record's own Complete, Call and Email (lead-tasks.tsx). Tasks on a
+ * do-not-call, paused or trashed lead say why there is no Call or Email
+ * (rule 4). Completing takes the row away at once; the page's server data and
+ * the bell follow over the live stream.
+ *
+ * Grouping needs "now". The server's render and the hydrating render use the
+ * server's clock (`data.now`), so the HTML matches; the browser's clock takes
+ * over right after and ticks every 15 seconds, so a task turns overdue, and
+ * the Karachi day turns, without a refresh.
+ *
+ * Today streams in its own Suspense boundary and can hydrate after the shell
+ * (hydration.spec.ts). Until it has, its buttons have no click handlers and a
+ * tap would be lost without a word, so the section's own controls (Mine /
+ * Everyone's tasks, the organization, Call, Email, Complete, Show all) are
+ * unavailable until then, as the shell's Search is.
+ */
+export function TodayTasksSection({ data, viewerId }: { data: TodayTasks; viewerId: string }) {
+  const hydrated = useHydrated();
+  const clock = useNow();
+  const now = useMemo(() => new Date(clock ?? data.now), [clock, data.now]);
+  const [showAll, setShowAll] = useState(false);
+  const everyone = data.scope === "everyone";
+  const actions = useTaskActions();
+  // A completed task leaves the list at once; the action's refresh brings the
+  // server's list in the same response, and a refusal puts the row back.
+  const [visible, removeTask] = useOptimistic(data.tasks, (list: TodayTask[], id: string) => list.filter((t) => t.task.id !== id));
+  const all = useMemo(() => groupOpenTasks(visible, now), [visible, now]);
+  const owners = useMemo(() => (everyone ? groupByOwner(visible, viewerId) : []), [everyone, visible, viewerId]);
+
+  const complete = (item: TodayTask) =>
+    startTransition(async () => {
+      removeTask(item.task.id);
+      await actions.complete(item.task);
+    });
+
+  const summary = [
+    all.overdue.length ? `${all.overdue.length} overdue` : null,
+    all.today.length ? `${all.today.length} due today` : null,
+    all.later.length + all.beyond.length ? `${all.later.length + all.beyond.length} later` : null,
+  ].filter(Boolean);
+
+  return (
+    <section aria-labelledby="today-tasks-title" className="mt-6 rounded-panel bg-sheet p-4 sm:p-5" data-today-tasks={data.scope}>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0">
+          <h2 id="today-tasks-title" className="text-lg font-bold">
+            {everyone ? "Everyone's tasks" : "Your tasks"}
+          </h2>
+          <p className="text-sm text-copy" data-today-tasks-summary>
+            {visible.length === 0
+              ? "Nothing open."
+              : `${summary.join(", ")}. Due times in Pakistan time (PKT), with the lead's time under each.`}
+          </p>
+        </div>
+        {data.canSeeEveryone ? <ScopeSwitch everyone={everyone} hydrated={hydrated} /> : null}
+      </div>
+
+      {visible.length === 0 ? (
+        <p className="mt-3 text-[0.9375rem]" data-no-open-tasks>
+          <span className="font-semibold">No open tasks.</span>{" "}
+          <span className="text-copy">
+            Add one from a lead&apos;s Tasks section, or with &ldquo;Also add a task&rdquo; when you add a note.
+          </span>
+        </p>
+      ) : everyone ? (
+        owners.map((owner) => (
+          <section
+            key={owner.ownerId ?? "nobody"}
+            aria-label={`Tasks for ${owner.you ? "you" : (owner.ownerName ?? "nobody (account removed)")}`}
+            className="mt-4 border-t border-ruling pt-3"
+            data-owner-group={owner.ownerId ?? "nobody"}
+          >
+            <h3 className="text-base font-bold">
+              {owner.you ? `${owner.ownerName ?? "You"} (you)` : (owner.ownerName ?? "Nobody (account removed)")}
+            </h3>
+            <TaskGroupLists
+              groups={groupOpenTasks(owner.items, now)}
+              now={now}
+              showAll={showAll}
+              hydrated={hydrated}
+              onComplete={complete}
+            />
+          </section>
+        ))
+      ) : (
+        <TaskGroupLists groups={all} now={now} showAll={showAll} hydrated={hydrated} onComplete={complete} />
+      )}
+
+      {all.beyond.length && !showAll ? (
+        <button
+          type="button"
+          onClick={() => setShowAll(true)}
+          disabled={!hydrated}
+          className="mt-3 inline-flex min-h-10 items-center text-sm font-semibold underline-offset-2 hover:underline disabled:opacity-60"
+          data-show-all-tasks
+        >
+          Show all ({visible.length})
+        </button>
+      ) : null}
+      {data.truncated ? (
+        <p className="mt-2 text-sm text-copy">
+          Showing the first {TODAY_TASK_LIMIT} open tasks, soonest first. Complete some to see the rest.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+/** "Mine" and "Everyone's tasks" for admins: links, so the choice is in the URL (`?tasks=everyone`). */
+function ScopeSwitch({ everyone, hydrated }: { everyone: boolean; hydrated: boolean }) {
+  const base = `inline-flex min-h-10 items-center rounded-chip px-3 text-sm font-semibold ${hydrated ? "" : "opacity-60"}`;
+  // Unavailable (aria-disabled, no tab stop) until hydrated; see TodayTasksSection.
+  const waiting = hydrated ? {} : { "aria-disabled": true, tabIndex: -1 };
+  return (
+    <nav aria-label="Whose tasks" className="flex shrink-0 gap-1 rounded-chip border border-ruling p-0.5">
+      <Link
+        href="/today"
+        scroll={false}
+        aria-current={everyone ? undefined : "page"}
+        {...waiting}
+        className={`${base} ${everyone ? "hover:bg-wash" : "bg-carbon text-sheet"}`}
+      >
+        Mine
+      </Link>
+      <Link
+        href="/today?tasks=everyone"
+        scroll={false}
+        aria-current={everyone ? "page" : undefined}
+        {...waiting}
+        className={`${base} ${everyone ? "bg-carbon text-sheet" : "hover:bg-wash"}`}
+      >
+        Everyone&apos;s tasks
+      </Link>
+    </nav>
+  );
+}
+
+const GROUP_LABELS: Record<keyof TaskGroups<TodayTask>, string> = {
+  overdue: "Overdue",
+  today: "Due today",
+  later: `Next ${TODAY_LATER_DAYS} days`,
+  beyond: "Later",
+};
+
+function TaskGroupLists({
+  groups,
+  now,
+  showAll,
+  hydrated,
+  onComplete,
+}: {
+  groups: TaskGroups<TodayTask>;
+  now: Date;
+  showAll: boolean;
+  hydrated: boolean;
+  onComplete: (item: TodayTask) => void;
+}) {
+  const keys = (["overdue", "today", "later", "beyond"] as const).filter((k) => groups[k].length && (k !== "beyond" || showAll));
+  if (!keys.length) {
+    return (
+      <p className="mt-2 text-sm text-copy">
+        Nothing due in the next {TODAY_LATER_DAYS} days. {groups.beyond.length} later.
+      </p>
+    );
+  }
+  return (
+    <>
+      {keys.map((key) => (
+        <div key={key} className="mt-3" data-task-group={key}>
+          <h4 className={`text-sm font-bold ${key === "overdue" ? "text-stop" : "text-copy"}`}>
+            {GROUP_LABELS[key]} ({groups[key].length})
+          </h4>
+          <ul aria-label={`${GROUP_LABELS[key]} tasks`} className="mt-1 divide-y divide-ruling border-y border-ruling">
+            {groups[key].map((item) => (
+              <TodayTaskRow key={item.task.id} item={item} now={now} hydrated={hydrated} onComplete={onComplete} />
+            ))}
+          </ul>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function TodayTaskRow({
+  item,
+  now,
+  hydrated,
+  onComplete,
+}: {
+  item: TodayTask;
+  now: Date;
+  hydrated: boolean;
+  onComplete: (item: TodayTask) => void;
+}) {
+  const { task, lead } = item;
+  const { openLead } = useWorkspace();
+  const zone = useLeadZone(lead);
+  const overdue = isTaskOverdue(task, now);
+  // Rule 4: do not call, paused or in Trash: no call or email from it. A lead
+  // since given to another rep can't be called by this person either.
+  const blocked =
+    taskOutreachBlock({ outreachBlock: lead.outreachBlock, doNotCall: lead.doNotCall, inTrash: lead.inTrash }) ??
+    (lead.canOpen ? null : "Now another rep's lead: no call or email from this task.");
+
+  return (
+    <li className="py-3" data-task-id={task.id} data-overdue={overdue ? "true" : undefined}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {lead.canOpen ? (
+          <button
+            type="button"
+            onClick={() => openLead(lead.id)}
+            disabled={!hydrated}
+            className="min-w-0 text-left font-semibold wrap-break-word underline-offset-2 hover:underline disabled:opacity-60"
+            data-task-lead
+          >
+            {lead.organizationName}
+          </button>
+        ) : (
+          <span className="min-w-0 font-semibold wrap-break-word" data-task-lead>
+            {lead.organizationName}
+          </span>
+        )}
+        {lead.inTrash ? (
+          <span className="rounded-chip border border-ruling px-2 py-0.5 text-xs font-semibold text-copy" data-task-in-trash>
+            In Trash
+          </span>
+        ) : null}
+      </div>
+      <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.9375rem]">
+        <span data-task-title className="wrap-break-word">
+          {task.title}
+        </span>
+        {overdue ? <OverdueChip>{` · ${overdueFor(task.dueAt, now)}`}</OverdueChip> : null}
+      </p>
+      <PktDueTime
+        instant={task.dueAt}
+        zone={zone}
+        className="mt-1 text-[0.9375rem]"
+        pktClassName={overdue ? "font-semibold text-stop" : ""}
+      />
+      {task.canManage ? (
+        <div className="flex flex-wrap items-start gap-x-2">
+          {/* Call and Email too: inert until hydrated, like the row's other controls. */}
+          <div inert={!hydrated} className="contents">
+            <TaskOutreach lead={lead} blocked={blocked} />
+          </div>
+          <div className="mt-2">
+            {/* Gone from the list at once (useOptimistic above); back if the server refuses. */}
+            <button type="button" onClick={() => onComplete(item)} disabled={!hydrated} className={TASK_SECONDARY_BUTTON}>
+              Complete
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+const noSubscribe = () => () => {};
+
+/** False in the server HTML and until this component has hydrated; then true. */
+function useHydrated(): boolean {
+  return useSyncExternalStore(
+    noSubscribe,
+    () => true,
+    () => false,
+  );
+}

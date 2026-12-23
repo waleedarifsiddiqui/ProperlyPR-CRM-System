@@ -1,0 +1,229 @@
+import type { LeadSummary } from "./lead-types";
+import { isTaskDueToday, isTaskOverdue, pktDate, type TaskView } from "./tasks";
+import { addDays, KARACHI, zoneInstant } from "./time";
+
+/**
+ * Tasks on Today and the notification bell (unit 3.1b; done rules
+ * `docs/done/tasks.md` 2 and 5). Pure and safe in the browser: the server
+ * (src/server/task-summary.ts) builds the data, the screens group it with
+ * these so every screen agrees, and the unit tests run them with a fixed
+ * "now".
+ *
+ * Time (rule 7, "use PKT"): "overdue" is an instant comparison; "due today"
+ * is the Karachi calendar day (`isTaskOverdue`, `isTaskDueToday` from 3.1a).
+ */
+
+// --- The bell ---------------------------------------------------------------------
+
+/**
+ * One row of the bell's panel. Only tasks so far (`kind: "task"`); unit 3.2
+ * can add kinds of its own with the same `title`, `at` and `leadId`.
+ */
+export interface NotificationItem {
+  kind: "task";
+  /** The task's id. */
+  id: string;
+  title: string;
+  /** When it is due (ISO instant). */
+  at: string;
+  leadId: string;
+  /** The organization's name. */
+  leadName: string;
+  /** The viewer may open the lead now: they can see it and it isn't in Trash. */
+  canOpen: boolean;
+  /** Given to the viewer by someone else since they last looked at the bell. */
+  isNew: boolean;
+  /** Who gave it to them (for "Assigned to you"); null when unknown. */
+  fromName: string | null;
+  /** When it was given to them (ISO). */
+  assignedAt: string;
+}
+
+/** The bell's numbers, as the server counted them. */
+export interface NotificationCounts {
+  /** Open, past due, not new. */
+  overdue: number;
+  /** Open, due later today (Karachi day), not new. */
+  dueToday: number;
+  /** Open and new (given by someone else since the viewer last looked), whenever due. */
+  assigned: number;
+  /** The badge: every task above once. */
+  total: number;
+}
+
+/** What the bell shows for one person (sent over the live stream and by GET /api/tasks/summary). */
+export interface NotificationSummary {
+  /** When the server counted (ISO); the browser keeps the newest. */
+  at: string;
+  /** The Karachi day the server counted for (YYYY-MM-DD). */
+  day: string;
+  counts: NotificationCounts;
+  /** The rows, new ones first, then by due time; at most `NOTIFICATION_ITEM_LIMIT`. */
+  items: NotificationItem[];
+}
+
+/** At most this many rows travel with the summary; the counts are always exact. */
+export const NOTIFICATION_ITEM_LIMIT = 100;
+
+/** The badge's text: the number, or "99+". */
+export function badgeText(count: number): string {
+  return count > 99 ? "99+" : String(count);
+}
+
+/** Whether `next` was counted after `current` (so it should replace it). */
+export function isNewerSummary(next: NotificationSummary, current: NotificationSummary | null): boolean {
+  return !current || next.at >= current.at;
+}
+
+export interface NotificationBuckets {
+  assigned: NotificationItem[];
+  overdue: NotificationItem[];
+  dueToday: NotificationItem[];
+}
+
+/**
+ * The panel's three lists, as of `now`: "Assigned to you" (new ones, and
+ * those in `keepAssigned`, the ones that were new when the panel opened and
+ * stay there while it is open), then overdue, then due today. A task is in
+ * one list only. Anything else (a stale row from before Karachi midnight that
+ * is neither overdue nor due today) is left out.
+ */
+export function bucketNotifications(
+  items: NotificationItem[],
+  now: Date,
+  keepAssigned: ReadonlySet<string> = new Set(),
+): NotificationBuckets {
+  const buckets: NotificationBuckets = { assigned: [], overdue: [], dueToday: [] };
+  for (const item of items) {
+    const task = { status: "open" as const, dueAt: item.at };
+    if (item.isNew || keepAssigned.has(item.id)) buckets.assigned.push(item);
+    else if (isTaskOverdue(task, now)) buckets.overdue.push(item);
+    else if (isTaskDueToday(task, now)) buckets.dueToday.push(item);
+  }
+  const byDue = (a: NotificationItem, b: NotificationItem) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id);
+  buckets.assigned.sort(byDue);
+  buckets.overdue.sort(byDue);
+  buckets.dueToday.sort(byDue);
+  return buckets;
+}
+
+/** The start of the next Karachi calendar day after `now` (the bell recounts "due today" then). */
+export function nextKarachiMidnight(now: Date): Date {
+  return zoneInstant(KARACHI, addDays(pktDate(now), 1), 0, 0);
+}
+
+/** How long a task has been overdue, short: "5 min", "2 h", "3 days". */
+export function overdueFor(dueAt: string | Date, now: Date): string {
+  const minutes = Math.floor((now.getTime() - new Date(dueAt).getTime()) / 60_000);
+  if (minutes < 60) return `${Math.max(1, minutes)} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h`;
+  const days = Math.floor(hours / 24);
+  return `${days} ${days === 1 ? "day" : "days"}`;
+}
+
+// --- Today ------------------------------------------------------------------------
+
+/** What a Today task row needs of its lead. */
+export type TodayTaskLead = Pick<
+  LeadSummary,
+  | "id"
+  | "organizationId"
+  | "organizationName"
+  | "personName"
+  | "phone"
+  | "workingEmail"
+  | "emailAllowed"
+  | "doNotEmail"
+  | "doNotCall"
+  | "outreachBlock"
+  | "mailingAddress"
+  | "assignedRepId"
+> & {
+  /** The lead or its organization is in Trash: shown, marked, no call or email (rule 4). */
+  inTrash: boolean;
+  /** The viewer may open it (sees it, not in Trash). A task's owner keeps it on a lead since given to another rep. */
+  canOpen: boolean;
+};
+
+export interface TodayTask {
+  task: TaskView;
+  lead: TodayTaskLead;
+}
+
+export interface TodayTasks {
+  /** "mine": the viewer's own open tasks; "everyone": every open task (admins only). */
+  scope: "mine" | "everyone";
+  /** The server's "now" when it rendered (ISO), used until the browser's clock is known. */
+  now: string;
+  tasks: TodayTask[];
+  /** More open tasks exist than were loaded (`TODAY_TASK_LIMIT`). */
+  truncated: boolean;
+  /** The viewer is an admin, so "Everyone's tasks" is offered. */
+  canSeeEveryone: boolean;
+}
+
+/** At most this many open tasks load on Today. */
+export const TODAY_TASK_LIMIT = 300;
+
+/** Days after today whose tasks show on Today without "Show all". */
+export const TODAY_LATER_DAYS = 7;
+
+export interface TaskGroups<T> {
+  overdue: T[];
+  today: T[];
+  /** Due after today, up to `TODAY_LATER_DAYS` days ahead. */
+  later: T[];
+  /** Due after that, behind "Show all". */
+  beyond: T[];
+}
+
+/**
+ * Open tasks for Today, as of `now`: overdue first (the longest overdue on
+ * top), then due today (Karachi day), then the next seven days, then the
+ * rest. Each list soonest first.
+ */
+export function groupOpenTasks<T extends { task: Pick<TaskView, "status" | "dueAt" | "createdAt" | "id"> }>(
+  items: T[],
+  now: Date,
+  laterDays = TODAY_LATER_DAYS,
+): TaskGroups<T> {
+  const groups: TaskGroups<T> = { overdue: [], today: [], later: [], beyond: [] };
+  const horizon = zoneInstant(KARACHI, addDays(pktDate(now), laterDays + 1), 0, 0).getTime();
+  const sorted = [...items].sort(
+    (a, b) =>
+      new Date(a.task.dueAt).getTime() - new Date(b.task.dueAt).getTime() ||
+      new Date(a.task.createdAt).getTime() - new Date(b.task.createdAt).getTime() ||
+      a.task.id.localeCompare(b.task.id),
+  );
+  for (const item of sorted) {
+    if (item.task.status !== "open") continue;
+    if (isTaskOverdue(item.task, now)) groups.overdue.push(item);
+    else if (isTaskDueToday(item.task, now)) groups.today.push(item);
+    else if (new Date(item.task.dueAt).getTime() < horizon) groups.later.push(item);
+    else groups.beyond.push(item);
+  }
+  return groups;
+}
+
+/** Everyone's tasks (admins), by owner: the viewer first, then by name, "nobody" last. */
+export function groupByOwner<T extends { task: Pick<TaskView, "ownerId" | "ownerName"> }>(
+  items: T[],
+  viewerId: string,
+): { ownerId: string | null; ownerName: string | null; you: boolean; items: T[] }[] {
+  const byOwner = new Map<string, { ownerId: string | null; ownerName: string | null; you: boolean; items: T[] }>();
+  for (const item of items) {
+    const key = item.task.ownerId ?? "";
+    let group = byOwner.get(key);
+    if (!group) {
+      group = { ownerId: item.task.ownerId, ownerName: item.task.ownerName, you: item.task.ownerId === viewerId, items: [] };
+      byOwner.set(key, group);
+    }
+    group.items.push(item);
+  }
+  return [...byOwner.values()].sort((a, b) => {
+    if (a.you !== b.you) return a.you ? -1 : 1;
+    if ((a.ownerId === null) !== (b.ownerId === null)) return a.ownerId === null ? 1 : -1;
+    return (a.ownerName ?? "").localeCompare(b.ownerName ?? "");
+  });
+}

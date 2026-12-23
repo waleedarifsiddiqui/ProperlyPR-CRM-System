@@ -318,6 +318,21 @@ Tasks on a lead, due in Pakistan time. How it works: `docs/architecture.md`, "Ta
 5. **Mark do not call** on a lead with a Call back and a Custom task: the Call back task shows as cancelled with one timeline line "Cancelled 1 open task: the lead is do not call"; the Custom task stays open and says "Do not call: no call or email from this task."
 6. On a phone, the Tasks section and its form don't scroll sideways.
 
+### Today's tasks and the bell (unit 3.1b)
+
+Open tasks on Today and a live notification bell. How it works: `docs/architecture.md`, "Today and the bell (unit 3.1b)". No new variable.
+
+**1. Migration.** `drizzle/0023_task_bell.sql`: three nullable columns with no default, `users.tasks_seen_at` (timestamptz), `tasks.assigned_by_id` (uuid) and `tasks.assigned_at` (timestamptz), and a foreign key from `tasks.assigned_by_id` to `users` (`ON DELETE SET NULL`), checked against a column that is empty when it is added. No table is rewritten and the locks are brief (the `tasks` table is days old and small), so it is safe in Railway's pre-deploy step (`npx tsx src/db/migrate.ts`). The previous release ignores the columns. Tasks it writes after the migration (during the deploy's overlap) have no `assigned_at`; the bell then uses who made them and when, as for tasks written before 0023. Nothing to back-fill: until a person first opens the bell, any open task someone else gave them counts as new once.
+
+**2. Check it on localhost** (release flow above):
+
+1. As a rep with an overdue task, one due later today (Pakistan time) and one next week: Today's "Your tasks" lists them in that order, the first in red with "Overdue · 2 h"; the bell (top right on a computer, next to Menu on a phone) shows 2.
+2. As an admin, give that rep a task (New task, "For"): the rep's bell goes to 3 without a reload. The rep opens the bell: "Assigned to you" lists it, and the number goes back to 2.
+3. Complete the overdue task from Today: the row goes at once and the bell drops to 1, on the rep's phone too if it is signed in.
+4. As an admin, "Everyone's tasks" on Today lists every open task by owner.
+5. A task on a do-not-call lead says "Do not call: no call or email from this task." and has no Call or Email.
+6. On a 320 px wide phone, the header with the bell doesn't scroll sideways.
+
 ### Leaving outreach automatically (unit 2.12)
 
 When a lead becomes do not call, paused or trashed (and, for Instantly, do not email or Email allowed No), the CRM deletes its JustCall contact and takes it out of the Instantly campaigns it put it in, after the response, with three attempts; a failure is shown on the record and goes on Review for admins. How it works: `docs/architecture.md`, "Leaving outreach automatically". No new variable: it uses `JUSTCALL_API_KEY` / `JUSTCALL_API_SECRET` and `INSTANTLY_API_KEY` as they are (the Instantly key's `leads:all` scope covers deleting a lead).

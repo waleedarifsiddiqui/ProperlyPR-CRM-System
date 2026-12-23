@@ -71,6 +71,12 @@ export const users = pgTable(
     canAssignReps: boolean("can_assign_reps").notNull().default(false),
     /** Why an admin rejected or disabled this person; cleared when re-enabled. */
     disabledReason: text("disabled_reason"),
+    /**
+     * Unit 3.1b: when this person last looked at the notification bell's new
+     * tasks (the newest assignment they were shown). Tasks someone else gave
+     * them after this count as new on the bell. Null: never looked.
+     */
+    tasksSeenAt: timestamp("tasks_seen_at", { withTimezone: true }),
     ...timestamps,
   },
   (table) => [
@@ -1103,6 +1109,15 @@ export const tasks = pgTable(
     completedById: uuid("completed_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
     cancelReason: text("cancel_reason"),
+    /**
+     * Unit 3.1b: who gave the task to its current owner, and when (set when it
+     * is created and when an admin gives it to someone else). Null on tasks
+     * written before migration 0023: then `createdById` and `createdAt` stand
+     * in. The bell counts a task as new when this person isn't its owner and
+     * it is later than the owner's `users.tasksSeenAt`.
+     */
+    assignedById: uuid("assigned_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    assignedAt: timestamp("assigned_at", { withTimezone: true }),
     ...timestamps,
   },
   (table) => [

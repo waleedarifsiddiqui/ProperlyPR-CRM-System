@@ -38,6 +38,7 @@ describe("migrations on a fresh PGlite database", () => {
       "name",
       "role",
       "status",
+      "tasks_seen_at",
       "updated_at",
     ]);
   });

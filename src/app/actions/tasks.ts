@@ -3,8 +3,10 @@
 import { refresh } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import type { ActionResult } from "@/lib/lead-types";
+import type { NotificationSummary } from "@/lib/task-summary";
 import type { TaskInput, TaskView } from "@/lib/tasks";
 import { isExpectedError } from "@/server/errors";
+import { markTasksSeen } from "@/server/task-summary";
 import { completeTask, createTask, deleteTask, reopenTask, updateTask } from "@/server/tasks";
 
 /**
@@ -46,4 +48,20 @@ export async function reopenTaskAction(taskId: string): Promise<ActionResult<Tas
 
 export async function deleteTaskAction(taskId: string): Promise<ActionResult<{ id: string; leadId: string }>> {
   return run(() => deleteTask(taskId));
+}
+
+/**
+ * Unit 3.1b: the bell's panel opened and showed these new tasks; they are no
+ * longer new. Returns the bell's new summary. No page refresh: nothing on the
+ * page changes, and the person's other screens are told over the stream.
+ */
+export async function markTasksSeenAction(taskIds: string[]): Promise<ActionResult<NotificationSummary>> {
+  try {
+    return { ok: true, data: await markTasksSeen(taskIds) };
+  } catch (error) {
+    unstable_rethrow(error);
+    if (isExpectedError(error)) return { ok: false, error: error.message };
+    console.error("Marking notifications seen failed", error);
+    return { ok: false, error: "Couldn't mark the notifications as seen. Check your connection." };
+  }
 }

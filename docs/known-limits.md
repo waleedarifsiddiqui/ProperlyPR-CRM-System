@@ -36,6 +36,9 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 | "Change status with a note" set to Do not call with the default Call back task still in the form is refused with the do-not-call task message and nothing saved. | 3.1a | later |
 | Past due times are accepted. | 3.1a | later |
 | The "Do not call: no call or email from this task." line shows only to people who can manage the task; others have no actions there and see the lead's do-not-call banner. | 3.1a | later |
+| Every import recounts every connected bell; the first bell count is taken just before the stream subscribes (a change in that gap waits for the next event, the same pattern as the admins' pending count); "newest summary wins" compares server clocks across instances. | 3.1b | if it gets slow or wrong |
+| The bell panel carries at most 100 rows (counts stay exact; with more than 100 new tasks the seen mark can cover some not shown); Today loads at most 300 open tasks; rows held under "Assigned to you" stay until the panel closes even if completed elsewhere meanwhile. | 3.1b | later |
+| Admins have no team-wide bell (everyone's tasks are on Today instead); tasks the old release writes during a deploy overlap aren't marked as re-assigned; open tasks assigned by someone else before 3.1b show as new until the person first opens the bell. | 3.1b | later |
 
 ## Accepted by the user as built
 
@@ -120,6 +123,7 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | Instantly add: `/leads/add` counts for a lead already in the campaign; whether the `custom_variables` keys are accepted; `website` as a bare domain; whether the campaign list returns campaigns of every status. (`campaigns:read` on the key was verified by the orchestrator on 2026-12-20.) | 2.8 |
 | The lead's-time clocks in Safari and Firefox and on real devices (only Chromium ran). The area-code table was checked against Wikipedia's NANP list, not code by code against NANPA. | 3.0 |
 | Live task updates between two open browsers and across two server instances on real Postgres; migration 0022 on real Postgres (applied on PGlite only; production applies it on the first release). | 3.1a |
+| The Karachi-midnight bell recount in a real browser (its date maths is unit-tested); cross-instance delivery of `tasks.summary` and `tasks.seen` over real Postgres LISTEN/NOTIFY (envelope encoding unit-tested); migration 0023 on real Postgres. | 3.1b |
 
 ## Tooling
 
@@ -134,6 +138,8 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | `click-to-call.spec.ts` and `justcall-export.spec.ts` open the slide-over with a click pattern that can retry onto a covered row when the sheet takes over 2 s on the phone project; 2.11's spec got an `openSheet` helper, the older specs did not. | 2.11 |
 | The `next dev` badge covers the phone compose panel's Send button in e2e runs; the spec clicks the button's left edge (no badge in production). | 2.10 |
 | `organization.spec.ts:104` (no toast after a status change) failed once in a full run, then passed 64 of 64 repeats; it changes the status before the record has hydrated. Not changed in 3.0. | 3.0 |
+| `organization.spec.ts:104` measured in 3.1b: 12 alternating full runs on the base commit and on the unit; it failed 1 of 6 with the unit and 0 of 6 without, then 0 of 5 after the unit's own hydration fix. The trace shows the status select changed before the record's part of the page hydrated (no POST sent); the shell's "Live" signal does not mean the page content has hydrated. The status control has no hydration guard; the same disabled-until-hydrated fix as Today's controls would remove it. Not changed in 3.1b. | 3.1b |
+| `dock.spec.ts:389` (the dialer's number field not focused after opening it with the email composer open, at 800 or 1366 px) failed 2 of 6 full runs on the base commit without 3.1b and 1 of 2 with it; passes on repeat. Pre-existing flake. | 3.1b |
 
 ## Open questions still waiting for the user
 

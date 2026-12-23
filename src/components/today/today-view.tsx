@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import type { ChangeEntry, LeadSummary, TodayData } from "@/lib/lead-types";
+import type { TodayTasks } from "@/lib/task-summary";
 import { DNC_PHONE_REVIEW_HREF } from "@/lib/outreach";
 import { formatPhone } from "@/lib/phone";
 import { CLOSED_STATUSES, statusLabel } from "@/lib/statuses";
@@ -13,13 +14,15 @@ import { useNow } from "@/components/time/use-now";
 import Link from "next/link";
 import { useFlashKey, useLeadChanges, useLiveLeads, usePendingUsers } from "@/components/workspace/live";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
+import { TodayTasksSection } from "./today-tasks";
 
 /**
  * Today, in US Eastern time: the day rail (agreed call-backs and meetings
  * placed on the working day, with a pink Now line; each one also shows the
  * agreed time in the lead's zone and the viewer's, unit 3.0), calls due today without a
  * time, overdue follow-ups, and what changed today across the team, which
- * streams in live.
+ * streams in live. Since unit 3.1b, open tasks (in Pakistan time) near the
+ * top: today-tasks.tsx.
  */
 
 const DAY_START = 8;
@@ -61,11 +64,16 @@ export function TodayView({
   data,
   scope,
   pendingApprovals = null,
+  tasks = null,
+  viewerId = "",
 }: {
   data: TodayData;
   scope: "team" | "mine";
   /** Admins only: people waiting for approval when the page rendered. */
   pendingApprovals?: number | null;
+  /** Unit 3.1b: the viewer's open tasks (or, for an admin who asked, everyone's). */
+  tasks?: TodayTasks | null;
+  viewerId?: string;
 }) {
   const now = useNow();
   const agreed = useLiveLeads(data.agreed, isOpen, { addNew: false });
@@ -119,6 +127,9 @@ export function TodayView({
       {pendingApprovals !== null ? <PendingApprovals initial={pendingApprovals} /> : null}
 
       {nextUp ? <NextUp lead={nextUp} now={nowMs} /> : null}
+
+      {/* Unit 3.1b: open tasks, overdue first (done rule tasks.md 2). */}
+      {tasks ? <TodayTasksSection data={tasks} viewerId={viewerId} /> : null}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-6">

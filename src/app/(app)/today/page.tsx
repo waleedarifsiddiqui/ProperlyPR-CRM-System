@@ -5,6 +5,7 @@ import { getSection } from "@/components/shell/sections";
 import { TodayView } from "@/components/today/today-view";
 import { requireUser } from "@/server/auth";
 import { getToday } from "@/server/leads";
+import { getTodayTasks } from "@/server/task-summary";
 import { getPendingUserCount } from "@/server/user-admin";
 
 const section = getSection("today");
@@ -14,21 +15,29 @@ export const metadata: Metadata = {
   description: section.description,
 };
 
-export default function TodayPage() {
+type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>;
+
+export default function TodayPage({ searchParams }: { searchParams: SearchParams }) {
   return (
     <PageBody wide>
       <Suspense fallback={<TodaySkeleton />}>
-        <TodayContent />
+        <TodayContent searchParams={searchParams} />
       </Suspense>
     </PageBody>
   );
 }
 
-async function TodayContent() {
+async function TodayContent({ searchParams }: { searchParams: SearchParams }) {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [data, pending] = await Promise.all([getToday(), admin ? getPendingUserCount() : null]);
-  return <TodayView data={data} scope={admin ? "team" : "mine"} pendingApprovals={pending} />;
+  // Unit 3.1b: admins can list everyone's open tasks (?tasks=everyone); getTodayTasks checks the role again.
+  const everyone = (await searchParams).tasks === "everyone";
+  const [data, pending, tasks] = await Promise.all([
+    getToday(),
+    admin ? getPendingUserCount() : null,
+    getTodayTasks({ everyone }),
+  ]);
+  return <TodayView data={data} scope={admin ? "team" : "mine"} pendingApprovals={pending} tasks={tasks} viewerId={user.id} />;
 }
 
 function TodaySkeleton() {

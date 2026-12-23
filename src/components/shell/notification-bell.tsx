@@ -1,0 +1,246 @@
+"use client";
+
+import Link from "next/link";
+import { startTransition, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { markTasksSeenAction } from "@/app/actions/tasks";
+import { badgeText, bucketNotifications, overdueFor, type NotificationItem } from "@/lib/task-summary";
+import { formatPkt } from "@/lib/tasks";
+import { useNow } from "@/components/time/use-now";
+import { useSetTaskSummary, useTaskSummary } from "@/components/workspace/live";
+import { useWorkspace } from "@/components/workspace/workspace-provider";
+
+/**
+ * The notification bell (unit 3.1b; done rule tasks.md 5): in the desktop top
+ * bar and in the phone's header, with one number for both, the person's open
+ * tasks that are overdue or due today (Karachi day), plus tasks someone else
+ * gave them since they last looked. The number comes from the live stream
+ * (`useTaskSummary`): sent when the stream opens and after every change, and
+ * recounted at Karachi midnight, so it is right without a refresh. It is
+ * drawn only after hydration (null before), like the clocks.
+ *
+ * Opening it shows the three lists; every row opens its lead in the
+ * slide-over. Opening it also marks the new tasks it shows as seen
+ * (`markTasksSeenAction`), so the number drops on every screen; they stay
+ * under "Assigned to you" until the panel closes.
+ */
+/** Tailwind's `lg` breakpoint, where the phone header gives way to the desktop top bar (as mobile-nav.tsx). */
+const DESKTOP_QUERY = "(min-width: 64rem)";
+
+export function NotificationBell({ className = "" }: { className?: string }) {
+  const hydrated = useHydrated();
+  const summary = useTaskSummary();
+  const setSummary = useSetTaskSummary();
+  const { openLead } = useWorkspace();
+  const clock = useNow();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const [open, setOpen] = useState(false);
+  // The new tasks the panel showed when it opened: they stay under "Assigned to you" while it is open.
+  const [kept, setKept] = useState<NotificationItem[]>([]);
+
+  const count = summary?.counts.total ?? null;
+  const close = useCallback(() => dialogRef.current?.close(), []);
+
+  // Close if this bell is unmounted, or hidden because the window crossed the
+  // desktop width (the phone header and the top bar each hide below or above
+  // it): a modal dialog left open inside a hidden parent would block the page.
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    return () => dialog?.close();
+  }, []);
+  useEffect(() => {
+    const media = window.matchMedia(DESKTOP_QUERY);
+    const onChange = () => dialogRef.current?.close();
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const onClose = () => {
+      setOpen(false);
+      setKept([]);
+    };
+    dialog.addEventListener("close", onClose);
+    return () => dialog.removeEventListener("close", onClose);
+  }, []);
+
+  const openPanel = () => {
+    const fresh = summary?.items.filter((item) => item.isNew) ?? [];
+    setKept(fresh);
+    setOpen(true);
+    dialogRef.current?.showModal();
+    if (fresh.length) {
+      startTransition(async () => {
+        const result = await markTasksSeenAction(fresh.map((item) => item.id));
+        if (result.ok) setSummary(result.data);
+      });
+    }
+  };
+
+  // The panel only opens after hydration, when the browser's clock is known.
+  const now = useMemo(() => (clock === null ? null : new Date(clock)), [clock]);
+  const buckets = useMemo(() => {
+    if (!open || !now) return null;
+    const live = summary?.items ?? [];
+    const ids = new Set(live.map((item) => item.id));
+    const items = [...live, ...kept.filter((item) => !ids.has(item.id))];
+    return bucketNotifications(items, now, new Set(kept.map((item) => item.id)));
+  }, [open, summary, kept, now]);
+  const label = count ? `Notifications: ${count} ${count === 1 ? "task" : "tasks"} due or new` : "Notifications";
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={openPanel}
+        // Like Search: a tap before the shell has hydrated would be lost.
+        disabled={!hydrated}
+        aria-haspopup="dialog"
+        aria-label={label}
+        data-bell
+        className={`relative inline-flex size-11 shrink-0 items-center justify-center rounded-chip border border-ruling bg-sheet hover:bg-wash disabled:opacity-60 ${className}`}
+      >
+        <BellIcon />
+        {count ? (
+          <span
+            aria-hidden="true"
+            data-bell-count={count}
+            className="absolute -top-1.5 -right-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-stop px-1 text-xs leading-none font-bold text-sheet tabular-nums ring-2 ring-sheet"
+          >
+            {badgeText(count)}
+          </span>
+        ) : null}
+      </button>
+      <dialog
+        ref={dialogRef}
+        aria-labelledby={titleId}
+        // A click on the backdrop lands on the <dialog> element itself.
+        onClick={(event) => {
+          if (event.target === event.currentTarget) close();
+        }}
+        className="fixed top-14 right-2 left-auto m-0 max-h-[min(36rem,calc(100dvh-4.5rem))] w-[min(26rem,calc(100vw-1rem))] max-w-none overflow-y-auto overscroll-contain rounded-panel border border-ruling bg-sheet p-0 text-carbon shadow-lg"
+        data-bell-panel
+      >
+        <div className="sticky top-0 flex items-center justify-between gap-3 border-b border-ruling bg-sheet px-4 py-2">
+          <h2 id={titleId} className="text-base font-bold">
+            Notifications
+          </h2>
+          <button type="button" onClick={close} className="min-h-10 rounded-chip border border-ruling px-3 text-sm font-semibold">
+            Close
+          </button>
+        </div>
+        {buckets && now ? (
+          <div className="px-4 pb-3">
+            {!summary ? (
+              <p className="py-4 text-[0.9375rem] text-copy" data-bell-loading>
+                Counting your tasks…
+              </p>
+            ) : buckets.assigned.length + buckets.overdue.length + buckets.dueToday.length === 0 ? (
+              <p className="py-4 text-[0.9375rem]" data-bell-empty>
+                <span className="font-semibold">You&apos;re all caught up.</span>{" "}
+                <span className="text-copy">Nothing overdue, nothing due today and nothing new.</span>
+              </p>
+            ) : null}
+            <BellList title="Assigned to you" kind="assigned" items={buckets.assigned} now={now} onOpen={(id) => { close(); openLead(id); }} />
+            <BellList title="Overdue" kind="overdue" items={buckets.overdue} now={now} onOpen={(id) => { close(); openLead(id); }} />
+            <BellList title="Due today" kind="today" items={buckets.dueToday} now={now} onOpen={(id) => { close(); openLead(id); }} />
+            {summary && summary.items.length < summary.counts.total ? (
+              <p className="mt-3 text-sm text-copy">
+                Showing {summary.items.length} of {summary.counts.total}. Today lists them all.
+              </p>
+            ) : null}
+            <Link
+              href="/today"
+              onClick={close}
+              className="mt-3 inline-flex min-h-10 items-center text-sm font-semibold underline underline-offset-2"
+            >
+              All your tasks on Today
+            </Link>
+          </div>
+        ) : null}
+      </dialog>
+    </>
+  );
+}
+
+function BellList({
+  title,
+  kind,
+  items,
+  now,
+  onOpen,
+}: {
+  title: string;
+  kind: "assigned" | "overdue" | "today";
+  items: NotificationItem[];
+  now: Date;
+  onOpen: (leadId: string) => void;
+}) {
+  const id = useId();
+  if (!items.length) return null;
+  return (
+    <section aria-labelledby={id} className="mt-3" data-bell-section={kind}>
+      <h3 id={id} className={`text-sm font-bold ${kind === "overdue" ? "text-stop" : "text-copy"}`}>
+        {title} ({items.length})
+      </h3>
+      <ul className="mt-1 divide-y divide-ruling border-y border-ruling">
+        {items.map((item) => {
+          const overdue = new Date(item.at).getTime() < now.getTime();
+          const body = (
+            <>
+              <span className="block font-semibold wrap-break-word">{item.title}</span>
+              <span className="block text-sm wrap-break-word text-copy">{item.leadName}</span>
+              <span className={`block text-sm ${overdue ? "font-semibold text-stop" : "text-copy"}`}>
+                {overdue ? `Overdue ${overdueFor(item.at, now)} · ` : "Due "}
+                {formatPkt(item.at)}
+              </span>
+              {kind === "assigned" && item.fromName ? (
+                <span className="block text-sm text-copy">From {item.fromName}</span>
+              ) : null}
+            </>
+          );
+          return (
+            <li key={item.id} data-bell-item={item.id}>
+              {item.canOpen ? (
+                <button
+                  type="button"
+                  onClick={() => onOpen(item.leadId)}
+                  className="block w-full rounded-chip px-1 py-2.5 text-left hover:bg-pad"
+                >
+                  {body}
+                </button>
+              ) : (
+                <div className="px-1 py-2.5">
+                  {body}
+                  <span className="block text-xs text-copy">This lead is in Trash or now another rep&apos;s; see Today.</span>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+const noSubscribe = () => () => {};
+
+/** False in the server HTML and until this component has hydrated; then true. */
+function useHydrated(): boolean {
+  return useSyncExternalStore(
+    noSubscribe,
+    () => true,
+    () => false,
+  );
+}
+
+function BellIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 20 20" className="size-5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+      <path d="M5 8.5a5 5 0 0 1 10 0v3.2l1.5 2.3h-13L5 11.7z" />
+      <path d="M8.2 16.5a2 2 0 0 0 3.6 0" strokeLinecap="round" />
+    </svg>
+  );
+}

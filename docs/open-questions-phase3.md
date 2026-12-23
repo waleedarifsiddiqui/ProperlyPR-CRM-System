@@ -21,7 +21,14 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 12. **Call and Email on a task row show only to the task's owner or an admin (3.1a);** everyone else uses the record's own buttons.
 13. **"Call back" one-click appears on JustCall call rows only (3.1a),** not on other timeline rows.
 
+15. **What the bell counts (3.1b):** only the person's own open tasks (admins too): overdue, due today (Karachi day), and tasks someone else assigned to them since they last opened the bell, each task once. Keep, or give admins a team-wide count?
+16. **"Seen" (3.1b):** opening the bell panel marks the new tasks it shows as seen (the mark is the newest assignment time shown, never moved back); rows stay listed until the panel closes.
+17. **Today's list (3.1b):** overdue, due today, next 7 days, then "Show all (n)"; at most 300 open tasks loaded; the admin's Mine / Everyone's tasks choice lives in the URL (`?tasks=everyone`).
+18. **Migration 0023 adds two columns beyond the brief (3.1b):** `tasks.assigned_by_id` and `assigned_at`, so an admin re-assigning an existing task counts as newly assigned for its new owner. The orchestrator agrees; confirm.
+19. **Until the page has hydrated (3.1b)** Today's controls, Call and Email on its rows and the bell button are disabled, the project's existing pattern (Search, the board's column select). The same guard is missing on the record's status select (known-limits, `organization.spec.ts:104`); add it?
+
 ## C. Real-world checks (staging or production)
 
+20. Today and the bell on localhost (3.1b): with an overdue, a due-today and a later task, Today lists them in that order with the overdue marked; the bell shows 2 on desktop and on the phone header; an admin assigning you a task bumps it live; opening the panel drops the new count; completing from Today removes the row and lowers the badge without reload; leave a tab open across midnight PKT and see "due today" roll over.
 14. Tasks on localhost (3.1a): create one from "New task", one from "Also add a task" under a note, complete one and read the timeline line, mark the lead do not call and see the open outreach tasks cancelled; check the Due (PKT) label and the lead's-time preview.
 7. Open a lead with a full US address on your phone and on desktop: "Lead's time … · City, ST" and "Your time … PKT" side by side, both ticking; a lead with no address and no phone shows "Lead's time unknown".
