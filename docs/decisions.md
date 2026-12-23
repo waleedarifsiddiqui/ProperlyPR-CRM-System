@@ -147,4 +147,5 @@ Nobody from the UI: permanent deletion (soft delete only).
 Confirmed 2026-12-19 (second batch): bulk restore stays admin-only and reps restore their own deletions one record at a time; organizations a rep adds by hand are unassigned by default.
 
 ## Hosting
+- Decided 2026-12-23: no staging environment on Railway. The user, on finding it gone from the Railway project: "go without staging since it was costing us money to host on railway we can test on localhost". Units are still committed on the `staging` branch and released to `master` when the user says so; testing before a release is on localhost (`npm run dev` against the embedded database, or `DATABASE_URL` pointing at a local Postgres). The staging rows in `docs/deployment.md` describe a site that no longer exists.
 - Decided 2026-12-19: team test site on Vercel (account waleedarifsiddiquis-projects, auto-deploy from GitHub master) with Postgres on Railway (ProperlyPR workspace). See architecture.md, Database in each environment. Long-term hosting still open.

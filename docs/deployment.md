@@ -10,6 +10,8 @@ How the CRM is hosted and how a change gets from a developer's machine to the te
 
 ## Where it runs
 
+**No staging site since 2026-12-23** (user decision, `docs/decisions.md`, "Hosting"): the staging environment was removed from Railway to save money. Only production exists. Every "check it on staging" step below is done on localhost instead (`npm run dev`, test routes on, seed data), and the staging column, URL, variables and webhook registrations in this file are history.
+
 Railway project **ProperlyPR CRM database** (workspace "ProperlyPR's Projects", region us-west2). Two services, each present in two environments:
 
 | | production | staging |
@@ -64,7 +66,7 @@ Checking it on staging (use a lead whose working email is a mailbox you can read
 
 ## Release flow
 
-1. Every unit of work is committed on `staging` and pushed. Railway deploys it to the staging URL within about two minutes. The team checks it there against staging data.
+1. Every unit of work is committed on `staging` and pushed. Nothing deploys from that branch since 2026-12-23; the team checks it on localhost.
 2. A release is `staging` merged into `master` and pushed. Railway deploys production the same way, running migrations first.
 3. If a production deploy goes wrong, Railway can roll back to the previous deployment from the dashboard (database migrations are not rolled back automatically; write them so the old code still works).
 
