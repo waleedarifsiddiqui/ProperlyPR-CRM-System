@@ -89,7 +89,7 @@ Order: 2.11, then 2.12, 2.13 and 2.14 (the dock, rules `docs/done/dock.md`), one
 | 5.1 | Emails due and Sales inbox | todo |
 | 5.2 | Email from the lead record with history, templates and snippets, sent from the rep's own Google Workspace mailbox through the Gmail API (user decision 2026-12-19: "Google Workspace for individual emails") | todo |
 | 5.3 | Twilio SMS from the lead record with history | todo |
-| 5.4 | Two-way Gmail sync (replies land on the record) and open/click tracking | todo |
+| 5.4 | Replies into the CRM (moved up 2026-12-24 after the user asked "would emails not arrive on the crm then?" and said "plan it"): read permission added to the 2.15 shared connection, the hunza.k@properlypr.com inbox polled every minute by the 3.2b timer ("go with polling"), replies matched by thread then by address, full text on the timeline with a bell notification, unmatched mail to Review for admins, Reply in the same thread; open/click tracking not included; rules in `docs/done/email-replies.md`; built after 3.2b | todo |
 | 5.5 | Sequences / cadences: automated email campaigns run in Instantly (phase 2b, user decision 2026-12-19), so this unit covers SMS and call-task cadences and the stop-on-reply rule across both; absorbs Nurture (~90-day follow-up); refused for do-not-call leads (done rules 2 and 5) | todo |
 | 5.6 | Meetings: Google Calendar sync and booking links; meetings on the record and Today | todo |
 
