@@ -157,3 +157,7 @@ Confirmed 2026-12-19 (second batch): bulk restore stays admin-only and reps rest
 ## Instantly on the back burner (2026-12-24, user's words)
 
 - "we are thinking of moving away from instantly so we need to find another service that does what instantly does so i will need to take instantly out so put it on the back burner for now and focus on the email". Consequence (orchestrator's wording): no new Instantly work is planned; the Instantly integration (phase 2b) stays as built until the user names the replacement; new units should not add to it. Said when asked whether the hunza.k@properlypr.com sender rule should also cover Instantly campaigns.
+
+## Two Hunza addresses (2026-12-24, user's words)
+
+- "there are two emails but are valid and important,  hunza.k@properlypr.com is important that is how the crm is going to send all its emails to clients/leads/orgs and where we will recieve their emails and hunza@properly.com is another admin email." Orchestrator's reading: hunza.k@properlypr.com is the shared outbound mailbox (unit 2.15) and the inbox for replies; hunza@properlypr.com (the user wrote "properly.com") is Hunza's personal admin login and her JustCall agent email. Both are approved CRM admins; neither is a mistake. The CRM does not read the replies yet (shared-sender.md rule 4); reading them into the timeline would be a new unit.
