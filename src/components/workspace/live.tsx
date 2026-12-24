@@ -39,6 +39,7 @@ type UsersListener = (event: Extract<ClientEvent, { type: "users.changed" }>) =>
 type CallListener = (event: Extract<ClientEvent, { type: "call.changed" }>) => void;
 type ConversationListener = (event: Extract<ClientEvent, { type: "conversation.changed" }>) => void;
 type TaskListener = (event: Extract<ClientEvent, { type: "task.changed" }>) => void;
+type MailboxListener = (event: Extract<ClientEvent, { type: "mailbox.changed" }>) => void;
 
 export class LeadStore {
   private patches = new Map<string, LeadSummary>();
@@ -62,6 +63,7 @@ export class LeadStore {
   private callListeners = new Set<CallListener>();
   private conversationListeners = new Set<ConversationListener>();
   private taskListeners = new Set<TaskListener>();
+  private mailboxListeners = new Set<MailboxListener>();
   connection: ConnectionState = "connecting";
   lastRemoteAt: number | null = null;
   /** People waiting for approval (admins only; null when unknown or not an admin). */
@@ -115,6 +117,13 @@ export class LeadStore {
     this.taskListeners.add(listener);
     return () => {
       this.taskListeners.delete(listener);
+    };
+  }
+
+  onMailboxChange(listener: MailboxListener) {
+    this.mailboxListeners.add(listener);
+    return () => {
+      this.mailboxListeners.delete(listener);
     };
   }
 
@@ -209,6 +218,12 @@ export class LeadStore {
       // A lead's Instantly conversation (unit 2.9): nothing to patch and no page
       // refresh; the record's conversation panel re-reads it.
       for (const listener of [...this.conversationListeners]) listener(event);
+      return false;
+    }
+    if (event.type === "mailbox.changed") {
+      // The shared mailbox (unit 2.15): no lead to patch and no page refresh;
+      // the compose panel and Settings' card listen through onMailboxChange.
+      for (const listener of [...this.mailboxListeners]) listener(event);
       return false;
     }
     if (event.type === "task.changed") {
@@ -362,6 +377,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       source.addEventListener("conversation.changed", handle as EventListener);
       source.addEventListener("task.changed", handle as EventListener);
       source.addEventListener("tasks.summary", handle as EventListener);
+      source.addEventListener("mailbox.changed", handle as EventListener);
       source.onerror = () => {
         store.setConnection("offline");
         if (source?.readyState === EventSource.CLOSED) {
@@ -589,6 +605,21 @@ export function useTaskChanges(handler: TaskListener) {
     ref.current = handler;
   });
   useEffect(() => store.onTaskChange((event) => ref.current(event)), [store]);
+}
+
+/**
+ * Calls `handler` whenever the shared mailbox (hunza.k@properlypr.com, unit
+ * 2.15) is connected, disconnected or forgotten, on any screen. Does nothing
+ * outside the live provider.
+ */
+export function useMailboxChanges(handler: MailboxListener) {
+  const value = useContext(LiveContext);
+  const store = value?.store ?? null;
+  const ref = useRef(handler);
+  useEffect(() => {
+    ref.current = handler;
+  });
+  useEffect(() => (store ? store.onMailboxChange((event) => ref.current(event)) : undefined), [store]);
 }
 
 /** For code that changes leads from this tab: announce the change, then apply the reply. */

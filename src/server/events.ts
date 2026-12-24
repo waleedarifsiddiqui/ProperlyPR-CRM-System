@@ -159,6 +159,19 @@ export interface NotificationChangedEvent {
 /** At most this many user ids in one `notification.changed` (37 bytes each in a NOTIFY envelope). */
 export const MAX_NOTIFIED_USERS = 50;
 
+/**
+ * Unit 2.15 (docs/done/shared-sender.md rule 3): the shared mailbox
+ * (hunza.k@properlypr.com) was connected, disconnected, or forgotten because
+ * Google no longer accepts its permission. Everyone hears it: open compose
+ * panels say at once whether anyone can send, and Settings shows the state.
+ * Carries only whether it is connected now.
+ */
+export interface MailboxChangedEvent {
+  type: "mailbox.changed";
+  id: string;
+  connected: boolean;
+}
+
 export type WorkspaceEvent =
   | LeadChangeEvent
   | UsersChangedEvent
@@ -167,7 +180,8 @@ export type WorkspaceEvent =
   | ConversationChangedEvent
   | TaskChangedEvent
   | TasksSeenEvent
-  | NotificationChangedEvent;
+  | NotificationChangedEvent
+  | MailboxChangedEvent;
 export type EventListener = (event: WorkspaceEvent) => void;
 
 /** The seam between publishers and the transport (see the module comment). */
@@ -278,6 +292,13 @@ export function publishNotificationsChanged(userIds: Iterable<string | null | un
   return published;
 }
 
+/** Unit 2.15: after the shared mailbox's row was saved or deleted (committed), tell every screen. */
+export function publishMailboxChanged(event: Omit<MailboxChangedEvent, "type" | "id">): MailboxChangedEvent {
+  const full: MailboxChangedEvent = { type: "mailbox.changed", id: crypto.randomUUID(), connected: event.connected };
+  transport().publish(full);
+  return full;
+}
+
 export function subscribeToEvents(listener: EventListener): () => void {
   return transport().subscribe(listener);
 }
@@ -342,8 +363,11 @@ export function touchesTaskSummary(event: WorkspaceEvent, viewerId: string, bell
  *
  * Tasks (unit 3.1a): anyone who may see the lead, and the tasks' owners
  * (`mine: true`), with the lead's id only.
+ *
+ * The shared mailbox (unit 2.15): everyone, as it is (whether it is connected).
  */
 export function eventForViewer(event: WorkspaceEvent, viewer: Viewer): ClientEvent | null {
+  if (event.type === "mailbox.changed") return { type: "mailbox.changed", id: event.id, connected: event.connected };
   // Unit 3.1b: only the stream acts on it (touchesTaskSummary); browsers get the new summary instead.
   if (event.type === "tasks.seen") return null;
   // Unit 3.2a: the same: the person's stream recounts their bell and sends the summary, nothing else.

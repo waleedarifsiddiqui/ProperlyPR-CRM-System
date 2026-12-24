@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { PGlite } from "@electric-sql/pglite";
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { users } from "@/db/schema";
@@ -103,6 +104,48 @@ describe("migrations on a fresh PGlite database", () => {
     ["Someone@ProperlyPR.com"], // emails are stored lowercase
   ])("refuses to store %j as a user email", async (email) => {
     await expect(db().insert(users).values({ email })).rejects.toThrow();
+  });
+
+  it("0025 (unit 2.15) removes every per-rep Gmail permission and allows one shared mailbox for hunza.k@properlypr.com only", async () => {
+    const journal = JSON.parse(readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const tags = journal.entries.map((e) => e.tag);
+    expect(tags).toContain("0025_shared_sender");
+    const run = async (client: PGlite, tag: string) => {
+      const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
+      for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
+    };
+    const client = new PGlite();
+    try {
+      // The database as it was before this unit, with two reps who had connected their own Gmail.
+      for (const tag of tags.slice(0, tags.indexOf("0025_shared_sender"))) await run(client, tag);
+      await client.exec(`
+        insert into users (id, email) values
+          ('00000000-0000-4000-8000-000000000001', 'rep.one@properlypr.com'),
+          ('00000000-0000-4000-8000-000000000002', 'rep.two@properlypr.com');
+        insert into gmail_connections (user_id, google_email, google_sub, scope, refresh_token_enc) values
+          ('00000000-0000-4000-8000-000000000001', 'rep.one@properlypr.com', 's1', 'x', 'v1.a.b.c'),
+          ('00000000-0000-4000-8000-000000000002', 'rep.two@properlypr.com', 's2', 'x', 'v1.a.b.c');
+      `);
+      await run(client, "0025_shared_sender");
+      const tables = await client.query<{ table_name: string }>(
+        `select table_name from information_schema.tables where table_schema = 'public' and table_name in ('gmail_connections', 'shared_mailbox')`,
+      );
+      expect(tables.rows.map((r) => r.table_name)).toEqual(["shared_mailbox"]);
+      // The reps themselves are untouched.
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from users`)).rows[0].n).toBe(2);
+      // Only hunza.k@properlypr.com, and only once.
+      await expect(
+        client.exec(`insert into shared_mailbox (google_email, google_sub, scope, refresh_token_enc) values ('rep.one@properlypr.com', 's', 'x', 'v1')`),
+      ).rejects.toThrow();
+      await client.exec(`insert into shared_mailbox (google_email, google_sub, scope, refresh_token_enc) values ('hunza.k@properlypr.com', 's', 'x', 'v1')`);
+      await expect(
+        client.exec(`insert into shared_mailbox (google_email, google_sub, scope, refresh_token_enc) values ('hunza.k@properlypr.com', 's', 'x', 'v1')`),
+      ).rejects.toThrow();
+    } finally {
+      await client.close();
+    }
   });
 
   it("rejects a role or status outside the allowed values", async () => {

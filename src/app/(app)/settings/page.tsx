@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { GmailConnection } from "@/components/settings/gmail-connection";
+import { SharedMailboxCard } from "@/components/settings/gmail-connection";
 import { PendingCount } from "@/components/settings/pending-count";
 import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { ROLE_LABEL } from "@/lib/user-types";
 import { requireUser } from "@/server/auth";
-import { getMyGmailConnection } from "@/server/gmail-connect";
+import { getSharedMailbox } from "@/server/gmail-connect";
 import { canAssignReps } from "@/server/lead-access";
 import { getPendingUserCount } from "@/server/user-admin";
 
@@ -32,7 +32,7 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [pending, gmail] = await Promise.all([admin ? getPendingUserCount() : Promise.resolve(null), getMyGmailConnection()]);
+  const [pending, mailbox] = await Promise.all([admin ? getPendingUserCount() : Promise.resolve(null), getSharedMailbox()]);
 
   return (
     <div className="mt-6 grid gap-4 md:grid-cols-2">
@@ -111,8 +111,9 @@ async function SettingsIndex() {
         </dl>
       </section>
 
-      {/* Unit 2.10: the person's own permission to send from their Gmail, and Disconnect. */}
-      <GmailConnection initial={gmail} />
+      {/* Unit 2.15: the shared mailbox every email goes from, for admins and hunza.k (Connect and
+          Disconnect for hunza.k only); reps see nothing about Gmail here. */}
+      {admin || mailbox.canConnect ? <SharedMailboxCard initial={mailbox} /> : null}
 
       {/* Unit 2.14: the dock's calls and emails that matched no lead. */}
       <Link

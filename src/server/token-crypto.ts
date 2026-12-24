@@ -2,18 +2,21 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:cr
 import { NotConfiguredError } from "./errors";
 
 /**
- * Encryption at rest for the Google tokens of unit 2.10 (a rep's permission
- * to send from their Gmail; docs/done/email.md rule 5).
+ * Encryption at rest for the Google tokens of the shared mailbox (unit 2.15,
+ * hunza.k@properlypr.com's permission to send; docs/done/shared-sender.md)
+ * and the sealed connect-trip cookie (src/server/gmail-connect.ts).
  *
  * AES-256-GCM. The key is derived with HKDF-SHA256 from `AUTH_SECRET` (the
  * secret Auth.js already needs on every environment; docs/deployment.md), so
  * no new variable has to be set, and the database alone never holds a usable
- * token. Each value is bound to a context (the user's id) as additional
- * authenticated data: a value copied to another user's row doesn't decrypt.
+ * token. The key belongs to the server, not to a person. Each value is bound
+ * to a context as additional authenticated data (the shared mailbox's
+ * `TOKEN_CONTEXT`, or the trip cookie's): a value encrypted for one context
+ * doesn't decrypt in another.
  *
- * Changing `AUTH_SECRET` makes the stored tokens unreadable: every rep then
- * connects again the next time they send (they are told so), and their
- * sessions end anyway.
+ * Changing `AUTH_SECRET` makes the stored tokens unreadable: the next send
+ * forgets the shared permission, everyone is told it is not connected, and
+ * hunza.k connects again (sessions end anyway).
  *
  * Stored form: `v1.<iv>.<ciphertext>.<tag>`, each part base64url.
  */

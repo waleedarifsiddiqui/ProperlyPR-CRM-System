@@ -51,15 +51,26 @@ export default defineConfig({
     // Loads the mock data (src/db/seed-data.ts) into the test server's
     // in-memory database through the test-only POST /api/test/seed.
     { name: "seed", testMatch: /seed\.setup\.ts$/ },
+    // Unit 2.15: every email goes from one shared mailbox (hunza.k@properlypr.com), which is
+    // state the whole server shares. This project connects it before any test that sends
+    // (and checks the not-connected state first); "mailbox-off" disconnects it and checks
+    // that everyone notices, only after every phone and desktop test has finished.
+    {
+      name: "mailbox",
+      testMatch: /shared-mailbox\.setup\.ts$/,
+      dependencies: ["seed"],
+      teardown: "mailbox-off",
+    },
+    { name: "mailbox-off", testMatch: /shared-mailbox\.teardown\.ts$/ },
     {
       name: "phone",
       use: { ...devices["Pixel 7"] },
-      dependencies: ["seed"],
+      dependencies: ["mailbox"],
     },
     {
       name: "desktop",
       use: { ...devices["Desktop Chrome"], viewport: { width: 1366, height: 900 } },
-      dependencies: ["seed"],
+      dependencies: ["mailbox"],
     },
   ],
   webServer: {

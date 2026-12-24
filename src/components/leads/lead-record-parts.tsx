@@ -413,7 +413,7 @@ export function LeadNoteForm({
  * edits, Trash and restore, do-not-call being cleared (with the reason),
  * exports to JustCall (unit 2.4), calls started through JustCall (unit 2.6),
  * Instantly's email events and do not email being cleared (unit 2.7), and
- * emails sent from the CRM through the sender's Gmail (unit 2.10).
+ * emails sent from the CRM (unit 2.10; from the shared mailbox since 2.15).
  */
 export function LeadTimeline({
   entries,

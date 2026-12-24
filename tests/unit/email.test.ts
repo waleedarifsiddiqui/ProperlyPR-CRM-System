@@ -2,32 +2,38 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { gmailConnections, leadEmails, leadStatusHistory, leads, organizations, reviewItems } from "@/db/schema";
+import { leadEmails, leadStatusHistory, leads, organizations, reviewItems, sharedMailbox } from "@/db/schema";
 import type { Database } from "@/db/client";
 import { seedDatabase } from "@/db/seed-data";
 import { checkDraft, GMAIL_SEND_SCOPE, parseEmailSentNote, readConnectResult, safeReturnPath, SUBJECT_MAX } from "@/lib/email";
+import { isSharedSenderAccount, SHARED_SENDER_EMAIL, SHARED_SENDER_FROM, SHARED_SENDER_NAME } from "@/lib/shared-sender";
 import type { LeadStatus } from "@/lib/status-values";
-import { sendLeadEmailAction } from "@/app/actions/email";
+import { disconnectSharedMailboxAction, sendLeadEmailAction } from "@/app/actions/email";
 import { getEmailComposeInfo, sendLeadEmail } from "@/server/email";
 import { buildMessage, encodedWords, InvalidAddressError, isPlainAddress, rfc5322Date, toBase64Url } from "@/server/email-message";
 import {
   AddressUnsubscribedError,
   DoNotCallError,
   DoNotEmailError,
+  ForbiddenError,
   InvalidInputError,
   NotFoundError,
   OutreachPausedError,
 } from "@/server/errors";
-import { subscribeToEvents, type WorkspaceEvent } from "@/server/events";
+import { eventForViewer, subscribeToEvents, type WorkspaceEvent } from "@/server/events";
+import { decodeEnvelope, encodeEnvelope, toEnvelope } from "@/server/events-postgres";
+import { rehydrateEvent } from "@/server/live-transport";
 import {
-  disconnectGmail,
+  disconnectSharedMailbox,
   finishGmailConnect,
-  getMyGmailConnection,
+  forgetSharedMailbox,
+  getSharedMailbox,
   GMAIL_CONNECT_SCOPES,
   GmailNotConnectedError,
   GmailReconnectError,
   isGmailConnectCallback,
   startGmailConnect,
+  TOKEN_CONTEXT,
 } from "@/server/gmail-connect";
 import { createGoogleClient, decodeIdToken, googleConfig, GoogleApiError, setGoogleClientForTests } from "@/server/google-api";
 import { decryptToken, encryptToken, TokenDecryptError } from "@/server/token-crypto";
@@ -35,20 +41,28 @@ import { getUsersOverview } from "@/server/user-admin";
 import { createFakeGoogle, FAKE_CLIENT_ID, type FakeGoogle } from "../helpers/fake-google";
 import { setupTestDb } from "../helpers/db";
 import { userByEmail, type TestSession } from "../helpers/session";
+import { connectSharedMailbox, sharedSenderUser } from "../helpers/shared-mailbox";
 
 /**
- * Unit 2.10: email from the CRM through the rep's own Google Workspace
- * mailbox (docs/done/email.md rules 1 to 5; all-features.md 2 and 5). The
+ * Email from the CRM (unit 2.10, docs/done/email.md) as unit 2.15 changed it
+ * (docs/done/shared-sender.md): every email goes out from the one shared
+ * mailbox, `ProperlyPR <hunza.k@properlypr.com>`, whoever writes it. The
  * real server functions against a seeded in-memory database, with an
  * in-memory Google (tests/helpers/fake-google.ts) that records every call.
  * Nothing reaches Google.
  *
- * The heart of it is rule 3 with all-features 2: a do-not-call, paused,
- * Trash, do-not-email or Email-allowed-No lead (and one whose address
- * unsubscribed on another lead) is refused on the server, for a rep and an
- * admin, and Google is asked nothing at all, not even for a fresh token.
- * Then rule 2: the permission is stored only for the very account the person
- * signed in with; and rule 5: stored encrypted, visible to admins, removable.
+ * - shared-sender 1: the From header is exactly the shared sender, for a rep
+ *   and an admin, and no rep's address is anywhere in the message.
+ * - shared-sender 2: one shared permission, connected only by someone signed
+ *   in as hunza.k@properlypr.com, and only for that Google account (verified,
+ *   in the properlypr.com Workspace); anything else stores nothing.
+ * - shared-sender 3: not connected, or Google stopped accepting it → nobody
+ *   can send, everyone is told "hunza.k@properlypr.com is not connected".
+ * - shared-sender 4: the timeline and `lead_emails` name the rep who sent it.
+ * - shared-sender 5 / email.md 3 with all-features 2: a do-not-call, paused,
+ *   Trash, do-not-email or Email-allowed-No lead (and one whose address
+ *   unsubscribed on another lead) is refused on the server, and Google is
+ *   asked nothing at all; no `mailto:` anywhere.
  */
 
 const session = vi.hoisted(() => ({ user: null, db: null }) as TestSession);
@@ -81,6 +95,7 @@ type User = Awaited<ReturnType<typeof userByEmail>>;
 let admin: User;
 let sehar: User;
 let eman: User;
+let hunza: User;
 let google: FakeGoogle;
 let n = 0;
 
@@ -137,21 +152,17 @@ async function sentRows(leadId: string) {
   return rows.filter((r) => r.kind === "email_sent");
 }
 
-async function connectionOf(userId: string) {
-  const [row] = await db().select().from(gmailConnections).where(eq(gmailConnections.userId, userId));
-  return row ?? null;
+async function mailboxRows() {
+  return db().select().from(sharedMailbox);
 }
 
-/** Connects `user` the way the browser trip would: start, Google's consent, the return. */
-async function connect(user: User, consent: Parameters<FakeGoogle["consent"]>[1] & { as?: string; database?: Database } = {}) {
-  const started = startGmailConnect(user, { returnTo: "/organizations", baseUrl: BASE }, { client: google });
-  if (!started.ok) throw new Error(`didn't start: ${started.redirectTo}`);
-  const state = new URL(started.url).searchParams.get("state")!;
-  const code = google.consent(consent.as ?? user.email, consent);
-  return finishGmailConnect(
-    { user, sealed: started.cookie, query: new URLSearchParams({ state, code, scope: "x" }) },
-    { client: google, db: consent.database ?? db() },
-  );
+/** The connect trip as the browser makes it: `user` starts it, Google's consent is given as `as` (default: the user). */
+function connect(user: User, consent: Parameters<FakeGoogle["consent"]>[1] & { as?: string; database?: Database } = {}) {
+  return connectSharedMailbox(db(), google, user, consent);
+}
+
+async function ensureConnected() {
+  if (!(await mailboxRows()).length) expect((await connect(hunza)).result).toBe("connected");
 }
 
 async function capture<T>(work: () => Promise<T>): Promise<{ result: T; events: WorkspaceEvent[] }> {
@@ -173,6 +184,8 @@ beforeAll(async () => {
   admin = await userByEmail(db(), "waleed@properlypr.com");
   sehar = await userByEmail(db(), "sehar@properlypr.com");
   eman = await userByEmail(db(), "eman@properlypr.com");
+  // In production hunza.k@properlypr.com is an approved admin.
+  hunza = await sharedSenderUser(db(), "admin");
   google = createFakeGoogle();
   setGoogleClientForTests(() => google);
 });
@@ -186,23 +199,43 @@ beforeEach(() => {
   session.user = sehar;
 });
 
+// --- The one address ---------------------------------------------------------------------
+
+describe("the shared sender (rule 1)", () => {
+  it("is one fixed address with a fixed company name", () => {
+    expect(SHARED_SENDER_EMAIL).toBe("hunza.k@properlypr.com");
+    expect(SHARED_SENDER_NAME).toBe("ProperlyPR");
+    expect(SHARED_SENDER_FROM).toBe("ProperlyPR <hunza.k@properlypr.com>");
+    expect(isPlainAddress(SHARED_SENDER_EMAIL)).toBe(true);
+    expect(isSharedSenderAccount(" Hunza.K@ProperlyPR.com ")).toBe(true);
+    for (const other of ["hunza@properlypr.com", "hunza.k@properlypr.com.evil.com", "hunza.k@gmail.com", "", null]) {
+      expect(isSharedSenderAccount(other), String(other)).toBe(false);
+    }
+  });
+
+  it("isn't read from the environment: no source file names another sending address", () => {
+    const source = readFileSync(path.join(process.cwd(), "src/lib/shared-sender.ts"), "utf8");
+    expect(source).not.toMatch(/process\.env/);
+  });
+});
+
 // --- Token encryption ------------------------------------------------------------------
 
 describe("token encryption at rest", () => {
   const env = { AUTH_SECRET: SECRET };
 
   it("round-trips, and the stored text contains no part of the token", () => {
-    const stored = encryptToken("1//refresh-token-value", "user-1", env);
+    const stored = encryptToken("1//refresh-token-value", TOKEN_CONTEXT, env);
     expect(stored).toMatch(/^v1\.[\w-]+\.[\w-]+\.[\w-]+$/);
     expect(stored).not.toContain("refresh-token-value");
-    expect(decryptToken(stored, "user-1", env)).toBe("1//refresh-token-value");
+    expect(decryptToken(stored, TOKEN_CONTEXT, env)).toBe("1//refresh-token-value");
     // A fresh IV each time.
-    expect(encryptToken("1//refresh-token-value", "user-1", env)).not.toBe(stored);
+    expect(encryptToken("1//refresh-token-value", TOKEN_CONTEXT, env)).not.toBe(stored);
   });
 
-  it("refuses another user's row, a changed secret and tampering", () => {
+  it("refuses another context (a unit 2.10 per-user value), a changed secret and tampering", () => {
     const stored = encryptToken("secret-token", "user-1", env);
-    expect(() => decryptToken(stored, "user-2", env)).toThrow(TokenDecryptError);
+    expect(() => decryptToken(stored, TOKEN_CONTEXT, env)).toThrow(TokenDecryptError);
     expect(() => decryptToken(stored, "user-1", { AUTH_SECRET: `${SECRET}-rotated` })).toThrow(TokenDecryptError);
     const parts = stored.split(".");
     parts[2] = Buffer.from("tampered").toString("base64url");
@@ -211,7 +244,7 @@ describe("token encryption at rest", () => {
   });
 
   it("needs AUTH_SECRET", () => {
-    expect(() => encryptToken("x", "user-1", {})).toThrow(/AUTH_SECRET/);
+    expect(() => encryptToken("x", TOKEN_CONTEXT, {})).toThrow(/AUTH_SECRET/);
   });
 });
 
@@ -220,10 +253,8 @@ describe("token encryption at rest", () => {
 describe("the message handed to Gmail", () => {
   const at = new Date("2026-12-20T15:04:05Z");
 
-  it("is a plain-text RFC 5322 message: From, To, Subject, Date, UTF-8 base64 body, CRLF", () => {
+  it("is a plain-text RFC 5322 message from the shared sender: From, To, Subject, Date, UTF-8 base64 body, CRLF", () => {
     const text = buildMessage({
-      fromName: "Sehar",
-      fromEmail: "sehar@properlypr.com",
       toName: "Maria Lopez",
       toEmail: "maria@example.org",
       subject: "Spring newsletter",
@@ -232,7 +263,7 @@ describe("the message handed to Gmail", () => {
     });
     const [head, body] = text.split("\r\n\r\n");
     expect(head.split("\r\n")).toEqual([
-      'From: "Sehar" <sehar@properlypr.com>',
+      "From: ProperlyPR <hunza.k@properlypr.com>",
       'To: "Maria Lopez" <maria@example.org>',
       "Subject: Spring newsletter",
       "Date: Sun, 20 Dec 2026 15:04:05 +0000",
@@ -246,9 +277,9 @@ describe("the message handed to Gmail", () => {
 
   it("encodes non-ASCII names and subjects as RFC 2047 words of at most 75 characters", () => {
     const subject = "Résumé für Ünïcode — ".repeat(5).trim();
-    const text = buildMessage({ fromName: null, fromEmail: "sehar@properlypr.com", toName: "María López", toEmail: "maria@example.org", subject, body: "ü", date: at });
+    const text = buildMessage({ toName: "María López", toEmail: "maria@example.org", subject, body: "ü", date: at });
     const head = text.split("\r\n\r\n")[0];
-    expect(head).toContain("From: <sehar@properlypr.com>");
+    expect(head).toContain(`From: ${SHARED_SENDER_FROM}`);
     expect(head).toContain(`To: ${encodedWords("María López")} <maria@example.org>`);
     for (const word of head.match(/=\?UTF-8\?B\?[^?]*\?=/g) ?? []) expect(word.length).toBeLessThanOrEqual(75);
     const decoded = (head.match(/Subject: ([\s\S]*?)\r\nDate/)?.[1] ?? "")
@@ -258,13 +289,11 @@ describe("the message handed to Gmail", () => {
     expect(decoded).toBe(subject);
   });
 
-  it("can't be made to carry extra headers: line breaks in names and the subject become spaces", () => {
+  it("can't be made to carry extra headers (no Reply-To, Cc or Bcc): line breaks in names and the subject become spaces", () => {
     const text = buildMessage({
-      fromName: "Sehar\r\nBcc: victim@example.com",
-      fromEmail: "sehar@properlypr.com",
       toName: "x\nCc: a@b.c",
       toEmail: "maria@example.org",
-      subject: "Hello\r\nBcc: everyone@example.com",
+      subject: "Hello\r\nBcc: everyone@example.com\r\nReply-To: rep@properlypr.com",
       body: "body",
       date: at,
     });
@@ -278,15 +307,13 @@ describe("the message handed to Gmail", () => {
       "Content-Type",
       "Content-Transfer-Encoding",
     ]);
-    expect(head).toContain("Subject: Hello Bcc: everyone@example.com");
+    expect(head).toContain("Subject: Hello Bcc: everyone@example.com Reply-To: rep@properlypr.com");
   });
 
-  it("refuses addresses that aren't plain local@domain addresses", () => {
+  it("refuses To addresses that aren't plain local@domain addresses", () => {
     for (const bad of ["maria@example.org, x@y.z", "Maria <maria@example.org>", "maria@example.org\r\nBcc: x@y.z", "maria", "a@b", "a..b@example.org"]) {
       expect(isPlainAddress(bad), bad).toBe(false);
-      expect(() => buildMessage({ fromName: null, fromEmail: "s@properlypr.com", toName: null, toEmail: bad, subject: "s", body: "b" })).toThrow(
-        InvalidAddressError,
-      );
+      expect(() => buildMessage({ toName: null, toEmail: bad, subject: "s", body: "b" })).toThrow(InvalidAddressError);
     }
     expect(isPlainAddress("maria.lopez+crm@sub.example.org")).toBe(true);
   });
@@ -312,6 +339,7 @@ describe("the draft and the return path", () => {
       expect(safeReturnPath(bad), String(bad)).toBe("/today");
     }
     expect(readConnectResult("theme=dark; ppcrm.gmail-result=wrong_account; other=1")).toBe("wrong_account");
+    expect(readConnectResult("ppcrm.gmail-result=not_allowed")).toBe("not_allowed");
     expect(readConnectResult("ppcrm.gmail-result=whatever")).toBeNull();
     expect(readConnectResult("")).toBeNull();
   });
@@ -329,14 +357,14 @@ describe("the draft and the return path", () => {
 describe("the Google client", () => {
   const config = googleConfig({ GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "csecret" })!;
 
-  it("asks for gmail.send incrementally, offline, with PKCE, for the signed-in address in the Workspace", () => {
+  it("asks for gmail.send incrementally, offline, with PKCE, for the given address in the Workspace", () => {
     const client = createGoogleClient(config, async () => new Response("{}"));
     const url = new URL(
       client.authorizeUrl({
         state: "gmail.abc",
         codeChallenge: "challenge",
         redirectUri: `${BASE}/api/auth/callback/google`,
-        loginHint: "sehar@properlypr.com",
+        loginHint: SHARED_SENDER_EMAIL,
         scopes: GMAIL_CONNECT_SCOPES,
         hostedDomain: "properlypr.com",
       }),
@@ -350,7 +378,7 @@ describe("the Google client", () => {
       access_type: "offline",
       include_granted_scopes: "true",
       prompt: "consent",
-      login_hint: "sehar@properlypr.com",
+      login_hint: SHARED_SENDER_EMAIL,
       hd: "properlypr.com",
       state: "gmail.abc",
       code_challenge: "challenge",
@@ -398,59 +426,109 @@ describe("the Google client", () => {
   });
 
   it("reads the ID token's claims", () => {
-    const token = `x.${Buffer.from(JSON.stringify({ iss: "https://accounts.google.com", aud: "c", sub: "1", email: "Sehar@ProperlyPR.com", email_verified: true, hd: "properlypr.com" })).toString("base64url")}.y`;
-    expect(decodeIdToken(token)).toEqual({ iss: "https://accounts.google.com", aud: "c", sub: "1", email: "sehar@properlypr.com", emailVerified: true, hd: "properlypr.com" });
+    const token = `x.${Buffer.from(JSON.stringify({ iss: "https://accounts.google.com", aud: "c", sub: "1", email: "Hunza.K@ProperlyPR.com", email_verified: true, hd: "properlypr.com" })).toString("base64url")}.y`;
+    expect(decodeIdToken(token)).toEqual({ iss: "https://accounts.google.com", aud: "c", sub: "1", email: "hunza.k@properlypr.com", emailVerified: true, hd: "properlypr.com" });
     expect(decodeIdToken("garbage")).toBeNull();
   });
 });
 
-// --- Connecting (rules 2 and 5) ---------------------------------------------------------
+// --- Connecting (rule 2) -----------------------------------------------------------------
 
-describe("connecting Gmail", () => {
+describe("connecting the shared mailbox", () => {
   it("recognises only its own return trips on the sign-in's callback", () => {
     expect(isGmailConnectCallback(new URL(`${BASE}/api/auth/callback/google?state=gmail.abc&code=1`))).toBe(true);
     expect(isGmailConnectCallback(new URL(`${BASE}/api/auth/callback/google?state=eyJhbGciOi&code=1`))).toBe(false);
     expect(isGmailConnectCallback(new URL(`${BASE}/api/auth/callback/credentials?state=gmail.abc`))).toBe(false);
   });
 
-  it("stores the permission for the signed-in account, encrypted, and returns to the page", async () => {
-    const outcome = await connect(eman);
-    expect(outcome).toEqual({ redirectTo: "/organizations", result: "connected" });
-    const row = await connectionOf(eman.id);
-    expect(row).toMatchObject({ googleEmail: "eman@properlypr.com", googleSub: "sub-eman@properlypr.com" });
-    expect(row!.scope.split(" ")).toContain(GMAIL_SEND_SCOPE);
-    const grant = google.grants.at(-1)!;
-    // Encrypted at rest: the refresh token isn't in the row, and decrypts only for Eman.
-    expect(JSON.stringify(row)).not.toContain(grant.refreshToken);
-    expect(decryptToken(row!.refreshTokenEnc, eman.id)).toBe(grant.refreshToken);
-    expect(() => decryptToken(row!.refreshTokenEnc, sehar.id)).toThrow(TokenDecryptError);
-    // The exchange used the sign-in's own redirect URI.
-    expect(google.callsOf("exchangeCode").at(-1)!.args[0]).toEqual({ redirectUri: `${BASE}/api/auth/callback/google` });
-  });
-
-  it("refuses another account's tokens (rule 2), revokes them at Google and stores nothing", async () => {
-    const before = google.callsOf("revoke").length;
-    for (const as of ["hunza@properlypr.com", "someone@gmail.com"]) {
-      const outcome = await connect(admin, { as });
-      expect(outcome.result).toBe("wrong_account");
-      expect(outcome.redirectTo).toBe("/organizations");
+  it("nobody but hunza.k@properlypr.com may start it: other admins and reps get not_allowed, Google is never asked", () => {
+    for (const user of [admin, sehar, eman]) {
+      const calls = google.calls.length;
+      expect(startGmailConnect(user, { returnTo: "/settings", baseUrl: BASE }, { client: google })).toEqual({
+        ok: false,
+        redirectTo: "/settings",
+        result: "not_allowed",
+      });
+      expect(google.calls.length).toBe(calls);
     }
-    expect(google.callsOf("revoke").length - before).toBe(2);
-    expect(google.grants.filter((g) => g.email !== admin.email && g.email !== "eman@properlypr.com").every((g) => g.revoked)).toBe(true);
-    expect(await connectionOf(admin.id)).toBeNull();
   });
 
-  it("refuses a connected colleague's account without revoking it, so the colleague can still send", async () => {
-    await connect(eman);
+  it("refuses an account other than hunza.k@properlypr.com, revokes its grant and stores nothing", async () => {
+    await db().delete(sharedMailbox);
     const before = google.callsOf("revoke").length;
-    const outcome = await connect(admin, { as: "eman@properlypr.com" });
-    expect(outcome.result).toBe("wrong_account");
-    expect(google.callsOf("revoke").length).toBe(before);
-    expect(await connectionOf(admin.id)).toBeNull();
-    expect(await connectionOf(eman.id)).toMatchObject({ googleEmail: "eman@properlypr.com" });
+    for (const as of ["hunza@properlypr.com", "sehar@properlypr.com", "someone@gmail.com"]) {
+      const outcome = await connect(hunza, { as });
+      expect(outcome, as).toEqual({ redirectTo: "/organizations", result: "wrong_account" });
+    }
+    expect(google.callsOf("revoke").length - before).toBe(3);
+    expect(google.grants.filter((g) => g.email !== SHARED_SENDER_EMAIL).every((g) => g.revoked)).toBe(true);
+    expect(await mailboxRows()).toEqual([]);
+  });
+
+  it("refuses hunza.k's own address outside the Workspace, unverified, or for another OAuth client", async () => {
+    await db().delete(sharedMailbox);
+    expect((await connect(hunza, { hd: null })).result).toBe("wrong_account");
+    expect((await connect(hunza, { hd: "gmail.com" })).result).toBe("wrong_account");
+    expect((await connect(hunza, { verified: false })).result).toBe("wrong_account");
+    expect((await connect(hunza, { aud: "someone-elses-client" })).result).toBe("failed");
+    expect(await mailboxRows()).toEqual([]);
+  });
+
+  it("stores nothing without the send scope or a refresh token", async () => {
+    await db().delete(sharedMailbox);
+    expect((await connect(hunza, { dropScope: true })).result).toBe("no_send_scope");
+    expect((await connect(hunza, { noRefresh: true })).result).toBe("no_refresh");
+    expect(await mailboxRows()).toEqual([]);
+  });
+
+  it("stores one shared permission for hunza.k@properlypr.com, encrypted, says so live, and returns to the page", async () => {
+    await db().delete(sharedMailbox);
+    const { result: outcome, events } = await capture(() => connect(hunza));
+    expect(outcome).toEqual({ redirectTo: "/organizations", result: "connected" });
+    const rows = await mailboxRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ googleEmail: SHARED_SENDER_EMAIL, googleSub: `sub-${SHARED_SENDER_EMAIL}`, connectedById: hunza.id });
+    expect(rows[0].scope.split(" ")).toContain(GMAIL_SEND_SCOPE);
+    const grant = google.grants.at(-1)!;
+    // Encrypted at rest: the refresh token isn't in the row, and decrypts only as the shared mailbox's.
+    expect(JSON.stringify(rows[0])).not.toContain(grant.refreshToken);
+    expect(decryptToken(rows[0].refreshTokenEnc, TOKEN_CONTEXT)).toBe(grant.refreshToken);
+    expect(() => decryptToken(rows[0].refreshTokenEnc, hunza.id)).toThrow(TokenDecryptError);
+    // The exchange used the sign-in's own redirect URI; Google was asked for hunza.k's account.
+    expect(google.callsOf("exchangeCode").at(-1)!.args[0]).toEqual({ redirectUri: `${BASE}/api/auth/callback/google` });
+    expect(events.filter((e) => e.type === "mailbox.changed")).toEqual([expect.objectContaining({ connected: true })]);
+  });
+
+  it("asks Google for hunza.k's own account, whoever's role it is (a rep account named hunza.k is accepted too)", async () => {
+    const started = startGmailConnect(hunza, { returnTo: "/settings", baseUrl: BASE }, { client: google });
+    if (!started.ok) throw new Error("didn't start");
+    expect(new URL(started.url).searchParams.get("login_hint")).toBe(SHARED_SENDER_EMAIL);
+    // The check is the address, never the role.
+    expect((await connect({ ...hunza, role: "rep" })).result).toBe("connected");
+  });
+
+  it("connecting again replaces the one row (there is never a second), and the database refuses another address", async () => {
+    await ensureConnected();
+    expect((await connect(hunza)).result).toBe("connected");
+    expect(await mailboxRows()).toHaveLength(1);
+    const [row] = await mailboxRows();
+    await expect(db().insert(sharedMailbox).values({ ...row, id: undefined })).rejects.toThrow();
+    await expect(db().insert(sharedMailbox).values({ ...row, id: undefined, googleEmail: "sehar@properlypr.com" })).rejects.toThrow();
+  });
+
+  it("a refused attempt while connected leaves the working permission alone (hunza.k's own grant isn't revoked)", async () => {
+    await ensureConnected();
+    const [before] = await mailboxRows();
+    const revokes = google.callsOf("revoke").length;
+    expect((await connect(hunza, { hd: null })).result).toBe("wrong_account");
+    expect(google.callsOf("revoke").length).toBe(revokes);
+    expect(await mailboxRows()).toEqual([before]);
+    expect((await connect(hunza, { as: "eman@properlypr.com" })).result).toBe("wrong_account");
+    expect(await mailboxRows()).toEqual([before]);
   });
 
   it("says it failed, stores nothing and logs no parameters when saving the connection fails", async () => {
+    await db().delete(sharedMailbox);
     const real = db();
     const broken = new Proxy(real, {
       get(target, property, receiver) {
@@ -465,84 +543,79 @@ describe("connecting Gmail", () => {
     });
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const outcome = await connect(admin, { database: broken });
+      const outcome = await connect(hunza, { database: broken });
       expect(outcome).toEqual({ redirectTo: "/organizations", result: "failed" });
       expect(JSON.stringify(logged.mock.calls)).not.toContain("secret-ciphertext");
     } finally {
       logged.mockRestore();
     }
-    expect(await connectionOf(admin.id)).toBeNull();
-  });
-
-  it("refuses the right address outside the Workspace, unverified, or for another OAuth client", async () => {
-    expect((await connect(admin, { hd: null })).result).toBe("wrong_account");
-    expect((await connect(admin, { verified: false })).result).toBe("wrong_account");
-    expect((await connect(admin, { aud: "someone-elses-client" })).result).toBe("failed");
-    expect(await connectionOf(admin.id)).toBeNull();
-  });
-
-  it("stores nothing without the send scope or a refresh token", async () => {
-    expect((await connect(admin, { dropScope: true })).result).toBe("no_send_scope");
-    expect((await connect(admin, { noRefresh: true })).result).toBe("no_refresh");
-    expect(await connectionOf(admin.id)).toBeNull();
+    expect(await mailboxRows()).toEqual([]);
   });
 
   it("refuses a trip it didn't start, another person's, a stale one, or one Google was refused", async () => {
-    const started = startGmailConnect(admin, { returnTo: "/today", baseUrl: BASE }, { client: google });
+    await db().delete(sharedMailbox);
+    const started = startGmailConnect(hunza, { returnTo: "/today", baseUrl: BASE }, { client: google });
     if (!started.ok) throw new Error("didn't start");
     const state = new URL(started.url).searchParams.get("state")!;
-    const code = () => google.consent(admin.email);
+    const code = () => google.consent(hunza.email);
     const finish = (input: { user?: User | null; sealed?: string; query: Record<string, string> }, now?: number) =>
       finishGmailConnect(
-        { user: input.user === undefined ? admin : input.user, sealed: input.sealed ?? started.cookie, query: new URLSearchParams(input.query) },
+        { user: input.user === undefined ? hunza : input.user, sealed: input.sealed ?? started.cookie, query: new URLSearchParams(input.query) },
         { client: google, db: db(), ...(now ? { now: () => now } : {}) },
       );
     expect((await finish({ query: { state: "gmail.forged", code: code() } })).result).toBe("expired");
     expect((await finish({ sealed: "", query: { state, code: code() } })).result).toBe("expired");
-    expect((await finish({ user: sehar, query: { state, code: code() } })).result).toBe("expired");
+    // Another CRM user (an admin) finishing hunza.k's trip in their own session.
+    expect((await finish({ user: admin, query: { state, code: code() } })).result).toBe("expired");
     expect((await finish({ user: null, query: { state, code: code() } })).redirectTo).toBe("/sign-in");
     expect((await finish({ query: { state, code: code() } }, Date.now() + 11 * 60_000)).result).toBe("expired");
     expect((await finish({ query: { state, error: "access_denied" } })).result).toBe("denied");
-    expect(await connectionOf(admin.id)).toBeNull();
+    expect(await mailboxRows()).toEqual([]);
+    // Defence in depth: a trip whose session's address is no longer hunza.k's.
+    expect((await finish({ user: { ...hunza, email: "someone.else@properlypr.com" }, query: { state, code: code() } })).result).toBe("not_allowed");
+    expect(await mailboxRows()).toEqual([]);
     // The real one still works.
     expect((await finish({ query: { state, code: code() } })).result).toBe("connected");
-    expect(await connectionOf(admin.id)).not.toBeNull();
+    expect(await mailboxRows()).toHaveLength(1);
   });
 
   it("says it isn't set up without the OAuth client or a public address", () => {
-    expect(startGmailConnect(sehar, { returnTo: "/x", baseUrl: null }, { client: google })).toEqual({ ok: false, redirectTo: "/x", result: "not_configured" });
-    expect(startGmailConnect(sehar, { returnTo: "/x", baseUrl: BASE }, { client: null })).toEqual({ ok: false, redirectTo: "/x", result: "not_configured" });
+    expect(startGmailConnect(hunza, { returnTo: "/x", baseUrl: null }, { client: google })).toEqual({ ok: false, redirectTo: "/x", result: "not_configured" });
+    expect(startGmailConnect(hunza, { returnTo: "/x", baseUrl: BASE }, { client: null })).toEqual({ ok: false, redirectTo: "/x", result: "not_configured" });
   });
 });
 
-// --- Sending (rules 3 and 4) -----------------------------------------------------------
+// --- Sending (rules 1, 3, 4 and 5) -------------------------------------------------------
 
 describe("sending an email", () => {
-  beforeAll(async () => {
-    if (!(await connectionOf(sehar.id))) await connect(sehar);
-    if (!(await connectionOf(admin.id))) await connect(admin);
-  });
+  beforeAll(ensureConnected);
+  beforeEach(ensureConnected);
 
-  it("sends from the rep's own address to the lead's working email, and records it on the timeline, live", async () => {
+  it("a rep sends from ProperlyPR <hunza.k@properlypr.com> with the shared token; the timeline names the rep, live", async () => {
     const { lead, name } = await makeLead({ repId: sehar.id, status: "email_requested" });
     const before = { ...(await db().select().from(leads).where(eq(leads.id, lead.id)))[0] };
     const { result, events } = await capture(() => sendLeadEmail(lead.id, draft));
-    expect(result).toMatchObject({ subject: draft.subject, toEmail: lead.workingEmail, fromEmail: "sehar@properlypr.com" });
+    expect(result).toMatchObject({ subject: draft.subject, toEmail: lead.workingEmail, fromEmail: SHARED_SENDER_EMAIL });
 
     const message = google.sent.at(-1)!;
-    expect(message.account).toBe("sehar@properlypr.com");
-    expect(message.headers.from).toBe('"Sehar" <sehar@properlypr.com>');
+    // Sent with the shared mailbox's token (Gmail sends as the token's account).
+    expect(message.account).toBe(SHARED_SENDER_EMAIL);
+    expect(message.headers.from).toBe(SHARED_SENDER_FROM);
+    // The rep's address and name are nowhere in the headers; no Reply-To.
+    expect(message.headers["reply-to"]).toBeUndefined();
+    expect(message.text).not.toContain(sehar.email);
+    expect(Object.values(message.headers).join("\n")).not.toMatch(/sehar/i);
     // A non-ASCII name goes as an RFC 2047 word; decoded, it reads as typed.
     expect(message.headers.to).toBe(`Maria López <${lead.workingEmail}>`);
     expect(message.headers.subject).toBe(draft.subject);
     expect(message.body).toBe(draft.body);
 
-    // Rule 4: who, when, the subject; Gmail's ids kept.
+    // Rule 4: the rep who sent it, when, the subject; Gmail's ids kept.
     const [row] = await sentRows(lead.id);
     expect(row).toMatchObject({ kind: "email_sent", changedById: sehar.id, source: "manual", fromStatus: "email_requested", toStatus: "email_requested" });
-    expect(parseEmailSentNote(row.note)).toEqual({ subject: draft.subject, rest: `From sehar@properlypr.com to ${lead.workingEmail}` });
+    expect(parseEmailSentNote(row.note)).toEqual({ subject: draft.subject, rest: `From ${SHARED_SENDER_EMAIL} to ${lead.workingEmail}` });
     const [stored] = await emailRows(lead.id);
-    expect(stored).toMatchObject({ historyId: row.id, sentById: sehar.id, fromEmail: "sehar@properlypr.com", toEmail: lead.workingEmail, subject: draft.subject });
+    expect(stored).toMatchObject({ historyId: row.id, sentById: sehar.id, fromEmail: SHARED_SENDER_EMAIL, toEmail: lead.workingEmail, subject: draft.subject });
     expect(stored.gmailMessageId).toMatch(/^msg-/);
     expect(stored.gmailThreadId).toBe(`thread-${stored.gmailMessageId}`);
 
@@ -559,15 +632,21 @@ describe("sending an email", () => {
     const changed = events.filter((e) => e.type === "lead.changed");
     expect(changed).toHaveLength(1);
     expect(changed[0]).toMatchObject({ lead: { id: lead.id, organizationName: name }, change: { kind: "email_sent", actorName: "Sehar" } });
-    expect((await connectionOf(sehar.id))!.lastSentAt).toBeInstanceOf(Date);
+    expect((await mailboxRows())[0].lastSentAt).toBeInstanceOf(Date);
   });
 
-  it("an admin sends from their own address too", async () => {
-    session.user = admin;
-    const { lead } = await makeLead({ repId: sehar.id });
-    await sendLeadEmail(lead.id, draft);
-    expect(google.sent.at(-1)!.headers.from).toBe('"Waleed" <waleed@properlypr.com>');
-    expect((await sentRows(lead.id))[0].changedById).toBe(admin.id);
+  it("an admin and another rep send from the same shared mailbox, never their own; each is named on the timeline", async () => {
+    for (const user of [admin, eman]) {
+      session.user = user;
+      const { lead } = await makeLead({ repId: user.role === "admin" ? sehar.id : eman.id });
+      await sendLeadEmail(lead.id, draft);
+      const message = google.sent.at(-1)!;
+      expect(message.account).toBe(SHARED_SENDER_EMAIL);
+      expect(message.headers.from).toBe(SHARED_SENDER_FROM);
+      expect(message.text).not.toContain(user.email);
+      expect((await sentRows(lead.id))[0].changedById).toBe(user.id);
+      expect((await emailRows(lead.id))[0].sentById).toBe(user.id);
+    }
   });
 
   type Case = [label: string, setup: () => Promise<{ lead: { id: string; organizationId: string } }>, error: new (...args: never[]) => Error];
@@ -627,7 +706,7 @@ describe("sending an email", () => {
   it("refuses a lead marked do not call between the first look and the lock: Gmail never sees it", async () => {
     const { lead } = await makeLead({ repId: sehar.id });
     google.expireAccessTokens();
-    await db().update(gmailConnections).set({ accessTokenExpiresAt: new Date(0) }).where(eq(gmailConnections.userId, sehar.id));
+    await db().update(sharedMailbox).set({ accessTokenExpiresAt: new Date(0) });
     // While the CRM fetches a fresh access token, someone marks the lead do not call.
     google.onRefresh = async () => {
       await db().update(leads).set({ doNotCall: true, status: "do_not_call" }).where(eq(leads.id, lead.id));
@@ -638,24 +717,33 @@ describe("sending an email", () => {
     expect(await sentRows(lead.id)).toHaveLength(0);
   });
 
-  it("without a connection: says connect, and Google is asked nothing", async () => {
-    session.user = eman;
-    await db().delete(gmailConnections).where(eq(gmailConnections.userId, eman.id));
-    const { lead } = await makeLead({ repId: eman.id });
-    const calls = google.calls.length;
-    await expect(sendLeadEmail(lead.id, draft)).rejects.toBeInstanceOf(GmailNotConnectedError);
-    expect(await sendLeadEmailAction(lead.id, draft)).toMatchObject({ ok: false, refusal: "connect" });
-    expect(google.calls.length).toBe(calls);
-    expect((await getEmailComposeInfo(lead.id)).connected).toBe(false);
+  it("while the shared mailbox isn't connected nobody can send (rule 3): the message says so, and Google is asked nothing", async () => {
+    await db().delete(sharedMailbox);
+    for (const user of [sehar, admin, hunza]) {
+      session.user = user;
+      const { lead } = await makeLead({ repId: user.id === sehar.id ? sehar.id : null });
+      const calls = google.calls.length;
+      const error = await sendLeadEmail(lead.id, draft).then(
+        () => null,
+        (e: unknown) => e as Error,
+      );
+      expect(error).toBeInstanceOf(GmailNotConnectedError);
+      expect(error?.message).toContain("hunza.k@properlypr.com is not connected");
+      expect(await sendLeadEmailAction(lead.id, draft)).toMatchObject({ ok: false, refusal: "connect" });
+      expect(google.calls.length).toBe(calls);
+      const info = await getEmailComposeInfo(lead.id);
+      expect(info).toMatchObject({ connected: false, canConnect: user.id === hunza.id, fromEmail: SHARED_SENDER_EMAIL });
+    }
   });
 
   it("refreshes an expired access token, and sends", async () => {
     const { lead } = await makeLead({ repId: sehar.id });
-    await db().update(gmailConnections).set({ accessTokenExpiresAt: new Date(Date.now() + 30_000) }).where(eq(gmailConnections.userId, sehar.id));
+    await db().update(sharedMailbox).set({ accessTokenExpiresAt: new Date(Date.now() + 30_000) });
     const refreshes = google.callsOf("refresh").length;
     await sendLeadEmail(lead.id, draft);
     expect(google.callsOf("refresh").length).toBe(refreshes + 1);
     expect(await emailRows(lead.id)).toHaveLength(1);
+    expect(google.sent.at(-1)!.account).toBe(SHARED_SENDER_EMAIL);
   });
 
   it("tries once more with a fresh token when Gmail refuses the stored one", async () => {
@@ -665,30 +753,83 @@ describe("sending an email", () => {
     expect(await emailRows(lead.id)).toHaveLength(1);
   });
 
-  it("when Google no longer accepts the permission: says connect again, forgets it, sends nothing", async () => {
-    session.user = eman;
-    await connect(eman);
-    const { lead } = await makeLead({ repId: eman.id });
-    google.revokeAll(eman.email);
-    await db().update(gmailConnections).set({ accessTokenExpiresAt: new Date(0) }).where(eq(gmailConnections.userId, eman.id));
+  it("when Google no longer accepts the permission: it is forgotten, everyone is told it is not connected, nothing is sent", async () => {
+    const { lead } = await makeLead({ repId: sehar.id });
+    google.revokeAll(SHARED_SENDER_EMAIL);
+    await db().update(sharedMailbox).set({ accessTokenExpiresAt: new Date(0) });
     const sends = google.callsOf("sendMessage").length;
-    const result = await sendLeadEmailAction(lead.id, draft);
-    expect(result).toMatchObject({ ok: false, refusal: "reconnect" });
+    const { result, events } = await capture(() => sendLeadEmailAction(lead.id, draft));
+    expect(result).toMatchObject({ ok: false, refusal: "reconnect", error: expect.stringContaining("hunza.k@properlypr.com is not connected") });
     expect(google.callsOf("sendMessage").length).toBe(sends);
-    expect(await connectionOf(eman.id)).toBeNull();
+    expect(await mailboxRows()).toEqual([]);
     expect(await sentRows(lead.id)).toHaveLength(0);
+    expect(events.filter((e) => e.type === "mailbox.changed")).toEqual([expect.objectContaining({ connected: false })]);
+    // Another rep (and an admin) now get "not connected" too, without Google being asked.
+    for (const user of [eman, admin]) {
+      session.user = user;
+      const other = await makeLead({ repId: eman.id });
+      const calls = google.calls.length;
+      expect(await sendLeadEmailAction(other.lead.id, draft)).toMatchObject({ ok: false, refusal: "connect" });
+      expect(google.calls.length).toBe(calls);
+    }
   });
 
-  it("when Gmail refuses the token twice inside the send: connect again, nothing recorded", async () => {
-    session.user = eman;
-    await connect(eman);
-    const { lead } = await makeLead({ repId: eman.id });
+  it("when Gmail refuses the token twice inside the send: forgotten, nothing recorded", async () => {
+    const { lead } = await makeLead({ repId: sehar.id });
     google.failNextSend(new GoogleApiError("unauthorized", "no", 401));
     google.failNextSend(new GoogleApiError("unauthorized", "no", 401));
     await expect(sendLeadEmail(lead.id, draft)).rejects.toBeInstanceOf(GmailReconnectError);
-    expect(await connectionOf(eman.id)).toBeNull();
+    expect(await mailboxRows()).toEqual([]);
     expect(await sentRows(lead.id)).toHaveLength(0);
     expect(await emailRows(lead.id)).toHaveLength(0);
+  });
+
+  it("forgetting without saying which permission failed deletes nothing", async () => {
+    await ensureConnected();
+    const rows = await mailboxRows();
+    const { events } = await capture(() => forgetSharedMailbox(db(), null));
+    expect(await mailboxRows()).toEqual(rows);
+    expect(events.filter((e) => e.type === "mailbox.changed")).toEqual([]);
+  });
+
+  it("a send failing on the old permission while hunza.k connects again keeps the new connection, and the next send uses it", async () => {
+    await ensureConnected();
+    const [old] = await mailboxRows();
+    const { lead } = await makeLead({ repId: sehar.id });
+    // The old permission was removed at Google; while the send refreshes it, hunza.k connects again.
+    google.revokeAll(SHARED_SENDER_EMAIL);
+    await db().update(sharedMailbox).set({ accessTokenExpiresAt: new Date(0) });
+    google.onRefresh = async () => {
+      expect((await connect(hunza)).result).toBe("connected");
+    };
+    const { result, events } = await capture(() => sendLeadEmailAction(lead.id, draft));
+    expect(result).toMatchObject({ ok: false, refusal: "reconnect" });
+    const [renewed] = await mailboxRows();
+    expect(renewed).toBeDefined();
+    expect(renewed.id).not.toBe(old.id);
+    // Nothing was forgotten, so nobody was told the mailbox is gone.
+    expect(events.filter((e) => e.type === "mailbox.changed" && !e.connected)).toEqual([]);
+    expect(await sentRows(lead.id)).toHaveLength(0);
+
+    // The next send goes through the new connection and is marked on it.
+    await sendLeadEmail(lead.id, draft);
+    expect(await emailRows(lead.id)).toHaveLength(1);
+    const [after] = await mailboxRows();
+    expect(after.id).toBe(renewed.id);
+    expect(after.lastSentAt).not.toBeNull();
+  });
+
+  it("a reconnect over the existing row gets a new id, so a send failing on the old permission can't forget it", async () => {
+    await ensureConnected();
+    const [old] = await mailboxRows();
+    // hunza.k connects again while the old row is still there (the failing send hasn't deleted it yet).
+    expect((await connect(hunza)).result).toBe("connected");
+    const [renewed] = await mailboxRows();
+    expect(renewed.id).not.toBe(old.id);
+    expect(renewed.refreshTokenEnc).not.toBe(old.refreshTokenEnc);
+    // The failed send now forgets the row it read: the new connection stays.
+    await forgetSharedMailbox(db(), old.id);
+    expect(await mailboxRows()).toEqual([renewed]);
   });
 
   it("when Gmail fails, nothing is recorded (the timeline row rolls back)", async () => {
@@ -703,9 +844,9 @@ describe("sending an email", () => {
     expect(await sentRows(lead.id)).toHaveLength(0);
     expect(await emailRows(lead.id)).toHaveLength(0);
     expect((await db().select().from(leads).where(eq(leads.id, lead.id)))[0].version).toBe(version);
-    // A timeout may have sent: the person is told to check their Sent folder.
+    // A timeout may have sent: the person is told to check the shared mailbox's Sent folder.
     google.failNextSend(new GoogleApiError("timeout", "slow"));
-    expect(await sendLeadEmailAction(lead.id, draft)).toMatchObject({ ok: false, error: expect.stringContaining("Sent folder") });
+    expect(await sendLeadEmailAction(lead.id, draft)).toMatchObject({ ok: false, error: expect.stringContaining(`Sent folder of ${SHARED_SENDER_EMAIL}`) });
   });
 
   it("refuses an empty draft before anything else", async () => {
@@ -715,16 +856,17 @@ describe("sending an email", () => {
     expect(google.calls.length).toBe(calls);
   });
 
-  it("the compose panel's info: fixed from and to, connected, and the refusal it would get", async () => {
+  it("the compose panel's info: From fixed to the shared sender, To fixed, connected, and the refusal it would get", async () => {
     const { lead } = await makeLead({ repId: sehar.id });
     expect(await getEmailComposeInfo(lead.id)).toEqual({
       leadId: lead.id,
       organizationName: expect.any(String),
       toName: "Maria López",
       toEmail: lead.workingEmail,
-      fromName: "Sehar",
-      fromEmail: "sehar@properlypr.com",
+      fromName: "ProperlyPR",
+      fromEmail: "hunza.k@properlypr.com",
       connected: true,
+      canConnect: false,
       blocked: null,
     });
     const { lead: dne } = await makeLead({ doNotEmail: true });
@@ -732,44 +874,80 @@ describe("sending an email", () => {
   });
 });
 
-// --- Admin view and disconnect (rule 5) --------------------------------------------------
+// --- Settings and disconnect (rules 2 and 3) ---------------------------------------------
 
-describe("who has connected, and disconnecting", () => {
-  it("admins see on Settings → Users who has connected", async () => {
+describe("the shared mailbox on Settings, and disconnecting", () => {
+  beforeEach(ensureConnected);
+
+  it("everyone can read its state; only hunza.k may connect it; Settings → Users has no per-person Gmail state", async () => {
+    for (const user of [sehar, admin]) {
+      session.user = user;
+      expect(await getSharedMailbox()).toMatchObject({ connected: true, email: SHARED_SENDER_EMAIL, from: SHARED_SENDER_FROM, canConnect: false });
+    }
+    session.user = hunza;
+    expect((await getSharedMailbox()).canConnect).toBe(true);
     session.user = admin;
-    if (!(await connectionOf(sehar.id))) await connect(sehar);
-    await db().delete(gmailConnections).where(eq(gmailConnections.userId, eman.id));
     const overview = await getUsersOverview();
-    const row = (email: string) => overview.team.find((u) => u.email === email)!;
-    expect(row("sehar@properlypr.com").gmailConnectedAt).toEqual(expect.any(String));
-    expect(row("eman@properlypr.com").gmailConnectedAt).toBeNull();
+    for (const row of overview.team) expect(Object.keys(row)).not.toContain("gmailConnectedAt");
   });
 
-  it("a rep disconnects: the CRM forgets the token and revokes it at Google", async () => {
-    session.user = sehar;
-    const row = await connectionOf(sehar.id);
-    const refreshToken = decryptToken(row!.refreshTokenEnc, sehar.id);
-    expect((await getMyGmailConnection()).connected).toBe(true);
-    expect(await disconnectGmail({ client: google })).toEqual({ wasConnected: true, revoked: true });
-    expect(await connectionOf(sehar.id)).toBeNull();
+  it("nobody but hunza.k can disconnect it, admins included", async () => {
+    for (const user of [admin, sehar]) {
+      session.user = user;
+      await expect(disconnectSharedMailbox({ client: google })).rejects.toBeInstanceOf(ForbiddenError);
+      expect(await disconnectSharedMailboxAction()).toMatchObject({ ok: false, error: expect.stringContaining("Only hunza.k@properlypr.com") });
+    }
+    expect(await mailboxRows()).toHaveLength(1);
+  });
+
+  it("hunza.k disconnects: forgotten, revoked at Google, everyone told live, and every send then says not connected", async () => {
+    session.user = hunza;
+    const [row] = await mailboxRows();
+    const refreshToken = decryptToken(row.refreshTokenEnc, TOKEN_CONTEXT);
+    const { result, events } = await capture(() => disconnectSharedMailbox({ client: google }));
+    expect(result).toEqual({ wasConnected: true, revoked: true });
+    expect(await mailboxRows()).toEqual([]);
     expect(google.callsOf("revoke").at(-1)!.args).toEqual([refreshToken]);
     expect(google.grants.find((g) => g.refreshToken === refreshToken)!.revoked).toBe(true);
-    expect(await getMyGmailConnection()).toEqual({ connected: false, email: "sehar@properlypr.com", connectedAt: null, lastSentAt: null });
-    // The next send asks to connect again.
+    expect(events.filter((e) => e.type === "mailbox.changed")).toEqual([expect.objectContaining({ connected: false })]);
+    session.user = sehar;
+    expect(await getSharedMailbox()).toMatchObject({ connected: false, connectedAt: null, lastSentAt: null });
     const { lead } = await makeLead({ repId: sehar.id });
     expect(await sendLeadEmailAction(lead.id, draft)).toMatchObject({ ok: false, refusal: "connect" });
   });
 
   it("a stored token is useless with the database alone (another server key can't read it)", async () => {
-    await connect(sehar);
-    const row = await connectionOf(sehar.id);
-    expect(() => decryptToken(row!.refreshTokenEnc, sehar.id, { AUTH_SECRET: "another-servers-secret" })).toThrow(TokenDecryptError);
+    const [row] = await mailboxRows();
+    expect(() => decryptToken(row.refreshTokenEnc, TOKEN_CONTEXT, { AUTH_SECRET: "another-servers-secret" })).toThrow(TokenDecryptError);
+  });
+
+  it("a stored token this server can't read any more: forgotten, and nobody can send until hunza.k connects again", async () => {
+    await db().update(sharedMailbox).set({ refreshTokenEnc: encryptToken("x", "another-context"), accessTokenExpiresAt: new Date(0) });
+    const { lead } = await makeLead({ repId: sehar.id });
+    expect(await sendLeadEmailAction(lead.id, draft)).toMatchObject({ ok: false, refusal: "reconnect", error: expect.stringContaining("is not connected") });
+    expect(await mailboxRows()).toEqual([]);
   });
 });
 
-// --- Rule 1: no mailto: anywhere ---------------------------------------------------------
+// --- The live event (rule 3: open compose panels learn at once) ---------------------------
 
-describe("rule 1: no mailto: links", () => {
+describe("mailbox.changed", () => {
+  it("reaches every viewer, rep or admin, and crosses server instances as it is", async () => {
+    const event = { type: "mailbox.changed" as const, id: "m1", connected: false };
+    for (const viewer of [{ id: sehar.id, role: "rep" as const }, { id: admin.id, role: "admin" as const }]) {
+      expect(eventForViewer(event, viewer)).toEqual({ type: "mailbox.changed", id: "m1", connected: false });
+    }
+    const envelope = toEnvelope(event, "instance-a");
+    const decoded = decodeEnvelope(encodeEnvelope(envelope));
+    expect(decoded).toEqual({ v: 1, type: "mailbox.changed", id: "m1", origin: "instance-a", connected: false });
+    expect(await rehydrateEvent(db(), decoded!)).toEqual(event);
+    expect(decodeEnvelope(JSON.stringify({ ...envelope, connected: "yes" }))).toBeNull();
+  });
+});
+
+// --- No mailto: anywhere -----------------------------------------------------------------
+
+describe("rule 1 of email.md: no mailto: links", () => {
   function files(dir: string): string[] {
     return readdirSync(dir).flatMap((name) => {
       const full = path.join(dir, name);

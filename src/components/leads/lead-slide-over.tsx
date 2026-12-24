@@ -231,7 +231,7 @@ function LeadRecord({
             {lead.workingEmail ? (
               <span className="flex flex-wrap items-center justify-between gap-2">
                 <span className="break-all">{lead.workingEmail}</span>
-                {/* Unit 2.10: the CRM's own compose panel (the rep's Gmail); none for leads that may not be emailed. */}
+                {/* Unit 2.10: the CRM's own compose panel (from the shared mailbox, unit 2.15); none for leads that may not be emailed. */}
                 <EmailButton lead={lead} />
               </span>
             ) : (

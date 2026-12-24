@@ -90,6 +90,9 @@ export async function rehydrateEvent(db: Database, envelope: Envelope): Promise<
     case "notification.changed":
       // Unit 3.2a: those people's streams recount their bell (the stream reads it).
       return { type: "notification.changed", id: envelope.id, userIds: envelope.userIds };
+    case "mailbox.changed":
+      // Unit 2.15: whether anyone can send now; nothing to re-read.
+      return { type: "mailbox.changed", id: envelope.id, connected: envelope.connected };
     case "lead.changed": {
       const trashed = envelope.trashed === true;
       const lead = await loadSummary(db, envelope.leadId, { includeDeleted: trashed });

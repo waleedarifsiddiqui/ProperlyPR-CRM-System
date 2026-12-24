@@ -11,7 +11,8 @@ import {
 import { crmPublicUrl } from "./public-url";
 
 /**
- * The two HTTP ends of the Gmail connect trip (unit 2.10; the logic is in
+ * The two HTTP ends of the shared mailbox's connect trip (units 2.10 and
+ * 2.15; the logic, including "only hunza.k@properlypr.com", is in
  * src/server/gmail-connect.ts):
  *  - `GET /api/gmail/connect?returnTo=/organizations/…` (src/app/api/gmail/connect)
  *    sets the encrypted trip cookie and sends the browser to Google;

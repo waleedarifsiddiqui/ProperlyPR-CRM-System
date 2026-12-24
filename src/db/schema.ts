@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { SHARED_SENDER_EMAIL } from "../lib/shared-sender";
 import { LEAD_STATUSES, type LeadStatus } from "../lib/status-values";
 import {
   bigint,
@@ -879,24 +880,25 @@ export const outreachRemovals = pgTable(
 );
 
 /**
- * Unit 2.10: a rep's permission for the CRM to send email from their own
- * Google Workspace mailbox (the `gmail.send` scope, granted once, the first
- * time they send; docs/done/email.md rule 5). One row per person. The tokens
- * are encrypted at rest (AES-256-GCM with a key derived from `AUTH_SECRET`,
- * src/server/token-crypto.ts) and bound to the user's id, so neither the
- * database alone nor a row copied to another user gives a usable token.
- * `googleEmail` is the account Google confirmed when the permission was
- * given, which must be the address the person signs in with. Disconnecting
- * deletes the row (and revokes the permission at Google).
+ * Unit 2.15 (docs/done/shared-sender.md rule 2): the CRM's one shared Gmail
+ * permission, for hunza.k@properlypr.com only (`SHARED_SENDER_EMAIL`). Every
+ * email the CRM sends uses it, whoever writes the email. It replaces unit
+ * 2.10's per-rep `gmail_connections` (migration 0025 drops that table and
+ * its rows).
+ *
+ * At most one row: `google_email` must be that address (a check constraint)
+ * and is unique. Not tied to a user row, so it outlives any CRM account;
+ * `connectedById` only says who connected it. The tokens are encrypted at
+ * rest (AES-256-GCM with a key derived from `AUTH_SECRET`,
+ * src/server/token-crypto.ts), bound to the shared mailbox's own context, so
+ * the database alone gives no usable token. Disconnecting deletes the row
+ * (and revokes the permission at Google).
  */
-export const gmailConnections = pgTable(
-  "gmail_connections",
+export const sharedMailbox = pgTable(
+  "shared_mailbox",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    userId: uuid("user_id")
-      .notNull()
-      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
-    /** The Google account that gave the permission (lowercase; always the user's own address). */
+    /** The Google account that gave the permission: always hunza.k@properlypr.com. */
     googleEmail: text("google_email").notNull(),
     /** Google's stable id for that account (the ID token's `sub`). */
     googleSub: text("google_sub").notNull(),
@@ -908,24 +910,25 @@ export const gmailConnections = pgTable(
     accessTokenEnc: text("access_token_enc"),
     accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
     connectedAt: timestamp("connected_at", { withTimezone: true }).notNull().defaultNow(),
+    /** The CRM user who connected it (signed in as hunza.k@properlypr.com). */
+    connectedById: uuid("connected_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     lastSentAt: timestamp("last_sent_at", { withTimezone: true }),
     ...timestamps,
   },
   (table) => [
-    uniqueIndex("gmail_connections_user_unique").on(table.userId),
-    // Defence in depth for done rules email.md 2 and all-features.md 1.
-    check(
-      "gmail_connections_email_properlypr",
-      sql`${table.googleEmail} = lower(${table.googleEmail}) AND ${table.googleEmail} LIKE ${sql.raw(`'%@${ALLOWED_EMAIL_DOMAIN}'`)}`,
-    ),
+    // One shared permission: the address is fixed and unique, so there is never a second row.
+    uniqueIndex("shared_mailbox_one").on(table.googleEmail),
+    check("shared_mailbox_address", sql`${table.googleEmail} = ${sql.raw(`'${SHARED_SENDER_EMAIL}'`)}`),
   ],
 );
 
 /**
- * Unit 2.10: an email sent to a lead from the CRM through the sender's own
- * Gmail (docs/done/email.md rule 4). The timeline row (`email_sent`) says who,
- * when and the subject; this keeps Gmail's ids for replies later (unit 2.9
- * and after). The body isn't kept: the copy is in the sender's Sent folder.
+ * Unit 2.10: an email sent to a lead from the CRM (docs/done/email.md rule 4).
+ * The timeline row (`email_sent`) says who, when and the subject; this keeps
+ * Gmail's ids for replies later (unit 2.9 and after). `sentById` is the rep
+ * who wrote and sent it; since unit 2.15 `fromEmail` is always the shared
+ * mailbox (hunza.k@properlypr.com; rows from before keep the rep's address).
+ * The body isn't kept: the copy is in the sending mailbox's Sent folder.
  */
 export const leadEmails = pgTable(
   "lead_emails",
@@ -1194,7 +1197,7 @@ export type Notification = typeof notifications.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
 export type OutreachLogRow = typeof outreachLog.$inferSelect;
 export type LeadEmailMessage = typeof leadEmailMessages.$inferSelect;
-export type GmailConnection = typeof gmailConnections.$inferSelect;
+export type SharedMailbox = typeof sharedMailbox.$inferSelect;
 export type LeadEmail = typeof leadEmails.$inferSelect;
 export type InstantlyCampaignRep = typeof instantlyCampaignReps.$inferSelect;
 export type LeadCampaign = typeof leadCampaigns.$inferSelect;

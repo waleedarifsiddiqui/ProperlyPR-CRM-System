@@ -1,12 +1,18 @@
+import { SHARED_SENDER_FROM } from "@/lib/shared-sender";
+
 /**
  * The email the CRM hands to Gmail (unit 2.10): an RFC 5322 (2822) message,
  * plain text in UTF-8, base64url-encoded as Gmail's `users.messages.send`
  * wants it in `raw` (https://developers.google.com/gmail/api/guides/sending).
  *
- * Only what the compose panel has: From (the sender's own address), To (the
- * lead's working email), Subject, Date and the body. No attachments, no HTML,
- * no other headers. Gmail adds the Message-ID and files a copy in the
- * sender's Sent folder.
+ * Only what the compose panel has: From, To (the lead's working email, or
+ * the dock's address), Subject, Date and the body. No attachments, no HTML,
+ * no Reply-To, Cc, Bcc or other headers. Gmail adds the Message-ID and files
+ * a copy in the sending mailbox's Sent folder.
+ *
+ * From is not an input (unit 2.15, docs/done/shared-sender.md rule 1): it is
+ * always `ProperlyPR <hunza.k@properlypr.com>` (`SHARED_SENDER_FROM`),
+ * whoever writes the email, so no rep's name or address can reach a message.
  *
  * Header injection: names and the subject are put on one line (every
  * control character, CR and LF included, becomes a space) and non-ASCII text
@@ -15,8 +21,6 @@
  */
 
 export interface OutgoingEmail {
-  fromName: string | null;
-  fromEmail: string;
   toName: string | null;
   toEmail: string;
   subject: string;
@@ -26,14 +30,10 @@ export interface OutgoingEmail {
   date?: Date;
 }
 
-/** Thrown when an address can't go into a message (it isn't a plain email address). */
+/** Thrown when the To address can't go into a message (it isn't a plain email address). */
 export class InvalidAddressError extends Error {
-  constructor(readonly which: "from" | "to") {
-    super(
-      which === "to"
-        ? "The lead's working email doesn't look like an email address. Fix it on the record first."
-        : "Your address can't be used to send.",
-    );
+  constructor(readonly which: "to" = "to") {
+    super("The lead's working email doesn't look like an email address. Fix it on the record first.");
     this.name = "InvalidAddressError";
   }
 }
@@ -83,9 +83,9 @@ function headerText(text: string): string {
 }
 
 /** `Name <address>`, or just `<address>` with no name. */
-function mailbox(name: string | null, address: string, which: "from" | "to"): string {
+function mailbox(name: string | null, address: string): string {
   const clean = address.trim();
-  if (!isPlainAddress(clean)) throw new InvalidAddressError(which);
+  if (!isPlainAddress(clean)) throw new InvalidAddressError("to");
   const display = oneLine(name ?? "").slice(0, 100);
   if (!display) return `<${clean}>`;
   const shown = PRINTABLE_ASCII.test(display) ? `"${display.replace(/["\\]/g, "\\$&")}"` : encodedWords(display);
@@ -115,8 +115,9 @@ function base64Lines(text: string): string {
 export function buildMessage(email: OutgoingEmail): string {
   const body = email.body.replace(/\r\n?/g, "\n").replace(/\n/g, "\r\n");
   const headers = [
-    `From: ${mailbox(email.fromName, email.fromEmail, "from")}`,
-    `To: ${mailbox(email.toName, email.toEmail, "to")}`,
+    // Rule 1 of shared-sender.md: always the shared mailbox, as a fixed line (a plain atom name and a plain address).
+    `From: ${SHARED_SENDER_FROM}`,
+    `To: ${mailbox(email.toName, email.toEmail)}`,
     `Subject: ${headerText(email.subject)}`,
     `Date: ${rfc5322Date(email.date ?? new Date())}`,
     "MIME-Version: 1.0",

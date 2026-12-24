@@ -8,7 +8,7 @@ import { replyOwnText } from "./instantly-events";
  *
  * A reply to a campaign thread is answered through Instantly, from the
  * campaign's own mailbox (user decision 2026-12-20: "sure"); individual email
- * is the rep's own Gmail (unit 2.10). Nothing here sends anything.
+ * goes from the CRM's shared mailbox (units 2.10 and 2.15). Nothing here sends anything.
  */
 
 /** Messages a conversation shows at most (the newest). */

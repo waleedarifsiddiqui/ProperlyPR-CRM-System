@@ -3,7 +3,10 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { UsersManager } from "@/components/settings/users-manager";
 import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
+import { SHARED_SENDER_NOT_CONNECTED } from "@/lib/shared-sender";
+import { formatEasternMoment } from "@/lib/time";
 import { requireUser } from "@/server/auth";
+import { getSharedMailbox } from "@/server/gmail-connect";
 import { getUsersOverview } from "@/server/user-admin";
 
 export const metadata: Metadata = {
@@ -31,11 +34,28 @@ export default function UsersPage() {
 async function UsersContent() {
   const user = await requireUser();
   if (user.role !== "admin") return <AdminsOnly />;
-  const overview = await getUsersOverview();
+  const [overview, mailbox] = await Promise.all([getUsersOverview(), getSharedMailbox()]);
   return (
     <>
       <Breadcrumb />
       <PageHeader title="Users" description={DESCRIPTION} />
+      {/* Unit 2.15: nobody connects their own Gmail any more; the one shared mailbox, once. */}
+      <p
+        className="mt-4 rounded-chip bg-sheet px-4 py-2 text-sm leading-snug wrap-break-word"
+        data-shared-mailbox={mailbox.connected ? "connected" : "not-connected"}
+      >
+        {mailbox.connected ? (
+          <>
+            Every email from the CRM goes out from <span className="font-semibold break-all">{mailbox.from}</span>: connected
+            {mailbox.connectedAt ? ` ${formatEasternMoment(mailbox.connectedAt)}` : ""}.
+          </>
+        ) : (
+          <>
+            <span className="font-semibold text-stop">{SHARED_SENDER_NOT_CONNECTED}.</span> Nobody can send email from the CRM until{" "}
+            {mailbox.email} connects it on Settings.
+          </>
+        )}
+      </p>
       <div className="mt-6">
         <UsersManager overview={overview} />
       </div>

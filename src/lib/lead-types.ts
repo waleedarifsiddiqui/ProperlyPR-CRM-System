@@ -319,4 +319,14 @@ export type ClientEvent =
       id: string;
       summary: NotificationSummary;
       snapshot?: boolean;
+    }
+  | {
+      /**
+       * The shared mailbox (hunza.k@properlypr.com, unit 2.15) was connected,
+       * disconnected or forgotten. Open compose panels say at once whether
+       * anyone can send; Settings re-reads its state.
+       */
+      type: "mailbox.changed";
+      id: string;
+      connected: boolean;
     };

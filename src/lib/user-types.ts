@@ -33,11 +33,6 @@ export interface AdminUserRow {
   disabledReason: string | null;
   /** Whether this row is the admin looking at the page. */
   isYou: boolean;
-  /**
-   * Unit 2.10: ISO instant they let the CRM send email from their Gmail
-   * (docs/done/email.md rule 5), or null when not connected.
-   */
-  gmailConnectedAt: string | null;
 }
 
 /** One line of the Users page history. */

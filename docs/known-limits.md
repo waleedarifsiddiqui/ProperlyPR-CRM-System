@@ -60,6 +60,8 @@ Same-instant races (two people acting on the same number within the same second)
 | Item | From |
 | --- | --- |
 | Two leads sharing a number marked do-not-call at the same moment can deadlock; a CSV import and a manual mark at the same moment can do the same. | 2.4b, 2.4d |
+| Shared sender: if a send fails on the old permission in the same moment hunza.k connects again, the CRM keeps the new connection, but that rep's open panel shows "not connected" until it is closed and opened again. | 2.15 |
+| Shared sender: when Gmail refuses a token and the send retries with a fresh one, the retry updates the single `shared_mailbox` row inside that lead's transaction, so other reps' sends wait for it to finish before they commit (at most Gmail's 15-second timeout). This happens only on the retry path. | 2.15 |
 | A lead's phone changed to a do-not-call lead's number at the same moment that lead is marked can leave it without a Review item (same window as 2.3c's phone checks). | 2.4b |
 | Another lead with the same address marked do-not-email at the same moment as an add to a campaign is not locked by it; the unsubscribe follow-up cleans up. | 2.8 |
 | Two admins connecting Instantly webhooks at once (the loser deletes its own webhook; untested on real Postgres). | 2.7 |
@@ -127,6 +129,11 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | Notifications: cross-instance delivery of `notification.changed` over real Postgres LISTEN/NOTIFY (envelope encoding, validation and rehydration unit-tested); migration 0024 on real Postgres (applied on PGlite only); Safari, Firefox and real phones (only Chromium ran). | 3.2a |
 | Notifications not built yet (unit 3.2b): the past-due notification at the Eastern rollover (rule 1(c)) and deleting read notifications after 30 days (rule 5's retention half). The table is ready for both (the `lead_overdue` kind, its once-per-lead index and the `read_at` index), but no job writes or deletes rows yet, so read notifications are kept for now. | 3.2a |
 | Notifications: during the deploy that brings 3.2a, assignments and Review items written through the old instance notify nobody. | 3.2a |
+| Shared sender: built and tested against the fake Google only. Not yet seen for real: Google's consent for hunza.k@properlypr.com, a send arriving as `ProperlyPR <hunza.k@properlypr.com>` (Gmail may rewrite the display name if the account's own "Send mail as" name differs), the copy in hunza.k's Sent folder and replies reaching hunza.k's inbox; `mailbox.changed` across two instances over real Postgres (envelope unit-tested); migration 0025 on real Postgres (applied on PGlite only). Steps in `docs/deployment.md`, "Shared sender (unit 2.15)". | 2.15 |
+| Shared sender: from the release until hunza.k@properlypr.com presses Connect on production, nobody can send email from the CRM. | 2.15 |
+| Shared sender: the reps' 2.10 Google grants are deleted in the CRM but not revoked at Google (a migration can't); each rep can remove the CRM at myaccount.google.com/permissions. | 2.15 |
+| Shared sender: Gmail's sending limit (about 2,000 a day for one Workspace user) is now shared by the whole team, and a Gmail suspension or a policy change on hunza.k's account stops everyone sending. | 2.15 |
+| Shared sender: "last email" on the Settings card restarts when hunza.k reconnects; per-rep history is unaffected (the timeline and `lead_emails` keep it). | 2.15 |
 
 ## Tooling
 

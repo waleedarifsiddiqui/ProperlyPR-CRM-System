@@ -45,7 +45,7 @@ export async function dockComposeInfoAction(): Promise<ActionResult<ComposeInfo>
   }
 }
 
-/** The dock's Send: one email to a typed address, from the person's own Gmail. */
+/** The dock's Send: one email to a typed address, from the shared mailbox (hunza.k@properlypr.com). */
 export async function sendDockEmailAction(input: {
   to: string;
   leadId?: string | null;

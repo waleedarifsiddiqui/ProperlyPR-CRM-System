@@ -1,6 +1,6 @@
 import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { leadEmails, leadStatusHistory, leads, organizations, outreachLog, reviewItems } from "@/db/schema";
+import { leadEmails, leadStatusHistory, leads, organizations, outreachLog, reviewItems, sharedMailbox } from "@/db/schema";
 import { seedDatabase } from "@/db/seed-data";
 import { sendDockEmailAction, startDockCallAction } from "@/app/actions/dock";
 import { DOCK_REFUSALS, dockPhoneDigits, parseAddressInput, parseDialInput } from "@/lib/dock";
@@ -15,11 +15,13 @@ import {
   InvalidInputError,
   OutreachPausedError,
 } from "@/server/errors";
-import { finishGmailConnect, GmailNotConnectedError, startGmailConnect } from "@/server/gmail-connect";
+import { SHARED_SENDER_EMAIL, SHARED_SENDER_FROM } from "@/lib/shared-sender";
+import { GmailNotConnectedError } from "@/server/gmail-connect";
 import { setGoogleClientForTests } from "@/server/google-api";
 import { createFakeGoogle, type FakeGoogle } from "../helpers/fake-google";
 import { setupTestDb } from "../helpers/db";
 import { userByEmail, type TestSession } from "../helpers/session";
+import { connectSharedMailbox, sharedSenderUser } from "../helpers/shared-mailbox";
 
 /**
  * Unit 2.14: the always-on dock for calling and email (docs/done/dock.md),
@@ -37,7 +39,9 @@ import { userByEmail, type TestSession } from "../helpers/session";
  * - Rule 4: a value matching a lead takes that lead's own path (timeline
  *   row, the 2.11 claim, `lead_emails`); one matching nothing is saved to the
  *   person's own history, which a rep sees alone and an admin sees whole.
- * - Rule 5: email from the dock goes only through the person's own Gmail.
+ * - Rule 5, as superseded by shared-sender.md (unit 2.15): email from the
+ *   dock goes only from the shared mailbox, `ProperlyPR <hunza.k@properlypr.com>`,
+ *   and the person's own history still names them.
  */
 
 const session = vi.hoisted(() => ({ user: null, db: null }) as TestSession);
@@ -141,15 +145,9 @@ async function logRows() {
   return db().select().from(outreachLog);
 }
 
-async function connect(user: User) {
-  const started = startGmailConnect(user, { returnTo: "/today", baseUrl: "https://crm.example.com" }, { client: google });
-  if (!started.ok) throw new Error("didn't start");
-  const state = new URL(started.url).searchParams.get("state")!;
-  const code = google.consent(user.email);
-  const done = await finishGmailConnect(
-    { user, sealed: started.cookie, query: new URLSearchParams({ state, code, scope: "x" }) },
-    { client: google, db: db() },
-  );
+/** Unit 2.15: the one shared mailbox, connected by hunza.k. */
+async function connectShared() {
+  const done = await connectSharedMailbox(db(), google, await sharedSenderUser(db()));
   expect(done.result).toBe("connected");
 }
 
@@ -186,8 +184,7 @@ beforeAll(async () => {
   eman = await userByEmail(db(), "eman@properlypr.com");
   google = createFakeGoogle();
   setGoogleClientForTests(() => google);
-  await connect(sehar);
-  await connect(admin);
+  await connectShared();
 });
 
 afterAll(() => {
@@ -434,47 +431,73 @@ describe("email from the dock", () => {
     });
   });
 
-  it("a lead's address takes the record's path: lead_emails, the timeline row, the rep's own Gmail (rules 4 and 5)", async () => {
+  it("a lead's address takes the record's path: lead_emails, the timeline row naming the rep, the shared mailbox (rule 4; shared-sender 1)", async () => {
     const lead = await makeLead({ repId: sehar.id });
     const sentBefore = google.sent.length;
     const result = await sendDockEmail({ to: ` ${lead.lead.workingEmail!.toUpperCase()}`, ...draft });
-    expect(result).toMatchObject({ toEmail: lead.lead.workingEmail, fromEmail: sehar.email, matched: { leadId: lead.lead.id, organizationName: lead.name } });
+    expect(result).toMatchObject({ toEmail: lead.lead.workingEmail, fromEmail: SHARED_SENDER_EMAIL, matched: { leadId: lead.lead.id, organizationName: lead.name } });
     const [row] = await history(lead.lead.id);
     expect(row).toMatchObject({ kind: "email_sent", changedById: sehar.id });
     expect(row.note).toContain(draft.subject);
-    expect(await db().select().from(leadEmails).where(eq(leadEmails.leadId, lead.lead.id))).toHaveLength(1);
+    const [stored] = await db().select().from(leadEmails).where(eq(leadEmails.leadId, lead.lead.id));
+    expect(stored).toMatchObject({ sentById: sehar.id, fromEmail: SHARED_SENDER_EMAIL });
     expect(google.sent.length).toBe(sentBefore + 1);
     const sent = google.sent.at(-1)!;
-    expect(sent.account).toBe(sehar.email);
-    expect(sent.headers.from).toContain(sehar.email);
+    expect(sent.account).toBe(SHARED_SENDER_EMAIL);
+    expect(sent.headers.from).toBe(SHARED_SENDER_FROM);
+    expect(sent.text).not.toContain(sehar.email);
     expect(sent.headers.to).toContain(lead.lead.workingEmail!);
     expect((await logRows()).filter((r) => r.email === lead.lead.workingEmail)).toEqual([]);
   });
 
-  it("an address no lead has goes from the person's own Gmail and is saved to their history (rules 4 and 5)", async () => {
+  it("an address no lead has goes from the shared mailbox and is saved to the rep's own history (rule 4; shared-sender 1 and 4)", async () => {
     const to = `${unique("friend")}@elsewhere.example.com`;
     const historyBefore = (await db().select().from(leadStatusHistory)).length;
     const result = await sendDockEmail({ to: to.toUpperCase(), ...draft });
-    expect(result).toMatchObject({ toEmail: to, fromEmail: sehar.email, subject: draft.subject, matched: null });
+    expect(result).toMatchObject({ toEmail: to, fromEmail: SHARED_SENDER_EMAIL, subject: draft.subject, matched: null });
     const sent = google.sent.at(-1)!;
-    expect(sent.account).toBe(sehar.email);
-    expect(sent.headers.from).toContain(sehar.email);
+    expect(sent.account).toBe(SHARED_SENDER_EMAIL);
+    expect(sent.headers.from).toBe(SHARED_SENDER_FROM);
+    expect(sent.headers["reply-to"]).toBeUndefined();
+    expect(sent.text).not.toContain(sehar.email);
     expect(sent.headers.to).toBe(`<${to}>`);
     expect(sent.headers.subject).toBe(draft.subject);
     expect((await db().select().from(leadStatusHistory)).length).toBe(historyBefore);
     const rows = (await logRows()).filter((r) => r.email === to);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ channel: "email", userId: sehar.id, subject: draft.subject, phone: null });
+    expect(rows[0]).toMatchObject({ channel: "email", userId: sehar.id, userEmail: sehar.email, subject: draft.subject, phone: null });
     expect(rows[0].gmailMessageId).toBeTruthy();
+    // The rep's own history names them.
+    const mine = (await listOutreachLog()).find((r) => r.email === to);
+    expect(mine).toMatchObject({ mine: true, channel: "email" });
     // Nothing but Google's own client was used (no Instantly, no other HTTP).
     expect(noFetch).not.toHaveBeenCalled();
   });
 
-  it("without a Gmail connection it asks to connect and sends nothing", async () => {
+  it("another rep sends from the same shared mailbox, never their own", async () => {
     session.user = eman;
     const to = `${unique("friend")}@elsewhere.example.com`;
-    await expectRefused(() => sendDockEmail({ to, ...draft }), GmailNotConnectedError);
-    expect(await sendDockEmailAction({ to, ...draft })).toMatchObject({ ok: false, refusal: "connect" });
+    await sendDockEmail({ to, ...draft });
+    const sent = google.sent.at(-1)!;
+    expect(sent.account).toBe(SHARED_SENDER_EMAIL);
+    expect(sent.headers.from).toBe(SHARED_SENDER_FROM);
+    expect(sent.text).not.toContain(eman.email);
+  });
+
+  it("while the shared mailbox isn't connected nobody can send, and nothing is sent", async () => {
+    const saved = await db().select().from(sharedMailbox);
+    await db().delete(sharedMailbox);
+    try {
+      for (const user of [sehar, eman, admin]) {
+        session.user = user;
+        const to = `${unique("friend")}@elsewhere.example.com`;
+        const error = await expectRefused(() => sendDockEmail({ to, ...draft }), GmailNotConnectedError);
+        expect(error.message).toContain("hunza.k@properlypr.com is not connected");
+        expect(await sendDockEmailAction({ to, ...draft })).toMatchObject({ ok: false, refusal: "connect" });
+      }
+    } finally {
+      await db().insert(sharedMailbox).values(saved);
+    }
   });
 });
 

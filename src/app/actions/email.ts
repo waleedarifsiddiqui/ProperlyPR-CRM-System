@@ -2,22 +2,22 @@
 
 import { refresh } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
-import type { ComposeInfo, GmailConnectionView, SendEmailResult } from "@/lib/email";
+import type { ComposeInfo, SendEmailResult, SharedMailboxView } from "@/lib/email";
 import type { ActionResult } from "@/lib/lead-types";
 import { getEmailComposeInfo, sendLeadEmail } from "@/server/email";
 import { isExpectedError } from "@/server/errors";
-import { disconnectGmail, getMyGmailConnection, GmailNotConnectedError, GmailReconnectError } from "@/server/gmail-connect";
+import { disconnectSharedMailbox, getSharedMailbox, GmailNotConnectedError, GmailReconnectError } from "@/server/gmail-connect";
 import { GoogleApiError } from "@/server/google-api";
 
 /**
- * Server Actions for email from the CRM (unit 2.10). Thin wrappers: the
- * server functions run `requireUser()`, the visibility check and, for
+ * Server Actions for email from the CRM (units 2.10 and 2.15). Thin wrappers:
+ * the server functions run `requireUser()`, the visibility check and, for
  * sending, the email guard under the lead's lock (do-not-call, paused, Trash,
  * do-not-email, Email allowed = No and unsubscribed addresses are refused
  * before Gmail is asked anything; docs/done/email.md rule 3), so calling
  * these directly can't get round them. Refusals come back with their
- * message; "connect" and "reconnect" tell the compose panel to offer the
- * Google step.
+ * message; "connect" and "reconnect" tell the compose panel that the shared
+ * mailbox (hunza.k@properlypr.com) is not connected.
  */
 
 /** What the compose panel shows when it opens. Reads only. */
@@ -32,7 +32,7 @@ export async function emailComposeInfoAction(leadId: string): Promise<ActionResu
   }
 }
 
-/** Sends one email to the lead from the person's own Gmail. */
+/** Sends one email to the lead from the shared mailbox. */
 export async function sendLeadEmailAction(leadId: string, draft: { subject: string; body: string }): Promise<SendEmailResult> {
   try {
     const data = await sendLeadEmail(leadId, draft);
@@ -49,25 +49,26 @@ export async function sendLeadEmailAction(leadId: string, draft: { subject: stri
   }
 }
 
-/** The person's own connection (Settings). */
-export async function myGmailConnectionAction(): Promise<ActionResult<GmailConnectionView>> {
+/** The shared mailbox's state (Settings; everyone may read it). */
+export async function sharedMailboxAction(): Promise<ActionResult<SharedMailboxView>> {
   try {
-    return { ok: true, data: await getMyGmailConnection() };
+    return { ok: true, data: await getSharedMailbox() };
   } catch (error) {
     unstable_rethrow(error);
-    return { ok: false, error: "Your Gmail connection couldn't be read. Try again." };
+    return { ok: false, error: "The CRM's mailbox couldn't be read. Try again." };
   }
 }
 
-/** Disconnect: the CRM forgets the permission and revokes it at Google. */
-export async function disconnectGmailAction(): Promise<ActionResult<{ revoked: boolean }>> {
+/** Disconnect (hunza.k only): the CRM forgets the shared permission and revokes it at Google. */
+export async function disconnectSharedMailboxAction(): Promise<ActionResult<{ revoked: boolean }>> {
   try {
-    const { revoked } = await disconnectGmail();
+    const { revoked } = await disconnectSharedMailbox();
     refresh();
     return { ok: true, data: { revoked } };
   } catch (error) {
     unstable_rethrow(error);
-    console.error("Disconnecting Gmail failed", error instanceof Error ? error.name : "error");
-    return { ok: false, error: "Your Gmail wasn't disconnected. Check your connection and try again." };
+    if (isExpectedError(error)) return { ok: false, error: error.message };
+    console.error("Disconnecting the shared mailbox failed", error instanceof Error ? error.name : "error");
+    return { ok: false, error: "The mailbox wasn't disconnected. Check your connection and try again." };
   }
 }

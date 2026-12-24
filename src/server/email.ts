@@ -1,39 +1,43 @@
 import { eq } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { gmailConnections, leadEmails, leads, organizations } from "@/db/schema";
+import { leadEmails, leads, organizations } from "@/db/schema";
 import { checkDraft, emailSentNote, type ComposeInfo, type EmailSent } from "@/lib/email";
 import { isUuid } from "@/lib/lead-query";
+import { isSharedSenderAccount, SHARED_SENDER_EMAIL, SHARED_SENDER_NAME } from "@/lib/shared-sender";
 import { requireUser } from "./auth";
 import { DoNotCallError, DoNotEmailError, InvalidInputError, NotConfiguredError, NotFoundError } from "./errors";
 import { buildMessage, InvalidAddressError, toBase64Url } from "./email-message";
 import {
-  forgetGmailConnection,
-  gmailAccessToken,
+  forgetSharedMailbox,
   GmailNotConnectedError,
   GmailReconnectError,
-  hasGmailConnection,
+  hasSharedMailbox,
+  markSharedMailboxUsed,
+  sharedAccessToken,
+  type SharedAccess,
 } from "./gmail-connect";
 import { currentGoogleClient, GOOGLE_NOT_CONFIGURED_MESSAGE, GoogleApiError, type GoogleClient } from "./google-api";
 import { canEditLead } from "./lead-access";
-import { displayName } from "./lead-summary";
 import { applyLeadChangeInTx, publishAppliedChange, type Tx } from "./leads";
 import { assertAddressNotUnsubscribed, assertEmailAllowed, emailKey } from "./outreach";
 
 /**
- * Email from the lead record (unit 2.10; docs/done/email.md rules 1 to 4 and
+ * Email from the lead record (unit 2.10; docs/done/email.md rules 1, 3 and
  * all-features.md 2 and 5; docs/architecture.md, "Email from the CRM").
  *
- * One email to one lead, from the person's own Google Workspace mailbox,
- * through the Gmail API with the permission they gave
- * (src/server/gmail-connect.ts). From is always the person's own address
- * (the account they signed in with, which the permission was checked
- * against); To is always the lead's working email, read on the server.
+ * One email to one lead, through the Gmail API. Since unit 2.15
+ * (docs/done/shared-sender.md) it always goes out from the shared mailbox,
+ * `ProperlyPR <hunza.k@properlypr.com>`, with its one permission
+ * (src/server/gmail-connect.ts), whoever writes it: the rep is recorded as
+ * the sender on the lead's timeline and in `lead_emails.sent_by_id`, never in
+ * the message. To is always the lead's working email, read on the server.
  *
  * `sendLeadEmail`, in order:
  *  1. `requireUser()`, the draft (subject and body), the Google client.
  *  2. A first look at the lead, outside any transaction (seen, outreach
  *     allowed, an address): a lead that may not be emailed is refused before
- *     Google is asked anything, not even for a fresh access token.
+ *     Google is asked anything, not even for a fresh access token. Then the
+ *     shared mailbox must be connected.
  *  3. An access token: the stored one, or a fresh one from the refresh token.
  *  4. One transaction: the lead row locked `FOR UPDATE`; who may email it
  *     (admins any lead, reps their own and unassigned ones, as for every
@@ -48,7 +52,8 @@ import { assertAddressNotUnsubscribed, assertEmailAllowed, emailKey } from "./ou
  *     send.
  *  5. `lead.changed` after the commit: open screens show the row at once.
  *
- * Gmail files the copy in the sender's Sent folder itself (rule 4).
+ * Gmail files the copy in hunza.k's Sent folder itself, and replies come back
+ * to hunza.k's inbox (shared-sender.md rule 4; there is no Reply-To).
  */
 
 interface Deps {
@@ -108,70 +113,82 @@ export async function getEmailComposeInfo(leadId: string): Promise<ComposeInfo> 
     organizationName: row.organizationName,
     toName: row.personName?.trim() || null,
     toEmail,
-    fromName: displayName(user),
-    fromEmail: user.email,
-    connected: await hasGmailConnection(db, user.id),
+    fromName: SHARED_SENDER_NAME,
+    fromEmail: SHARED_SENDER_EMAIL,
+    connected: await hasSharedMailbox(db),
+    canConnect: isSharedSenderAccount(user.email),
     blocked,
   };
 }
 
-/** Gmail refused the access token twice, or the scope: the permission is gone. */
-function reconnectFor(error: GoogleApiError): GmailReconnectError | null {
-  if (error.kind === "insufficient_scope") {
-    return new GmailReconnectError("Your Google permission no longer includes sending email. Connect again to send.");
-  }
-  if (error.kind === "unauthorized" || error.kind === "invalid_grant") return new GmailReconnectError();
-  return null;
-}
-
 /**
- * Gmail's `users.messages.send` as `userId`, with one retry on a refused
- * access token (revoked early) with a fresh one. Shared by the record's email
- * and the dock's email to an address no lead has (unit 2.14).
+ * Gmail's `users.messages.send` from the shared mailbox, with one retry on a
+ * refused access token (revoked early) with a fresh one. Shared by the
+ * record's email and the dock's email to an address no lead has (unit 2.14).
+ * Gmail refusing the token twice, or the scope, means the permission is gone:
+ * GmailReconnectError naming the row (`rethrowFailedSend` forgets it).
  */
 export async function sendThroughGmail(
   reader: Tx,
-  userId: string,
   client: GoogleClient,
-  accessToken: string,
+  access: SharedAccess,
   raw: string,
   now: () => number,
-): Promise<{ id: string; threadId: string | null }> {
+): Promise<{ id: string; threadId: string | null; mailboxId: string }> {
+  // The row whose token actually sent it (after a retry, possibly a reconnected one): `mailboxId` in
+  // the answer, so "last email" on Settings is marked on that row.
+  let mailboxId = access.mailboxId;
   try {
-    return await client.sendMessage(accessToken, raw);
+    try {
+      return { ...(await client.sendMessage(access.token, raw)), mailboxId };
+    } catch (error) {
+      if (!(error instanceof GoogleApiError) || error.kind !== "unauthorized") throw error;
+      const fresh = await sharedAccessToken(reader, client, { force: true, now: now() });
+      mailboxId = fresh.mailboxId;
+      return { ...(await client.sendMessage(fresh.token, raw)), mailboxId };
+    }
   } catch (error) {
-    if (!(error instanceof GoogleApiError) || error.kind !== "unauthorized") throw error;
-    const fresh = await gmailAccessToken(reader, userId, client, { force: true, now: now() });
-    return client.sendMessage(fresh, raw);
+    if (error instanceof GoogleApiError && ["unauthorized", "invalid_grant", "insufficient_scope"].includes(error.kind)) {
+      throw new GmailReconnectError(undefined, mailboxId);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Before the lead's transaction: an access token for the shared mailbox, or
+ * the refusal (a permission Google no longer accepts is forgotten first).
+ */
+export async function accessForSending(db: Database, client: GoogleClient, now: number): Promise<SharedAccess> {
+  try {
+    return await sharedAccessToken(db, client, { now });
+  } catch (error) {
+    return rethrowFailedSend(db, error);
   }
 }
 
 /**
  * After a send failed (the transaction rolled back, nothing recorded): a
- * permission Google no longer accepts is forgotten and the person is asked to
- * connect again; a timeout says to check the Sent folder; anything else is
- * thrown as it is.
+ * permission Google no longer accepts is forgotten (outside the transaction,
+ * so it sticks) and everyone is told the shared mailbox is not connected; a
+ * timeout says to check the Sent folder; anything else is thrown as it is.
  */
-export async function rethrowFailedSend(db: Database, userId: string, error: unknown): Promise<never> {
-  if (error instanceof GoogleApiError) {
-    const reconnect = reconnectFor(error);
-    if (reconnect) {
-      await forgetGmailConnection(db, userId);
-      throw reconnect;
-    }
-    if (error.kind === "timeout") {
-      throw new GoogleApiError(
-        "timeout",
-        "Gmail didn't answer in time, so the CRM didn't record this email. Check your Gmail Sent folder before sending it again.",
-      );
-    }
+export async function rethrowFailedSend(db: Database, error: unknown): Promise<never> {
+  if (error instanceof GmailReconnectError) {
+    await forgetSharedMailbox(db, error.mailboxId);
+    throw error;
   }
-  if (error instanceof GmailReconnectError) await forgetGmailConnection(db, userId);
+  if (error instanceof GoogleApiError && error.kind === "timeout") {
+    throw new GoogleApiError(
+      "timeout",
+      `Gmail didn't answer in time, so the CRM didn't record this email. Check the Sent folder of ${SHARED_SENDER_EMAIL} before sending it again.`,
+    );
+  }
   throw error;
 }
 
 /**
- * Sends one email to the lead from the person's own Gmail (see the module
+ * Sends one email to the lead from the shared mailbox (see the module
  * comment). Throws NotFoundError, InvalidInputError, DoNotCallError (and
  * OutreachPausedError), DoNotEmailError (and AddressUnsubscribedError),
  * GmailNotConnectedError, GmailReconnectError, NotConfiguredError or
@@ -194,10 +211,10 @@ export async function sendLeadEmail(leadId: string, draft: { subject?: unknown; 
   await assertEmailAllowed(db, leadId);
   if (!emailKey(seen.workingEmail)) throw new InvalidInputError(NO_EMAIL_MESSAGE);
   await assertAddressNotUnsubscribed(db, seen.workingEmail!);
-  if (!(await hasGmailConnection(db, user.id))) throw new GmailNotConnectedError();
+  if (!(await hasSharedMailbox(db))) throw new GmailNotConnectedError();
 
   // 3. The access token, outside the transaction (a refresh is a Google call).
-  const accessToken = await gmailAccessToken(db, user.id, client, { now: now() });
+  const access = await accessForSending(db, client, now());
 
   // 4. Under the lead's lock: the checks that count, the timeline row, Gmail, Gmail's ids.
   let outcome;
@@ -214,8 +231,6 @@ export async function sendLeadEmail(leadId: string, draft: { subject?: unknown; 
       try {
         raw = toBase64Url(
           buildMessage({
-            fromName: displayName(user),
-            fromEmail: user.email,
             toName: row.personName?.trim() || null,
             toEmail,
             subject,
@@ -228,7 +243,8 @@ export async function sendLeadEmail(leadId: string, draft: { subject?: unknown; 
         throw error;
       }
 
-      // Done rule email.md 4: who, when and the subject; nothing else about the lead changes.
+      // Done rules email.md 4 and shared-sender.md 4: the rep who sent it (the row's author), when and
+      // the subject, from the shared mailbox; nothing else about the lead changes.
       const applied = await applyLeadChangeInTx(tx, user, leadId, (lead) => ({
         set: {},
         history: {
@@ -236,32 +252,29 @@ export async function sendLeadEmail(leadId: string, draft: { subject?: unknown; 
           fromStatus: lead.status,
           toStatus: lead.status,
           source: "manual",
-          note: emailSentNote(subject, user.email, toEmail),
+          note: emailSentNote(subject, SHARED_SENDER_EMAIL, toEmail),
         },
       }));
 
-      const sent = await sendThroughGmail(tx, user.id, client, accessToken, raw, now);
+      const sent = await sendThroughGmail(tx, client, access, raw, now);
 
       const sentAt = new Date(now());
       await tx.insert(leadEmails).values({
         leadId,
         historyId: applied.row?.id ?? null,
         sentById: user.id,
-        fromEmail: user.email,
+        fromEmail: SHARED_SENDER_EMAIL,
         toEmail,
         subject,
         gmailMessageId: sent.id,
         gmailThreadId: sent.threadId,
         sentAt,
       });
-      await tx
-        .update(gmailConnections)
-        .set({ lastSentAt: sentAt, updatedAt: sentAt })
-        .where(eq(gmailConnections.userId, user.id));
+      await markSharedMailboxUsed(tx, sent.mailboxId, sentAt);
       return { applied, toEmail, sentAt };
     });
   } catch (error) {
-    return rethrowFailedSend(db, user.id, error);
+    return rethrowFailedSend(db, error);
   }
 
   // 5. Committed: sent and recorded. A failed publish only costs open screens the live update.
@@ -270,5 +283,5 @@ export async function sendLeadEmail(leadId: string, draft: { subject?: unknown; 
   } catch (error) {
     console.error("Email sent and recorded, but the change wasn't published", error instanceof Error ? error.message : error);
   }
-  return { sentAt: outcome.sentAt.toISOString(), subject, toEmail: outcome.toEmail, fromEmail: user.email };
+  return { sentAt: outcome.sentAt.toISOString(), subject, toEmail: outcome.toEmail, fromEmail: SHARED_SENDER_EMAIL };
 }

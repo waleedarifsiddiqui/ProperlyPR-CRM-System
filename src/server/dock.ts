@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, ilike, isNull, like, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
-import { gmailConnections, leads, organizations, outreachLog, reviewItems, users } from "@/db/schema";
+import { leads, organizations, outreachLog, reviewItems, users } from "@/db/schema";
 import {
   ADDRESS_INPUT_ERROR,
   DIAL_INPUT_ERROR,
@@ -22,9 +22,10 @@ import { justCallDialTargets } from "@/lib/click-to-call";
 import { checkDraft, type ComposeInfo } from "@/lib/email";
 import { isUuid } from "@/lib/lead-query";
 import { formatPhone } from "@/lib/phone";
+import { isSharedSenderAccount, SHARED_SENDER_EMAIL, SHARED_SENDER_NAME } from "@/lib/shared-sender";
 import { requireUser, type CurrentUser } from "./auth";
 import { dialBases, startJustCallCall } from "./click-to-call";
-import { rethrowFailedSend, sendLeadEmail, sendThroughGmail } from "./email";
+import { accessForSending, rethrowFailedSend, sendLeadEmail, sendThroughGmail } from "./email";
 import { buildMessage, InvalidAddressError, isPlainAddress, toBase64Url } from "./email-message";
 import {
   AddressUnsubscribedError,
@@ -36,10 +37,9 @@ import {
   NotConfiguredError,
   OutreachPausedError,
 } from "./errors";
-import { gmailAccessToken, GmailNotConnectedError, hasGmailConnection } from "./gmail-connect";
+import { GmailNotConnectedError, hasSharedMailbox, markSharedMailboxUsed } from "./gmail-connect";
 import { currentGoogleClient, GOOGLE_NOT_CONFIGURED_MESSAGE, type GoogleClient } from "./google-api";
 import { canViewLead } from "./lead-access";
-import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
 import { DNC_PHONE_REASON, unsubscribedAddresses } from "./outreach";
 
@@ -69,8 +69,10 @@ import { DNC_PHONE_REASON, unsubscribedAddresses } from "./outreach";
  *  - an address that is only a lead's published email candidate → refused
  *    (it isn't verified; "Use as working email" on the record first);
  *  - it matches nothing → allowed, and recorded in the person's own history
- *    (`outreach_log`), not on any lead (rule 4). Email to such an address
- *    still goes only from the person's own Gmail (rule 5).
+ *    (`outreach_log`, which names them), not on any lead (rule 4). Email to
+ *    such an address goes, like every email, only from the shared mailbox
+ *    `ProperlyPR <hunza.k@properlypr.com>` (unit 2.15, shared-sender.md
+ *    rule 1, which supersedes dock.md rule 5's sending account).
  * A refusal records nothing and asks JustCall and Google nothing.
  */
 
@@ -268,7 +270,7 @@ async function routeAddress(reader: Reader, user: CurrentUser, email: string, hi
   return pick(visible, hint);
 }
 
-/** What the compose panel shows for a new email from the dock (no lead yet): who it is from, and whether Gmail is connected. */
+/** What the compose panel shows for a new email from the dock (no lead yet): the shared sender, and whether it is connected. */
 export async function getDockComposeInfo(): Promise<ComposeInfo> {
   const user = await requireUser();
   const db = await getDb();
@@ -277,9 +279,10 @@ export async function getDockComposeInfo(): Promise<ComposeInfo> {
     organizationName: "",
     toName: null,
     toEmail: "",
-    fromName: displayName(user),
-    fromEmail: user.email,
-    connected: await hasGmailConnection(db, user.id),
+    fromName: SHARED_SENDER_NAME,
+    fromEmail: SHARED_SENDER_EMAIL,
+    connected: await hasSharedMailbox(db),
+    canConnect: isSharedSenderAccount(user.email),
     blocked: null,
   };
 }
@@ -290,11 +293,11 @@ interface Deps {
 }
 
 /**
- * The dock's Send: one email to a typed address, from the person's own Gmail
+ * The dock's Send: one email to a typed address, from the shared mailbox
  * only. An address of a lead the person may see is sent through that lead's
  * own `sendLeadEmail` (the same checks, timeline row and `lead_emails` row as
- * the record); an address no lead has is sent from their Gmail and recorded
- * in their own history. Throws on a refusal; then nothing was sent.
+ * the record); an address no lead has is sent from the shared mailbox and
+ * recorded in the person's own history. Throws on a refusal; then nothing was sent.
  */
 export async function sendDockEmail(
   input: { to?: unknown; leadId?: unknown; subject?: unknown; body?: unknown },
@@ -318,8 +321,8 @@ export async function sendDockEmail(
     return { ...sent, matched: { leadId: route.leadId, organizationName: route.organizationName } };
   }
 
-  if (!(await hasGmailConnection(db, user.id))) throw new GmailNotConnectedError();
-  const accessToken = await gmailAccessToken(db, user.id, client, { now: now() });
+  if (!(await hasSharedMailbox(db))) throw new GmailNotConnectedError();
+  const access = await accessForSending(db, client, now());
   let sentAt: Date;
   try {
     sentAt = await db.transaction(async (tx) => {
@@ -328,14 +331,12 @@ export async function sendDockEmail(
       }
       let raw: string;
       try {
-        raw = toBase64Url(
-          buildMessage({ fromName: displayName(user), fromEmail: user.email, toName: null, toEmail: email, subject, body, date: new Date(now()) }),
-        );
+        raw = toBase64Url(buildMessage({ toName: null, toEmail: email, subject, body, date: new Date(now()) }));
       } catch (error) {
         if (error instanceof InvalidAddressError) throw new InvalidInputError(ADDRESS_INPUT_ERROR);
         throw error;
       }
-      const sent = await sendThroughGmail(tx, user.id, client, accessToken, raw, now);
+      const sent = await sendThroughGmail(tx, client, access, raw, now);
       const at = new Date(now());
       await tx.insert(outreachLog).values({
         userId: user.id,
@@ -347,13 +348,13 @@ export async function sendDockEmail(
         gmailThreadId: sent.threadId,
         at,
       });
-      await tx.update(gmailConnections).set({ lastSentAt: at, updatedAt: at }).where(eq(gmailConnections.userId, user.id));
+      await markSharedMailboxUsed(tx, sent.mailboxId, at);
       return at;
     });
   } catch (error) {
-    return rethrowFailedSend(db, user.id, error);
+    return rethrowFailedSend(db, error);
   }
-  return { sentAt: sentAt.toISOString(), subject, toEmail: email, fromEmail: user.email, matched: null };
+  return { sentAt: sentAt.toISOString(), subject, toEmail: email, fromEmail: SHARED_SENDER_EMAIL, matched: null };
 }
 
 const owners = alias(users, "owners");

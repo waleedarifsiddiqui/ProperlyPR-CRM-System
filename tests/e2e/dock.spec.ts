@@ -13,9 +13,11 @@ import { expectNoHorizontalOverflow, pendingEmail, signInAs } from "./helpers/au
  *   fake dialer (desktop) or the JustCall app link (phone) and the call is on
  *   the lead's timeline, with the 2.11 claim. A number no lead has is called
  *   too and shows in "My calls and emails".
- * - Email: a lead picked in To (connecting Google on the way, the draft kept)
- *   reaches the fake Gmail and the lead's timeline; an address no lead has
- *   goes from the rep's Gmail and shows in "My calls and emails"; a
+ * - Email: a lead picked in To reaches the fake Gmail from the shared
+ *   mailbox (unit 2.15, `ProperlyPR <hunza.k@properlypr.com>`, connected by
+ *   the "mailbox" setup project) and the lead's timeline names the rep; an
+ *   address no lead has goes from the same mailbox and shows in the rep's
+ *   "My calls and emails"; a
  *   do-not-call lead's address typed by hand is refused and Gmail gets
  *   nothing, and its suggestion is marked and can't be picked.
  * - Both pills are on every page, nothing at the end of a page is under them,
@@ -27,6 +29,10 @@ type Fixture = { leadId: string; organizationId: string; name: string };
 type Opened = { method: string; path: string; query: Record<string, string>; rawQuery?: string };
 type FakeDialerWindow = Window & { __properlyprFakeDialer?: { dialed: string[] } };
 type GoogleState = { sent: { account: string; to: string; from: string; subject: string; body: string }[] };
+
+/** Unit 2.15: every email goes from here (src/lib/shared-sender.ts). */
+const SHARED_EMAIL = "hunza.k@properlypr.com";
+const SHARED_FROM = "ProperlyPR <hunza.k@properlypr.com>";
 
 function letters(count = 8): string {
   return Array.from({ length: count }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
@@ -241,38 +247,32 @@ test("email from the dock: a picked lead, an address no lead has, and a do-not-c
   await expect(composer(page).locator("[data-email-to]")).toContainText(mail("pick"));
   await expect(composer(page).getByRole("heading", { name: `Email to ${lead.name}` })).toBeVisible();
 
-  // The first send connects Google (the fake) and comes back with the draft, still tied to the lead.
+  // Unit 2.15: From is the shared mailbox (connected by the "mailbox" setup project); no Google step for a rep.
   const subject = `Spring program ${tag}`;
+  await expect(composer(page).locator("[data-email-from-line]")).toHaveText(SHARED_FROM);
   await expect(composer(page).locator("[data-email-send]")).toBeEnabled();
   await composer(page).getByLabel("Subject").fill(subject);
   await composer(page).getByLabel("Message").fill("Hi,\n\nA quick note from the dock.");
-  await tap(composer(page).getByRole("button", { name: "Connect Google" }));
-  await expect(page).toHaveURL(/\/today$/, { timeout: 30_000 });
-  await expect(composer(page)).toBeVisible();
-  await expect(composer(page).locator('[data-email-status="good"]')).toContainText("Your Gmail is connected");
-  await expect(composer(page)).toHaveAttribute("data-email-lead", lead.leadId);
-  await expect(composer(page).getByLabel("Subject")).toHaveValue(subject);
   await tap(composer(page).getByRole("button", { name: "Send", exact: true }));
-  await expect(toasts(page)).toContainText(`Email sent to ${mail("pick")} from your Gmail.`);
+  await expect(toasts(page)).toContainText(`Email sent to ${mail("pick")} from ${SHARED_EMAIL}.`);
   await expect(page.locator("[data-email-composer]")).toHaveCount(0);
   let state = await googleState(page);
   const toLead = state.sent.filter((m) => m.to.includes(mail("pick")));
   expect(toLead).toHaveLength(1);
-  expect(toLead[0]).toMatchObject({ account: rep.email, subject });
-  expect(toLead[0].from).toContain(`<${rep.email}>`);
+  expect(toLead[0]).toMatchObject({ account: SHARED_EMAIL, from: SHARED_FROM, subject });
 
-  // An address no lead has: from the rep's own Gmail, saved to My calls and emails.
+  // An address no lead has: from the shared mailbox, saved to the rep's own My calls and emails.
   await openNewEmail(page);
   await toField(page).fill(stranger);
   await expect(composer(page)).toHaveAttribute("data-email-dock", "address");
   await composer(page).getByLabel("Subject").fill(`Hello ${tag}`);
   await composer(page).getByLabel("Message").fill("Nice to meet you.");
   await composer(page).getByLabel("Message").press("Control+Enter");
-  await expect(toasts(page)).toContainText(`Email sent to ${stranger} from your Gmail. It isn't on any lead, so it's saved to My calls and emails.`);
+  await expect(toasts(page)).toContainText(`Email sent to ${stranger} from ${SHARED_EMAIL}. It isn't on any lead, so it's saved to My calls and emails.`);
   state = await googleState(page);
   const toStranger = state.sent.filter((m) => m.to.includes(stranger));
   expect(toStranger).toHaveLength(1);
-  expect(toStranger[0].account).toBe(rep.email);
+  expect(toStranger[0]).toMatchObject({ account: SHARED_EMAIL, from: SHARED_FROM });
 
   // A do-not-call lead's address typed by hand: its suggestion is marked and can't be picked; Send is refused.
   await openNewEmail(page);

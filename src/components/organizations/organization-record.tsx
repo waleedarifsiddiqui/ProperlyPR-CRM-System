@@ -62,7 +62,7 @@ import { OrganizationEditForm } from "./organization-edit-form";
  * checks (unit 2.6, `CallButton`); the number stays as plain text beside it.
  * A lead marked do not email (unit 2.7, Instantly) has no Email button and
  * says why; calls are not affected. "Email" opens the CRM's own compose
- * panel and sends from the rep's Gmail (unit 2.10, `EmailButton`); there is
+ * panel and sends from the shared mailbox (units 2.10 and 2.15, `EmailButton`); there is
  * no mailto: link anywhere.
  */
 export function OrganizationRecordView({ record, calls = null }: { record: OrganizationRecord; calls?: LeadCalls | null }) {
@@ -319,7 +319,7 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
                   <span className="break-all" data-contact="email">
                     {lead.workingEmail}
                   </span>
-                  {/* Unit 2.10: the CRM's own compose panel (the rep's Gmail); none for leads that may not be emailed. */}
+                  {/* Unit 2.10: the CRM's own compose panel (from the shared mailbox, unit 2.15); none for leads that may not be emailed. */}
                   <EmailButton lead={lead} />
                 </span>
               ) : (

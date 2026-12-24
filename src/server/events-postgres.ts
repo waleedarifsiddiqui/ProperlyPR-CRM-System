@@ -44,6 +44,8 @@ import {
  *                   as it is, nothing to re-read)
  *   notification.changed  the people whose notifications changed (unit
  *                   3.2a; at most 50 ids, sent as they are)
+ *   mailbox.changed whether the shared mailbox is connected (unit 2.15;
+ *                   sent as it is, nothing to re-read)
  *
  * Envelopes from other instances are handled one at a time, in the order they
  * arrive, so a slow re-read can't reorder two changes to the same lead.
@@ -132,6 +134,14 @@ export type Envelope =
       origin: string;
       /** Whose notifications changed (unit 3.2a); sent as they are, at most `MAX_NOTIFIED_USERS`. */
       userIds: string[];
+    }
+  | {
+      v: 1;
+      type: "mailbox.changed";
+      id: string;
+      origin: string;
+      /** Whether the shared mailbox is connected now (unit 2.15); sent as it is. */
+      connected: boolean;
     };
 
 /**
@@ -183,6 +193,8 @@ export function toEnvelope(event: WorkspaceEvent, origin: string): Envelope {
       return { v: 1, type: "tasks.seen", id: event.id, origin, userId: event.userId };
     case "notification.changed":
       return { v: 1, type: "notification.changed", id: event.id, origin, userIds: event.userIds.slice(0, MAX_NOTIFIED_USERS) };
+    case "mailbox.changed":
+      return { v: 1, type: "mailbox.changed", id: event.id, origin, connected: event.connected };
   }
 }
 
@@ -252,6 +264,9 @@ export function decodeEnvelope(payload: string | undefined): Envelope | null {
     case "notification.changed":
       if (!Array.isArray(e.userIds) || e.userIds.length > MAX_NOTIFIED_USERS || !e.userIds.every(isUuid)) return null;
       return { ...base, type: "notification.changed", userIds: e.userIds as string[] };
+    case "mailbox.changed":
+      if (typeof e.connected !== "boolean") return null;
+      return { ...base, type: "mailbox.changed", connected: e.connected };
     default:
       return null;
   }

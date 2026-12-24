@@ -15,12 +15,15 @@ import {
   checkDraft,
   GMAIL_CONNECT_RESULTS,
   GMAIL_RESULT_COOKIE,
+  NOT_CONNECTED_MESSAGE,
   readConnectResult,
   SUBJECT_MAX,
   type ComposeInfo,
   type SendRefusal,
 } from "@/lib/email";
 import type { InstantlyReplyInfo } from "@/lib/instantly-replies";
+import { SHARED_SENDER_EMAIL, SHARED_SENDER_NOT_CONNECTED } from "@/lib/shared-sender";
+import { useMailboxChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
 
 /**
@@ -40,15 +43,20 @@ import { useToast } from "@/components/workspace/toasts";
  *   Escape minimises (and the pill brings it back).
  *
  * "Email" (EmailButton) opens it for one lead. The panel asks the server
- * what it may do (`emailComposeInfoAction`): from and to, whether the person
- * has connected their Gmail, and why the server would refuse (do not call,
- * do not email, ...). Sending is `sendLeadEmailAction`; the server checks
+ * what it may do (`emailComposeInfoAction`): from and to, whether the shared
+ * mailbox is connected, and why the server would refuse (do not call, do not
+ * email, ...). Sending is `sendLeadEmailAction`; the server checks
  * everything again under the lead's lock, so nothing here is the gate.
  *
- * The first send: without a connection the main button says "Connect
- * Google". The draft is kept in this tab's sessionStorage, the browser goes
- * to Google's consent screen (through /api/gmail/connect) and comes back to
- * the same page, with the result in a short-lived cookie
+ * Unit 2.15 (docs/done/shared-sender.md): From is always
+ * `ProperlyPR <hunza.k@properlypr.com>`, whoever writes, and can't be
+ * changed. While that mailbox isn't connected the status line says
+ * "hunza.k@properlypr.com is not connected" and there is no Send button
+ * (rule 3); it follows `mailbox.changed`, so a disconnect on another screen
+ * shows at once. Only someone signed in as hunza.k@properlypr.com gets a
+ * "Connect" button instead: the draft is kept in this tab's sessionStorage,
+ * the browser goes to Google's consent screen (through /api/gmail/connect)
+ * and comes back to the same page, with the result in a short-lived cookie
  * (`GMAIL_RESULT_COOKIE`); the panel opens again with the draft and says how
  * it went. It never sends by itself: the person presses Send.
  *
@@ -72,7 +80,7 @@ import { useToast } from "@/components/workspace/toasts";
  * it. An address typed by hand is sent with `sendDockEmailAction`, which
  * checks it against every lead first, sends a lead's address through that
  * lead's own path, and saves an address no lead has to "My calls and
- * emails". Always from the person's own Gmail; Instantly isn't offered here.
+ * emails". Always from the shared mailbox; Instantly isn't offered here.
  * "e" (when not typing) opens it.
  */
 
@@ -200,7 +208,7 @@ interface Compose {
   subject: string;
   body: string;
   phase: Phase;
-  /** A note from the trip to Google ("Your Gmail is connected…"), good or bad. */
+  /** A note from the trip to Google ("hunza.k@properlypr.com is connected…"), good or bad. */
   notice: { text: string; tone: "good" | "bad" } | null;
   minimised: boolean;
   confirmDiscard: boolean;
@@ -340,11 +348,19 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
       setTimeout(() => begin(draft.target, draft, { text, tone }), 0);
       return;
     }
-    toast({
-      message: result === "connected" ? "Your Gmail is connected: emails you send from a lead go out from your own mailbox." : text,
-      tone: tone === "good" ? "done" : "error",
-    });
+    toast({ message: text, tone: tone === "good" ? "done" : "error" });
   }, [begin, toast]);
+
+  // Unit 2.15 (rule 3): the shared mailbox was connected or lost on some screen. An open draft says
+  // at once whether anyone can send (Send goes away while it isn't connected); the text stays.
+  useMailboxChanges((event) => {
+    setCompose((current) => {
+      if (!current?.info || current.target.reply || current.info.connected === event.connected) return current;
+      const info = { ...current.info, connected: event.connected };
+      const stale = current.phase.kind === "error" && (current.phase.refusal === "connect" || current.phase.refusal === "reconnect");
+      return { ...current, info, notice: null, phase: event.connected && stale ? { kind: "ready" } : current.phase };
+    });
+  });
 
   const update = useCallback((patch: Partial<Compose>) => setCompose((current) => (current ? { ...current, ...patch } : current)), []);
 
@@ -421,7 +437,8 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
       return;
     }
     if (!current.info.connected) {
-      connect();
+      // Rule 3: nobody can send; only hunza.k@properlypr.com can connect it from here.
+      if (current.info.canConnect) connect();
       return;
     }
     update({ phase: { kind: "sending" }, notice: null, confirmDiscard: false });
@@ -430,19 +447,24 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
       try {
         result = leadId ? await sendLeadEmailAction(leadId, checked.draft) : await sendDockEmailAction({ to: typed!, ...checked.draft });
       } catch {
-        result = { ok: false, error: "The email may not have been sent: the connection dropped. Check your Gmail Sent folder before sending again.", refusal: "error" };
+        result = {
+          ok: false,
+          error: `The email may not have been sent: the connection dropped. Check the Sent folder of ${SHARED_SENDER_EMAIL} before sending again.`,
+          refusal: "error",
+        };
       }
       if (result.ok) {
         setCompose((now) => (now && now.target.leadId === leadId && !now.target.reply ? null : now));
         // Unit 2.14: where a dock email went (a lead's timeline, or the person's own history); undefined from the record.
         const matched = (result.data as Partial<DockEmailSent>).matched;
+        const from = result.data.fromEmail;
         toast({
           message:
             matched === null
-              ? `Email sent to ${result.data.toEmail} from your Gmail. It isn't on any lead, so it's saved to My calls and emails.`
+              ? `Email sent to ${result.data.toEmail} from ${from}. It isn't on any lead, so it's saved to My calls and emails.`
               : matched
-                ? `Email sent to ${result.data.toEmail} from your Gmail. It's on ${matched.organizationName}'s timeline.`
-                : `Email sent to ${result.data.toEmail} from your Gmail.`,
+                ? `Email sent to ${result.data.toEmail} from ${from}. It's on ${matched.organizationName}'s timeline.`
+                : `Email sent to ${result.data.toEmail} from ${from}.`,
         });
         return;
       }
@@ -535,24 +557,27 @@ function statusLine(compose: Compose): { text: string; tone: "plain" | "good" | 
       tone: "plain",
     };
   }
-  if (phase.kind === "sending") return { text: `Sending from ${info?.fromEmail ?? "your Gmail"}…`, tone: "plain" };
+  if (phase.kind === "sending") return { text: `Sending from ${info?.fromEmail ?? SHARED_SENDER_EMAIL}…`, tone: "plain" };
   if (phase.kind === "connecting") return { text: "Opening Google… your draft is kept.", tone: "plain" };
-  if (phase.kind === "loading") return { text: target.leadId ? "Checking this lead and your Gmail…" : "Checking your Gmail…", tone: "plain" };
+  if (phase.kind === "loading") return { text: target.leadId ? "Checking this lead and the CRM's mailbox…" : "Checking the CRM's mailbox…", tone: "plain" };
   if (info?.blocked) return { text: info.blocked, tone: "bad" };
-  if (notice) return { text: notice.text, tone: notice.tone };
+  if (notice && (notice.tone === "bad" || info?.connected)) return { text: notice.text, tone: notice.tone };
   if (info && !info.connected) {
-    return {
-      text: "The first time, Google asks you once to let the CRM send email as you. The CRM never sees your password and can't read your mail.",
-      tone: "plain",
-    };
+    // Unit 2.15, rule 3: nobody can send. hunza.k is asked to connect it; everyone else is told who can.
+    return info.canConnect
+      ? {
+          text: `${SHARED_SENDER_NOT_CONNECTED}, so nobody can send email from the CRM. Connect it: Google asks you once to let the CRM send as ${SHARED_SENDER_EMAIL}. The CRM never sees your password and can't read your mail.`,
+          tone: "bad",
+        }
+      : { text: NOT_CONNECTED_MESSAGE, tone: "bad" };
   }
   if (!target.leadId) {
     return {
-      text: "Type an address, or a name or organization to pick a lead. Sends from your own Google Workspace mailbox; to a lead, it goes on the lead's timeline.",
+      text: `Type an address, or a name or organization to pick a lead. Sends from ${SHARED_SENDER_EMAIL}, the CRM's shared mailbox; to a lead, it goes on the lead's timeline under your name.`,
       tone: "plain",
     };
   }
-  return { text: "Sends from your own Google Workspace mailbox. A copy goes to your Gmail Sent folder.", tone: "plain" };
+  return { text: `Sends from ${SHARED_SENDER_EMAIL}, the CRM's shared mailbox. The lead's timeline says you sent it.`, tone: "plain" };
 }
 
 function ComposePanel({
@@ -585,7 +610,9 @@ function ComposePanel({
   const reply = target.reply ?? null;
   const busy = phase.kind === "sending" || phase.kind === "connecting";
   const loading = phase.kind === "loading" || (phase.kind === "error" && phase.refusal === "load");
+  // Unit 2.15: the shared mailbox isn't connected. Nobody can send; only hunza.k gets "Connect".
   const needsGoogle = !reply && Boolean(info && !info.connected);
+  const canConnect = needsGoogle && Boolean(info?.canConnect);
   const blocked = Boolean(reply ? replyInfo?.blocked : info?.blocked);
   const dirty = isDirty(compose);
   const line = statusLine(compose);
@@ -629,8 +656,8 @@ function ComposePanel({
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
-      if (needsGoogle) onConnect();
-      else onSend();
+      if (canConnect) onConnect();
+      else if (!needsGoogle) onSend();
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -705,9 +732,9 @@ function ComposePanel({
               Try again
             </button>
           ) : null}
-          {phase.kind === "error" && phase.refusal === "reconnect" ? (
+          {phase.kind === "error" && phase.refusal === "reconnect" && info?.canConnect && !info.connected ? (
             <button type="button" onClick={onConnect} className="min-h-9 rounded-chip bg-carbon px-3 font-semibold text-sheet hover:bg-focus">
-              Connect Google again
+              Connect again
             </button>
           ) : null}
         </div>
@@ -717,8 +744,8 @@ function ComposePanel({
           aria-label={title}
           onSubmit={(event) => {
             event.preventDefault();
-            if (needsGoogle) onConnect();
-            else onSend();
+            if (canConnect) onConnect();
+            else if (!needsGoogle) onSend();
           }}
         >
           <dl className="divide-y divide-ruling border-b border-ruling text-[0.9375rem]">
@@ -733,14 +760,17 @@ function ComposePanel({
                     </span>
                   </>
                 ) : info ? (
+                  // Unit 2.15: always the shared sender, fixed (not a field); no person's name or address.
                   <>
-                    {info.fromName ? <span className="font-semibold">{info.fromName}</span> : null}
-                    <span className="break-all text-copy">{info.fromEmail}</span>
+                    <span className="min-w-0 break-all" data-email-from-line>
+                      {info.fromName ? <span className="font-semibold">{info.fromName}</span> : null}{" "}
+                      <span className="text-copy">&lt;{info.fromEmail}&gt;</span>
+                    </span>
                     <span
                       className={`rounded-chip px-2 py-0.5 text-xs font-semibold ${info.connected ? "bg-wash text-carbon" : "bg-slip-wash text-carbon"}`}
                       data-email-gmail={info.connected ? "connected" : "not-connected"}
                     >
-                      {info.connected ? "Your Gmail" : "Gmail not connected"}
+                      {info.connected ? "Shared mailbox" : "Not connected"}
                     </span>
                   </>
                 ) : (
@@ -846,7 +876,7 @@ function ComposePanel({
 
           <div className="flex flex-wrap items-center gap-2 border-t border-ruling px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
             <span className="hidden min-w-0 flex-1 text-xs text-copy sm:block">
-              {needsGoogle ? "Your draft is kept while Google asks." : "Ctrl+Enter to send · Esc to minimise"}
+              {canConnect ? "Your draft is kept while Google asks." : needsGoogle ? "Your draft stays here until you close it." : "Ctrl+Enter to send · Esc to minimise"}
               {target.dock ? (
                 <>
                   {" · "}
@@ -875,28 +905,31 @@ function ComposePanel({
             >
               Discard
             </button>
-            <button
-              type="submit"
-              disabled={loading || blocked || busy}
-              data-email-send={needsGoogle ? "connect" : "send"}
-              className="inline-flex min-h-11 items-center gap-2 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet hover:bg-focus disabled:opacity-50"
-            >
-              {needsGoogle ? (
-                phase.kind === "connecting" ? (
-                  "Opening Google…"
+            {/* Unit 2.15, rule 3: no Send while the shared mailbox isn't connected; hunza.k gets Connect instead. */}
+            {needsGoogle && !canConnect ? null : (
+              <button
+                type="submit"
+                disabled={loading || blocked || busy}
+                data-email-send={needsGoogle ? "connect" : "send"}
+                className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-chip bg-carbon px-4 text-sm font-semibold break-all text-sheet hover:bg-focus disabled:opacity-50"
+              >
+                {needsGoogle ? (
+                  phase.kind === "connecting" ? (
+                    "Opening Google…"
+                  ) : (
+                    `Connect ${SHARED_SENDER_EMAIL}`
+                  )
                 ) : (
-                  "Connect Google"
-                )
-              ) : (
-                <>
-                  <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-                    <path d="M2 8.2 14 2.5l-3.2 11-3.1-4.1L2 8.2Z" />
-                    <path d="m7.7 9.4 3-3" />
-                  </svg>
-                  {phase.kind === "sending" ? "Sending…" : "Send"}
-                </>
-              )}
-            </button>
+                  <>
+                    <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+                      <path d="M2 8.2 14 2.5l-3.2 11-3.1-4.1L2 8.2Z" />
+                      <path d="m7.7 9.4 3-3" />
+                    </svg>
+                    {phase.kind === "sending" ? "Sending…" : "Send"}
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </form>
       </section>

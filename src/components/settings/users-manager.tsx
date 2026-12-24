@@ -398,10 +398,6 @@ function TeamRow({
         ) : (
           <span>Active</span>
         )}
-        {/* Unit 2.10: whether they let the CRM send email from their Gmail (docs/done/email.md rule 5). */}
-        <span className="block text-sm text-copy" data-gmail-status={user.gmailConnectedAt ? "connected" : "not-connected"}>
-          {user.gmailConnectedAt ? `Gmail connected ${formatEasternMoment(user.gmailConnectedAt)}` : "Gmail not connected"}
-        </span>
       </td>
       <td className={`${cell} text-sm text-copy md:max-lg:hidden max-md:col-start-1`}>
         {user.lastSignInAt ? (

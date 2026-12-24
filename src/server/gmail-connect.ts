@@ -1,14 +1,24 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { ALLOWED_EMAIL_DOMAIN, gmailConnections } from "@/db/schema";
+import { ALLOWED_EMAIL_DOMAIN, sharedMailbox } from "@/db/schema";
 import {
   GMAIL_SEND_SCOPE,
+  NOT_CONNECTED_MESSAGE,
   safeReturnPath,
-  type GmailConnectionView,
   type GmailConnectResult,
+  type SharedMailboxView,
 } from "@/lib/email";
+import {
+  isSharedSenderAccount,
+  SHARED_SENDER_EMAIL,
+  SHARED_SENDER_FROM,
+  SHARED_SENDER_NOT_CONNECTED,
+  SHARED_SENDER_WHO_CONNECTS,
+} from "@/lib/shared-sender";
 import { requireUser, type CurrentUser } from "./auth";
+import { ForbiddenError } from "./errors";
+import { publishMailboxChanged } from "./events";
 import {
   currentGoogleClient,
   decodeIdToken,
@@ -20,37 +30,48 @@ import type { Tx } from "./leads";
 import { decryptToken, encryptToken, TokenDecryptError } from "./token-crypto";
 
 /**
- * A rep's permission for the CRM to send email from their own Google
- * Workspace mailbox (unit 2.10; docs/done/email.md rules 2 and 5).
+ * The CRM's one shared Gmail permission (unit 2.15; docs/done/shared-sender.md
+ * rules 2 and 3), for hunza.k@properlypr.com only (`SHARED_SENDER_EMAIL`).
+ * Every email the CRM sends, whoever writes it, goes out with it. It replaces
+ * unit 2.10's per-rep connections (migration 0025 dropped them).
  *
  * The sign-in itself is unchanged (Auth.js, Google, `openid email profile`,
- * no stored tokens). The first time someone sends, the compose panel sends
- * the browser to `/api/gmail/connect`, which asks Google for one more scope,
+ * no stored tokens). Someone signed in to the CRM as hunza.k@properlypr.com
+ * presses "Connect" on Settings (or in the compose panel), which sends the
+ * browser to `/api/gmail/connect`; that asks Google for one more scope,
  * `gmail.send`, with incremental authorization (`include_granted_scopes`),
  * `access_type=offline` (a refresh token) and PKCE; Google shows its consent
- * screen once. Google returns to the sign-in's own redirect URI
+ * screen. Google returns to the sign-in's own redirect URI
  * (`/api/auth/callback/google`, so nothing new is registered in Google
  * Cloud); the `state` starts with `gmail.`, which Auth.js never uses, and the
  * route hands those return trips to `finishGmailConnect` here. The browser then
  * goes back to the page it left, with the result in a short-lived cookie
- * (`GMAIL_RESULT_COOKIE`) for the compose panel to show.
+ * (`GMAIL_RESULT_COOKIE`).
  *
- * The return trip is checked against a short-lived, encrypted, httpOnly
- * cookie set when the trip started (state, PKCE verifier, who started it,
- * where to return), and against the session: the same person must still be
- * signed in. Then the code is exchanged and the ID token Google returns with
- * it must name the very address the person signs in with, verified, in the
- * properlypr.com Workspace (rule 2: "the sending account is always the one
- * the rep signed in with"). Another account's tokens are revoked at once and
+ * Who may connect: only a CRM user whose own address is
+ * hunza.k@properlypr.com (checked when the trip starts and again when it
+ * returns; anyone else gets `not_allowed` and nothing happens). The return
+ * trip is checked against a short-lived, encrypted, httpOnly cookie set when
+ * the trip started (state, PKCE verifier, who started it, where to return)
+ * and against the session: the same person must still be signed in. Then the
+ * code is exchanged and the ID token Google returns with it must name exactly
+ * hunza.k@properlypr.com, verified, in the properlypr.com Workspace. Any other
+ * Google account is refused (`wrong_account`), its grant revoked at once, and
  * nothing is stored. Without the `gmail.send` scope or a refresh token,
  * nothing is stored either.
  *
  * The refresh token (and the current access token) are stored encrypted in
- * `gmail_connections` (src/server/token-crypto.ts), never in the session
- * cookie, never logged, never sent to a browser. The CRM never sees the
- * person's password: Google asks for it, on Google's own page.
+ * `shared_mailbox` (src/server/token-crypto.ts, bound to `TOKEN_CONTEXT`),
+ * never in the session cookie, never logged, never sent to a browser. The
+ * CRM never sees the password: Google asks for it, on Google's own page.
  *
- * Disconnect deletes the row, then revokes the permission at Google.
+ * When Google no longer accepts the permission (revoked, expired, the scope
+ * removed) or the stored token can't be read, the row is deleted, and every
+ * sender is told "hunza.k@properlypr.com is not connected" (rule 3) until
+ * hunza.k connects again. Connecting, disconnecting and forgetting publish
+ * `mailbox.changed`, so open compose panels and Settings update at once.
+ *
+ * Disconnect (hunza.k only) deletes the row, then revokes the permission at Google.
  */
 
 export const GMAIL_CALLBACK_PATH = "/api/auth/callback/google";
@@ -59,23 +80,36 @@ export const GMAIL_CONNECT_COOKIE = "ppcrm.gmail-connect";
 export const GMAIL_CONNECT_MAX_AGE_S = 600;
 const STATE_PREFIX = "gmail.";
 const SEALED_CONTEXT = "gmail-connect";
+/**
+ * The additional data the shared mailbox's tokens are encrypted with: a
+ * token encrypted for anything else (unit 2.10's per-user rows, the trip
+ * cookie) doesn't decrypt as the shared mailbox's.
+ */
+export const TOKEN_CONTEXT = `shared-mailbox:${SHARED_SENDER_EMAIL}`;
 /** Refresh a little early, so a token doesn't expire on its way to Gmail. */
 const EXPIRY_MARGIN_MS = 60_000;
 
 /** What the CRM asks Google for: who it is (to check the account) and sending. Nothing else. */
 export const GMAIL_CONNECT_SCOPES = ["openid", "email", GMAIL_SEND_SCOPE];
 
-/** No permission yet: the person connects first. */
+/** The shared mailbox isn't connected: nobody can send (rule 3). */
 export class GmailNotConnectedError extends Error {
-  constructor(message = "Connect your Google Workspace mailbox to send. Google asks you once.") {
+  constructor(message = NOT_CONNECTED_MESSAGE) {
     super(message);
     this.name = "GmailNotConnectedError";
   }
 }
 
-/** The stored permission stopped working (revoked, expired, unreadable): connect again. */
+/**
+ * The shared permission stopped working (revoked, expired, unreadable): it is
+ * forgotten and nobody can send until hunza.k connects again. `mailboxId` is
+ * the row whose token failed, so a row connected again meanwhile isn't the one deleted.
+ */
 export class GmailReconnectError extends Error {
-  constructor(message = "Google no longer lets the CRM send from your Gmail (the permission was removed or expired). Connect again to send.") {
+  constructor(
+    message = `Google no longer lets the CRM send from ${SHARED_SENDER_EMAIL} (the permission was removed or expired), so ${SHARED_SENDER_NOT_CONNECTED}. ${SHARED_SENDER_WHO_CONNECTS}`,
+    readonly mailboxId: string | null = null,
+  ) {
     super(message);
     this.name = "GmailReconnectError";
   }
@@ -103,9 +137,10 @@ export function isGmailConnectCallback(url: URL): boolean {
 }
 
 /**
- * Starts the trip to Google for `user` (approved; the route checks). Returns
- * Google's address and the sealed cookie value to set, or the page to return
- * to with a reason when it can't start.
+ * Starts the trip to Google for `user` (approved; the route checks). Only
+ * someone signed in as hunza.k@properlypr.com may (`not_allowed` otherwise).
+ * Returns Google's address and the sealed cookie value to set, or the page
+ * to return to with a reason when it can't start.
  */
 export function startGmailConnect(
   user: CurrentUser,
@@ -113,6 +148,7 @@ export function startGmailConnect(
   deps: Deps = {},
 ): { ok: true; url: string; cookie: string } | { ok: false; redirectTo: string; result: GmailConnectResult } {
   const returnTo = safeReturnPath(options.returnTo);
+  if (!isSharedSenderAccount(user.email)) return { ok: false, redirectTo: returnTo, result: "not_allowed" };
   const client = deps.client === undefined ? currentGoogleClient() : deps.client;
   if (!client || !options.baseUrl) return { ok: false, redirectTo: returnTo, result: "not_configured" };
   const state = `${STATE_PREFIX}${randomBytes(24).toString("base64url")}`;
@@ -137,7 +173,7 @@ export function startGmailConnect(
     state,
     codeChallenge: createHash("sha256").update(verifier).digest("base64url"),
     redirectUri,
-    loginHint: user.email,
+    loginHint: SHARED_SENDER_EMAIL,
     scopes: GMAIL_CONNECT_SCOPES,
     hostedDomain: ALLOWED_EMAIL_DOMAIN,
   });
@@ -196,6 +232,8 @@ export async function finishGmailConnect(
   ) {
     return back("expired");
   }
+  // Again on the way back: only someone signed in as the shared mailbox's own account.
+  if (!isSharedSenderAccount(user.email)) return back("not_allowed");
   if (query.get("error")) return back(query.get("error") === "access_denied" ? "denied" : "failed");
   const code = query.get("code");
   if (!code) return back("failed");
@@ -210,16 +248,16 @@ export async function finishGmailConnect(
     return back("failed");
   }
 
-  // Rule 2: only the account the person signed in with, verified, in the properlypr.com Workspace.
+  // Rule 2: exactly hunza.k@properlypr.com, verified, in the properlypr.com Workspace; nothing else is stored.
   const claims = decodeIdToken(grant.idToken);
   if (!claims || !isFromGoogleFor(claims, client.clientId)) {
     await revokeQuietly(client, grant.refreshToken ?? grant.accessToken);
     return back("failed");
   }
-  if (claims.email !== user.email.toLowerCase() || !claims.emailVerified || claims.hd !== ALLOWED_EMAIL_DOMAIN || !claims.sub) {
-    // Revoking ends that account's whole grant to the CRM. When it is a colleague who has
-    // connected their own Gmail, that would break their sending too; nothing is stored either way.
-    if (!(await isConnectedAccount(claims.email, deps.db))) {
+  if (claims.email !== SHARED_SENDER_EMAIL || !claims.emailVerified || claims.hd !== ALLOWED_EMAIL_DOMAIN || !claims.sub) {
+    // Revoking ends that account's whole grant to the CRM. When it is the shared mailbox itself (the
+    // address matched but another check failed) and it is connected, that would stop everyone sending.
+    if (!(claims.email === SHARED_SENDER_EMAIL && (await isConnected(deps.db)))) {
       await revokeQuietly(client, grant.refreshToken ?? grant.accessToken);
     }
     return back("wrong_account");
@@ -231,82 +269,83 @@ export async function finishGmailConnect(
   const db = deps.db ?? (await getDb());
   const at = new Date(now);
   const values = {
-    googleEmail: claims.email,
+    // A new id for every connect, also when it replaces the row: a send that failed on the old
+    // permission forgets only the row it read (`forgetSharedMailbox`), never this new connection.
+    id: randomUUID(),
     googleSub: claims.sub,
     scope: grant.scope,
-    refreshTokenEnc: encryptToken(grant.refreshToken, user.id),
-    accessTokenEnc: encryptToken(grant.accessToken, user.id),
+    refreshTokenEnc: encryptToken(grant.refreshToken, TOKEN_CONTEXT),
+    accessTokenEnc: encryptToken(grant.accessToken, TOKEN_CONTEXT),
     accessTokenExpiresAt: new Date(now + grant.expiresIn * 1000),
     connectedAt: at,
+    connectedById: user.id,
+    lastSentAt: null,
     updatedAt: at,
   };
   try {
     await db
-      .insert(gmailConnections)
-      .values({ userId: user.id, ...values })
-      .onConflictDoUpdate({ target: gmailConnections.userId, set: values });
+      .insert(sharedMailbox)
+      .values({ googleEmail: SHARED_SENDER_EMAIL, ...values })
+      .onConflictDoUpdate({ target: sharedMailbox.googleEmail, set: values });
   } catch (error) {
     // Only the error's name: a database error's message can carry the query's parameters.
     console.error("Gmail connect: saving the connection failed", error instanceof Error ? error.name : "error");
     return back("failed");
   }
+  publishMailboxChanged({ connected: true });
   return back("connected");
 }
 
-/** Whether a CRM user has connected this Google address (lowercase) for sending. */
-async function isConnectedAccount(email: string | null | undefined, database?: Database): Promise<boolean> {
-  if (!email) return false;
+/** Whether the shared mailbox is connected. Can't tell: says it is (leave the grant alone rather than risk it). */
+async function isConnected(database?: Database): Promise<boolean> {
   try {
-    const db = database ?? (await getDb());
-    const [row] = await db
-      .select({ id: gmailConnections.id })
-      .from(gmailConnections)
-      .where(eq(gmailConnections.googleEmail, email.toLowerCase()))
-      .limit(1);
-    return Boolean(row);
+    return await hasSharedMailbox(database ?? (await getDb()));
   } catch {
-    // Can't tell: leave the grant alone rather than risk a colleague's.
     return true;
   }
 }
 
-/** The person's own connection, for Settings and the compose panel. */
-export async function getMyGmailConnection(): Promise<GmailConnectionView> {
+/** The shared mailbox as Settings shows it, to everyone; `canConnect` only for hunza.k. */
+export async function getSharedMailbox(): Promise<SharedMailboxView> {
   const user = await requireUser();
   const db = await getDb();
   const [row] = await db
-    .select({ connectedAt: gmailConnections.connectedAt, lastSentAt: gmailConnections.lastSentAt })
-    .from(gmailConnections)
-    .where(eq(gmailConnections.userId, user.id))
+    .select({ connectedAt: sharedMailbox.connectedAt, lastSentAt: sharedMailbox.lastSentAt })
+    .from(sharedMailbox)
     .limit(1);
   return {
     connected: Boolean(row),
-    email: user.email,
+    email: SHARED_SENDER_EMAIL,
+    from: SHARED_SENDER_FROM,
     connectedAt: row?.connectedAt.toISOString() ?? null,
     lastSentAt: row?.lastSentAt?.toISOString() ?? null,
+    canConnect: isSharedSenderAccount(user.email),
   };
 }
 
-/** Whether `userId` has a stored permission (no Google call). */
-export async function hasGmailConnection(db: Database, userId: string): Promise<boolean> {
-  const [row] = await db.select({ id: gmailConnections.id }).from(gmailConnections).where(eq(gmailConnections.userId, userId)).limit(1);
+/** Whether the shared mailbox is connected (a stored permission; no Google call). */
+export async function hasSharedMailbox(db: Database | Tx): Promise<boolean> {
+  const [row] = await db.select({ id: sharedMailbox.id }).from(sharedMailbox).limit(1);
   return Boolean(row);
 }
 
 /**
- * Disconnect: deletes the stored permission, then revokes it at Google
- * (best effort: if Google can't be reached, the CRM has forgotten the token
- * anyway, and the person can remove the CRM at myaccount.google.com/permissions).
+ * Disconnect (hunza.k only): deletes the stored permission, then revokes it
+ * at Google (best effort: if Google can't be reached, the CRM has forgotten
+ * the token anyway, and hunza.k can remove the CRM at
+ * myaccount.google.com/permissions). Nobody can send afterwards.
  */
-export async function disconnectGmail(deps: Deps = {}): Promise<{ wasConnected: boolean; revoked: boolean }> {
+export async function disconnectSharedMailbox(deps: Deps = {}): Promise<{ wasConnected: boolean; revoked: boolean }> {
   const user = await requireUser();
+  if (!isSharedSenderAccount(user.email)) throw new ForbiddenError(`Only ${SHARED_SENDER_EMAIL} can disconnect the CRM's mailbox.`);
   const db = await getDb();
-  const [row] = await db.delete(gmailConnections).where(eq(gmailConnections.userId, user.id)).returning();
+  const [row] = await db.delete(sharedMailbox).returning();
   if (!row) return { wasConnected: false, revoked: true };
+  publishMailboxChanged({ connected: false });
   const client = deps.client === undefined ? currentGoogleClient() : deps.client;
   if (!client) return { wasConnected: true, revoked: false };
   try {
-    await client.revoke(decryptToken(row.refreshTokenEnc, user.id));
+    await client.revoke(decryptToken(row.refreshTokenEnc, TOKEN_CONTEXT));
     return { wasConnected: true, revoked: true };
   } catch (error) {
     console.warn(
@@ -317,76 +356,86 @@ export async function disconnectGmail(deps: Deps = {}): Promise<{ wasConnected: 
   }
 }
 
+/** An access token for sending, and the shared mailbox's row it came from. */
+export interface SharedAccess {
+  token: string;
+  mailboxId: string;
+}
+
 /**
- * An access token for sending as `userId`: the stored one while it is good
- * for another minute, else a fresh one from the refresh token (saved,
- * encrypted). `force` skips the stored one (Gmail just refused it).
+ * An access token for sending from the shared mailbox: the stored one while
+ * it is good for another minute, else a fresh one from the refresh token
+ * (saved, encrypted). `force` skips the stored one (Gmail just refused it).
  * Throws GmailNotConnectedError when there is no permission, and
- * GmailReconnectError (after deleting the row) when Google no longer accepts
- * it, it lost the send scope, or it can't be read with this server's key.
- * Other Google failures come through as GoogleApiError.
+ * GmailReconnectError (naming the row; the caller forgets it, see
+ * `forgetSharedMailbox`) when Google no longer accepts it, it lost the send
+ * scope, or it can't be read with this server's key. Other Google failures
+ * come through as GoogleApiError.
  */
-export async function gmailAccessToken(
+export async function sharedAccessToken(
   db: Database | Tx,
-  userId: string,
   client: GoogleClient,
   { force = false, now = Date.now() }: { force?: boolean; now?: number } = {},
-): Promise<string> {
-  const [row] = await db.select().from(gmailConnections).where(eq(gmailConnections.userId, userId)).limit(1);
+): Promise<SharedAccess> {
+  const [row] = await db.select().from(sharedMailbox).limit(1);
   if (!row) throw new GmailNotConnectedError();
   if (!force && row.accessTokenEnc && row.accessTokenExpiresAt && row.accessTokenExpiresAt.getTime() - EXPIRY_MARGIN_MS > now) {
     try {
-      return decryptToken(row.accessTokenEnc, userId);
+      return { token: decryptToken(row.accessTokenEnc, TOKEN_CONTEXT), mailboxId: row.id };
     } catch {
       // Unreadable: get a fresh one below.
     }
   }
-  const forget = async () => {
-    await db.delete(gmailConnections).where(eq(gmailConnections.id, row.id));
-  };
   let refreshToken: string;
   try {
-    refreshToken = decryptToken(row.refreshTokenEnc, userId);
+    refreshToken = decryptToken(row.refreshTokenEnc, TOKEN_CONTEXT);
   } catch {
-    await forget();
-    throw new GmailReconnectError("The CRM can't read your stored Google permission any more (the server's key changed). Connect again to send.");
+    throw new GmailReconnectError(
+      `The CRM can't read the stored permission for ${SHARED_SENDER_EMAIL} any more (the server's key changed), so ${SHARED_SENDER_NOT_CONNECTED}. ${SHARED_SENDER_WHO_CONNECTS}`,
+      row.id,
+    );
   }
   let grant;
   try {
     grant = await client.refresh(refreshToken);
   } catch (error) {
-    if (error instanceof GoogleApiError && error.kind === "invalid_grant") {
-      await forget();
-      throw new GmailReconnectError();
-    }
+    if (error instanceof GoogleApiError && error.kind === "invalid_grant") throw new GmailReconnectError(undefined, row.id);
     throw error;
   }
   if (grant.scope && !grant.scope.split(/\s+/).includes(GMAIL_SEND_SCOPE)) {
-    await forget();
-    throw new GmailReconnectError("Your Google permission no longer includes sending email. Connect again to send.");
+    throw new GmailReconnectError(
+      `The permission for ${SHARED_SENDER_EMAIL} no longer includes sending email, so ${SHARED_SENDER_NOT_CONNECTED}. ${SHARED_SENDER_WHO_CONNECTS}`,
+      row.id,
+    );
   }
   await db
-    .update(gmailConnections)
+    .update(sharedMailbox)
     .set({
-      accessTokenEnc: encryptToken(grant.accessToken, userId),
+      accessTokenEnc: encryptToken(grant.accessToken, TOKEN_CONTEXT),
       accessTokenExpiresAt: new Date(now + grant.expiresIn * 1000),
-      ...(grant.refreshToken ? { refreshTokenEnc: encryptToken(grant.refreshToken, userId) } : {}),
+      ...(grant.refreshToken ? { refreshTokenEnc: encryptToken(grant.refreshToken, TOKEN_CONTEXT) } : {}),
       ...(grant.scope ? { scope: grant.scope } : {}),
       updatedAt: new Date(now),
     })
-    .where(eq(gmailConnections.id, row.id));
-  return grant.accessToken;
+    .where(eq(sharedMailbox.id, row.id));
+  return { token: grant.accessToken, mailboxId: row.id };
 }
 
-/** Deletes `userId`'s stored permission (Gmail refused it for good). */
-export async function forgetGmailConnection(db: Database, userId: string): Promise<void> {
-  await db.delete(gmailConnections).where(eq(gmailConnections.userId, userId));
+/**
+ * Deletes the shared permission Google refused for good (outside any
+ * transaction, so it sticks), and tells every screen nobody can send. Only
+ * the row named by `mailboxId`, the one the refused token came from: one
+ * connected again meanwhile has a new id and stays. Without an id nothing is
+ * deleted, so an error that doesn't say which permission failed can never
+ * take away a newer connection.
+ */
+export async function forgetSharedMailbox(db: Database, mailboxId: string | null): Promise<void> {
+  if (!mailboxId) return;
+  const deleted = await db.delete(sharedMailbox).where(eq(sharedMailbox.id, mailboxId)).returning({ id: sharedMailbox.id });
+  if (deleted.length) publishMailboxChanged({ connected: false });
 }
 
-/** Who has connected, for Settings → Users (admins): user id → when connected and last sent. */
-export async function gmailConnectionsByUser(db: Database): Promise<Map<string, { connectedAt: Date; lastSentAt: Date | null }>> {
-  const rows = await db
-    .select({ userId: gmailConnections.userId, connectedAt: gmailConnections.connectedAt, lastSentAt: gmailConnections.lastSentAt })
-    .from(gmailConnections);
-  return new Map(rows.map((r) => [r.userId, { connectedAt: r.connectedAt, lastSentAt: r.lastSentAt }]));
+/** Records the time of the latest email sent through the shared mailbox (Settings shows it). */
+export async function markSharedMailboxUsed(tx: Tx, mailboxId: string, at: Date): Promise<void> {
+  await tx.update(sharedMailbox).set({ lastSentAt: at, updatedAt: at }).where(eq(sharedMailbox.id, mailboxId));
 }

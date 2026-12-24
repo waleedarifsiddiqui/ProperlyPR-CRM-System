@@ -16,7 +16,6 @@ import type { AdminUserRow, UserEventEntry, UsersOverview, UserRole } from "@/li
 import { requireAdmin, type CurrentUser } from "@/server/auth";
 import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishUsersChanged } from "./events";
-import { gmailConnectionsByUser } from "./gmail-connect";
 import { displayName } from "./leads";
 import { DOMAIN_REFUSED_MESSAGE, isAllowedEmail, normaliseEmail } from "./sign-in-policy";
 import { cleanReason, refuseUserChange, type UserChange } from "./user-rules";
@@ -56,7 +55,7 @@ function nameOf(user: { name: string | null; email: string }): string {
   return displayName(user) ?? user.email;
 }
 
-function toRow(user: User, viewerId: string, gmail: Map<string, { connectedAt: Date }> = new Map()): AdminUserRow {
+function toRow(user: User, viewerId: string): AdminUserRow {
   return {
     id: user.id,
     email: user.email,
@@ -69,7 +68,6 @@ function toRow(user: User, viewerId: string, gmail: Map<string, { connectedAt: D
     createdAt: user.createdAt.toISOString(),
     disabledReason: user.disabledReason,
     isYou: user.id === viewerId,
-    gmailConnectedAt: gmail.get(user.id)?.connectedAt.toISOString() ?? null,
   };
 }
 
@@ -80,7 +78,7 @@ const subjects = alias(users, "subjects");
 export async function getUsersOverview(): Promise<UsersOverview> {
   const viewer = await requireAdmin();
   const db = await getDb();
-  const [all, history, gmail] = await Promise.all([
+  const [all, history] = await Promise.all([
     db.select().from(users).orderBy(asc(sql`lower(coalesce(${users.name}, ${users.email}))`), asc(users.email)),
     db
       .select({
@@ -98,8 +96,6 @@ export async function getUsersOverview(): Promise<UsersOverview> {
       .leftJoin(subjects, eq(userEvents.subjectId, subjects.id))
       .orderBy(desc(userEvents.createdAt), desc(userEvents.id))
       .limit(HISTORY_LIMIT),
-    // Unit 2.10: who has let the CRM send from their Gmail.
-    gmailConnectionsByUser(db),
   ]);
 
   return {
@@ -107,8 +103,8 @@ export async function getUsersOverview(): Promise<UsersOverview> {
     pending: all
       .filter((u) => u.status === "pending")
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-      .map((u) => toRow(u, viewer.id, gmail)),
-    team: all.filter((u) => u.status !== "pending").map((u) => toRow(u, viewer.id, gmail)),
+      .map((u) => toRow(u, viewer.id)),
+    team: all.filter((u) => u.status !== "pending").map((u) => toRow(u, viewer.id)),
     history: history.map(
       (h): UserEventEntry => ({
         id: h.id,

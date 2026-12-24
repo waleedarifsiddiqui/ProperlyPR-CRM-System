@@ -6,8 +6,9 @@ import { handleGmailConnectCallback } from "@/server/gmail-connect-route";
 // Auth.js routes: /api/auth/signin, /api/auth/callback/google (the redirect URI
 // registered with Google), /api/auth/session, /api/auth/signout, ...
 //
-// Unit 2.10: Google's return from "Connect Gmail" (the extra gmail.send
-// permission) comes to the same registered redirect URI. Its `state` starts
+// Units 2.10 and 2.15: Google's return from connecting the shared mailbox
+// (hunza.k@properlypr.com's gmail.send permission) comes to the same
+// registered redirect URI. Its `state` starts
 // with `gmail.`, which Auth.js never uses; those requests go to
 // src/server/gmail-connect.ts and never reach Auth.js. Everything else is
 // Auth.js's, unchanged.

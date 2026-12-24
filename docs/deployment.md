@@ -49,11 +49,11 @@ Email from the CRM (docs/architecture.md, "Email from the CRM (unit 2.10)") uses
 2. The OAuth consent screen is **Internal** (only properlypr.com accounts) and lists the scope `https://www.googleapis.com/auth/gmail.send` under Data access. No other Gmail scope is used.
 3. In the Workspace admin console, the third-party app access policy doesn't block the CRM's OAuth client from Gmail (Security → Access and data control → API controls). If it does, reps see Google's "access blocked" page on the permission screen.
 
-No new environment variable. The stored Google tokens are encrypted with a key derived from `AUTH_SECRET` (HKDF-SHA256, AES-256-GCM), so changing `AUTH_SECRET` makes every stored Gmail permission unreadable: each rep is asked to connect Google again on their next send, and nothing else breaks. `AUTH_URL` must be set (it already must be for sign-in): the permission trip builds its return address from it.
+No new environment variable. The stored Google tokens are encrypted with a key derived from `AUTH_SECRET` (HKDF-SHA256, AES-256-GCM), so changing `AUTH_SECRET` makes the stored Gmail permission unreadable: since unit 2.15 the next send forgets it and nobody can send until hunza.k@properlypr.com connects again (see "Shared sender" below), and nothing else breaks. `AUTH_URL` must be set (it already must be for sign-in): the permission trip builds its return address from it.
 
 `GOOGLE_API_BASE_URL` is for the automated tests only (it points the CRM at the fake Google under `/api/test/google`) and is ignored unless test routes are enabled. Never set it on Railway.
 
-Checking it on staging (use a lead whose working email is a mailbox you can read):
+Checking it on staging (use a lead whose working email is a mailbox you can read). **Superseded by unit 2.15:** reps no longer connect their own Gmail; use the "Shared sender (unit 2.15)" steps below instead. The 2.10 steps are kept for the record:
 
 1. Open the lead's record and press **Email**. The compose panel opens with From your properlypr.com address ("Gmail not connected") and To the lead's working email. Write a subject and message and press **Connect Google**.
 2. Google shows its permission screen once, for your signed-in account, asking to "Send email on your behalf". Allow it. You come back to the same page, the panel reopens with what you wrote and says Gmail is connected. If Google's screen hangs after Continue, close that tab and press Connect Google again (seen once on production on 2026-12-20; the retry connected in 6 s). An ad-blocker blocking Google's own `play.google.com/log` beacon on that screen is harmless. Verified on production by the user on 2026-12-21: the permission screen, a real send from the rep's mailbox and the copy in Sent all worked.
@@ -63,6 +63,30 @@ Checking it on staging (use a lead whose working email is a mailbox you can read
 6. Settings → Users (admin) shows "Gmail connected <date>" for you. Settings → Sending email → Disconnect Gmail: the CRM no longer appears at myaccount.google.com/permissions, and the next send asks for permission again.
 7. Remove the CRM's access at myaccount.google.com/permissions without disconnecting in the CRM, then send: the panel says Google no longer lets the CRM send and offers "Connect Google again"; nothing is added to the timeline.
 8. Mark a test lead do not email: its record has no Email button. If the compose panel was already open on it, Send is refused with the do-not-email message.
+
+### Shared sender (unit 2.15)
+
+Every email the CRM sends (record, slide-over, the dock's Email pill) now goes from **`ProperlyPR <hunza.k@properlypr.com>`**, whoever writes it; the timeline and "My calls and emails" still say which rep sent it, the copy is in hunza.k's **Sent** folder and replies arrive in hunza.k's inbox. Instantly campaigns and Instantly replies are unchanged. How it works: `docs/architecture.md`, "Shared sender (unit 2.15)".
+
+**1. Nothing to configure.** No new environment variable and nothing new in Google Cloud: the same OAuth client, redirect URI, Gmail API and `gmail.send` scope as 2.10 (prerequisites above). The address is fixed in code (`src/lib/shared-sender.ts`).
+
+**2. Migration.** `drizzle/0025_shared_sender.sql` creates `shared_mailbox` (at most one row, for hunza.k@properlypr.com only, enforced by a check constraint and a unique index) and **drops `gmail_connections`**, so every rep's stored Gmail permission is deleted. Safe in Railway's pre-deploy step. Until hunza.k connects (step 3), **nobody can send email from the CRM**: the compose panel says "hunza.k@properlypr.com is not connected", and admins see the same on Settings. Rolling the app back after this migration would need the old table back; don't.
+
+**3. Once on production, right after the release: hunza.k connects the mailbox.**
+
+1. Sign in to the CRM as **hunza.k@properlypr.com** (already an approved admin).
+2. Open **Settings**. The "Sending email" card says hunza.k@properlypr.com is not connected. Press **Connect hunza.k@properlypr.com**.
+3. On Google's screen choose the **hunza.k@properlypr.com** account (any other account is refused and nothing is stored) and allow "Send email on your behalf".
+4. Back on Settings: "hunza.k@properlypr.com is connected…", and the card shows Connected and a Disconnect button. Only hunza.k sees Connect and Disconnect; other admins see the state and "Only hunza.k@properlypr.com can connect it"; reps see nothing about Gmail on Settings.
+
+**4. The reps' old Google permissions.** The migration deletes what the CRM stored, but it can't withdraw the permission each rep gave Google in 2.10 (that needs each token sent to Google, which a migration doesn't do). Those grants are harmless now (the CRM has no token for them), and Google still lists the CRM for those reps. Tell reps they can remove it, if they wish, at **myaccount.google.com/permissions**; the Settings card says the same.
+
+**5. Check it on localhost, then on production** (a lead whose working email is a mailbox you can read):
+
+1. As a rep, open the lead and press **Email**: From reads "ProperlyPR <hunza.k@properlypr.com>" with "Shared mailbox"; there is no Google step. Send it: "Email sent to <address> from hunza.k@properlypr.com.", the timeline says "Email sent by <rep>" and "From hunza.k@properlypr.com to …". The email arrives from ProperlyPR <hunza.k@properlypr.com>; a copy is in hunza.k's Sent folder; replying to it reaches hunza.k's inbox.
+2. From the dock's **Email** pill, send to an address no lead has: it arrives from the same mailbox and the rep's **My calls and emails** lists it under their name.
+3. A rep's Settings has no Connect button and no Gmail card. Settings → Users (admin) shows one line: "Every email from the CRM goes out from ProperlyPR <hunza.k@properlypr.com>: connected …".
+4. Optional, outside working hours (it stops everyone sending until reconnected): with a rep's compose panel open, hunza.k presses **Disconnect** on Settings. The rep's panel says "hunza.k@properlypr.com is not connected" and Send goes, without a reload. hunza.k connects again (step 3).
 
 ## Release flow
 
@@ -241,7 +265,7 @@ A rep's call to an unassigned lead now claims it for that rep ("Assigned to <rep
 
 Every signed-in page now has a **JustCall** pill and an **Email** pill in the bottom-right corner, on computers and phones. From them a rep can call any number or email any address, with suggestions from the leads they can see; what is typed is checked against every lead first (do not call, paused, Trash, do not email, unsubscribed, another rep's lead), a lead's number or address goes on that lead's timeline exactly as from the record, and anything else is saved to **Settings → My calls and emails** (docs/architecture.md, "Always-on dock (unit 2.14)").
 
-**1. Nothing to set on `crm-app`.** No new variable. Gmail sending uses the 2.10 permission; JustCall uses the 2.6b dock and the 2.6 app link.
+**1. Nothing to set on `crm-app`.** No new variable. Gmail sending uses the 2.10 permission (since 2.15 the shared mailbox, hunza.k@properlypr.com); JustCall uses the 2.6b dock and the 2.6 app link.
 
 **2. Migration.** `drizzle/0021_dock_outreach_log.sql`: one new table `outreach_log` with its foreign key to `users` (on delete set null) and two indexes; nothing existing changes, safe in Railway's pre-deploy step. A rolled-back app simply doesn't use the table.
 
@@ -252,7 +276,7 @@ Every signed-in page now has a **JustCall** pill and an **Email** pill in the bo
 3. Type a second number you own that is on no lead and press **Call**: it reaches JustCall's dialer; **My calls and emails** (link in the dock, or Settings) lists it. When JustCall's webhook reports that call, it shows on Review → unmatched calls for admins, as before.
 4. Type the number of a do-not-call test lead (by hand, any format): the dock says "That number belongs to a do-not-call lead. The CRM won't call it." and nothing reaches JustCall. Its suggestion shows "Do not call" and can't be picked. As a rep, type the number of another rep's test lead: "That number belongs to a lead assigned to another rep."
 5. On an Android phone and an iPhone: tap the **JustCall** pill, pick the test organization, tap **Call**: the JustCall app opens with the number (the dock never opens a browser tab). Note what each phone does.
-6. Press the **Email** pill (or `e`). Type part of the test organization's name in To, pick it, write and **Send**: it arrives from your own properlypr.com mailbox, a copy is in your Gmail Sent folder, and the record's timeline shows "Email sent by <you>". Then send one to an address of yours that no lead has: it arrives from your mailbox and shows in **My calls and emails**. Then type a do-not-call or do-not-email test lead's address by hand: Send is refused with the reason and nothing arrives.
+6. Press the **Email** pill (or `e`). Type part of the test organization's name in To, pick it, write and **Send**: it arrives from ProperlyPR <hunza.k@properlypr.com> (since 2.15; before, your own mailbox), a copy is in hunza.k's Sent folder, and the record's timeline shows "Email sent by <you>". Then send one to an address of yours that no lead has: it arrives from the same mailbox and shows in your **My calls and emails**. Then type a do-not-call or do-not-email test lead's address by hand: Send is refused with the reason and nothing arrives.
 7. As an admin, open Settings → **Calls and emails from the dock**: everyone's unmatched calls and emails, with who.
 
 ## Instantly webhook
@@ -384,7 +408,7 @@ When a lead becomes do not call, paused or trashed (and, for Instantly, do not e
 - When a lead's JustCall contact is shared with another lead that isn't blocked (the export reuses a contact JustCall already has for the number, so duplicate organizations with one phone share it), the CRM only unlinks the blocked lead and keeps the contact; the record and the timeline say which organization still uses it.
 - An address that unsubscribed stays refused for campaigns while any lead with it (Trash included) is do not email, and for good if Instantly reported the unsubscribe before any lead had it (the Review item counts, open or resolved). Clearing do not email on one lead doesn't lift it while another lead with the address is still marked, and the CRM has no way to lift an address-only unsubscribe; that would need a new admin action.
 - What JustCall does with an update's empty `last_name` or `email`, and whether a contact created "for all agents" is one contact or one per agent, are not documented and were not tried against the real account (only read-only requests were); check them with the staging steps above. An update's note is **added** to the contact's notes (seen live, 2026-12-20); unit 2.4c sends one only when the contact's newest note says something else. That an update with no note leaves the notes alone, and the order JustCall lists notes in, are checked by step 3 above.
-- Email from the CRM (unit 2.10) was built and tested against a fake Google only; the real permission screen, Gmail's answers and the copy in Sent are checked by the "Gmail send permission" staging steps above. The CRM keeps who, when, from, to, subject and Gmail's message and thread ids, not the message text (that is in the rep's Sent folder). Replies aren't read.
-- If Gmail doesn't answer within 15 seconds, the CRM records nothing and tells the rep to check their Sent folder before sending again: Gmail may still have sent it.
+- Email from the CRM (unit 2.10) was built and tested against a fake Google only; the real permission screen, Gmail's answers and the copy in Sent are checked by the "Gmail send permission" staging steps above. The CRM keeps who, when, from, to, subject and Gmail's message and thread ids, not the message text (that is in hunza.k@properlypr.com's Sent folder since 2.15). Replies aren't read. The shared sender (2.15) was likewise tested against the fake Google only; step 5 of "Shared sender (unit 2.15)" checks the real thing.
+- If Gmail doesn't answer within 15 seconds, the CRM records nothing and tells the rep to check the Sent folder of hunza.k@properlypr.com before sending again (since 2.15): Gmail may still have sent it.
 - An address that unsubscribed from Instantly (see the limit above) is also refused for single emails from the CRM, the same way, until address-level suppression is decided.
 - Replies from Instantly (unit 2.9) were built and tested against a fake Instantly only, from Instantly's API docs; the staging steps above check the real thing (what Instantly lists for a conversation, the reply landing in the same thread from the campaign mailbox). If Instantly doesn't confirm a reply (timeout, 5xx, or its "send outcome unknown" answer) the CRM records nothing and tells the rep to check Unibox before sending again: it may have gone out. Replies received before 2.9 was deployed show only after "Check Instantly" on the record.
