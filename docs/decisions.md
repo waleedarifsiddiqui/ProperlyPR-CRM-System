@@ -149,3 +149,11 @@ Confirmed 2026-12-19 (second batch): bulk restore stays admin-only and reps rest
 ## Hosting
 - Decided 2026-12-23: no staging environment on Railway. The user, on finding it gone from the Railway project: "go without staging since it was costing us money to host on railway we can test on localhost". Units are still committed on the `staging` branch and released to `master` when the user says so; testing before a release is on localhost (`npm run dev` against the embedded database, or `DATABASE_URL` pointing at a local Postgres). The staging rows in `docs/deployment.md` describe a site that no longer exists.
 - Decided 2026-12-19: team test site on Vercel (account waleedarifsiddiquis-projects, auto-deploy from GitHub master) with Postgres on Railway (ProperlyPR workspace). See architecture.md, Database in each environment. Long-term hosting still open.
+
+## Scheduled jobs (decided 2026-12-24)
+
+- Decided 2026-12-24: timed work (the past-due notification at the US Eastern midnight and the 30-day deletion of read notifications, unit 3.2b) runs from a timer inside the app, started from `src/instrumentation.ts`, not from a Railway cron service or an outside clock calling a URL. User's words: "go with the in-app timer", after the orchestrator laid out the three options. Consequences (orchestrator's wording): nothing to configure on Railway; every job must be safe to run twice (deploy overlap, a future second replica), with once-per-lead enforced in the database; a catch-up run at startup; a "last run" indicator and an admin-only "Run now" so the timer can be seen working and tested without waiting for midnight.
+
+## Instantly on the back burner (2026-12-24, user's words)
+
+- "we are thinking of moving away from instantly so we need to find another service that does what instantly does so i will need to take instantly out so put it on the back burner for now and focus on the email". Consequence (orchestrator's wording): no new Instantly work is planned; the Instantly integration (phase 2b) stays as built until the user names the replacement; new units should not add to it. Said when asked whether the hunza.k@properlypr.com sender rule should also cover Instantly campaigns.

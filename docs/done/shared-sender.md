@@ -1,0 +1,12 @@
+# Done rules: shared sender, hunza.k@properlypr.com (unit 2.15)
+
+Drafted by the orchestrator on 2026-12-24 (in chat) and approved by the user the same day ("yes write the shared sender rules"). The user's request, verbatim: "reconfigure emails so that every email is sent from "hunza.k@properlypr.com" regardless of who the sales rep/admin is and what email they logged in from. Every email that is sent out to an organization shoudl be sent from "hunza.k@properlypr.com" and nothing else." The quoted phrases in rule 1 are the user's; the rest of rules 1 to 6 is the orchestrator's wording. The user's choices from the orchestrator's questions (2026-12-24): mechanism "One shared connection"; From name "Fixed company name"; order "Right after 3.2a" (before 3.2b); Instantly campaigns are out of scope ("put it on the back burner for now and focus on the email", see decisions.md). Only the user changes this file.
+
+## Rules
+
+1. "Every email that is sent out to an organization shoudl be sent from "hunza.k@properlypr.com" and nothing else." This covers every email the CRM sends: lead record, slide-over and dock, "regardless of who the sales rep/admin is and what email they logged in from". The From line is always `ProperlyPR <hunza.k@properlypr.com>`; no person's name appears in it (user's choice 2026-12-24: "Fixed company name").
+2. The CRM holds one shared Gmail permission, for hunza.k@properlypr.com only: someone signed in to the CRM as hunza.k@properlypr.com connects it once on Settings; a connect attempt from any other Google account is refused and nothing is stored. Reps no longer connect their own Gmail; the existing per-rep connections are removed and their "Connect Google" button goes away.
+3. If the shared mailbox is not connected, or Google has revoked the permission, nobody can send: the compose panel says so, every admin sees "hunza.k@properlypr.com is not connected" on Settings, and only hunza.k can reconnect.
+4. The lead's timeline and the rep's own email history still record which rep wrote and sent each email; the sent copy lands in hunza.k's Gmail Sent folder; replies arrive in hunza.k's inbox (the CRM does not read them).
+5. This supersedes email.md rules 2, 4 and 5 and dock.md rule 5 as far as the sending account goes. Everything else about email stands: the suppression checks before every send, in-app only, no `mailto:`.
+6. `all-features.md` rules apply as always.

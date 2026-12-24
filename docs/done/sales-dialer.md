@@ -1,0 +1,17 @@
+# Done rules: Sales Dialer campaigns (unit 2.16)
+
+Drafted by the orchestrator on 2026-12-24 (in chat) after the user asked why an exported organization "hasnt shown up on the sales dialer" and then said "plan it"; approved by the user the same day ("yes"). The user's words are "plan it", "yes" and the four option labels quoted below; the rest is the orchestrator's wording. The user's choices (2026-12-24): campaigns "Their JustCall campaigns"; trigger "New 'Add to Sales Dialer' action"; removal "Do-not-call, paused, Trash only"; order "After 2.15, before 3.2b". Only the user changes this file.
+
+## Rules
+
+1. **Add to Sales Dialer.** A new action on the record, the slide-over and the bulk bar of Organizations and Interested (up to 200 leads, like Export): the person picks one campaign, the CRM exports the contact first if the lead isn't in JustCall yet (the existing export, with all its refusals), then adds the contact to that campaign. The lead's timeline gets "Added to Sales Dialer campaign <name> by <rep>", and the record's JustCall row shows which campaign(s) it is in. "Export to JustCall" itself is unchanged (contact only). (User's choice: "New 'Add to Sales Dialer' action".)
+2. **Which campaigns.** A rep is offered the active campaigns JustCall lists as assigned to them, matched by email (each person's JustCall login equals their CRM sign-in, decided 2026-12-19); admins are offered every active campaign. The list comes from JustCall each time (cached briefly), nothing is mapped in the CRM. A rep whose email matches no JustCall agent sees "No Sales Dialer campaigns are assigned to you in JustCall". (User's choice: "Their JustCall campaigns".)
+3. **Refusals.** A do-not-call lead, a lead paused by a do-not-call phone review, a lead in Trash, or a lead without a phone is never added, even when selected; the same guard as Export, checked again under the lead's lock. A lead already in the chosen campaign is reported as such, not added twice.
+4. **Removal.** When a lead becomes do-not-call, paused or moved to Trash, the CRM removes it from every campaign it added it to, at the same moment 2.12 deletes the JustCall contact, with a timeline entry; a failure shows on the lead and in Review like a failed contact removal. No other status change removes it; JustCall marks dialled contacts completed itself. (User's choice: "Do-not-call, paused, Trash only".)
+5. **Calls come back.** Calls the dialer makes already reach the CRM through the Sales Dialer webhook events and match by phone; nothing new is needed there, and the unit's e2e test proves a dialer call on an added lead lands on its timeline.
+6. **Bulk and limits.** Bulk adds go one lead at a time or in JustCall's bulk batches, under the same rate-limit handling and two-minute budget as Export, with the same result panel (added / already there / skipped with the reason).
+7. `all-features.md` rules apply as always.
+
+## To verify against the live API before building (orchestrator's note, not a rule)
+
+The add-to-campaign endpoint's exact schema (`POST /v2.1/sales_dialer/campaigns/contact` per a partner guide; bulk import `POST /v2.1/sales_dialer/contacts/bulk_import`, up to 250; a remove-from-campaign endpoint added September 2024), and whether `GET /v2.1/sales_dialer/campaigns` returns the assigned agent's email. If it returns only a name or id, the worker reports back and rule 2's matching goes to the user.
