@@ -10,7 +10,10 @@ import { formatSse, touchesTaskSummary, type WorkspaceEvent } from "./events";
  *   reconnect is a new stream, so it gets a fresh count too.
  * - `onEvent()` gets every event the server publishes; one that may move this
  *   person's bell (`touchesTaskSummary`) counts it again and sends it as a
- *   `tasks.summary` event.
+ *   `tasks.summary` event. Unit 3.2a: the summary carries the person's
+ *   notifications too, so a `notification.changed` naming them (given one,
+ *   or read one on another screen) re-sends it the same way (done rule
+ *   notifications.md 3).
  *
  * Counts run one at a time: an event that arrives while one is running asks
  * for one more run after it, so the last summary sent always reflects the
@@ -42,7 +45,11 @@ export function createBellFeed({
   let again = false;
 
   const format = (summary: NotificationSummary, snapshot: boolean) => {
-    leadIds = new Set(summary.items.map((item) => item.leadId));
+    // The leads the panel names, tasks' and (unit 3.2a) notifications': a change to one may change its row.
+    leadIds = new Set([
+      ...summary.items.map((item) => item.leadId),
+      ...(summary.notifications?.items ?? []).flatMap((n) => (n.leadId ? [n.leadId] : [])),
+    ]);
     return formatSse({ type: "tasks.summary", id: crypto.randomUUID(), summary, ...(snapshot ? { snapshot: true } : {}) });
   };
 

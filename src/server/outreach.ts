@@ -5,6 +5,7 @@ import { isUuid } from "@/lib/lead-query";
 import { DNC_PROPAGATION_SOURCE, outreachBlock, type DncPropagationCause, type OutreachBlock } from "@/lib/outreach";
 import { AddressUnsubscribedError, DoNotCallError, DoNotEmailError, NotFoundError, OutreachPausedError } from "./errors";
 import type { Tx } from "./leads";
+import { insertReviewItemsInTx, labelActor, personActor } from "./notifications";
 import { queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import { sharedPhoneReview } from "./record-checks";
 
@@ -266,6 +267,8 @@ export interface PausedLead {
   leadId: string;
   previousAssignedRepId: string | null;
   row: typeof leadStatusHistory.$inferSelect;
+  /** Unit 3.2a: the lead's rep, told of its `dnc_phone` Review item (empty when it has none). */
+  notified?: string[];
 }
 
 /**
@@ -356,7 +359,9 @@ export async function pauseLeadsSharingPhone(tx: Tx, mark: DoNotCallMark): Promi
   if (!toPause.length) return [];
 
   const plan = sharedPhoneReview(mark.phone, [{ name: mark.organizationName, doNotCall: true }], { selfDoNotCall: false })!;
-  await tx.insert(reviewItems).values(
+  // Unit 3.2a (done rule notifications.md 1(b)): each paused lead's rep is told of its Review item.
+  const { notified } = await insertReviewItemsInTx(
+    tx,
     toPause.map((s) => ({
       organizationId: s.organizationId,
       leadId: s.id,
@@ -373,7 +378,9 @@ export async function pauseLeadsSharingPhone(tx: Tx, mark: DoNotCallMark): Promi
         ...(cause === "phone_change" ? { cause } : {}),
       },
     })),
+    mark.markedById ? personActor(mark.markedById) : labelActor(mark.markedByName),
   );
+  const told = new Set(notified);
   const ids = toPause.map((s) => s.id);
   await tx
     .update(leads)
@@ -398,5 +405,10 @@ export async function pauseLeadsSharingPhone(tx: Tx, mark: DoNotCallMark): Promi
   // the caller's publish (`publishAppliedChange`) or its own kick runs them.
   await queueOutreachRemovalsInTx(tx, ids, "paused");
   const rowByLead = new Map(rows.map((r) => [r.leadId, r]));
-  return toPause.map((s) => ({ leadId: s.id, previousAssignedRepId: s.assignedRepId, row: rowByLead.get(s.id)! }));
+  return toPause.map((s) => ({
+    leadId: s.id,
+    previousAssignedRepId: s.assignedRepId,
+    row: rowByLead.get(s.id)!,
+    notified: s.assignedRepId && told.has(s.assignedRepId) ? [s.assignedRepId] : [],
+  }));
 }

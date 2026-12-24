@@ -44,7 +44,8 @@ import type { LeadStatus } from "@/lib/status-values";
 import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
-import { publishLeadChange } from "./events";
+import { publishLeadChange, publishNotificationsChanged } from "./events";
+import { labelActor, notifyLeadsAssignedInTx, personActor, type NotificationActor } from "./notifications";
 import { displayName, loadLeadCampaigns, loadSummary, summaryColumns, summaryQuery, toSummary } from "./lead-summary";
 import { canAssignReps, canClaimLead, canEditLead, canEditLeadWork, canUnassignLead, isCallClaimant } from "./lead-access";
 import { hasOpenDncPhoneItem, pauseLeadsSharingPhone, type PausedLead } from "./outreach";
@@ -570,6 +571,14 @@ export interface AppliedLeadChange {
    * `task.changed` for them; the CSV import does it itself.
    */
   tasksCancelled?: { count: number; ownerIds: string[] };
+  /**
+   * Unit 3.2a (done rules notifications.md 1 and 3): people this change gave
+   * a notification (the lead's new rep, when someone else assigned it; or a
+   * Review item added with the change). `publishAppliedChange` publishes
+   * `notification.changed` for them; the CSV import does it itself
+   * (`notifiedBy`). Paused leads carry their own (`PausedLead.notified`).
+   */
+  notified?: string[];
 }
 
 /**
@@ -728,6 +737,21 @@ export async function applyLeadChangeInTx(
       marksDoNotCall: !lead.doNotCall && doNotCall,
     })
     .returning();
+  // Unit 3.2a (done rule notifications.md 1(a)): a lead given to someone by
+  // another person tells them, in this transaction. Every change to an
+  // existing lead's rep passes here (the record, the slide-over, bulk assign,
+  // the CSV import). A person taking it for themselves tells nobody, and nor
+  // does a call claiming it for the rep who made or took it: their own call
+  // gave it to them ("Assigned to … by their call"), whoever's action applied
+  // it (JustCall's webhook, or a person attaching the call from Review).
+  const notified = callClaim
+    ? []
+    : await notifyLeadsAssignedInTx(
+        tx,
+        [{ leadId, repId: "assignedRepId" in set ? (set.assignedRepId ?? null) : lead.assignedRepId, previousRepId: lead.assignedRepId }],
+        system ? null : user.id,
+      );
+  const told = notified.length ? { notified } : {};
   const markedNow = !lead.doNotCall && doNotCall;
   let tasksCancelled: AppliedLeadChange["tasksCancelled"] | null = null;
   if (markedNow) {
@@ -779,12 +803,35 @@ export async function applyLeadChangeInTx(
     });
     const removals = await queueRemovalsForChange(tx, user, lead, set, markedNow);
     if (paused.length) {
-      return { previousAssignedRepId: lead.assignedRepId, row, paused, ...(removals ? { removals } : {}), ...cancelled };
+      return { previousAssignedRepId: lead.assignedRepId, row, paused, ...(removals ? { removals } : {}), ...cancelled, ...told };
     }
-    return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}), ...cancelled };
+    return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}), ...cancelled, ...told };
   }
   const removals = await queueRemovalsForChange(tx, user, lead, set, markedNow);
-  return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}), ...cancelled };
+  return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}), ...cancelled, ...told };
+}
+
+/**
+ * Unit 3.2a: everyone a change notified, its own (`notified`) and its paused
+ * leads' (their `dnc_phone` Review items). `publishAppliedChange` publishes
+ * them; so does the CSV import, which publishes `leads.imported` instead.
+ */
+export function notifiedBy(outcome: AppliedLeadChange): string[] {
+  return [...(outcome.notified ?? []), ...(outcome.paused ?? []).flatMap((p) => p.notified ?? [])];
+}
+
+/**
+ * Unit 3.2a: adds people a Review item added next to this change notified
+ * (rule 1(b)), so `publishAppliedChange` tells them after the commit, as it
+ * does `removals` (src/server/organizations.ts, src/server/justcall.ts).
+ */
+export function addNotified(outcome: AppliedLeadChange, userIds: string[]): void {
+  if (userIds.length) outcome.notified = [...(outcome.notified ?? []), ...userIds];
+}
+
+/** Unit 3.2a: who a notification says did it: the person, or the integration by name ("JustCall"). */
+export function notificationActorOf(actor: Actor): NotificationActor {
+  return isSystemActor(actor) ? labelActor(systemActorLabel(actor)) : personActor(actor.id);
 }
 
 /**
@@ -876,6 +923,24 @@ export async function publishAppliedChange(
 ): Promise<WriteResult> {
   // Unit 2.12: removals this change queued (its own, or its paused leads') run after the response.
   if (outcome.removals || outcome.paused?.length) kickOutreachRemovals();
+  try {
+    return await publishLeadEvents(db, user, leadId, outcome, trashed);
+  } finally {
+    // Unit 3.2a: whoever this change (or its paused leads' Review items) gave a
+    // notification counts their bell again: one event, after the lead's own,
+    // and even if the lead can no longer be read.
+    publishNotificationsChanged(notifiedBy(outcome));
+  }
+}
+
+/** The body of `publishAppliedChange`: the lead's events and its paused leads'. */
+async function publishLeadEvents(
+  db: Database,
+  user: Actor,
+  leadId: string,
+  outcome: AppliedLeadChange,
+  trashed: boolean,
+): Promise<WriteResult> {
   const summary = await loadSummary(db, leadId, { includeDeleted: trashed });
   if (!summary) throw new NotFoundError();
   if (!outcome.row) return { lead: summary, change: null, previousAssignedRepId: outcome.previousAssignedRepId };
@@ -910,6 +975,7 @@ export async function publishAppliedChange(
   // published (moved to Trash since the commit) only misses the live update.
   for (const paused of outcome.paused ?? []) {
     try {
+      // Their reps' notifications go out with this change's (`notifiedBy`), above.
       await publishAppliedChange(db, user, paused.leadId, { previousAssignedRepId: paused.previousAssignedRepId, row: paused.row });
     } catch (error) {
       console.error(`The pause on lead ${paused.leadId} was saved but couldn't be published live.`, error);

@@ -76,7 +76,13 @@ export function CallReviewItem({
   const visible = call.candidates.filter((c) => c.visible);
 
   return (
-    <li data-review-item={item.id} data-call-item={call.callId} className="px-4 py-3">
+    // `id`: a notification about this call (unit 3.2a, notifications.md rule 8) links here (`#review-item-…`).
+    <li
+      id={`review-item-${item.id}`}
+      data-review-item={item.id}
+      data-call-item={call.callId}
+      className="scroll-mt-24 px-4 py-3 target:bg-slip-wash target:shadow-[inset_3px_0_0_var(--color-slip)]"
+    >
       <p className="font-semibold break-words" id={`${id}-title`}>
         {title}
       </p>

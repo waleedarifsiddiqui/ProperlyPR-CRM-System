@@ -115,11 +115,17 @@ async function leadOf(organizationId: string) {
   return row;
 }
 
-async function capture<T>(work: () => Promise<T>): Promise<{ result: T; events: WorkspaceEvent[] }> {
+/**
+ * The events a change published: `events`, everything but unit 3.2a's
+ * `notification.changed`, which comes back apart as `notified` (whose bell
+ * was told of a new notification), so tests can check both.
+ */
+async function capture<T>(work: () => Promise<T>): Promise<{ result: T; events: WorkspaceEvent[]; notified: string[] }> {
   const events: WorkspaceEvent[] = [];
-  const unsubscribe = subscribeToEvents((e) => events.push(e));
+  const notified: string[] = [];
+  const unsubscribe = subscribeToEvents((e) => (e.type === "notification.changed" ? notified.push(...e.userIds) : events.push(e)));
   try {
-    return { result: await work(), events };
+    return { result: await work(), events, notified };
   } finally {
     unsubscribe();
   }
@@ -535,8 +541,10 @@ describe("marking a lead do not call pauses the other leads with its phone (unit
     for (const o of [alreadyDnc, trashed, other]) versionsBefore.set(o.org.id, (await leadOf(o.org.id)).version);
 
     session.user = sehar;
-    const { result, events } = await capture(() => markLeadDoNotCall(marked.lead.id, "Asked us never to call this number"));
+    const { result, events, notified } = await capture(() => markLeadDoNotCall(marked.lead.id, "Asked us never to call this number"));
     expect(result).toMatchObject({ doNotCall: true, outreachBlock: "do_not_call" });
+    // Unit 3.2a: the paused lead's rep is told of its Review item; the unassigned one tells nobody.
+    expect(notified).toEqual([eman.id]);
     session.user = admin;
 
     for (const paused of [emans, unassigned]) {
@@ -773,8 +781,10 @@ describe("marking a lead do not call pauses the other leads with its phone (unit
     const shares = [];
     for (let i = 0; i < 40; i++) shares.push(await makeOrg({ phone: number, repId: i % 2 ? sehar.id : null }));
     const started = performance.now();
-    const { events } = await capture(() => markLeadDoNotCall(marked.lead.id));
+    const { events, notified } = await capture(() => markLeadDoNotCall(marked.lead.id));
     const took = performance.now() - started;
+    // Unit 3.2a: Sehar's 20 paused leads tell her once, in one event.
+    expect(notified).toEqual([sehar.id]);
     expect(took).toBeLessThan(5_000);
     const items = await db()
       .select()
@@ -817,8 +827,10 @@ describe("giving a lead that is already do not call a new phone pauses the other
     for (const o of [alreadyDnc, trashed, other, prior]) versionsBefore.set(o.org.id, (await leadOf(o.org.id)).version);
 
     session.user = sehar;
-    const { result, events } = await capture(() => updateOrganizationDetails(dnc.org.id, { phone: number }));
+    const { result, events, notified } = await capture(() => updateOrganizationDetails(dnc.org.id, { phone: number }));
     expect(result.changed).toEqual(["phone"]);
+    // Unit 3.2a: Eman's paused lead's Review item tells her.
+    expect(notified).toEqual([eman.id]);
     expect(result.lead).toMatchObject({ phone: number, doNotCall: true, outreachBlock: "do_not_call" });
     session.user = admin;
     const [edit] = await historyOf(dnc.lead.id);
@@ -950,8 +962,11 @@ describe("giving a lead that is already do not call a new phone pauses the other
     });
     const outcome = await db().transaction((tx) => applyLeadChangeInTx(tx, admin, dnc.lead.id, setPhone(number)));
     expect(outcome.paused?.map((p) => p.leadId)).toEqual([sharer.lead.id]);
-    const { events } = await capture(() => publishAppliedChange(db(), admin, dnc.lead.id, outcome));
+    const { events, notified } = await capture(() => publishAppliedChange(db(), admin, dnc.lead.id, outcome));
     expect(events.map((e) => (e as LeadChangeEvent).lead.id).sort()).toEqual([dnc.lead.id, sharer.lead.id].sort());
+    // Unit 3.2a: the paused lead's rep was told in the transaction; publishing tells her bell.
+    expect(outcome.paused?.[0].notified).toEqual([eman.id]);
+    expect(notified).toEqual([eman.id]);
     expect(eventForViewer(events.find((e) => (e as LeadChangeEvent).lead.id === sharer.lead.id)!, eman)).toMatchObject({
       lead: { id: sharer.lead.id, outreachBlock: "dnc_phone_review" },
     });

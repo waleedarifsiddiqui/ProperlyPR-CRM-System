@@ -1,4 +1,5 @@
 import type { LeadSummary } from "./lead-types";
+import type { LeadNotifications } from "./notifications";
 import { isTaskDueToday, isTaskOverdue, pktDate, type TaskView } from "./tasks";
 import { addDays, KARACHI, zoneInstant } from "./time";
 
@@ -16,8 +17,10 @@ import { addDays, KARACHI, zoneInstant } from "./time";
 // --- The bell ---------------------------------------------------------------------
 
 /**
- * One row of the bell's panel. Only tasks so far (`kind: "task"`); unit 3.2
- * can add kinds of its own with the same `title`, `at` and `leadId`.
+ * One task row of the bell's panel (`kind: "task"`). Unit 3.2a's
+ * notifications travel beside these, in `NotificationSummary.notifications`
+ * (src/lib/notifications.ts), since they are counted and read differently
+ * (unread until opened, not by due time).
  */
 export interface NotificationItem {
   kind: "task";
@@ -60,6 +63,21 @@ export interface NotificationSummary {
   counts: NotificationCounts;
   /** The rows, new ones first, then by due time; at most `NOTIFICATION_ITEM_LIMIT`. */
   items: NotificationItem[];
+  /**
+   * Unit 3.2a (done rules notifications.md 1 to 3): the person's own
+   * notifications (a lead given to them, a Review item on a lead of theirs),
+   * newest first, with the exact number unread.
+   */
+  notifications: LeadNotifications;
+}
+
+/**
+ * The badge (done rule notifications.md 2): unread notifications plus the
+ * task counts the bell already shows (3.1b: overdue, due today, new).
+ */
+export function badgeCount(summary: Pick<NotificationSummary, "counts" | "notifications"> | null | undefined): number | null {
+  if (!summary) return null;
+  return summary.counts.total + (summary.notifications?.unread ?? 0);
 }
 
 /** At most this many rows travel with the summary; the counts are always exact. */

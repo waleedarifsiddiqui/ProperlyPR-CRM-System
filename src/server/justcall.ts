@@ -19,17 +19,21 @@ import { statusLabel } from "@/lib/statuses";
 import { formatEasternMoment } from "@/lib/time";
 import { loadCallChange } from "./call-audience";
 import { NotFoundError } from "./errors";
-import { publishCallChanged } from "./events";
+import { publishCallChanged, publishNotificationsChanged } from "./events";
 import { displayName } from "./lead-summary";
 import {
+  addNotified,
   applyLeadChangeInTx,
   claimLeadByCallInTx,
   JUSTCALL_ACTOR,
+  notificationActorOf,
   publishAppliedChange,
   type Actor,
+  type AppliedLeadChange,
   type LeadChange,
   type Tx,
 } from "./leads";
+import { insertReviewItemsInTx, labelActor, notifyUnmatchedCallInTx } from "./notifications";
 
 /**
  * JustCall webhook (unit 2.1; docs/architecture.md, "JustCall").
@@ -518,19 +522,26 @@ export async function processJustCallEvent(
         detail: "Already handled.",
         callId: null as string | null,
         applied: [] as Applied[],
+        notified: [] as string[],
       };
     }
-    const finish = async (outcome: "processed" | "ignored", detail: string, callId: string | null, applied: Applied[]) => {
+    const finish = async (
+      outcome: "processed" | "ignored",
+      detail: string,
+      callId: string | null,
+      applied: Applied[],
+      notified: string[] = [],
+    ) => {
       await tx
         .update(justcallWebhookEvents)
         .set({ outcome, detail, callId, updatedAt: new Date() })
         .where(eq(justcallWebhookEvents.id, event.id));
-      return { duplicate: false, outcome, detail, callId, applied };
+      return { duplicate: false, outcome, detail, callId, applied, notified };
     };
     if (!spec || !facts) return finish("ignored", `The ${type} event isn't one this webhook acts on.`, null, []);
     if (!facts.callId) return finish("ignored", "The event has no call id.", null, []);
     const work = await applyCallEvent(tx, type, spec, facts, data, eventAt);
-    return finish("processed", work.detail, work.callId, work.applied);
+    return finish("processed", work.detail, work.callId, work.applied, work.notified);
   });
 
   // After the commit, as every other writer does: open screens update now.
@@ -553,6 +564,8 @@ export async function processJustCallEvent(
       log.error(`JustCall webhook: call ${done.callId} was saved but couldn't be published live.`, error);
     }
   }
+  // Unit 3.2a: the rep whose call matched no single lead counts their bell again (after the call's own event).
+  publishNotificationsChanged(done.notified);
   return { duplicate: done.duplicate, outcome: done.outcome, detail: done.detail };
 }
 
@@ -563,7 +576,7 @@ async function applyCallEvent(
   facts: CallFacts,
   data: Json,
   eventAt: Date,
-): Promise<{ callId: string; detail: string; applied: Applied[] }> {
+): Promise<{ callId: string; detail: string; applied: Applied[]; notified: string[] }> {
   const callKey = and(eq(calls.source, spec.family), eq(calls.justcallCallId, facts.callId!));
   await tx
     .insert(calls)
@@ -638,6 +651,8 @@ async function applyCallEvent(
   const call: Call = { ...stored, ...set } as Call;
   const notes: string[] = [...aiNotes];
   const applied: Applied[] = [];
+  // Unit 3.2a: people a call that matched no single lead notified (published after the commit).
+  const notified: string[] = [];
 
   // Matching: once, when the number first arrives.
   let newlyMatched = false;
@@ -658,11 +673,18 @@ async function applyCallEvent(
         // Main Line). Several matches too: the rule is about not flooding Review.
         notes.push(`missed incoming call ${found}; no review item (listed on Calls as missed)`);
       } else {
-        await tx.insert(reviewItems).values({
-          reason: match.total === 0 ? "unmatched_call" : "multi_match_call",
-          details: await reviewDetails(tx, call, match),
-        });
+        const [item] = await tx
+          .insert(reviewItems)
+          .values({
+            reason: match.total === 0 ? "unmatched_call" : "multi_match_call",
+            details: await reviewDetails(tx, call, match),
+          })
+          .returning({ id: reviewItems.id });
         notes.push(`${found}; review item added`);
+        // Unit 3.2a (done rule notifications.md 1(b), rule 8): the rep who made or took the call is told.
+        const told = await notifyUnmatchedCallInTx(tx, { id: item.id, agentUserId: call.agentUserId ?? null }, labelActor("JustCall"));
+        notified.push(...told);
+        if (!told.length) notes.push("no CRM user for the agent; nobody notified");
       }
     }
   }
@@ -686,7 +708,7 @@ async function applyCallEvent(
     .update(calls)
     .set({ ...set, updatedAt: new Date() })
     .where(eq(calls.id, stored.id));
-  return { callId: stored.id, detail: `${type} for call ${facts.callId}: ${notes.join("; ") || "stored"}.`, applied };
+  return { callId: stored.id, detail: `${type} for call ${facts.callId}: ${notes.join("; ") || "stored"}.`, applied, notified };
 }
 
 /**
@@ -847,8 +869,10 @@ export async function applyCallToLead(
       work.notes.push(call.missed ? "missed call noted" : "do-not-call lead noted");
     }
     const flagged = dncLead as { organizationId: string } | null;
-    if (flagged && (await addDncCallItem(tx, call, leadId, flagged.organizationId, agent, attachedBy))) {
+    const dncItem = flagged ? await addDncCallItem(tx, actor, call, leadId, flagged.organizationId, agent, attachedBy) : null;
+    if (dncItem) {
       work.notes.push("do-not-call call; review item added");
+      publishNotifiedWith(work.applied, leadId, outcome, dncItem.notified);
     }
   }
   const dispositionWork = await applyDisposition(tx, actor, call, agent, attachedBy);
@@ -881,16 +905,18 @@ export const DNC_CALL_REASON = "dnc_call" as const;
  * a missed one) puts the lead on Review as well as on its timeline, so an
  * admin sees it. One open item per lead per call: a repeated event, or the
  * same call attached again, adds none. Admins only see and resolve these
- * (src/server/review.ts). Returns whether an item was added.
+ * (src/server/review.ts). Returns null when no item was added; else who was
+ * notified of it (unit 3.2a: the lead's rep, done rule notifications.md 1(b)).
  */
 async function addDncCallItem(
   tx: Tx,
+  actor: Actor,
   call: Call,
   leadId: string,
   organizationId: string,
   agent: string | null,
   attachedBy: string | null,
-): Promise<boolean> {
+): Promise<{ notified: string[] } | null> {
   const [open] = await tx
     .select({ id: reviewItems.id })
     .from(reviewItems)
@@ -903,14 +929,25 @@ async function addDncCallItem(
       ),
     )
     .limit(1);
-  if (open) return false;
-  await tx.insert(reviewItems).values({
-    organizationId,
-    leadId,
-    reason: DNC_CALL_REASON,
-    details: dncCallDetails(call, agent, attachedBy),
-  });
-  return true;
+  if (open) return null;
+  const { notified } = await insertReviewItemsInTx(
+    tx,
+    [{ organizationId, leadId, reason: DNC_CALL_REASON, details: dncCallDetails(call, agent, attachedBy) }],
+    notificationActorOf(actor),
+  );
+  return { notified };
+}
+
+/**
+ * Unit 3.2a: people a Review item notified are told after the commit with
+ * the lead change it came with (`publishAppliedChange` publishes
+ * `outcome.notified`); if that change wrote nothing, it is published anyway
+ * for them.
+ */
+function publishNotifiedWith(applied: Applied[], leadId: string, outcome: AppliedLeadChange, notified: string[]): void {
+  if (!notified.length) return;
+  addNotified(outcome, notified);
+  if (!applied.some((a) => a.outcome === outcome)) applied.push({ leadId, outcome });
 }
 
 /** A `dnc_call` item's details: the call, who made or took it, and a sentence for Review. */
@@ -1051,19 +1088,28 @@ async function applyDisposition(
     set.timelineNotes = freshNotes;
   }
 
+  let outcome: AppliedLeadChange | null = null;
   if (change) {
-    const outcome = await applyLeadChangeInTx(tx, actor, leadId, change);
+    outcome = await applyLeadChangeInTx(tx, actor, leadId, change);
     if (outcome.row) applied.push({ leadId, outcome });
   }
   // After the lead's lock and change (a lead in Trash threw above, so it gets no item).
   const flagged = wrongNumber as { organizationId: string | null; phone: string | null } | null;
-  if (flagged && disposition) {
-    await tx.insert(reviewItems).values({
-      organizationId: flagged.organizationId,
-      leadId,
-      reason: WRONG_NUMBER_REASON,
-      details: wrongNumberDetails(call, disposition, agent, attachedBy, flagged.phone),
-    });
+  if (flagged && disposition && outcome) {
+    // Unit 3.2a (done rule notifications.md 1(b)): the lead's rep is told.
+    const { notified } = await insertReviewItemsInTx(
+      tx,
+      [
+        {
+          organizationId: flagged.organizationId,
+          leadId,
+          reason: WRONG_NUMBER_REASON,
+          details: wrongNumberDetails(call, disposition, agent, attachedBy, flagged.phone),
+        },
+      ],
+      notificationActorOf(actor),
+    );
+    publishNotifiedWith(applied, leadId, outcome, notified);
     notes.push("wrong number; review item added");
   }
   return { set, applied, notes };

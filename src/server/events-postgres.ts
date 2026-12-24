@@ -1,6 +1,7 @@
 import { isUuid } from "@/lib/lead-query";
 import {
   InProcessTransport,
+  MAX_NOTIFIED_USERS,
   type EventListener,
   type EventTransport,
   type WorkspaceEvent,
@@ -41,6 +42,8 @@ import {
  *                   re-read, unit 3.1a)
  *   tasks.seen      the person who looked at their bell (unit 3.1b; sent
  *                   as it is, nothing to re-read)
+ *   notification.changed  the people whose notifications changed (unit
+ *                   3.2a; at most 50 ids, sent as they are)
  *
  * Envelopes from other instances are handled one at a time, in the order they
  * arrive, so a slow re-read can't reorder two changes to the same lead.
@@ -121,6 +124,14 @@ export type Envelope =
       origin: string;
       /** The person who looked at their bell (unit 3.1b); sent as it is. */
       userId: string;
+    }
+  | {
+      v: 1;
+      type: "notification.changed";
+      id: string;
+      origin: string;
+      /** Whose notifications changed (unit 3.2a); sent as they are, at most `MAX_NOTIFIED_USERS`. */
+      userIds: string[];
     };
 
 /**
@@ -170,6 +181,8 @@ export function toEnvelope(event: WorkspaceEvent, origin: string): Envelope {
       return { v: 1, type: "task.changed", id: event.id, origin, leadId: event.leadId, ownerIds: event.ownerIds.slice(0, MAX_TASK_OWNERS) };
     case "tasks.seen":
       return { v: 1, type: "tasks.seen", id: event.id, origin, userId: event.userId };
+    case "notification.changed":
+      return { v: 1, type: "notification.changed", id: event.id, origin, userIds: event.userIds.slice(0, MAX_NOTIFIED_USERS) };
   }
 }
 
@@ -236,6 +249,9 @@ export function decodeEnvelope(payload: string | undefined): Envelope | null {
     case "tasks.seen":
       if (!isUuid(e.userId)) return null;
       return { ...base, type: "tasks.seen", userId: e.userId };
+    case "notification.changed":
+      if (!Array.isArray(e.userIds) || e.userIds.length > MAX_NOTIFIED_USERS || !e.userIds.every(isUuid)) return null;
+      return { ...base, type: "notification.changed", userIds: e.userIds as string[] };
     default:
       return null;
   }

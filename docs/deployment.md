@@ -333,6 +333,22 @@ Open tasks on Today and a live notification bell. How it works: `docs/architectu
 5. A task on a do-not-call lead says "Do not call: no call or email from this task." and has no Call or Email.
 6. On a 320 px wide phone, the header with the bell doesn't scroll sideways.
 
+### Notifications in the bell (unit 3.2a)
+
+A rep's bell also lists notifications: a lead given to them by someone else, a Review item on a lead of theirs, and a JustCall call of theirs that matched no lead. In the app only; nothing is emailed, texted or pushed. How it works: `docs/architecture.md`, "Notifications (unit 3.2a)". No new variable, nothing to configure.
+
+**1. Migration.** `drizzle/0024_notifications.sql`: one new table `notifications` with foreign keys to `users` (`user_id` cascade, `actor_id` set null), `leads` (cascade) and `review_items` (set null), a check constraint on `kind`, and three indexes (one partial unique). Nothing existing is altered or rewritten, so it is safe in Railway's pre-deploy step (`npx tsx src/db/migrate.ts`). The previous release ignores the table; during the deploy's overlap, assignments and Review items written by the old instance notify nobody. Nothing to back-fill: notifications start from the release.
+
+**2. Check it on localhost** (release flow above):
+
+1. As an admin, give a rep a lead (bulk "Assign rep" on Organizations, or the slide-over). The rep's bell goes up by one without a reload; the bell lists "Lead assigned to you", the organization, and "By <admin> · <date and time> PKT", tinted and marked "New".
+2. The rep taps it: the lead opens and the bell's number drops. A rep who takes a lead with "Assign to me" gets nothing.
+3. On a lead of the rep's, set JustCall's "Wrong / Bad Number" (or edit the phone to a do-not-call lead's number): the rep's bell shows "Review item: …".
+4. Give that lead to another rep: the first rep's row stays and says "This lead is now another rep's, so it can't be opened."
+5. With the rep signed in on a phone and a computer, "Mark all read" on one clears the bell on the other.
+6. An admin's bell lists only notifications meant for that admin.
+7. The rep calls a number no lead has: their bell shows "Review item: Call that matched no lead", "Your call to …". Tapping it opens Review with that call highlighted.
+
 ### Leaving outreach automatically (unit 2.12)
 
 When a lead becomes do not call, paused or trashed (and, for Instantly, do not email or Email allowed No), the CRM deletes its JustCall contact and takes it out of the Instantly campaigns it put it in, after the response, with three attempts; a failure is shown on the record and goes on Review for admins. How it works: `docs/architecture.md`, "Leaving outreach automatically". No new variable: it uses `JUSTCALL_API_KEY` / `JUSTCALL_API_SECRET` and `INSTANTLY_API_KEY` as they are (the Instantly key's `leads:all` scope covers deleting a lead).

@@ -24,7 +24,8 @@ import { formatEasternMoment } from "@/lib/time";
 import { instantlyClientFromEnv, type InstantlyClient, type InstantlyLead } from "./instantly-api";
 import { queueRemovalsForAddress, readRepliesBeforeLeaving, recordCampaignsLeft } from "./outreach-removals";
 import { fetchThreadForDelivery, type ThreadRequest, type WebhookReply } from "./instantly-replies";
-import { applyLeadChangeInTx, INSTANTLY_ACTOR, publishAppliedChange, type AppliedLeadChange, type Tx } from "./leads";
+import { addNotified, applyLeadChangeInTx, INSTANTLY_ACTOR, publishAppliedChange, type AppliedLeadChange, type Tx } from "./leads";
+import { insertReviewItemsInTx, labelActor } from "./notifications";
 
 /**
  * Instantly.ai's webhook (unit 2.7; done rules instantly.md 2–5 and 7;
@@ -536,10 +537,15 @@ export async function processInstantlyEvent(
       });
       if (outcome.row) applied.push({ leadId: lead.id, outcome });
       if (rule.bounce) {
-        const itemId = await bouncedReviewItem(tx, lead, event, row.id);
-        if (itemId) {
-          reviewItemId ??= itemId;
+        const item = await bouncedReviewItem(tx, lead, event, row.id);
+        if (item) {
+          reviewItemId ??= item.id;
           notes.push(`lead ${lead.id}: bounce on Review`);
+          // Unit 3.2a: published with the lead's change after the commit (`publishAppliedChange`).
+          if (item.notified.length) {
+            addNotified(outcome, item.notified);
+            if (!outcome.row) applied.push({ leadId: lead.id, outcome });
+          }
         }
       }
     }
@@ -751,7 +757,7 @@ async function bouncedReviewItem(
   lead: { id: string; organizationId: string },
   event: InstantlyEvent,
   logId: string,
-): Promise<string | null> {
+): Promise<{ id: string; notified: string[] } | null> {
   const email = event.leadEmail!;
   const [open] = await tx
     .select({ id: reviewItems.id })
@@ -769,26 +775,30 @@ async function bouncedReviewItem(
   const type = event.text.bounceType && event.text.bounceType !== "unknown" ? ` (${event.text.bounceType} bounce)` : "";
   const reason = event.text.bounceReason ? `: ${event.text.bounceReason}` : "";
   const campaign = event.campaignName ? ` from campaign ${event.campaignName}` : "";
-  const [item] = await tx
-    .insert(reviewItems)
-    .values({
-      organizationId: lead.organizationId,
-      leadId: lead.id,
-      reason: "email_bounced",
-      details: {
-        source: "instantly",
-        email,
-        bounceType: event.text.bounceType ?? null,
-        bounceReason: event.text.bounceReason ?? null,
-        campaignId: event.campaignId,
-        campaignName: event.campaignName,
-        at: (event.eventAt ?? new Date()).toISOString(),
-        eventLogId: logId,
-        note: `Instantly couldn't deliver an email${campaign} to ${email}${type}${reason}, ${eventWhen(event)}. Fix the email on the organization's record, then mark this resolved. Nothing was cleared or changed.`,
+  // Unit 3.2a (done rule notifications.md 1(b)): the lead's rep is told.
+  const { ids, notified } = await insertReviewItemsInTx(
+    tx,
+    [
+      {
+        organizationId: lead.organizationId,
+        leadId: lead.id,
+        reason: "email_bounced",
+        details: {
+          source: "instantly",
+          email,
+          bounceType: event.text.bounceType ?? null,
+          bounceReason: event.text.bounceReason ?? null,
+          campaignId: event.campaignId,
+          campaignName: event.campaignName,
+          at: (event.eventAt ?? new Date()).toISOString(),
+          eventLogId: logId,
+          note: `Instantly couldn't deliver an email${campaign} to ${email}${type}${reason}, ${eventWhen(event)}. Fix the email on the organization's record, then mark this resolved. Nothing was cleared or changed.`,
+        },
       },
-    })
-    .returning({ id: reviewItems.id });
-  return item.id;
+    ],
+    labelActor("Instantly"),
+  );
+  return { id: ids[0], notified };
 }
 
 function clip(note: string): string {

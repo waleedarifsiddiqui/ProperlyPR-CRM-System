@@ -169,6 +169,13 @@
       "when": 1798043968950,
       "tag": "0023_task_bell",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798118005084,
+      "tag": "0024_notifications",
+      "breakpoints": true
     }
   ]
 }

@@ -26,6 +26,7 @@ import {
 } from "@/lib/outreach-removals";
 import { requireAdmin } from "@/server/auth";
 import { ConflictError, NotFoundError } from "./errors";
+import { publishNotificationsChanged } from "./events";
 import { deleteAddressFromInstantlyCampaigns } from "./instantly";
 import { INSTANTLY_NOT_CONFIGURED_MESSAGE, type InstantlyClient } from "./instantly-api";
 import { storeInstantlyThread } from "./instantly-replies";
@@ -34,6 +35,7 @@ import { justCallClientFromEnv, NOT_CONFIGURED_MESSAGE as JUSTCALL_NOT_CONFIGURE
 import { displayName } from "./lead-summary";
 import { CRM_ACTOR, publishAppliedChange, type Tx } from "./leads";
 import { kickOutreachRemovals, queueOutreachRemovalsInTx } from "./outreach-removal-queue";
+import { insertReviewItemsInTx, labelActor } from "./notifications";
 
 /**
  * Unit 2.12, "Leaving outreach automatically" (done rule
@@ -300,16 +302,18 @@ async function runOne(db: Database, row: Row, deps: RunnerDeps, now: () => Date)
           .where(eq(outreachRemovals.id, row.id));
         return "retried";
       }
-      const written = await db.transaction(async (tx) => {
+      const { written, notified } = await db.transaction(async (tx) => {
         await tx
           .update(outreachRemovals)
           .set({ status: "failed", lastError: message, lockedUntil: null, finishedAt: now(), updatedAt: now() })
           .where(eq(outreachRemovals.id, row.id));
-        await raiseReviewItem(tx, row, message);
+        const notified = await raiseReviewItem(tx, row, message);
         // On the timeline too, so open screens show the failure at once.
-        return writeRemovalRow(tx, row.leadId, failedNote(row.target as RemovalTarget, message));
+        return { written: await writeRemovalRow(tx, row.leadId, failedNote(row.target as RemovalTarget, message)), notified };
       });
       log.error(`Leaving outreach: couldn't remove lead ${row.leadId} from ${row.target} after ${row.attempts} attempts: ${message}`);
+      // Unit 3.2a: the lead's rep, told of the new Review item, counts their bell again.
+      publishNotificationsChanged(notified);
       await publishWritten(db, written ? [written] : [], log);
     } catch (writeError) {
       log.error("Leaving outreach: a removal's failure couldn't be recorded.", writeError);
@@ -699,8 +703,12 @@ export async function readRepliesBeforeLeaving(
 
 // --- Review ---------------------------------------------------------------------------
 
-/** One open `removal_failed` item per lead and place; admins only (src/server/review.ts). */
-async function raiseReviewItem(tx: Tx, row: Row, message: string): Promise<void> {
+/**
+ * One open `removal_failed` item per lead and place; admins only (src/server/review.ts).
+ * Unit 3.2a: a new item tells the lead's rep (done rule notifications.md 1(b));
+ * returns who was told.
+ */
+async function raiseReviewItem(tx: Tx, row: Row, message: string): Promise<string[]> {
   const [open] = await tx
     .select({ id: reviewItems.id })
     .from(reviewItems)
@@ -714,16 +722,21 @@ async function raiseReviewItem(tx: Tx, row: Row, message: string): Promise<void>
     )
     .limit(1);
   const [lead] = await tx.select({ organizationId: leads.organizationId }).from(leads).where(eq(leads.id, row.leadId)).limit(1);
-  if (!lead) return;
+  if (!lead) return [];
   const where = row.target === "justcall" ? "JustCall" : "its Instantly campaigns";
   const by = row.target === "justcall" ? "in JustCall" : "in Instantly";
   const note = `The CRM couldn't remove this lead from ${where} (${removalReasonText(row.reason)}): ${message}. Remove it ${by} by hand, or retry from the record or Settings → Leaving outreach.`;
   const details = { note, target: row.target, removalId: row.id, reason: row.reason, error: message };
   if (open) {
     await tx.update(reviewItems).set({ details, updatedAt: new Date() }).where(eq(reviewItems.id, open.id));
-    return;
+    return [];
   }
-  await tx.insert(reviewItems).values({ organizationId: lead.organizationId, leadId: row.leadId, reason: "removal_failed", details });
+  const { notified } = await insertReviewItemsInTx(
+    tx,
+    [{ organizationId: lead.organizationId, leadId: row.leadId, reason: "removal_failed", details }],
+    labelActor(CRM_ACTOR_LABEL),
+  );
+  return notified;
 }
 
 /** The removal went through: its open `removal_failed` item is settled (by the CRM, no person). */

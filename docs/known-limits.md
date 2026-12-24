@@ -124,6 +124,9 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | The lead's-time clocks in Safari and Firefox and on real devices (only Chromium ran). The area-code table was checked against Wikipedia's NANP list, not code by code against NANPA. | 3.0 |
 | Live task updates between two open browsers and across two server instances on real Postgres; migration 0022 on real Postgres (applied on PGlite only; production applies it on the first release). | 3.1a |
 | The Karachi-midnight bell recount in a real browser (its date maths is unit-tested); cross-instance delivery of `tasks.summary` and `tasks.seen` over real Postgres LISTEN/NOTIFY (envelope encoding unit-tested); migration 0023 on real Postgres. | 3.1b |
+| Notifications: cross-instance delivery of `notification.changed` over real Postgres LISTEN/NOTIFY (envelope encoding, validation and rehydration unit-tested); migration 0024 on real Postgres (applied on PGlite only); Safari, Firefox and real phones (only Chromium ran). | 3.2a |
+| Notifications not built yet (unit 3.2b): the past-due notification at the Eastern rollover (rule 1(c)) and deleting read notifications after 30 days (rule 5's retention half). The table is ready for both (the `lead_overdue` kind, its once-per-lead index and the `read_at` index), but no job writes or deletes rows yet, so read notifications are kept for now. | 3.2a |
+| Notifications: during the deploy that brings 3.2a, assignments and Review items written through the old instance notify nobody. | 3.2a |
 
 ## Tooling
 
@@ -139,6 +142,7 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | The `next dev` badge covers the phone compose panel's Send button in e2e runs; the spec clicks the button's left edge (no badge in production). | 2.10 |
 | `organization.spec.ts:104` (no toast after a status change) failed once in a full run, then passed 64 of 64 repeats; it changes the status before the record has hydrated. Not changed in 3.0. | 3.0 |
 | `organization.spec.ts:104` measured in 3.1b: 12 alternating full runs on the base commit and on the unit; it failed 1 of 6 with the unit and 0 of 6 without, then 0 of 5 after the unit's own hydration fix. The trace shows the status select changed before the record's part of the page hydrated (no POST sent); the shell's "Live" signal does not mean the page content has hydrated. The status control has no hydration guard; the same disabled-until-hydrated fix as Today's controls would remove it. Not changed in 3.1b. | 3.1b |
+| `organization.spec.ts:104` [desktop] in 3.2a: failed in both full e2e runs (same signature: the status select changed before the record hydrated, no toast), passed when rerun; 2 of 5 in a repeat run alongside the notifications spec, 1 of 10 alone. A comparison on the base commit could not be run (the copy's dev server didn't start). Not changed in 3.2a; the hydration guard in open question 19 would remove it. | 3.2a |
 | `dock.spec.ts:389` (the dialer's number field not focused after opening it with the email composer open, at 800 or 1366 px) failed 2 of 6 full runs on the base commit without 3.1b and 1 of 2 with it; passes on repeat. Pre-existing flake. | 3.1b |
 
 ## Open questions still waiting for the user

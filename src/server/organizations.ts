@@ -1,6 +1,6 @@
 import { and, asc, count, eq, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { importBatches, leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
+import { importBatches, leadStatusHistory, leads, organizations, users } from "@/db/schema";
 import { isUuid, PAGE_SIZE } from "@/lib/lead-query";
 import type { LeadSummary } from "@/lib/lead-types";
 import { domainKey, nameKey } from "@/lib/org-import";
@@ -21,6 +21,7 @@ import { promotedEmailNote } from "@/lib/promote-email";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { canAssignReps, canEditOrganization, canViewLead } from "./lead-access";
 import {
+  addNotified,
   applyLeadChangeInTx,
   displayName,
   loadLeadDetail,
@@ -28,6 +29,7 @@ import {
   type AppliedLeadChange,
   type Tx,
 } from "./leads";
+import { insertReviewItemsInTx, notifyLeadsAssignedInTx, personActor } from "./notifications";
 import { doNotCallLeadsWithPhone, emailKey, hasOpenDncPhoneItem, unsubscribedAddresses } from "./outreach";
 import { queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import {
@@ -356,9 +358,11 @@ async function editOrganizationInTx(
   // Unit 2.3c: a new phone that is a do-not-call lead's number puts the lead
   // on Review, and outreach to it is refused until that is resolved.
   if (typeof leadSet.phone === "string" && !lead.doNotCall) {
-    const removals = await reviewDoNotCallPhone(tx, user, organizationId, lead.id, leadSet.phone);
+    const { removals, notified } = await reviewDoNotCallPhone(tx, user, organizationId, lead.id, leadSet.phone);
     // Unit 2.12: paused, so it leaves JustCall and its Instantly campaigns (after the response).
     if (removals) applied.removals = (applied.removals ?? 0) + removals;
+    // Unit 3.2a: the lead's rep is told of its Review item (published with the change).
+    addNotified(applied, notified);
   }
   return { changed, leadId: lead.id, applied };
 }
@@ -426,27 +430,40 @@ export async function promoteEmailCandidate(leadId: string, expected: string): P
  * in Trash) have that number, a `dnc_phone` Review item on this lead, unless
  * one is open already. Its details say who changed the phone and when.
  */
-async function reviewDoNotCallPhone(tx: Tx, user: CurrentUser, organizationId: string, leadId: string, phone: string): Promise<number> {
+async function reviewDoNotCallPhone(
+  tx: Tx,
+  user: CurrentUser,
+  organizationId: string,
+  leadId: string,
+  phone: string,
+): Promise<{ removals: number; notified: string[] }> {
   const dnc = await doNotCallLeadsWithPhone(tx, phone, { exceptLeadId: leadId });
-  if (!dnc.length || (await hasOpenDncPhoneItem(tx, leadId))) return 0;
+  if (!dnc.length || (await hasOpenDncPhoneItem(tx, leadId))) return { removals: 0, notified: [] };
   const plan = sharedPhoneReview(
     phone,
     dnc.map((d) => ({ name: d.name, doNotCall: true })),
     { selfDoNotCall: false },
   );
-  if (!plan) return 0;
-  await tx.insert(reviewItems).values({
-    organizationId,
-    leadId,
-    reason: plan.reason,
-    details: {
-      ...plan.details,
-      editedById: user.id,
-      editedByName: displayName(user),
-      editedAt: new Date().toISOString(),
-    },
-  });
-  return queueOutreachRemovalsInTx(tx, [leadId], "paused");
+  if (!plan) return { removals: 0, notified: [] };
+  // Unit 3.2a (done rule notifications.md 1(b)): the lead's rep is told.
+  const { notified } = await insertReviewItemsInTx(
+    tx,
+    [
+      {
+        organizationId,
+        leadId,
+        reason: plan.reason,
+        details: {
+          ...plan.details,
+          editedById: user.id,
+          editedByName: displayName(user),
+          editedAt: new Date().toISOString(),
+        },
+      },
+    ],
+    personActor(user.id),
+  );
+  return { removals: await queueOutreachRemovalsInTx(tx, [leadId], "paused"), notified };
 }
 
 // --- Add organization by hand (unit 1.7) -----------------------------------------------
@@ -708,11 +725,15 @@ export async function createOrganization(input: NewOrganizationInput): Promise<C
         ...(fromCallId ? { createdAt: sql<Date>`now() - interval '1 millisecond'` } : {}),
       })
       .returning();
+    // Unit 3.2a (done rule notifications.md 1(a)): added for someone else, they are told.
+    const notified = await notifyLeadsAssignedInTx(tx, [{ leadId: newLead.id, repId, previousRepId: null }], user.id);
     // The import's checks; the items say it was added by hand, by whom and when.
     const reviews = handAddReviews(candidate.phone, matches);
     if (reviews.length) {
       const addedAt = new Date().toISOString();
-      await tx.insert(reviewItems).values(
+      // Unit 3.2a (rule 1(b)): the new lead's rep, if it has one, is told of each item.
+      const items = await insertReviewItemsInTx(
+        tx,
         reviews.map((r) => ({
           organizationId: row.id,
           leadId: newLead.id,
@@ -726,7 +747,9 @@ export async function createOrganization(input: NewOrganizationInput): Promise<C
             ...(fromCallId ? { fromCallId } : {}),
           },
         })),
+        personActor(user.id),
       );
+      notified.push(...items.notified);
     }
     const callChanges = fromCallId ? await attachCallToNewLeadInTx(tx, user, fromCallId, newLead.id) : [];
     return {
@@ -735,15 +758,18 @@ export async function createOrganization(input: NewOrganizationInput): Promise<C
       history,
       callChanges,
       reviewReasons: reviews.map((r) => r.reason),
+      notified,
     };
   });
 
   // Open screens of whoever may see it pick it up (the rep didn't change, so
   // nobody is told to hide it). The summary carries `outreachBlock` when its
-  // phone is a do-not-call lead's number.
+  // phone is a do-not-call lead's number. Unit 3.2a: whoever was notified
+  // (the rep it was added for, of it and of its Review items) is told.
   const result = await publishAppliedChange(db, user, created.leadId, {
     previousAssignedRepId: repId,
     row: created.history,
+    ...(created.notified.length ? { notified: created.notified } : {}),
   });
   const base = {
     state: "created" as const,

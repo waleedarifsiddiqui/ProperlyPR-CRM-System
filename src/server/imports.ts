@@ -37,9 +37,10 @@ import { toCsv, type OrganizationCsvColumn } from "@/lib/csv";
 import { formatPhone } from "@/lib/phone";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { InvalidInputError, NotFoundError } from "./errors";
-import { publishLeadsImported, type ReassignedLead } from "./events";
+import { publishLeadsImported, publishNotificationsChanged, type ReassignedLead } from "./events";
 import { canEditLead, type Viewer } from "./lead-access";
-import { applyLeadChangeInTx, displayName, type Actor, type AppliedLeadChange, type N8nActor, type Tx } from "./leads";
+import { applyLeadChangeInTx, displayName, notifiedBy, type Actor, type AppliedLeadChange, type N8nActor, type Tx } from "./leads";
+import { insertReviewItemsInTx, labelActor, notifyLeadsAssignedInTx, personActor, type LeadAssignment } from "./notifications";
 import { publishTaskChange, type TaskChange } from "./tasks";
 import { kickOutreachRemovals, queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import { pauseLeadsSharingPhone } from "./outreach";
@@ -783,11 +784,13 @@ export async function importOrganizations(input: ImportInput): Promise<ImportRes
     return writePlan(tx, { kind: "file", user, fileName }, plan);
   });
 
-  const { reassigned, written: _written, tasksCancelled, ...summary } = result;
+  const { reassigned, written: _written, tasksCancelled, notified, ...summary } = result;
   void _written;
   publishLeadsImported({ batchId: summary.batchId, reassigned });
   // Unit 3.1a (done rule tasks.md 4): leads this file marked do not call had their open outreach tasks cancelled.
   for (const change of tasksCancelled) publishTaskChange(change);
+  // Unit 3.2a: reps the file gave a lead, or a Review item on a lead of theirs, count their bell again.
+  publishNotificationsChanged(notified);
   // Unit 2.12: leads this file marked do not call or paused leave JustCall and Instantly.
   kickOutreachRemovals();
   return summary;
@@ -811,6 +814,8 @@ export interface N8nImportOutcome {
   reviewReasons: ReviewReason[];
   /** The row as the import read it, for the caller's report (unreadable values come back null). */
   parsed: { organization: ParsedOrganization; lead: ParsedLead; invalidPhone: string | null };
+  /** Unit 3.2a: reps the push notified (a Review item on a lead of theirs); the caller publishes after its commit. */
+  notified: string[];
 }
 
 /** An organization (not in Trash) with its first lead, for `pinned`. */
@@ -886,6 +891,7 @@ export async function importN8nOrganizationInTx(
     filled: written.filled,
     reviewReasons: written.reviewReasons,
     parsed: { organization: parsedRow.organization, lead: parsedRow.lead, invalidPhone: parsedRow.invalidPhone },
+    notified: result.notified,
   };
 }
 
@@ -902,7 +908,9 @@ async function writePlan(
   tx: Tx,
   origin: ImportOrigin,
   plan: Plan,
-): Promise<ImportResult & { reassigned: ReassignedLead[]; written: WrittenTarget[]; tasksCancelled: TaskChange[] }> {
+): Promise<
+  ImportResult & { reassigned: ReassignedLead[]; written: WrittenTarget[]; tasksCancelled: TaskChange[]; notified: string[] }
+> {
   const fileName = batchNameOf(origin);
   const actor = actorOf(origin);
   const personId = personIdOf(origin);
@@ -910,8 +918,11 @@ async function writePlan(
   const reassigned: ReassignedLead[] = [];
   // Unit 3.1a: existing leads this file marked do not call whose open outreach tasks were cancelled.
   const tasksCancelled: TaskChange[] = [];
+  // Unit 3.2a (done rules notifications.md 1 and 3): everyone this import gave a notification, told after the commit.
+  const notified: string[] = [];
   const noteCancelled = (leadId: string, outcome: AppliedLeadChange, rep: string | null) => {
     if (outcome.tasksCancelled) tasksCancelled.push({ leadId, leadAssignedRepId: rep, ownerIds: outcome.tasksCancelled.ownerIds });
+    notified.push(...notifiedBy(outcome));
   };
   const written: WrittenTarget[] = [];
   const [batch] = await tx
@@ -933,8 +944,11 @@ async function writePlan(
   const history: (typeof leadStatusHistory.$inferInsert)[] = [];
   const items: (typeof reviewItems.$inferInsert)[] = [];
 
-  const addLead = (t: Target, organizationId: string, repId: string | null) => {
+  // Unit 3.2a (rule 1(a)): new leads the file gives a rep, notified once the leads exist.
+  const newAssignments: LeadAssignment[] = [];
+  const addLead = (t: Target, organizationId: string, repId: string | null, { assigned = false }: { assigned?: boolean } = {}) => {
     const leadId = crypto.randomUUID();
+    if (assigned && repId) newAssignments.push({ leadId, repId, previousRepId: null });
     newLeads.push({
       id: leadId,
       organizationId,
@@ -1031,7 +1045,8 @@ async function writePlan(
     const filledKeys: string[] = Object.keys(orgSet);
     if (!leadId) {
       if (repId) await tx.update(organizations).set({ assignedRepId: repId, updatedAt: now }).where(eq(organizations.id, e.id));
-      leadId = addLead(t, e.id, repId ?? org.assignedRepId);
+      // A new lead under an organization that already had a rep is theirs already: only the file's rep is "assigned".
+      leadId = addLead(t, e.id, repId ?? org.assignedRepId, { assigned: Boolean(repId) });
       filledKeys.push(
         ...Object.keys(t.lead).filter((k) => t.lead[k as keyof ParsedLead] !== null && k !== "doNotCall" && k !== "emailAllowed"),
       );
@@ -1077,7 +1092,7 @@ async function writePlan(
     const organizationId = crypto.randomUUID();
     const repId = t.rep.kind === "matched" ? t.rep.user.id : null;
     newOrgs.push({ id: organizationId, ...t.org, assignedRepId: repId, importBatchId: batchId });
-    const leadId = addLead(t, organizationId, repId);
+    const leadId = addLead(t, organizationId, repId, { assigned: true });
     const filled = [
       ...Object.keys(t.org).filter((k) => t.org[k as keyof ParsedOrganization] !== null),
       ...Object.keys(t.lead).filter((k) => t.lead[k as keyof ParsedLead] !== null && k !== "doNotCall" && k !== "emailAllowed"),
@@ -1144,7 +1159,11 @@ async function writePlan(
   for (const part of chunks(newOrgs, CHUNK)) await tx.insert(organizations).values(part);
   for (const part of chunks(newLeads, CHUNK)) await tx.insert(leads).values(part);
   for (const part of chunks(history, CHUNK)) await tx.insert(leadStatusHistory).values(part);
-  for (const part of chunks(toInsert, CHUNK)) await tx.insert(reviewItems).values(part);
+  // Unit 3.2a (done rule notifications.md 1(a)): a rep the file gives a new lead is told, unless they imported it themselves.
+  notified.push(...(await notifyLeadsAssignedInTx(tx, newAssignments, personId)));
+  // Unit 3.2a (rule 1(b)): each item on a lead that has a rep tells that rep.
+  const reviewActor = origin.kind === "n8n" ? labelActor(origin.actor.label) : personActor(personId);
+  for (const part of chunks(toInsert, CHUNK)) notified.push(...(await insertReviewItemsInTx(tx, part, reviewActor)).notified);
   // Unit 2.12: a lead already in the CRM that this file pauses (its phone is a
   // do-not-call lead's number) leaves JustCall and its Instantly campaigns.
   const pausedExisting = toInsert.filter((i) => i.reason === "dnc_phone" && i.leadId).map((i) => i.leadId!);
@@ -1163,7 +1182,7 @@ async function writePlan(
   const orgNames = new Map(newOrgs.map((o) => [o.id!, o.name]));
   for (const lead of newLeads) {
     if (!lead.doNotCall || !lead.phone) continue;
-    await pauseLeadsSharingPhone(tx, {
+    const paused = await pauseLeadsSharingPhone(tx, {
       leadId: lead.id!,
       organizationId: lead.organizationId,
       organizationName: orgNames.get(lead.organizationId) ?? "",
@@ -1173,6 +1192,8 @@ async function writePlan(
       via: "import",
       at: now,
     });
+    // Unit 3.2a: the paused leads' reps were told of their Review items.
+    for (const p of paused) notified.push(...(p.notified ?? []));
   }
   // Kept on the batch so another server instance can rebuild the live event
   // from the batch id alone (NOTIFY payloads are capped at 8000 bytes; unit 1.10).
@@ -1191,7 +1212,16 @@ async function writePlan(
   for (const w of written) {
     if (w.leadId && alreadyPaused.has(w.leadId)) w.reviewReasons = w.reviewReasons.filter((r) => r !== "dnc_phone");
   }
-  return { batchId, fileName, counts: { ...plan.counts, reviewItems: toInsert.length }, reasons, reassigned, written, tasksCancelled };
+  return {
+    batchId,
+    fileName,
+    counts: { ...plan.counts, reviewItems: toInsert.length },
+    reasons,
+    reassigned,
+    written,
+    tasksCancelled,
+    notified: [...new Set(notified)],
+  };
 }
 
 // --- Batches --------------------------------------------------------------------

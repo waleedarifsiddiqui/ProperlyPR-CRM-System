@@ -1129,6 +1129,68 @@ export const tasks = pgTable(
   ],
 );
 
+// --- Notifications (unit 3.2a; docs/architecture.md, "Notifications (unit 3.2a)") ---
+
+/**
+ * What a notification is about (done rules `docs/done/notifications.md` 1).
+ * `lead_overdue` is allowed by the table now and written by unit 3.2b (the
+ * Eastern-rollover past-due notice); nothing writes it yet.
+ */
+export const NOTIFICATION_KINDS = ["lead_assigned", "review_item", "lead_overdue"] as const;
+export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
+
+/**
+ * One notification for one person, shown in the bell (done rules
+ * `docs/done/notifications.md`). In-app only: nothing here is ever sent
+ * anywhere (rule 4).
+ *
+ * - `userId`: who it is for. Every read filters on it (rule 5: a person sees
+ *   their own only, admins included). Removing the user removes their rows.
+ * - `kind`: `lead_assigned` (a lead was given to them by someone else, rule
+ *   1(a)), `review_item` (a Review item was added on a lead of theirs, rule
+ *   1(b)); `lead_overdue` is unit 3.2b's.
+ * - `leadId`: the lead it is about. `cascade`: leads are only ever moved to
+ *   Trash in the app (soft delete), so a notification about a lead in Trash or
+ *   now another rep's stays and says so (rule 2); the row only goes when the
+ *   lead itself is erased from the database (`npm run db:wipe`), when there is
+ *   nothing left to show.
+ * - `reviewItemId`: the Review item, for `review_item` (set null if the item
+ *   is ever deleted; the notification then says "a Review item").
+ * - `actorId` / `actorLabel`: who did it, a person (`actorId`) or an
+ *   integration ("JustCall", "Instantly", "CRM (automatic)"); both null when
+ *   unknown.
+ * - `readAt`: when the person opened it (or marked it read); null is unread.
+ *
+ * Indexes: the person's list and unread count (`user_id, read_at,
+ * created_at`), unit 3.2b's 30-day cleanup of read rows (`read_at`), and at
+ * most one `lead_overdue` row per lead (a partial unique index; unit 3.2b
+ * inserts with ON CONFLICT DO NOTHING, see docs/architecture.md for why the
+ * once-per-lead mark must also outlive the 30-day cleanup).
+ */
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<NotificationKind>().notNull(),
+    leadId: uuid("lead_id").references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    reviewItemId: uuid("review_item_id").references((): AnyPgColumn => reviewItems.id, { onDelete: "set null" }),
+    actorId: uuid("actor_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    actorLabel: text("actor_label"),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index("notifications_user_unread_idx").on(table.userId, table.readAt, table.createdAt),
+    index("notifications_read_at_idx").on(table.readAt),
+    uniqueIndex("notifications_lead_overdue_once").on(table.leadId).where(sql`${table.kind} = 'lead_overdue'`),
+    check("notifications_kind_known", sql`${table.kind} IN ('lead_assigned', 'review_item', 'lead_overdue')`),
+  ],
+);
+
+export type Notification = typeof notifications.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
 export type OutreachLogRow = typeof outreachLog.$inferSelect;
 export type LeadEmailMessage = typeof leadEmailMessages.$inferSelect;

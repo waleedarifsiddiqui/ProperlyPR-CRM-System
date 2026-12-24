@@ -2,11 +2,21 @@
 
 import Link from "next/link";
 import { startTransition, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { markAllNotificationsReadAction, markNotificationReadAction } from "@/app/actions/notifications";
 import { markTasksSeenAction } from "@/app/actions/tasks";
-import { badgeText, bucketNotifications, overdueFor, type NotificationItem } from "@/lib/task-summary";
+import {
+  NOTIFICATION_ROW_LIMIT,
+  notificationBlockedText,
+  notificationByline,
+  notificationSubject,
+  notificationTitle,
+  type LeadNotification,
+} from "@/lib/notifications";
+import { badgeCount, badgeText, bucketNotifications, overdueFor, type NotificationItem } from "@/lib/task-summary";
 import { formatPkt } from "@/lib/tasks";
 import { useNow } from "@/components/time/use-now";
 import { useSetTaskSummary, useTaskSummary } from "@/components/workspace/live";
+import { useToast } from "@/components/workspace/toasts";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 
 /**
@@ -22,6 +32,14 @@ import { useWorkspace } from "@/components/workspace/workspace-provider";
  * slide-over. Opening it also marks the new tasks it shows as seen
  * (`markTasksSeenAction`), so the number drops on every screen; they stay
  * under "Assigned to you" until the panel closes.
+ *
+ * Unit 3.2a (done rules notifications.md 2 and 3): the same bell, no second
+ * icon. The number adds the person's unread notifications (`badgeCount`);
+ * the panel lists them first, under "Notifications", newest first, unread
+ * ones marked. Opening one marks it read (`markNotificationReadAction`) and
+ * opens its lead; one whose lead the person can no longer open says why and
+ * offers "Mark read" instead. "Mark all read" reads them all. Either way the
+ * person's other screens drop the number too, over the stream.
  */
 /** Tailwind's `lg` breakpoint, where the phone header gives way to the desktop top bar (as mobile-nav.tsx). */
 const DESKTOP_QUERY = "(min-width: 64rem)";
@@ -38,8 +56,38 @@ export function NotificationBell({ className = "" }: { className?: string }) {
   // The new tasks the panel showed when it opened: they stay under "Assigned to you" while it is open.
   const [kept, setKept] = useState<NotificationItem[]>([]);
 
-  const count = summary?.counts.total ?? null;
+  const count = badgeCount(summary);
   const close = useCallback(() => dialogRef.current?.close(), []);
+  const [readError, setReadError] = useState<string | null>(null);
+
+  const toast = useToast();
+
+  // Unit 3.2a: reading one (or all) returns the new summary for this screen; other screens hear it on the stream.
+  // A failure shows in the panel while it is open; after a row closed it to open the lead, as a toast.
+  const markRead = (notificationId: string | null) => {
+    setReadError(null);
+    startTransition(async () => {
+      let error: string;
+      try {
+        const result = notificationId ? await markNotificationReadAction(notificationId) : await markAllNotificationsReadAction();
+        if (result.ok) {
+          setSummary(result.data);
+          return;
+        }
+        error = result.error;
+      } catch {
+        error = "Couldn't mark it read. Check your connection and try again.";
+      }
+      if (dialogRef.current?.open) setReadError(error);
+      else toast({ message: error, tone: "error" });
+    });
+  };
+  // A lead opens in the slide-over; a call with no lead is a link to its Review item (rule 8), which navigates by itself.
+  const openNotification = (notification: LeadNotification) => {
+    if (!notification.read) markRead(notification.id);
+    close();
+    if (notification.leadId) openLead(notification.leadId);
+  };
 
   // Close if this bell is unmounted, or hidden because the window crossed the
   // desktop width (the phone header and the top bar each hide below or above
@@ -61,6 +109,7 @@ export function NotificationBell({ className = "" }: { className?: string }) {
     const onClose = () => {
       setOpen(false);
       setKept([]);
+      setReadError(null);
     };
     dialog.addEventListener("close", onClose);
     return () => dialog.removeEventListener("close", onClose);
@@ -88,7 +137,17 @@ export function NotificationBell({ className = "" }: { className?: string }) {
     const items = [...live, ...kept.filter((item) => !ids.has(item.id))];
     return bucketNotifications(items, now, new Set(kept.map((item) => item.id)));
   }, [open, summary, kept, now]);
-  const label = count ? `Notifications: ${count} ${count === 1 ? "task" : "tasks"} due or new` : "Notifications";
+  const unread = summary?.notifications?.unread ?? 0;
+  const tasksCounted = summary?.counts.total ?? 0;
+  const label = count
+    ? `Notifications: ${[
+        unread ? `${unread} unread` : null,
+        tasksCounted ? `${tasksCounted} ${tasksCounted === 1 ? "task" : "tasks"} due or new` : null,
+      ]
+        .filter(Boolean)
+        .join(", ")}`
+    : "Notifications";
+  const notificationList = summary?.notifications?.items ?? [];
 
   return (
     <>
@@ -137,12 +196,20 @@ export function NotificationBell({ className = "" }: { className?: string }) {
               <p className="py-4 text-[0.9375rem] text-copy" data-bell-loading>
                 Counting your tasks…
               </p>
-            ) : buckets.assigned.length + buckets.overdue.length + buckets.dueToday.length === 0 ? (
+            ) : buckets.assigned.length + buckets.overdue.length + buckets.dueToday.length + notificationList.length === 0 ? (
               <p className="py-4 text-[0.9375rem]" data-bell-empty>
                 <span className="font-semibold">You&apos;re all caught up.</span>{" "}
                 <span className="text-copy">Nothing overdue, nothing due today and nothing new.</span>
               </p>
             ) : null}
+            <NotificationList
+              items={notificationList}
+              unread={unread}
+              error={readError}
+              onOpen={openNotification}
+              onMarkRead={(id) => markRead(id)}
+              onMarkAllRead={() => markRead(null)}
+            />
             <BellList title="Assigned to you" kind="assigned" items={buckets.assigned} now={now} onOpen={(id) => { close(); openLead(id); }} />
             <BellList title="Overdue" kind="overdue" items={buckets.overdue} now={now} onOpen={(id) => { close(); openLead(id); }} />
             <BellList title="Due today" kind="today" items={buckets.dueToday} now={now} onOpen={(id) => { close(); openLead(id); }} />
@@ -162,6 +229,117 @@ export function NotificationBell({ className = "" }: { className?: string }) {
         ) : null}
       </dialog>
     </>
+  );
+}
+
+/**
+ * Unit 3.2a: the person's notifications, newest first. Unread ones are
+ * marked ("New", a bar and a tint) and read ones are plain. A row whose lead
+ * they may open is a button; one they can't says why (rule 2).
+ */
+function NotificationList({
+  items,
+  unread,
+  error,
+  onOpen,
+  onMarkRead,
+  onMarkAllRead,
+}: {
+  items: LeadNotification[];
+  unread: number;
+  error: string | null;
+  onOpen: (notification: LeadNotification) => void;
+  onMarkRead: (id: string) => void;
+  onMarkAllRead: () => void;
+}) {
+  const id = useId();
+  if (!items.length) return null;
+  return (
+    <section aria-labelledby={id} className="mt-3" data-bell-section="notifications">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <h3 id={id} className="text-sm font-bold text-copy">
+          Notifications{unread ? ` (${unread} unread)` : ""}
+        </h3>
+        {unread ? (
+          <button
+            type="button"
+            onClick={onMarkAllRead}
+            className="min-h-10 rounded-chip px-2 text-sm font-semibold underline underline-offset-2 hover:bg-pad"
+            data-bell-mark-all-read
+          >
+            Mark all read
+          </button>
+        ) : null}
+      </div>
+      {error ? (
+        <p role="alert" className="mt-1 text-sm font-semibold text-stop">
+          {error}
+        </p>
+      ) : null}
+      <ul className="mt-1 divide-y divide-ruling border-y border-ruling">
+        {items.map((n) => {
+          const body = (
+            <>
+              <span className="flex items-start gap-2">
+                <span className={`min-w-0 flex-1 wrap-break-word ${n.read ? "font-medium" : "font-bold"}`}>{notificationTitle(n)}</span>
+                {n.read ? null : (
+                  <span className="shrink-0 rounded-full bg-slip px-2 py-0.5 text-xs leading-none font-bold text-sheet" data-notification-unread>
+                    New
+                  </span>
+                )}
+              </span>
+              <span className="block text-sm wrap-break-word text-carbon">{notificationSubject(n)}</span>
+              <span className="block text-sm wrap-break-word text-copy" data-notification-byline>
+                {notificationByline(n)}
+              </span>
+            </>
+          );
+          const tone = n.read ? "" : "bg-slip-wash shadow-[inset_3px_0_0_var(--color-slip)]";
+          const label = `${n.read ? "" : "Unread: "}${notificationTitle(n)}, ${notificationSubject(n)}. ${notificationByline(n)}.`;
+          const rowClass = "block w-full rounded-chip px-2 py-2.5 text-left hover:bg-pad";
+          return (
+            <li
+              key={n.id}
+              data-notification={n.id}
+              data-notification-kind={n.kind}
+              data-notification-call={n.call ? "true" : undefined}
+              data-read={n.read ? "true" : "false"}
+              className={tone}
+            >
+              {n.call ? (
+                // Rule 8: a call with no lead opens the Review page for the call.
+                <Link href={n.call.reviewHref} onClick={() => onOpen(n)} aria-label={`${label} Open it on Review.`} className={rowClass}>
+                  {body}
+                </Link>
+              ) : n.canOpen ? (
+                <button type="button" onClick={() => onOpen(n)} aria-label={`${label} Open the lead.`} className={rowClass}>
+                  {body}
+                </button>
+              ) : (
+                <div className="px-2 py-2.5">
+                  {body}
+                  <span className="mt-0.5 block text-xs text-copy" data-notification-blocked>
+                    {notificationBlockedText(n.blocked ?? "another_rep")}
+                  </span>
+                  {n.read ? null : (
+                    <button
+                      type="button"
+                      onClick={() => onMarkRead(n.id)}
+                      className="mt-1 min-h-10 rounded-chip border border-ruling px-3 text-sm font-semibold hover:bg-pad"
+                    >
+                      Mark read
+                    </button>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {items.length >= NOTIFICATION_ROW_LIMIT ? (
+        <p className="mt-2 text-sm text-copy">Showing the newest {NOTIFICATION_ROW_LIMIT}.</p>
+      ) : null}
+    </section>
   );
 }
 

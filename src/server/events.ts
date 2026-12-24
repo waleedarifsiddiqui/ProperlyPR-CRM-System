@@ -141,6 +141,24 @@ export interface TasksSeenEvent {
   userId: string;
 }
 
+/**
+ * Unit 3.2a (done rules notifications.md 1 and 3): these people's
+ * notifications changed: they were given one (a lead assigned to them by
+ * someone else, a Review item on a lead of theirs), or read one on some
+ * screen. Ids only. Their own streams recount their bell and send the new
+ * summary; nobody else hears of it, and no browser receives the event itself
+ * (`eventForViewer` drops it).
+ */
+export interface NotificationChangedEvent {
+  type: "notification.changed";
+  id: string;
+  /** Whose notifications changed (at most `MAX_NOTIFIED_USERS` per event; `publishNotificationsChanged` splits). */
+  userIds: string[];
+}
+
+/** At most this many user ids in one `notification.changed` (37 bytes each in a NOTIFY envelope). */
+export const MAX_NOTIFIED_USERS = 50;
+
 export type WorkspaceEvent =
   | LeadChangeEvent
   | UsersChangedEvent
@@ -148,7 +166,8 @@ export type WorkspaceEvent =
   | CallChangedEvent
   | ConversationChangedEvent
   | TaskChangedEvent
-  | TasksSeenEvent;
+  | TasksSeenEvent
+  | NotificationChangedEvent;
 export type EventListener = (event: WorkspaceEvent) => void;
 
 /** The seam between publishers and the transport (see the module comment). */
@@ -243,6 +262,22 @@ export function publishTasksSeen(event: Omit<TasksSeenEvent, "type" | "id">): Ta
   return full;
 }
 
+/**
+ * Unit 3.2a: after the commit that gave these people notifications (or marked
+ * theirs read), tell their streams. Duplicates and empty lists are dropped;
+ * a long list goes out in events of at most `MAX_NOTIFIED_USERS`.
+ */
+export function publishNotificationsChanged(userIds: Iterable<string | null | undefined>): NotificationChangedEvent[] {
+  const unique = [...new Set([...userIds].filter((id): id is string => typeof id === "string" && id.length > 0))];
+  const published: NotificationChangedEvent[] = [];
+  for (let i = 0; i < unique.length; i += MAX_NOTIFIED_USERS) {
+    const full: NotificationChangedEvent = { type: "notification.changed", id: crypto.randomUUID(), userIds: unique.slice(i, i + MAX_NOTIFIED_USERS) };
+    transport().publish(full);
+    published.push(full);
+  }
+  return published;
+}
+
 export function subscribeToEvents(listener: EventListener): () => void {
   return transport().subscribe(listener);
 }
@@ -260,7 +295,11 @@ export function subscribeToEvents(listener: EventListener): () => void {
  *   (`bellLeadIds`): it may have gone to Trash, to another rep or been
  *   renamed, which the panel's row shows;
  * - any import: it may have marked leads do not call (it publishes
- *   `task.changed` for those too; this is a cheap second chance).
+ *   `task.changed` for those too; this is a cheap second chance);
+ * - unit 3.2a: `notification.changed` naming them (they were given a
+ *   notification, or read one on another screen). Notifications' leads are in
+ *   `bellLeadIds` too, so a lead they name going to Trash or another rep
+ *   recounts (rule 2's "says so instead of opening").
  */
 export function touchesTaskSummary(event: WorkspaceEvent, viewerId: string, bellLeadIds: ReadonlySet<string>): boolean {
   switch (event.type) {
@@ -268,6 +307,8 @@ export function touchesTaskSummary(event: WorkspaceEvent, viewerId: string, bell
       return event.ownerIds.includes(viewerId);
     case "tasks.seen":
       return event.userId === viewerId;
+    case "notification.changed":
+      return event.userIds.includes(viewerId);
     case "lead.changed":
       return bellLeadIds.has(event.lead.id);
     case "leads.imported":
@@ -305,6 +346,8 @@ export function touchesTaskSummary(event: WorkspaceEvent, viewerId: string, bell
 export function eventForViewer(event: WorkspaceEvent, viewer: Viewer): ClientEvent | null {
   // Unit 3.1b: only the stream acts on it (touchesTaskSummary); browsers get the new summary instead.
   if (event.type === "tasks.seen") return null;
+  // Unit 3.2a: the same: the person's stream recounts their bell and sends the summary, nothing else.
+  if (event.type === "notification.changed") return null;
   if (event.type === "task.changed") {
     const mine = event.ownerIds.includes(viewer.id);
     if (!mine && !canViewLead(viewer, event.leadAssignedRepId)) return null;

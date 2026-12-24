@@ -509,6 +509,7 @@ describe("from an event to a new count on the stream (rule 5: live, without refr
     day: "2026-12-24",
     counts: { overdue: total, dueToday: 0, assigned: 0, total },
     items: leadIds.map((leadId, i) => ({ ...item(String(i), new Date()), leadId })),
+    notifications: { unread: 0, items: [] },
   });
   const taskChanged = (ownerIds: string[], leadId = "11111111-1111-4111-8111-111111111111"): WorkspaceEvent => ({
     type: "task.changed",
@@ -644,6 +645,7 @@ describe("the bell in the browser's store", () => {
     day: "2026-12-24",
     counts: { overdue: total, dueToday: 0, assigned: 0, total },
     items: [],
+    notifications: { unread: 0, items: [] },
   });
 
   it("keeps the newest summary, whether from the stream or a reply, and doesn't refresh the page for it", () => {

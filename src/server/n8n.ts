@@ -6,7 +6,7 @@ import type { OrganizationCsvColumn } from "@/lib/csv";
 import { isUuid } from "@/lib/lead-query";
 import { domainKey, nameKey, normalizeEin } from "@/lib/org-import";
 import { InvalidInputError, NotFoundError } from "./errors";
-import { publishLeadsImported } from "./events";
+import { publishLeadsImported, publishNotificationsChanged } from "./events";
 import { importN8nOrganizationInTx, takeImportLock, type N8nImportOutcome, type N8nOrganizationRow } from "./imports";
 import { applyLeadChangeInTx, publishAppliedChange, type AppliedLeadChange, type N8nActor, type Tx } from "./leads";
 import { kickOutreachRemovals } from "./outreach-removal-queue";
@@ -623,7 +623,10 @@ function refusalBody(r: N8nRefusal): Record<string, unknown> {
 }
 
 /** What a push did, after its commit, to publish. */
-type Published = { type: "lead"; leadId: string; outcome: AppliedLeadChange } | { type: "import"; batchId: string };
+type Published =
+  | { type: "lead"; leadId: string; outcome: AppliedLeadChange }
+  /** `notified`: unit 3.2a, reps told of a Review item the push added on a lead of theirs. */
+  | { type: "import"; batchId: string; notified: string[] };
 
 /**
  * One request to `POST /api/n8n/push`. No session: the caller is a machine,
@@ -787,6 +790,8 @@ export async function handleN8nPush(
         if (toPublish.type === "lead") await publishAppliedChange(database, actor, toPublish.leadId, toPublish.outcome);
         else {
           publishLeadsImported({ batchId: toPublish.batchId, reassigned: [] });
+          // Unit 3.2a: reps told of a Review item on a lead of theirs count their bell again.
+          publishNotificationsChanged(toPublish.notified);
           // Unit 2.12: a lead the push paused (a phone that is a do-not-call lead's) leaves JustCall and Instantly.
           kickOutreachRemovals();
         }
@@ -864,7 +869,10 @@ async function runPush(tx: Tx, actor: N8nActor, workflowName: string, message: N
         result: message.kind === "organization" ? { action, ...report } : report,
         review: outcome.reviewReasons,
         detail: `${message.kind === "organization" ? `Organization ${action}` : "Filled in"}: ${report.filled.length ? report.filled.join(", ") : "nothing new"}${report.skipped.length ? `; kept: ${report.skipped.join(", ")}` : ""}${outcome.reviewReasons.length ? `; Review: ${outcome.reviewReasons.join(", ")}` : ""}.`,
-        published: outcome.filled.length || outcome.created || outcome.reviewReasons.length ? { type: "import", batchId: outcome.batchId } : null,
+        published:
+          outcome.filled.length || outcome.created || outcome.reviewReasons.length || outcome.notified.length
+            ? { type: "import", batchId: outcome.batchId, notified: outcome.notified }
+            : null,
       };
     }
   }

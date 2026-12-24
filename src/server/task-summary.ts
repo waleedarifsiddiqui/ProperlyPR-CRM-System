@@ -20,6 +20,7 @@ import { publishTasksSeen } from "./events";
 import { canViewLead, type Viewer } from "./lead-access";
 import { displayName, summaryColumns } from "./lead-summary";
 import type { Tx } from "./leads";
+import { loadLeadNotifications } from "./notifications";
 import { completers, creators, owners, taskColumns, toView } from "./tasks";
 
 /**
@@ -37,6 +38,10 @@ import { completers, creators, owners, taskColumns, toView } from "./tasks";
  *
  * Only the owner's tasks count: a rep's bell is their own work, and an
  * admin's bell is theirs too (everyone's tasks are on Today, for admins).
+ *
+ * Unit 3.2a: the summary also carries the person's own notifications
+ * (`notifications`, src/server/notifications.ts); the badge is their unread
+ * count plus the task count (`badgeCount`, done rule notifications.md 2).
  */
 
 type Reader = Database | Tx;
@@ -103,6 +108,9 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
     .orderBy(sql`${isNew} desc`, asc(tasks.dueAt), asc(tasks.createdAt), asc(tasks.id))
     .limit(NOTIFICATION_ITEM_LIMIT);
 
+  // Unit 3.2a: the person's own notifications travel with the same summary (one more indexed query).
+  const leadNotifications = await loadLeadNotifications(reader, viewer);
+
   const first = rows[0];
   const items: NotificationItem[] = rows.map((r) => ({
     kind: "task",
@@ -126,6 +134,7 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
       total: first?.total ?? 0,
     },
     items,
+    notifications: leadNotifications,
   };
 }
 

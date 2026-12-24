@@ -364,8 +364,12 @@ describe("hidden rows when a rep loses a lead", () => {
     const unsubscribe = subscribeToEvents((e) => events.push(e));
     try {
       await assignRep([a.lead.id, b.lead.id], eman.id);
-      expect(events).toHaveLength(2);
-      for (const event of events) {
+      // Unit 3.2a: each assignment also tells Eman's bell (notification.changed, checked in notifications.test.ts).
+      const notices = events.filter((e) => e.type === "notification.changed");
+      expect(notices.flatMap((e) => (e.type === "notification.changed" ? e.userIds : []))).toEqual([eman.id, eman.id]);
+      const leadEvents = events.filter((e) => e.type !== "notification.changed");
+      expect(leadEvents).toHaveLength(2);
+      for (const event of leadEvents) {
         expect(eventForViewer(event, { id: sehar.id, role: "rep" })).toMatchObject({ type: "lead.hidden" });
         expect(eventForViewer(event, { id: eman.id, role: "rep" })).toMatchObject({ type: "lead.changed" });
         expect(eventForViewer(event, { id: admin.id, role: "admin" })).toMatchObject({ type: "lead.changed" });
