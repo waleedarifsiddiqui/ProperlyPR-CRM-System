@@ -75,38 +75,41 @@ Order: 2.11, then 2.12, 2.13 and 2.14 (the dock, rules `docs/done/dock.md`), one
 | 3.7a | Follow-up system, part 1 (added 2026-12-30 from the user's diagram and meeting notes, `docs/follow-up-system.md`; user: "then start building the follow up system"): track engine (steps as dated tasks, every calendar day counts, "dont skip sundays"), track 1 after a cold call, nurture at 30/60/then every 90 days, the four new statuses (Callback requested, Missed meeting, Nurture, Closed for now), templates for email steps, Today and the record; rules 1–8 of `docs/done/follow-up.md` | todo |
 | 3.7b | Follow-up system, part 2: AI email draft from the JustCall transcript when the outcome is Email requested, written with the Claude API, reviewed and sent by the rep, never automatic ("AI drafting is a priority"); rule 9 of `docs/done/follow-up.md` | todo |
 | 3.7c | Follow-up system, part 3: track 2 (meeting booked, missed meeting); rule 10 of `docs/done/follow-up.md`. Later: proposal track, voice drops, SMS, invite automation | todo |
-| 3.8 | SMS from the CRM (added 2026-12-31; user: "is there a way we can have everything justcall does in the crm?" → "stop opening it", "put justcall units after phase 3"): a Text button beside Call on the record, slide-over and dock; sent through JustCall's SMS API from the rep's JustCall number; history and replies on the timeline; the same do-not-call, paused and Trash refusals as calls; absorbs 5.3. Rules to be written when briefed | todo (after 3.6) |
-| 3.9 | Inbound calls in the CRM (added 2026-12-31, same decision): when a call rings in the dock, a card shows who is calling from the CRM's own records (organization, rep, last outcome, open follow-up step) with one click to open the lead; unknown numbers get "Create lead from this call" (2.17). Rules to be written when briefed | todo (after 3.8) |
+| 3.8 | SMS from the CRM (added 2026-12-31; user: "is there a way we can have everything justcall does in the crm?" → "stop opening it", "put justcall units after phase 3"): a Text button beside Call on the record, slide-over and dock; sent through JustCall's SMS API from the rep's JustCall number; history and replies on the timeline; the same do-not-call, paused and Trash refusals as calls; absorbs 5.3. rules `docs/done/sms.md` (user, 2026-12-31) | todo (after 3.6) |
+| 3.9 | Inbound calls in the CRM (added 2026-12-31, same decision): when a call rings in the dock, a card shows who is calling from the CRM's own records (organization, rep, last outcome, open follow-up step) with one click to open the lead; unknown numbers get "Create lead from this call" (2.17). rules `docs/done/inbound-calls.md` (user, 2026-12-31) | todo (after 3.8) |
+| 3.10 | Several contacts per organization (added 2026-12-31 from the gap check; user: "add 1 and 2 3 4"): owner, office manager, decision maker and others, each with name, role, phone, email and notes; the lead's working phone and email point at one of them; Call, Text and Email pick the contact; Gatekeeper outcomes record who decides. Rules to be written when briefed | todo (after 3.9) |
+| 3.11 | Call scripts and talk tracks (same decision): admin-written scripts (opener, qualifying questions, objection answers) shown beside the dialer, chosen by the follow-up track and step; reps tick the questions asked. Rules to be written when briefed | todo (after 3.10) |
 
 ## Phase 4: Reporting
 
 | # | Unit | Status |
 | --- | --- | --- |
-| 4.1 | Deal value, expected close date and probability on the lead, so reporting and forecast have numbers to work with | todo |
-| 4.2 | Overview | todo |
-| 4.3 | Sales Analytics: pipeline conversion, activity per rep (calls, outcomes, talk time from phase 2); covers JustCall's team analytics so reps and admins need not open JustCall (user 2026-12-31) | todo |
-| 4.4 | Forecast (uses 4.1) | todo |
-| 4.5 | Goals / quotas per rep and team, leaderboard | todo |
+| 4.1 | Deal value, expected close date and probability on the lead, so reporting and forecast have numbers to work with | todo; rules `docs/done/reporting.md` (user, 2026-12-31) |
+| 4.2 | Overview | todo; rules `docs/done/reporting.md` (user, 2026-12-31) |
+| 4.3 | Sales Analytics: pipeline conversion, activity per rep (calls, outcomes, talk time from phase 2); covers JustCall's team analytics so reps and admins need not open JustCall (user 2026-12-31); plus lead source and attribution (added 2026-12-31, same gap check): every lead records where it came from (CSV batch, N8N, campaign import, hand-add, referral, API) from the moment this lands, existing leads backfilled from their import batch where known, and conversion is reported by source | todo; rules `docs/done/reporting.md` (user, 2026-12-31; the source rule to be added when briefed) |
+| 4.4 | Forecast (uses 4.1) | todo; rules `docs/done/reporting.md` (user, 2026-12-31) |
+| 4.5 | Goals / quotas per rep and team, leaderboard | todo; rules `docs/done/reporting.md` (user, 2026-12-31) |
+| 4.6 | AI call scoring and coaching (added 2026-12-31 from the gap check; user: "add 1 and 2 3 4"): from each JustCall transcript the CRM (Claude API, as 3.7b) writes a short summary, the objections heard, whether the script's qualifying questions were asked, and the talk/listen ratio; shown on the call to the rep and the admin, and per rep on Sales Analytics; never changes the lead. Rules to be written when briefed | todo (after 4.5) |
 
 ## Phase 5: Messaging
 
 | # | Unit | Status |
 | --- | --- | --- |
-| 5.1 | Emails due and Sales inbox | todo |
-| 5.2 | Email from the lead record with history, templates and snippets, sent from the rep's own Google Workspace mailbox through the Gmail API (user decision 2026-12-19: "Google Workspace for individual emails") | todo |
+| 5.1 | Emails due and Sales inbox | todo; rules `docs/done/inbox-templates.md` (user, 2026-12-31) |
+| 5.2 | Email from the lead record with history, templates and snippets, sent from the rep's own Google Workspace mailbox through the Gmail API (user decision 2026-12-19: "Google Workspace for individual emails") | todo; rules `docs/done/inbox-templates.md` (user, 2026-12-31) |
 | 5.3 | Twilio SMS from the lead record with history | absorbed by 3.8 (JustCall SMS, user 2026-12-31) |
 | 5.4 | Replies into the CRM (moved up 2026-12-24 after the user asked "would emails not arrive on the crm then?" and said "plan it"): read permission added to the 2.15 shared connection, the hunza.k@properlypr.com inbox polled every minute by the 3.2b timer ("go with polling"), replies matched by thread then by address, full text on the timeline with a bell notification, unmatched mail to Review for admins, Reply in the same thread; open/click tracking not included; rules in `docs/done/email-replies.md`; built right after 2.16 and before 3.2b (user 2026-12-30: "replies in the crm make that the next priority"); builds the in-app timer that 3.2b then reuses | done (FAIL, FAIL, then after the user's decision of 2026-12-31 (control characters stripped, a message that fails 3 runs is set aside with an admin Review item, reviewers' notes folded in) PASS WITH NOTES, 2026-12-31; migration 0027; hunza.k must reconnect once on Settings for the read permission) |
-| 5.5 | Sequences / cadences: automated email campaigns run in Instantly (phase 2b, user decision 2026-12-19), so this unit covers SMS and call-task cadences and the stop-on-reply rule across both; absorbs Nurture (~90-day follow-up); refused for do-not-call leads (done rules 2 and 5) | todo |
-| 5.6 | Meetings: Google Calendar sync and booking links; meetings on the record and Today | todo |
+| 5.5 | Sequences / cadences: automated email campaigns run in Instantly (phase 2b, user decision 2026-12-19), so this unit covers SMS and call-task cadences and the stop-on-reply rule across both; absorbs Nurture (~90-day follow-up); refused for do-not-call leads (done rules 2 and 5) | todo; rules `docs/done/cadences.md` (user, 2026-12-31) |
+| 5.6 | Meetings: Google Calendar sync and booking links; meetings on the record and Today | todo; rules `docs/done/meetings.md` (user, 2026-12-31) |
 
 ## Phase 6: Platform
 
 | # | Unit | Status |
 | --- | --- | --- |
-| 6.1 | Workflow rules: when X happens, do Y (create task, change status, notify, assign) | todo |
-| 6.2 | Outbound webhooks and a public API so N8N and other tools can react to CRM changes | todo |
-| 6.3 | Global audit log: who changed what, searchable by admins | todo |
-| 6.4 | Full data export (everything, not one list) | todo |
+| 6.1 | Workflow rules: when X happens, do Y (create task, change status, notify, assign) | todo; rules `docs/done/platform.md` (user, 2026-12-31) |
+| 6.2 | Outbound webhooks and a public API so N8N and other tools can react to CRM changes | todo; rules `docs/done/platform.md` (user, 2026-12-31) |
+| 6.3 | Global audit log: who changed what, searchable by admins | todo; rules `docs/done/platform.md` (user, 2026-12-31) |
+| 6.4 | Full data export (everything, not one list) | todo; rules `docs/done/platform.md` (user, 2026-12-31) |
 
 ## Phase 7: After launch (added 2026-12-31; user: "the audit and design pass take them out that is after everything is built and we can do that after people have been using it" and "put both of them at the end of the roadmap")
 

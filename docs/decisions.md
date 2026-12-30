@@ -51,7 +51,7 @@ Later: Meetings, Nurture.
 - Disposition codes are namespaced by JustCall list ("ProperlyPR Sales: No Answer"); the mapping strips the list prefix. The full list (user's screenshot of JustCall Settings → Call Dispositions, 2026-12-19) and the mapping, decided 2026-12-19 (the four marked * were the orchestrator's recommended options, picked by the user from a four-way choice):
   - No Answer → No answer
   - Voicemail Left → Voicemail
-  - Callback Requested → Requested more info *
+  - Callback Requested → Requested more info * (changed to → Callback requested by `docs/done/follow-up.md` rule 8, approved by the user 2026-12-30; built in unit 3.7a-1)
   - Connected - Follow-Up → Requested more info *
   - Interested / Qualified → Interested
   - Appointment Booked → Meeting booked
@@ -181,3 +181,16 @@ Confirmed 2026-12-19 (second batch): bulk restore stays admin-only and reps rest
 
 - Unit 5.4 failed two reviews in a row (review 1: Reply could email a do-not-call person's address, fixed and confirmed by review 2; review 2: an email containing U+0000 makes the Postgres insert fail every minute and the poll never moves past it, so later replies are never stored). The orchestrator put three options to the user: (1) strip control characters only; (2) strip them and set aside a message that fails 3 runs in a row, with an admin-visible Review item naming it, moving the poll past it; (3) also fold in the reviewers' notes (Reply's unsubscribed wording, the Settings "Sending email works" state after a token failure during a poll, indexes on the two `gmail_message_id` columns inside migration 0027). Orchestrator recommended 2 + 3.
 - User: "go ahead". Orchestrator's reading: option 2 + 3, built by the same worker, then a fresh review; the fail count restarts at zero. Rule 2 of `docs/done/email-replies.md` ("nothing missed") is read as kept when a message the CRM cannot store is set aside with a Review item an admin can see.
+
+## Phase 3 rules and the JustCall units (2026-12-31, user's words)
+
+- Asked "is there a way we can have everything justcall does in the crm?"; shown the split between JustCall as the phone engine and what the CRM can surface, chose "stop opening it" (keep JustCall underneath, bring SMS, inbound caller card and team analytics into the CRM) over replacing JustCall with Twilio. Then "let's decide rules for phase 3 now and put justcall units after phase 3". Roadmap: 3.8 SMS (absorbs 5.3) and 3.9 Inbound calls after 3.6; 4.3 carries the team analytics. Their rules are written when they are briefed.
+- Phase 3 rules chosen by option label (orchestrator's questions): 3.3 "Import, hand-add, N8N, plus a button" and "Round-robin among active reps" (only round-robin; work tab, industry and state were offered and not chosen); 3.4 signals "Same email address", "Same website domain", "Same name and state", "Same name and city", merge "Admin picks the survivor; its values win, the other fills blanks"; 3.5 "Bell only" and "The mention opens that record to them, read-only"; 3.6 "Cloudflare R2, 25 MB/file, docs+images" and "The uploader and admins". Rules files: `docs/done/lead-assignment.md`, `duplicates.md`, `comments.md`, `files.md`.
+
+## Rules for phases 4 to 6 and the JustCall units (2026-12-31, user's words)
+
+- "let's set rules for all the phases and do we have an analysis tab for all the reps? who is doing good etc" (answer: not yet, it is 4.2/4.3/4.5). Chosen by option label: 3.8 "The rep's own JustCall number", "Mark do-not-text, keep calls and email allowed"; 4.3 all four metric groups; 4.2/4.3 "Admins see everyone; reps see only themselves"; 4.5 "Calls per day", "Meetings booked per week", "Deals won per month", "Revenue per month" and, after "look online at how other sales companies do this in their crm and give me more ideas", all four extras (pace + team goal, leaderboard + streaks, contests, scorecard + needs-help + ramp); 4.1 "From the status, admins set the % per status"; 4.4 "Monthly, by expected close date, per rep and team"; 5.1 "A team inbox: admins all, reps their leads' replies"; 5.2 "Admins write templates; reps have personal snippets"; 5.6 "Each rep's own calendar"; 6.1 "Status or rep changes → notify / create task / add tag" only; 6.3/6.4 "Admins see all, kept forever; export = every table as CSV in a zip"; 5.5 "SMS steps inside tracks + stop-on-reply"; 6.2 "Read API + a few webhooks, admin-made keys"; 4.2 all four panels. Rules files: `docs/done/sms.md`, `inbound-calls.md`, `reporting.md`, `inbox-templates.md`, `cadences.md`, `meetings.md`, `platform.md`. Celebrations (reporting.md rule 16) are the orchestrator's addition from the research, to be struck if unwanted.
+
+## Gap check additions (2026-12-31, user's words)
+
+- Asked "what else does a sales team crm have?"; shown fourteen items not on the roadmap with a recommendation to add four; user: "add 1 and 2 3 4". Added: 3.10 several contacts per organization, 3.11 call scripts and talk tracks (both after 3.9), lead source and attribution inside 4.3, 4.6 AI call scoring and coaching. The other ten stay on Later or out (open/click tracking and bulk email stay excluded).
