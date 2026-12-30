@@ -165,3 +165,7 @@ Confirmed 2026-12-19 (second batch): bulk restore stays admin-only and reps rest
 ## Priorities of 2026-12-30 (user's words)
 
 - "start working on the sales dialer immediately as well as replies in the crm make that the next priority. and then start building the follow up system". Orchestrator's reading: queue is 2.16 Sales Dialer → 5.4 Replies into the CRM → the follow-up system (new units, source in `docs/follow-up-system.md`) → 3.2b. Since 5.4 now comes before 3.2b, the in-app timer (decisions.md "Scheduled jobs") is built in 5.4 and 3.2b reuses it. The user's meeting notes narrow the follow-up system's first release to "Step one and step two treated as essential" (after a cold call; when they say yes); proposal track, voice drops, AI email drafting and SMS are later.
+
+## Codebase audit (2026-12-30, user's words)
+
+- "audit after 5.4", after asking "is everything being built properly? i dont want this vibecoded". Orchestrator's reading: before unit 3.7a starts, a fresh reviewer not tied to any unit audits the whole codebase, security (sign-in, permissions, token handling, webhooks, secrets) and correctness of the choke points (lead writes, review items, removals, email sending, the new timer), and the findings go to the user as a list; fixes are then planned as units with the user's say. No feature work runs during the audit.
