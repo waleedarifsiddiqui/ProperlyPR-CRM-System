@@ -89,6 +89,7 @@ function view(id: string, dueAt: Date, extra: Partial<TaskView> = {}): { task: T
       cancelledAt: null,
       cancelReason: null,
       canManage: true,
+      followUp: false,
       ...extra,
     },
   };

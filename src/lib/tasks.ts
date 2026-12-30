@@ -73,6 +73,21 @@ export interface TaskView {
   cancelReason: string | null;
   /** Whether the viewer may complete, edit, reopen or delete it: its owner or an admin (rule 1). */
   canManage: boolean;
+  /** Unit 3.7a-1: a step of a follow-up track (made by the CRM; it can't be reopened once done). */
+  followUp: boolean;
+}
+
+/** Unit 3.7a-1: why a done follow-up step can't be reopened. */
+export const FOLLOW_UP_REOPEN_MESSAGE =
+  "A follow-up step can't be reopened once it's done: its track has moved on. Log the call's outcome to set a new step, or add a task.";
+
+/** How a cancelled task says why (`tasks.cancelReason`). */
+export function cancelledTaskLine(cancelReason: string | null): string {
+  if (cancelReason === CANCEL_REASON_DO_NOT_CALL) return "Cancelled: the lead is do not call";
+  // Unit 3.7a-1: the follow-up engine's reasons (src/server/follow-up.ts).
+  if (cancelReason === "follow_up_stopped") return "Cancelled: the follow-up stopped";
+  if (cancelReason === "follow_up_replaced") return "Cancelled: another outcome started a new follow-up";
+  return "Cancelled";
 }
 
 /** Someone an admin may give a task to: an approved person who can see the lead. */

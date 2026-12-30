@@ -52,6 +52,12 @@
   --status-meeting: #1e6b45;
   --status-not-interested: #8a8fa8;
   --status-dnc: #b42318;
+  /* Unit 3.7a-1: a callback promised (cyan-teal), a meeting that slipped (olive), resting in nurture (sage),
+     closed for now (warm grey, apart from Not interested's cool grey). */
+  --status-callback: #11718a;
+  --status-missed-meeting: #6b7a1f;
+  --status-nurture: #5c7d6b;
+  --status-closed-for-now: #8c8273;
   color-scheme: light;
 }
 
@@ -78,6 +84,10 @@
   --status-meeting: #48b57b;
   --status-not-interested: #8a8fa8;
   --status-dnc: #ff8a7a;
+  --status-callback: #4fbcd6;
+  --status-missed-meeting: #b7c65c;
+  --status-nurture: #8fbaa2;
+  --status-closed-for-now: #a79d8c;
   color-scheme: dark;
 }
 
@@ -104,6 +114,10 @@
     --status-meeting: #48b57b;
     --status-not-interested: #8a8fa8;
     --status-dnc: #ff8a7a;
+    --status-callback: #4fbcd6;
+    --status-missed-meeting: #b7c65c;
+    --status-nurture: #8fbaa2;
+    --status-closed-for-now: #a79d8c;
     color-scheme: dark;
   }
 }

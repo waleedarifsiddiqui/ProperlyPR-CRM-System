@@ -433,8 +433,16 @@ function ChangeLine({ change, fresh }: { change: ChangeEntry; fresh: boolean }) 
   else if (change.kind === "task_edited") what = <>changed a task on</>;
   else if (change.kind === "task_deleted") what = <>deleted a task on</>;
   else if (change.kind === "task_cancelled") what = <>cancelled open tasks (do not call) on</>;
+  // Unit 3.7a-1: the follow-up system's rows (by "CRM (automatic)").
+  else if (change.kind === "track_started") what = <>started a follow-up on</>;
+  else if (change.kind === "track_step") what = <>set the next follow-up step on</>;
+  else if (change.kind === "track_ended") what = <>ended the follow-up on</>;
+  else if (change.kind === "status_change" && change.fromStatus === change.toStatus) what = <>logged an outcome again on</>;
   else if (change.fromStatus === null) what = <>added</>;
   else what = <>moved</>;
+  // A follow-up row that moved the lead (to Nurture or Closed for now) names where, like a status change.
+  const moved = change.fromStatus !== change.toStatus && change.fromStatus !== null;
+  const showsStatus = change.kind === "status_change" || (moved && change.kind.startsWith("track_"));
   return (
     <li className={`py-2.5 ${fresh ? "animate-flash" : ""}`} data-change-id={change.id}>
       <p className="text-[0.9375rem] leading-snug">
@@ -446,10 +454,11 @@ function ChangeLine({ change, fresh }: { change: ChangeEntry; fresh: boolean }) 
         >
           {change.organizationName}
         </button>
-        {change.kind === "status_change" ? (
+        {showsStatus ? (
           <>
             {" "}
-            to <StatusTag status={change.toStatus} className="align-middle font-semibold" />
+            {change.kind === "status_change" && change.fromStatus === change.toStatus ? "as" : "to"}{" "}
+            <StatusTag status={change.toStatus} className="align-middle font-semibold" />
           </>
         ) : null}
         {change.kind === "assignment" && change.note ? <span className="text-copy">: {change.note}</span> : null}

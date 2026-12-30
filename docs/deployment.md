@@ -442,6 +442,25 @@ When a lead becomes do not call, paused or trashed (and, for Instantly, do not e
 
 **What the errors mean.** "JustCall export is not set up on this server": the keys are missing on `crm-app`. "That Sales Dialer campaign isn't active in JustCall any more" / "isn't assigned to you in JustCall": the campaign was completed or reassigned in JustCall; pick another. "JustCall refused it (HTTP 4xx): …": JustCall's own reason for that lead. "JustCall's hourly API limit …, so adding to the Sales Dialer stopped": try the rest after the time it gives. A failed removal is shown in red on the record ("Removal from the Sales Dialer campaigns failed …") and on Review for admins ("May still be in a Sales Dialer campaign"); remove the number from the campaign in JustCall by hand, or press **Retry**.
 
+### Follow-up tracks (unit 3.7a-1)
+
+After a call outcome is logged (a status change with a note, or a JustCall disposition), the CRM sets the lead's next step as a dated task for the lead's rep, following the user's follow-up diagram: No answer, Callback requested, Email requested, Not interested and Nurture each have their track; a yes, do not call or Trash stops it; the end of a track moves the lead to Nurture or Closed for now. Four new statuses: Callback requested, Missed meeting, Nurture, Closed for now. How it works: `docs/architecture.md`, "Follow-up tracks (unit 3.7a-1)". No new variable and no timer: nothing runs in the background.
+
+**1. Migration.** `drizzle/0028_follow_up_tracks.sql`: seven new enum values (`lead_status` `callback_requested`, `missed_meeting`, `nurture`, `closed_for_now`; `history_kind` `track_started`, `track_step`, `track_ended`; `ALTER TYPE … ADD VALUE`, none used in the same migration), two new tables (`lead_tracks`, with a foreign key to `leads` `ON DELETE CASCADE`, to `users` `ON DELETE SET NULL`, check constraints and a partial unique index; `follow_up_settings`, one row at most, foreign key to `users` `ON DELETE SET NULL`), and two nullable columns on `tasks` (`track_id`, foreign key to `lead_tracks` `ON DELETE SET NULL`, indexed; `track_step`). Nothing existing is rewritten: safe in Railway's pre-deploy step. Leads keep their statuses; no track is created for existing leads (each starts at its next logged outcome). A rolled-back app would not know the new statuses: leads moved to them in the meantime would need moving back by hand, so roll forward instead.
+
+**2. JustCall.** "Callback Requested" now moves the lead to Callback requested (it was Requested more info). Nothing to change in JustCall.
+
+**3. Check it on localhost or staging** (release flow above):
+
+1. As an admin, open Settings: **Follow-up times** shows 11:00 AM and 3:00 PM ET, each with its PKT time. Try 11:00 and 11:30: "at least an hour apart". Leave the defaults.
+2. As a rep, on a lead of yours, **Change status with a note** → No answer: the line under the status says it starts the No answer follow-up. Save with a note. The timeline shows "CRM (automatic): No answer follow-up started. Day 1 is …" and the Tasks list "No answer: Day 3 call, new time of day", due on Day 3 (two days later, Sundays counted) at 11:00 AM or 3:00 PM ET (the one further from now), shown in PKT and the lead's time.
+3. Open the form again: "No answer (again)" is offered; saving it without a note asks for one; with a note the timeline says "… logged No answer again" and the step stays the same.
+4. Choose **Callback requested** in the Status field: the note form opens with an **Agreed time (ET)** field (required) and its preview. Save: the step "Callback: Call at the agreed time" is due at that time.
+5. **Email requested** with a note: "Email requested: Send the email within 15 min" is in Today's **Your tasks** at once. **Complete** it: "Email requested: Day 3 call back" follows.
+6. **Not interested** with a note: the lead moves to Nurture, and the step "Nurture: First check-in after 90 days" is due 90 days later.
+7. Set a lead on a track to **Interested** (any way, even the board): the open step is cancelled and the timeline says "… follow-up stopped: the lead is now Interested.".
+8. On staging, set the JustCall disposition "ProperlyPR Sales: No Answer" on a call to a test lead: the No answer track starts as in step 2, with JustCall's row and the CRM's row.
+
 ## Known limits
 
 - Click-to-call (unit 2.6) opens JustCall; it can't tell whether the rep then dialled. "Call started by …" on the timeline means the CRM allowed the call and opened JustCall; the call itself appears on the Calls panel when JustCall's webhook reports it. The phone deep link (`justcall://app/call?number=`) comes from JustCall's team on a public forum, not JustCall's developer docs, and wasn't tried on a real phone.

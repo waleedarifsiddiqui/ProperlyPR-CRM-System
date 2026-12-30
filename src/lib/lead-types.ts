@@ -115,7 +115,12 @@ export type TimelineKind =
   | "dialer_campaign_added"
   | "dialer_campaign_removed"
   // Unit 5.4: an email from the lead arrived in the shared mailbox ("Reply from <name> <address>: '<subject>'").
-  | "email_received";
+  | "email_received"
+  // Unit 3.7a-1: the follow-up system's rows, by "CRM (automatic)": a track started, a step done and the
+  // next one set, a track finished (moving the lead to Nurture or Closed for now), stopped or replaced.
+  | "track_started"
+  | "track_step"
+  | "track_ended";
 
 /**
  * Where a timeline entry came from. `instantly` (unit 2.7): Instantly.ai's

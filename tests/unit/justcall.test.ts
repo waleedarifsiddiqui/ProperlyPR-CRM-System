@@ -452,7 +452,8 @@ describe("call completed, then call updated with a disposition", () => {
     });
     // A JustCall call with the same number is a different call.
     expect(await storedCall(id, "justcall")).toBeUndefined();
-    expect((await storedLead(lead.id)).status).toBe("not_interested");
+    // Not interested goes on to Nurture (unit 3.7a, done rule follow-up 1).
+    expect((await storedLead(lead.id)).status).toBe("nurture");
   });
 
   it("keeps an unmapped disposition on the call and only notes it on the timeline", async () => {
@@ -646,7 +647,8 @@ describe("calls that match no lead or several (listed, never dropped)", () => {
     await deliver(callCompletedBody(URL_, { id, contactNumber: lead.phone!, agentEmail: "someone@elsewhere.com" }));
     await deliver(callUpdatedBody(URL_, { id, disposition: "Left VM" }));
     expect(await storedLead(lead.id)).toMatchObject({ status: "voicemail", assignedRepId: eman.id });
-    expect((await historyOf(lead.id))[0].note).toBe("JustCall disposition 'Left VM' set by Agent Smith.");
+    const own = (await historyOf(lead.id)).filter((r) => !r.kind.startsWith("track_"));
+    expect(own[0].note).toBe("JustCall disposition 'Left VM' set by Agent Smith.");
   });
 
   it("a number on several leads is listed with the candidates (ids for admins, a count for the rep) and changes none", async () => {

@@ -11,6 +11,7 @@ import {
 import type { LeadSummary, TimelineEntry } from "@/lib/lead-types";
 import type { LeadZone } from "@/lib/lead-zone";
 import {
+  cancelledTaskLine,
   DO_NOT_CALL_TASK_MESSAGE,
   formatPkt,
   isOutreachTaskType,
@@ -354,13 +355,11 @@ function ClosedTask({ task, zone, onChanged }: { task: TaskView; zone: LeadZone 
       <p className="mt-1 text-sm" data-task-outcome>
         {done
           ? `Completed by ${task.completedByName ?? "someone"}, ${task.completedAt ? formatPkt(task.completedAt) : ""}`
-          : task.cancelReason === "do_not_call"
-            ? `Cancelled: the lead is do not call${task.cancelledAt ? ` (${formatPkt(task.cancelledAt)})` : ""}`
-            : "Cancelled"}
+          : `${cancelledTaskLine(task.cancelReason)}${task.cancelledAt ? ` (${formatPkt(task.cancelledAt)})` : ""}`}
       </p>
       {task.canManage ? (
         <div className="mt-2 flex flex-wrap gap-2">
-          {done ? (
+          {done && !task.followUp ? (
             <button
               type="button"
               disabled={busy}

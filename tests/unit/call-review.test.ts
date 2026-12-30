@@ -357,7 +357,8 @@ describe("Attach to lead", () => {
     expect((await storedLead(own.lead.id)).status).toBe("no_answer");
     // Unit 2.11: the agent's call claims the unassigned lead for the agent (Sehar).
     expect(await storedLead(open.lead.id)).toMatchObject({ status: "voicemail", assignedRepId: sehar.id });
-    const [claim, disposition] = await historyOf(open.lead.id);
+    // The follow-up track rows (unit 3.7a) come after the call's own rows.
+    const [claim, disposition] = (await historyOf(open.lead.id)).filter((r) => !r.kind.startsWith("track_"));
     expect(claim).toMatchObject({ kind: "assignment", note: "Assigned to Sehar by their call", changedById: sehar.id, source: "justcall" });
     expect(disposition).toMatchObject({ kind: "status_change", changedById: sehar.id, source: "justcall" });
     // The lead she already had keeps her, with no assignment row.

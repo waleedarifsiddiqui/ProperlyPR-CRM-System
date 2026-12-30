@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { leads, organizations, tasks, users } from "@/db/schema";
@@ -57,10 +57,21 @@ function seenAtSql(viewerId: string) {
   return sql`(select ${users.tasksSeenAt} from ${users} where ${users.id} = ${viewerId})`;
 }
 
-/** New on the bell: given by someone else (or by an account since removed) after the owner last looked. */
+/**
+ * New on the bell: given by someone else (or by an account since removed) after the owner last looked.
+ * Unit 3.7a-1: a follow-up step the CRM set for the lead's rep (no assigner) isn't "given" to anyone; it
+ * shows when it is due, like their own tasks. One an admin passes on (or a reassignment of the lead
+ * brings them) is new as usual.
+ */
 function isNewSql(viewerId: string) {
-  return sql`(${assignedBySql} is distinct from ${tasks.ownerId} and ${assignedAtSql} > coalesce(${seenAtSql(viewerId)}, '-infinity'::timestamptz))`;
+  return sql`((${tasks.trackId} is null or ${tasks.assignedById} is not null) and ${assignedBySql} is distinct from ${tasks.ownerId} and ${assignedAtSql} > coalesce(${seenAtSql(viewerId)}, '-infinity'::timestamptz))`;
 }
+
+/**
+ * Unit 3.7a-1 (done rule follow-up.md 3): a lead in Closed for now is hidden from Today and the bell, so its
+ * tasks are left out of both until a new call or outcome reopens it.
+ */
+const notClosedForNow = ne(leads.status, "closed_for_now");
 
 const iso = (value: Date | string) => new Date(value).toISOString();
 
@@ -102,6 +113,7 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
       and(
         eq(tasks.ownerId, viewer.id),
         eq(tasks.status, "open"),
+        notClosedForNow,
         or(lt(tasks.dueAt, endOfToday), sql`${isNew}`),
       ),
     )
@@ -209,7 +221,7 @@ export async function getTodayTasks({ everyone = false, now = new Date() }: { ev
     .leftJoin(owners, eq(tasks.ownerId, owners.id))
     .leftJoin(creators, eq(tasks.createdById, creators.id))
     .leftJoin(completers, eq(tasks.completedById, completers.id))
-    .where(and(eq(tasks.status, "open"), scope === "mine" ? eq(tasks.ownerId, user.id) : undefined))
+    .where(and(eq(tasks.status, "open"), notClosedForNow, scope === "mine" ? eq(tasks.ownerId, user.id) : undefined))
     .orderBy(asc(tasks.dueAt), asc(tasks.createdAt), asc(tasks.id))
     .limit(TODAY_TASK_LIMIT + 1);
 

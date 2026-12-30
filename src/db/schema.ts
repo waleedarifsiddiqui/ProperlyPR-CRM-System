@@ -217,6 +217,14 @@ export const historyKind = pgEnum("history_kind", [
   // the shared mailbox. The note's first line is the subject, the second "From <name> <address>";
   // `received_emails` has the text. Status, rep, do not call and do not email never change with it.
   "email_received",
+  // Unit 3.7a-1 (migration `0028`; done rules follow-up.md 1, 3, 6): the follow-up system's own rows, by
+  // "CRM (automatic)" (`source` `crm`). `track_started`: a track began, with its first step; `track_step`:
+  // a step was done and the next one is due; `track_ended`: a track finished (moving the lead to Nurture
+  // or Closed for now: `fromStatus` → `toStatus`), was stopped (a yes, do not call, Trash, Closed for now,
+  // Missed meeting, its step deleted) or replaced by another track. The note's first line says what.
+  "track_started",
+  "track_step",
+  "track_ended",
 ]);
 /**
  * Why a record is on Review. Unit 2.3c (migration `0010`) adds
@@ -1332,14 +1340,104 @@ export const tasks = pgTable(
      */
     assignedById: uuid("assigned_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     assignedAt: timestamp("assigned_at", { withTimezone: true }),
+    /**
+     * Unit 3.7a-1 (migration `0028`): a step of a follow-up track (`lead_tracks`)
+     * and its place in the track (0 = the first step). Null for tasks people
+     * add. A step is made by the CRM (`createdById` and `assignedById` null)
+     * for the lead's rep; the bell doesn't count it as "assigned to you".
+     */
+    trackId: uuid("track_id").references((): AnyPgColumn => leadTracks.id, { onDelete: "set null" }),
+    trackStep: integer("track_step"),
     ...timestamps,
   },
   (table) => [
     index("tasks_owner_status_due_idx").on(table.ownerId, table.status, table.dueAt),
     index("tasks_lead_idx").on(table.leadId),
+    index("tasks_track_idx").on(table.trackId),
     check("tasks_type_known", sql`${table.type} IN ('call_back', 'send_info', 'follow_up', 'custom')`),
     check("tasks_status_known", sql`${table.status} IN ('open', 'done', 'cancelled')`),
     check("tasks_title_present", sql`length(btrim(${table.title})) > 0`),
+  ],
+);
+
+// --- Follow-up tracks (unit 3.7a-1; docs/architecture.md, "Follow-up tracks (unit 3.7a-1)") ---
+
+/**
+ * A lead's follow-up track (done rules `docs/done/follow-up.md` 1 to 4): the
+ * sequence of dated steps the CRM sets after a call outcome. The steps are
+ * tasks (`tasks.trackId`), one open at a time; the definitions of each track
+ * are code (src/lib/follow-up.ts), not rows.
+ *
+ * - `kind`: `no_answer` (No answer / Voicemail), `callback` (Callback
+ *   requested), `email` (Email requested) or `nurture`; `variant`
+ *   `after_not_interested` for a nurture started by Not interested (first
+ *   check-in after 90 days, then every 90 days), else null.
+ * - `status`: `active` (at most one per lead, a partial unique index),
+ *   `finished` (its last step was done; the lead moved to Nurture or Closed
+ *   for now), `stopped` (a yes, do not call, Trash, Closed for now, Missed
+ *   meeting, or its open step deleted) or `replaced` (another outcome started
+ *   another track). `endedAt` and `endReason` (in words) say when and why.
+ * - `dayOne`: the US Eastern calendar day that is Day 1 (rule 2). Every
+ *   calendar day counts, Sundays too.
+ * - `stepIndex`: the step that is open now (0 = the first).
+ * - `lastAttemptAt`: the latest call on the track (when an outcome was logged,
+ *   a JustCall call's start, or a step completed by hand), so a "new time of
+ *   day" step goes to the other default slot.
+ * - `startedById`: who logged the outcome that started it (null for JustCall
+ *   without a known agent).
+ */
+export const LEAD_TRACK_KINDS = ["no_answer", "callback", "email", "nurture"] as const;
+export const LEAD_TRACK_STATUSES = ["active", "finished", "stopped", "replaced"] as const;
+
+export const leadTracks = pgTable(
+  "lead_tracks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<(typeof LEAD_TRACK_KINDS)[number]>().notNull(),
+    variant: text("variant"),
+    status: text("status").$type<(typeof LEAD_TRACK_STATUSES)[number]>().notNull().default("active"),
+    dayOne: date("day_one", { mode: "string" }).notNull(),
+    stepIndex: integer("step_index").notNull().default(0),
+    lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
+    startedById: uuid("started_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    endReason: text("end_reason"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("lead_tracks_one_active").on(table.leadId).where(sql`${table.status} = 'active'`),
+    index("lead_tracks_lead_idx").on(table.leadId, table.createdAt),
+    check("lead_tracks_kind_known", sql`${table.kind} IN ('no_answer', 'callback', 'email', 'nurture')`),
+    check("lead_tracks_status_known", sql`${table.status} IN ('active', 'finished', 'stopped', 'replaced')`),
+    check("lead_tracks_variant_known", sql`${table.variant} IS NULL OR ${table.variant} = 'after_not_interested'`),
+    check("lead_tracks_step_index", sql`${table.stepIndex} >= 0`),
+  ],
+);
+
+/**
+ * The follow-up steps' default times of day, set by admins on Settings (done
+ * rule follow-up.md 2). One row (`id` = 'default'); with no row the CRM uses
+ * the defaults in src/lib/follow-up.ts. Minutes after midnight, US Eastern:
+ * every step is due at `firstSlotMinutes` on its day, except that a "new time
+ * of day" step goes to whichever slot is further from the call before it.
+ */
+export const followUpSettings = pgTable(
+  "follow_up_settings",
+  {
+    id: text("id").primaryKey(),
+    firstSlotMinutes: integer("first_slot_minutes").notNull(),
+    secondSlotMinutes: integer("second_slot_minutes").notNull(),
+    updatedById: uuid("updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    check("follow_up_settings_one", sql`${table.id} = 'default'`),
+    check("follow_up_settings_first_slot", sql`${table.firstSlotMinutes} BETWEEN 0 AND 1439`),
+    check("follow_up_settings_second_slot", sql`${table.secondSlotMinutes} BETWEEN 0 AND 1439`),
+    check("follow_up_settings_slots_differ", sql`${table.firstSlotMinutes} <> ${table.secondSlotMinutes}`),
   ],
 );
 
@@ -1409,6 +1507,8 @@ export type Notification = typeof notifications.$inferSelect;
 export type ReceivedEmail = typeof receivedEmails.$inferSelect;
 export type ScheduledJob = typeof scheduledJobs.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
+export type LeadTrack = typeof leadTracks.$inferSelect;
+export type FollowUpSettingsRow = typeof followUpSettings.$inferSelect;
 export type OutreachLogRow = typeof outreachLog.$inferSelect;
 export type LeadEmailMessage = typeof leadEmailMessages.$inferSelect;
 export type SharedMailbox = typeof sharedMailbox.$inferSelect;

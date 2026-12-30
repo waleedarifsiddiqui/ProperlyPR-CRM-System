@@ -5,11 +5,14 @@ import { parseEmailSentNote } from "@/lib/email";
 import { parseInstantlyReplyNote } from "@/lib/instantly-replies";
 import { parseReceivedEmailNote, receivedEmailHeadline } from "@/lib/mailbox";
 import { parsePromotedEmailNote } from "@/lib/promote-email";
+import { followUpHint, REPEATABLE_OUTCOMES } from "@/lib/follow-up";
 import type { LeadSummary, TimelineEntry } from "@/lib/lead-types";
 import { PIPELINE_ORDER, STATUS_META, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { easternDate, formatEasternTime, formatShortDate } from "@/lib/time";
 import { taskInputFromValues, type TaskField, type TaskFormValues, type TaskInput } from "@/lib/tasks";
+import { AgreedPreview } from "@/components/time/agreed-preview";
+import { useLeadZone } from "@/components/time/two-zone";
 import { AlsoAddTask, checkTaskValues } from "./lead-tasks";
 import { StatusLamp, StatusTag } from "./status";
 import { useLeadActions } from "./use-lead-actions";
@@ -67,6 +70,8 @@ export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onCha
   const confirmed = saved && saved.version > lead.version ? saved.status : lead.status;
   const [status, setOptimisticStatus] = useOptimistic(confirmed);
   const [panel, setPanel] = useState<"none" | "note" | "dnc">("none");
+  // Unit 3.7a-1: the status the note form opens with (Callback requested chosen in the select asks for its time).
+  const [preset, setPreset] = useState<LeadStatus | "">("");
 
   /** Runs a status change with the optimistic select; resolves to whether it saved. */
   function run(to: LeadStatus, save: () => Promise<LeadSummary | null>): Promise<boolean> {
@@ -99,6 +104,12 @@ export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onCha
           disabled={!lead.canEdit || panel !== "none"}
           onChange={(event) => {
             const to = event.target.value as LeadStatus;
+            if (to === "callback_requested") {
+              // Callback requested carries the agreed time (done rule follow-up.md 8): ask for it with the note.
+              setPreset(to);
+              setPanel("note");
+              return;
+            }
             void run(to, () => changeStatus(current, to));
           }}
           className="min-h-11 w-full rounded-chip border border-ruling bg-sheet px-3 text-base font-semibold disabled:opacity-60"
@@ -114,7 +125,15 @@ export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onCha
         <p className="mt-2 text-sm text-copy">This lead belongs to another rep. Only they or an admin can change it.</p>
       ) : panel === "none" ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => setPanel("note")} data-status-action="note" className={SECONDARY_BUTTON}>
+          <button
+            type="button"
+            onClick={() => {
+              setPreset("");
+              setPanel("note");
+            }}
+            data-status-action="note"
+            className={SECONDARY_BUTTON}
+          >
             Change status with a note
           </button>
           {canMarkDnc ? (
@@ -126,10 +145,11 @@ export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onCha
       ) : panel === "note" ? (
         <StatusWithNoteForm
           current={confirmed}
+          preset={preset}
           lead={lead}
           onCancel={() => setPanel("none")}
-          onSave={async (to, note, task) => {
-            const ok = await run(to, () => changeStatus(current, to, { note, task }));
+          onSave={async (to, note, task, agreedTime) => {
+            const ok = await run(to, () => changeStatus(current, to, { note, task, agreedTime }));
             if (ok) setPanel("none");
           }}
         />
@@ -153,28 +173,46 @@ export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onCha
  */
 function StatusWithNoteForm({
   current,
+  preset = "",
   lead,
   onSave,
   onCancel,
 }: {
   current: LeadStatus;
+  /** Unit 3.7a-1: the status to start with (Callback requested, chosen in the select). */
+  preset?: LeadStatus | "";
   lead: TaskRowLead;
-  onSave: (to: LeadStatus, note: string, task?: TaskInput) => Promise<void>;
+  onSave: (to: LeadStatus, note: string, task?: TaskInput, agreedTime?: string) => Promise<void>;
   onCancel: () => void;
 }) {
   const id = useId();
-  const [to, setTo] = useState<LeadStatus | "">("");
+  const [to, setTo] = useState<LeadStatus | "">(preset);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // Unit 3.1a: "Also add a task", saved with the change in one request.
   const [task, setTask] = useState<TaskFormValues | null>(null);
   const [taskField, setTaskField] = useState<TaskField | null>(null);
+  // Unit 3.7a-1: Callback requested carries the agreed time (Eastern, like the work fields' Agreed time).
+  const [agreed, setAgreed] = useState("");
+  const zone = useLeadZone({ mailingAddress: lead.mailingAddress ?? null, phone: lead.phone ?? null });
+  const asksForTime = to === "callback_requested";
+  // An outcome that matters to the follow-up may be logged again with the status it has ("No answer (again)").
+  const choices = PIPELINE_ORDER.filter((s) => s !== current || REPEATABLE_OUTCOMES.has(s));
+  const hint = to ? followUpHint(to) : null;
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!to) {
       setProblem("Choose the new status.");
+      return;
+    }
+    if (asksForTime && !agreed.trim()) {
+      setProblem("Enter the time you agreed to call back (US Eastern).");
+      return;
+    }
+    if (to === current && !note.trim()) {
+      setProblem(`Add a note to log ${statusLabel(to)} again.`);
       return;
     }
     if (task) {
@@ -189,7 +227,7 @@ function StatusWithNoteForm({
     setProblem(null);
     setTaskField(null);
     setBusy(true);
-    await onSave(to, note, task ? taskInputFromValues(task) : undefined);
+    await onSave(to, note, task ? taskInputFromValues(task) : undefined, asksForTime ? agreed : undefined);
     setBusy(false);
   }
 
@@ -211,13 +249,38 @@ function StatusWithNoteForm({
           className="mt-1 min-h-11 w-full rounded-chip border border-ruling bg-sheet px-3 text-base"
         >
           <option value="">Choose a status</option>
-          {PIPELINE_ORDER.filter((s) => s !== current).map((s) => (
+          {choices.map((s) => (
             <option key={s} value={s}>
-              {STATUS_META[s].label}
+              {s === current ? `${STATUS_META[s].label} (again)` : STATUS_META[s].label}
             </option>
           ))}
         </select>
+        {hint ? (
+          <p className="mt-1 text-xs text-copy" data-follow-up-hint>
+            {hint}
+          </p>
+        ) : null}
       </div>
+      {asksForTime ? (
+        <div>
+          <label htmlFor={`${id}-agreed`} className="text-sm font-semibold">
+            Agreed time (ET)
+          </label>
+          <input
+            id={`${id}-agreed`}
+            type="datetime-local"
+            step={60}
+            value={agreed}
+            onChange={(event) => setAgreed(event.target.value)}
+            aria-describedby={`${id}-agreed-hint ${id}-agreed-preview`}
+            className="mt-1 block min-h-11 w-full min-w-0 rounded-chip border border-ruling bg-sheet px-3 text-base"
+          />
+          <p id={`${id}-agreed-hint`} className="mt-1 text-xs text-copy">
+            When they asked us to call back. Enter it in US Eastern time (ET), wherever you are.
+          </p>
+          <AgreedPreview id={`${id}-agreed-preview`} value={agreed} zone={zone} />
+        </div>
+      ) : null}
       <div>
         <label htmlFor={`${id}-note`} className="text-sm font-semibold">
           Note with the change
@@ -494,6 +557,17 @@ function TimelineItem({ entry, action }: { entry: TimelineEntry; action?: React.
     const [first, ...rest] = (entry.note ?? "Added to a Sales Dialer campaign").split("\n");
     what = `${first} by ${who}`;
     note = rest.join("\n").trim() || null;
+  } else if (entry.kind === "track_started" || entry.kind === "track_step" || entry.kind === "track_ended") {
+    // Unit 3.7a-1: "CRM (automatic): No answer follow-up started. Day 1 is Dec 31, 2026. First step: …".
+    what = `${who}: ${entry.note ?? "Follow-up updated."}`;
+    note = null;
+  } else if (entry.kind === "status_change" && entry.fromStatus === entry.toStatus) {
+    // Unit 3.7a-1: an outcome logged again with the status it already had ("No answer" on the Day 3 call).
+    what = (
+      <>
+        {who} logged <StatusTag status={entry.toStatus} className="font-semibold" /> again
+      </>
+    );
   } else if (entry.kind === "outreach_removed" || entry.kind === "dialer_campaign_removed") {
     // Unit 2.12: "CRM (automatic): Removed from JustCall: marked do not call."; any further lines are the note.
     const [first, ...rest] = (entry.note ?? "Removed from outreach").split("\n");

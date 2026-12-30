@@ -11,11 +11,12 @@ import {
   addLeadNote,
   assignRep,
   bulkChangeLeadStatus,
-  changeLeadStatus,
+  changeLeadStatusReporting,
   claimLead,
   markLeadDoNotCall,
   unassignLead,
   updateLeadWork,
+  type StatusChangeResult,
 } from "@/server/leads";
 
 /**
@@ -44,14 +45,19 @@ async function run<T>(work: () => Promise<T>): Promise<ActionResult<T>> {
   }
 }
 
-/** `task`: unit 3.1a's "Also add a task", saved in the same transaction (or nothing is). */
+/**
+ * `task`: unit 3.1a's "Also add a task", saved in the same transaction (or nothing is).
+ * `agreedTime`: unit 3.7a-1, the time agreed with Callback requested (Eastern "YYYY-MM-DDTHH:mm").
+ * Returns the lead and whether the follow-up changed (unit 3.7a-1: then the toast offers no Undo).
+ */
 export async function changeStatusAction(
   leadId: string,
   toStatus: LeadStatus,
   note?: string,
   task?: TaskInput,
-): Promise<ActionResult<LeadSummary>> {
-  return run(() => changeLeadStatus(leadId, toStatus, note, task));
+  agreedTime?: string,
+): Promise<ActionResult<StatusChangeResult>> {
+  return run(() => changeLeadStatusReporting(leadId, toStatus, note, task, agreedTime));
 }
 
 export async function bulkChangeStatusAction(

@@ -389,7 +389,15 @@ test("Interested leads lists next step, due date and agreed time, opens the lead
   // Download CSV holds the list's statuses only.
   const href = await page.locator("[data-download-csv]").getAttribute("href");
   const statusParam = new URL(href!, "http://x").searchParams.get("status")?.split(",") ?? [];
-  expect(statusParam.sort()).toEqual(["email_requested", "interested", "meeting_booked", "requested_more_info"]);
+  // Unit 3.7a-1 adds Callback requested and Missed meeting to the list.
+  expect(statusParam.sort()).toEqual([
+    "callback_requested",
+    "email_requested",
+    "interested",
+    "meeting_booked",
+    "missed_meeting",
+    "requested_more_info",
+  ]);
   const csv = await (await page.request.get(href!)).text();
   expect(csv).toContain(interested.name);
   expect(csv).toContain(meeting.name);

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { FollowUpTimesCard } from "@/components/settings/follow-up-times";
 import { SharedMailboxCard } from "@/components/settings/gmail-connection";
 import { PendingCount } from "@/components/settings/pending-count";
 import { ScheduledJobsCard } from "@/components/settings/scheduled-jobs";
@@ -8,6 +9,7 @@ import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { ROLE_LABEL } from "@/lib/user-types";
 import { requireUser } from "@/server/auth";
+import { getFollowUpTimes } from "@/server/follow-up";
 import { getSharedMailbox } from "@/server/gmail-connect";
 import { listScheduledJobs } from "@/server/job-admin";
 import { canAssignReps } from "@/server/lead-access";
@@ -34,10 +36,11 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [pending, mailbox, jobs] = await Promise.all([
+  const [pending, mailbox, jobs, followUpTimes] = await Promise.all([
     admin ? getPendingUserCount() : Promise.resolve(null),
     getSharedMailbox(),
     admin ? listScheduledJobs() : Promise.resolve(null),
+    admin ? getFollowUpTimes() : Promise.resolve(null),
   ]);
 
   return (
@@ -123,6 +126,9 @@ async function SettingsIndex() {
 
       {/* Unit 5.4: the in-app timer's jobs, their last run and error, and Run now (admins). */}
       {jobs ? <ScheduledJobsCard jobs={jobs} /> : null}
+
+      {/* Unit 3.7a-1: the times of day follow-up steps are due at (admins). */}
+      {followUpTimes ? <FollowUpTimesCard initial={followUpTimes} /> : null}
 
       {/* Unit 2.14: the dock's calls and emails that matched no lead. */}
       <Link

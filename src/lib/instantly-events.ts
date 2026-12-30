@@ -162,6 +162,13 @@ export const INSTANTLY_STATUS_RANK: Readonly<Record<Exclude<LeadStatus, "do_not_
   requested_more_info: 3,
   interested: 4,
   meeting_booked: 5,
+  // Unit 3.7a-1: closed for now is a lead we never reached (a reply lifts it), nurture one that talked to
+  // us and isn't ready (like Not interested), a callback is as warm as an email request, and a missed
+  // meeting is as warm as Interested (a reply saying "interested" doesn't move it).
+  closed_for_now: 1,
+  nurture: 2,
+  callback_requested: 3,
+  missed_meeting: 4,
 });
 
 /**

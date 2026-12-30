@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { eq, inArray, sql } from "drizzle-orm";
 import { parseOrganizationsCsv } from "../lib/org-import";
-import { PIPELINE_ORDER } from "../lib/statuses";
 import type { LeadStatus } from "../lib/status-values";
 import { addDays, easternDate, easternInstant } from "../lib/time";
 import type { Database } from "./client";
@@ -150,7 +149,43 @@ const NEXT_STEPS: Record<LeadStatus, string[]> = {
   meeting_booked: ["Discovery meeting", "Prepare meeting notes"],
   not_interested: ["Nurture in 90 days"],
   do_not_call: ["None: do not contact"],
+  callback_requested: ["Call back at the agreed time"],
+  missed_meeting: ["Call to rebook the meeting"],
+  nurture: ["Check in next month"],
+  closed_for_now: ["None for now"],
 };
+
+/**
+ * Unit 3.7a-1's statuses, each given to two leads that drew an early status
+ * (No answer, Voicemail, Not connected) after the first round, so every status
+ * appears at least twice. Swapping only those keeps the random draws, the
+ * agreed-time slots and so every other seeded lead exactly as before (none of
+ * the swapped-in statuses changes what the loop draws next).
+ */
+const LATER_STATUSES: readonly LeadStatus[] = [
+  "callback_requested",
+  "callback_requested",
+  "missed_meeting",
+  "missed_meeting",
+  "nurture",
+  "nurture",
+  "closed_for_now",
+  "closed_for_now",
+];
+const SWAPPABLE: ReadonlySet<LeadStatus> = new Set(["no_answer", "voicemail", "not_connected"]);
+/** The statuses of the first round (unit 1.8's ten, in their old pipeline order). */
+const FIRST_ROUND: readonly LeadStatus[] = [
+  "new",
+  "no_answer",
+  "voicemail",
+  "not_connected",
+  "interested",
+  "requested_more_info",
+  "email_requested",
+  "meeting_booked",
+  "not_interested",
+  "do_not_call",
+];
 
 /** Why a lead was marked do not call (the note on the entry that marked it). */
 const DO_NOT_CALL_REASONS = [
@@ -290,8 +325,10 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
   let slot = 0;
   const sharedPhone = "9735550142";
 
+  const later = [...LATER_STATUSES];
   names.forEach((n, i) => {
-    const status: LeadStatus = i < PIPELINE_ORDER.length * 2 ? PIPELINE_ORDER[i % PIPELINE_ORDER.length] : pick(weighted);
+    const drawn: LeadStatus = i < FIRST_ROUND.length * 2 ? FIRST_ROUND[i % FIRST_ROUND.length] : pick(weighted);
+    const status: LeadStatus = i >= FIRST_ROUND.length * 2 && SWAPPABLE.has(drawn) && later.length ? later.shift()! : drawn;
     // Waleed, Hunza, Social, Sehar, Eman in turn, with every sixth unassigned.
     const repId = i % 6 === 5 ? null : repIds[i % repIds.length];
     const first = pick(FIRST_NAMES);

@@ -263,6 +263,65 @@ describe("migrations on a fresh PGlite database", () => {
     }
   });
 
+  it("0028 (unit 3.7a-1) applies on a database with tasks: the four statuses, the track kinds, tracks and the Settings times", async () => {
+    const journal = JSON.parse(readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const tags = journal.entries.map((e) => e.tag);
+    expect(tags).toContain("0028_follow_up_tracks");
+    const run = async (client: PGlite, tag: string) => {
+      const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
+      for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
+    };
+    const client = new PGlite();
+    const LEAD = "00000000-0000-4000-8000-0000000000b3";
+    try {
+      for (const tag of tags.slice(0, tags.indexOf("0028_follow_up_tracks"))) await run(client, tag);
+      await client.exec(`
+        insert into users (id, email, role, status) values ('00000000-0000-4000-8000-0000000000c3', 'rep28@properlypr.com', 'rep', 'approved');
+        insert into organizations (id, name) values ('00000000-0000-4000-8000-0000000000a3', 'Before 3.7a');
+        insert into leads (id, organization_id, status) values ('${LEAD}', '00000000-0000-4000-8000-0000000000a3', 'no_answer');
+        insert into tasks (id, lead_id, organization_id, owner_id, type, title, due_at, status)
+          values ('00000000-0000-4000-8000-0000000000f3', '${LEAD}', '00000000-0000-4000-8000-0000000000a3', '00000000-0000-4000-8000-0000000000c3', 'call_back', 'Call back', now(), 'open');
+      `);
+      await run(client, "0028_follow_up_tracks");
+      // The old task is a plain task (no track); the lead keeps its status; the new statuses and kinds are allowed.
+      expect((await client.query<{ t: string | null }>(`select track_id as t from tasks`)).rows[0].t).toBeNull();
+      for (const status of ["callback_requested", "missed_meeting", "nurture", "closed_for_now"]) {
+        await client.exec(`update leads set status = '${status}' where id = '${LEAD}'`);
+      }
+      await client.exec(`
+        insert into lead_status_history (lead_id, kind, from_status, to_status, source, note) values
+          ('${LEAD}', 'track_started', 'no_answer', 'no_answer', 'crm', 'x'),
+          ('${LEAD}', 'track_step', 'no_answer', 'no_answer', 'crm', 'x'),
+          ('${LEAD}', 'track_ended', 'no_answer', 'closed_for_now', 'crm', 'x');
+      `);
+      // One active track per lead; known kinds, statuses and variants only.
+      const track = (status = "active", kind = "no_answer", variant = "null") =>
+        `insert into lead_tracks (lead_id, kind, variant, status, day_one) values ('${LEAD}', '${kind}', ${variant}, '${status}', '2026-12-31') returning id`;
+      const first = (await client.query<{ id: string }>(track())).rows[0].id;
+      await expect(client.exec(track())).rejects.toThrow();
+      await client.exec(track("finished", "nurture", "'after_not_interested'"));
+      await expect(client.exec(track("finished", "track2"))).rejects.toThrow();
+      await expect(client.exec(track("paused"))).rejects.toThrow();
+      await expect(client.exec(track("finished", "nurture", "'other'"))).rejects.toThrow();
+      // A step is a task on the track; deleting the track leaves the task as a plain one.
+      await client.exec(`update tasks set track_id = '${first}', track_step = 0`);
+      await client.exec(`delete from lead_tracks where id = '${first}'`);
+      expect((await client.query<{ t: string | null }>(`select track_id as t from tasks`)).rows[0].t).toBeNull();
+      // Settings' times: one row, real minutes, two different times.
+      await client.exec(`insert into follow_up_settings (id, first_slot_minutes, second_slot_minutes) values ('default', 660, 900)`);
+      await expect(client.exec(`insert into follow_up_settings (id, first_slot_minutes, second_slot_minutes) values ('other', 660, 900)`)).rejects.toThrow();
+      await expect(client.exec(`update follow_up_settings set second_slot_minutes = 1440`)).rejects.toThrow();
+      await expect(client.exec(`update follow_up_settings set second_slot_minutes = 660`)).rejects.toThrow();
+      // A lead deleted for good takes its tracks with it.
+      await client.exec(`delete from lead_status_history; delete from tasks; delete from leads`);
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from lead_tracks`)).rows[0].n).toBe(0);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("rejects a role or status outside the allowed values", async () => {
     await expect(
       db().execute(sql`insert into users (email, role) values ('x1@properlypr.com', 'owner')`),

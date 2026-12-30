@@ -9,6 +9,7 @@ import {
   describeTaskForTimeline,
   DO_NOT_CALL_TASK_MESSAGE,
   doNotCallCancellationLine,
+  FOLLOW_UP_REOPEN_MESSAGE,
   isOutreachTaskType,
   OUTREACH_TASK_TYPES,
   parseTaskInput,
@@ -21,6 +22,12 @@ import {
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { ConflictError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishTaskChanged } from "./events";
+import {
+  followUpStepCompletedInTx,
+  followUpStepDeletedInTx,
+  publishFollowUp,
+  type FollowUpResult,
+} from "./follow-up";
 import { canEditLead, canViewLead } from "./lead-access";
 import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
@@ -120,6 +127,7 @@ export function toView(row: TaskRow, viewer: Pick<CurrentUser, "id" | "role">): 
     cancelledAt: t.cancelledAt?.toISOString() ?? null,
     cancelReason: t.cancelReason,
     canManage: canManageTask(viewer, t.ownerId),
+    followUp: t.trackId !== null,
   };
 }
 
@@ -415,10 +423,14 @@ export async function createTask(leadId: string, input: unknown): Promise<TaskVi
 export async function updateTask(taskId: string, input: unknown): Promise<TaskView> {
   const user = await requireUser();
   const db = await getDb();
-  const parsed = parseTaskOrThrow(input);
+  const input0 = parseTaskOrThrow(input);
   const change = await db.transaction(async (tx) => {
     const { lead, task } = await lockTask(tx, user, taskId);
     if (task.status !== "open") throw new ConflictError("Only open tasks can be edited. Reopen it first.");
+    // Unit 3.7a-1: a follow-up step keeps the title that names its track and step ("No answer: Day 3 call,
+    // new time of day") when its type stays the same; the form only sends a title for Custom tasks.
+    const keepsStepTitle = Boolean(task.trackId) && input0.type === task.type && input0.type !== "custom";
+    const parsed: ParsedTask = keepsStepTitle ? { ...input0, title: task.title } : input0;
     if (lead.doNotCall && isOutreachTaskType(parsed.type)) throw new InvalidInputError(DO_NOT_CALL_TASK_MESSAGE);
     const owner =
       parsed.ownerId === undefined || parsed.ownerId === task.ownerId
@@ -475,10 +487,26 @@ export async function completeTask(taskId: string): Promise<TaskView> {
     const now = new Date();
     await tx.update(tasks).set({ status: "done", completedAt: now, completedById: user.id, updatedAt: now }).where(eq(tasks.id, task.id));
     await writeHistory(tx, lead, user, "task_completed", describeTaskForTimeline(task));
-    return { leadId: lead.id, leadAssignedRepId: lead.assignedRepId, ownerIds: task.ownerId ? [task.ownerId] : [] } satisfies TaskChange;
+    // Unit 3.7a-1 (done rule follow-up.md 1): the open step of a follow-up track
+    // was done, so the engine sets the next step, or ends the track and moves
+    // the lead itself (its own row, by the CRM). The task write itself still
+    // changes nothing on the lead.
+    const followUp = await followUpStepCompletedInTx(tx, { lead, task, by: user });
+    const change = { leadId: lead.id, leadAssignedRepId: lead.assignedRepId, ownerIds: task.ownerId ? [task.ownerId] : [] } satisfies TaskChange;
+    return { change, followUp };
   });
-  publish(change);
+  publish(change.change);
+  await publishFollowUpAfterTask(db, change.change.leadId, change.followUp);
   return loadTaskView(db, user, taskId);
+}
+
+/** Publishes what the follow-up engine did after a task write (logged if it can't; the write is saved). */
+async function publishFollowUpAfterTask(db: Database, leadId: string, followUp: FollowUpResult | null): Promise<void> {
+  try {
+    await publishFollowUp(db, leadId, followUp, { publishMove: true });
+  } catch (error) {
+    console.error(`The follow-up on lead ${leadId} was saved but couldn't be published live.`, error);
+  }
 }
 
 /** Opens a completed task again ("Reopened: …" on the timeline). Not a cancelled one, nor an outreach task on a do-not-call lead. */
@@ -489,6 +517,8 @@ export async function reopenTask(taskId: string): Promise<TaskView> {
     const { lead, task } = await lockTask(tx, user, taskId);
     if (task.status === "open") throw new ConflictError("This task is already open.");
     if (task.status === "cancelled") throw new ConflictError("A cancelled task can't be reopened. Add a new task instead.");
+    // Unit 3.7a-1: a follow-up step is done once its track has moved on; reopening it would leave two open steps.
+    if (task.trackId) throw new ConflictError(FOLLOW_UP_REOPEN_MESSAGE);
     if (lead.doNotCall && isOutreachTaskType(task.type as TaskType)) throw new InvalidInputError(DO_NOT_CALL_TASK_MESSAGE);
     await tx
       .update(tasks)
@@ -512,10 +542,14 @@ export async function deleteTask(taskId: string): Promise<{ id: string; leadId: 
     const { lead, task } = await lockTask(tx, user, taskId, { allowTrashed: true });
     await tx.delete(tasks).where(eq(tasks.id, task.id));
     await writeHistory(tx, lead, user, "task_deleted", describeTaskForTimeline(task));
-    return { leadId: lead.id, leadAssignedRepId: lead.assignedRepId, ownerIds: task.ownerId ? [task.ownerId] : [] } satisfies TaskChange;
+    // Unit 3.7a-1: deleting a track's open step stops the track (a row says so).
+    const followUp = await followUpStepDeletedInTx(tx, { lead, task, by: user });
+    const change = { leadId: lead.id, leadAssignedRepId: lead.assignedRepId, ownerIds: task.ownerId ? [task.ownerId] : [] } satisfies TaskChange;
+    return { change, followUp };
   });
-  publish(change);
-  return { id: taskId, leadId: change.leadId };
+  publish(change.change);
+  await publishFollowUpAfterTask(db, change.change.leadId, change.followUp);
+  return { id: taskId, leadId: change.change.leadId };
 }
 
 /** Publishes the change a task write made inside someone else's transaction (after its commit). */

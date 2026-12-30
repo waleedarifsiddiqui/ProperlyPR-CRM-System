@@ -1,6 +1,6 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { calls, leadStatusHistory, leads, organizations, reviewItems, tasks } from "@/db/schema";
+import { calls, leadStatusHistory, leadTracks, leads, organizations, reviewItems, tasks } from "@/db/schema";
 import { seedDatabase } from "@/db/seed-data";
 import { parseCsv } from "@/lib/csv";
 import { EMPTY_CALL_QUERY, isMissedIncomingCall, MISSED_CALL_TYPES, missedCallLabel, type CallQuery } from "@/lib/calls";
@@ -11,11 +11,12 @@ import {
   statusForDisposition,
 } from "@/lib/justcall-dispositions";
 import type { LeadStatus } from "@/lib/status-values";
+import { easternDate } from "@/lib/time";
 import { CALL_CSV_COLUMNS, exportCallsCsv, listCalls, listLeadCalls } from "@/server/calls";
 import { ForbiddenError } from "@/server/errors";
 import { eventForViewer, subscribeToEvents, type LeadChangeEvent, type WorkspaceEvent } from "@/server/events";
 import { handleJustCallWebhook, type WebhookLog } from "@/server/justcall";
-import { applyLeadChangeInTx, JUSTCALL_ACTOR } from "@/server/leads";
+import { applyLeadChangeInTx, changeLeadStatus, JUSTCALL_ACTOR } from "@/server/leads";
 import { assertOutreachAllowed } from "@/server/outreach";
 import { listReviewItems, resolveReviewItem } from "@/server/review";
 import { setupTestDb } from "../helpers/db";
@@ -113,6 +114,11 @@ async function historyOf(leadId: string) {
     .orderBy(desc(leadStatusHistory.createdAt), desc(leadStatusHistory.id));
 }
 
+// The call's own rows, without the follow-up track rows the CRM writes after it (unit 3.7a).
+async function callRowsOf(leadId: string) {
+  return (await historyOf(leadId)).filter((r) => !r.kind.startsWith("track_"));
+}
+
 async function storedLead(leadId: string) {
   const [row] = await db().select().from(leads).where(eq(leads.id, leadId));
   return row;
@@ -176,7 +182,8 @@ describe("the team's disposition list (decisions.md, 2026-12-19)", () => {
   const TEAM: [string, LeadStatus | null, boolean][] = [
     ["ProperlyPR Sales: No Answer", "no_answer", false],
     ["ProperlyPR Sales: Voicemail Left", "voicemail", false],
-    ["ProperlyPR Sales: Callback Requested", "requested_more_info", false],
+    // Unit 3.7a (done rule follow-up 8): Callback Requested has its own status now.
+    ["ProperlyPR Sales: Callback Requested", "callback_requested", false],
     ["ProperlyPR Sales: Connected - Follow-Up", "requested_more_info", false],
     ["ProperlyPR Sales: Interested / Qualified", "interested", false],
     ["ProperlyPR Sales: Appointment Booked", "meeting_booked", false],
@@ -233,25 +240,26 @@ async function matchedCall(repId: string | null = sehar.id, status: LeadStatus =
 
 describe("a team disposition changes the status at once (done rule justcall-sync 1)", () => {
   it.each([
-    ["ProperlyPR Sales: No Answer", "no_answer"],
-    ["ProperlyPR Sales: Voicemail Left", "voicemail"],
-    ["ProperlyPR Sales: Callback Requested", "requested_more_info"],
-    ["ProperlyPR Sales: Connected - Follow-Up", "requested_more_info"],
-    ["ProperlyPR Sales: Interested / Qualified", "interested"],
-    ["ProperlyPR Sales: Appointment Booked", "meeting_booked"],
-    ["ProperlyPR Sales: Not Interested", "not_interested"],
-    ["ProperlyPR Sales: Disqualified", "not_interested"],
-    ["ProperlyPR Sales: Email Requested", "email_requested"],
-  ] as const)("%j moves the lead to %s, publishes it live and writes JustCall's row", async (code, status) => {
+    ["ProperlyPR Sales: No Answer", "no_answer", "no_answer"],
+    ["ProperlyPR Sales: Voicemail Left", "voicemail", "voicemail"],
+    ["ProperlyPR Sales: Callback Requested", "callback_requested", "callback_requested"],
+    ["ProperlyPR Sales: Connected - Follow-Up", "requested_more_info", "requested_more_info"],
+    ["ProperlyPR Sales: Interested / Qualified", "interested", "interested"],
+    ["ProperlyPR Sales: Appointment Booked", "meeting_booked", "meeting_booked"],
+    // Unit 3.7a (done rule follow-up 1): Not interested goes on to Nurture, written by the CRM.
+    ["ProperlyPR Sales: Not Interested", "not_interested", "nurture"],
+    ["ProperlyPR Sales: Disqualified", "not_interested", "nurture"],
+    ["ProperlyPR Sales: Email Requested", "email_requested", "email_requested"],
+  ] as const)("%j moves the lead to %s, publishes it live and writes JustCall's row", async (code, status, after) => {
     const { lead, id } = await matchedCall();
     const { result, events } = await capture(() => deliver(callUpdatedBody(URL_, { id, disposition: code })));
     expect(result.status).toBe(200);
-    expect((await storedLead(lead.id)).status).toBe(status);
-    const [row] = await historyOf(lead.id);
+    expect((await storedLead(lead.id)).status).toBe(after);
+    const [row] = await callRowsOf(lead.id);
     expect(row).toMatchObject({ kind: "status_change", fromStatus: "new", toStatus: status, source: "justcall", changedById: null });
     expect(row.note).toBe(`JustCall disposition '${code}' set by Sehar.`);
-    const event = events.find((e): e is LeadChangeEvent => e.type === "lead.changed");
-    expect(event?.lead).toMatchObject({ id: lead.id, status });
+    const event = events.filter((e): e is LeadChangeEvent => e.type === "lead.changed").at(-1);
+    expect(event?.lead).toMatchObject({ id: lead.id, status: after });
     expect(eventForViewer(event!, sehar)?.type).toBe("lead.changed");
     // No wrong-number item for these.
     expect((await itemsFor((await storedCall(id)).id)).length).toBe(0);
@@ -333,7 +341,7 @@ describe("\"Wrong / Bad Number\"", () => {
     await deliver(callUpdatedBody(URL_, { id, disposition: WRONG }));
     // Changed, then set back: the open item already covers this call.
     await deliver(callUpdatedBody(URL_, { id, disposition: "ProperlyPR Sales: Callback Requested" }));
-    expect((await storedLead(lead.id)).status).toBe("requested_more_info");
+    expect((await storedLead(lead.id)).status).toBe("callback_requested");
     await deliver(callUpdatedBody(URL_, { id, disposition: WRONG }));
     expect((await storedLead(lead.id)).status).toBe("not_connected");
     const items = await itemsFor((await storedCall(id)).id);
@@ -477,7 +485,9 @@ describe("\"DNC Request\" (JustCall may set the flag, never clear it)", () => {
     const { lead, org, id } = await matchedCall();
     await db().insert(reviewItems).values({ organizationId: org.id, leadId: lead.id, reason: "dnc_phone", details: { phone: lead.phone } });
     await deliver(callUpdatedBody(URL_, { id, disposition: "ProperlyPR Sales: Not Interested" }));
-    expect((await storedLead(lead.id)).status).toBe("not_interested");
+    // Not interested goes on to Nurture (unit 3.7a); JustCall's own row still says Not interested.
+    expect((await storedLead(lead.id)).status).toBe("nurture");
+    expect((await callRowsOf(lead.id))[0]).toMatchObject({ kind: "status_change", toStatus: "not_interested", source: "justcall" });
     await expect(assertOutreachAllowed(db(), lead.id)).rejects.toThrow();
   });
 });
@@ -650,7 +660,7 @@ describe("a missed incoming call that matches a lead", () => {
     const id = nextCallId();
     await deliver(missedIncoming(id, `1${lead.phone}`));
     await deliver(callUpdatedBody(URL_, { id, disposition: "ProperlyPR Sales: Callback Requested" }));
-    expect((await storedLead(lead.id)).status).toBe("requested_more_info");
+    expect((await storedLead(lead.id)).status).toBe("callback_requested");
   });
 
   it("on a do-not-call lead, the entry says so and the flag stays", async () => {
@@ -660,5 +670,113 @@ describe("a missed incoming call that matches a lead", () => {
     const [row] = await historyOf(lead.id);
     expect(row.note).toMatch(/^Missed call from .*\. Call received for a do-not-call lead\. JustCall call by Sehar\. Don't call back\.$/);
     expect(await storedLead(lead.id)).toMatchObject({ status: "do_not_call", doNotCall: true });
+  });
+});
+
+// --- Unit 3.7a-1: a disposition is the rep's log of the call (done rules follow-up.md 1, 3, 6) ---
+
+describe("a disposition drives the follow-up track", () => {
+  async function tracksOf(leadId: string) {
+    return db().select().from(leadTracks).where(eq(leadTracks.leadId, leadId));
+  }
+  async function openStepsOf(leadId: string) {
+    return (await db().select().from(tasks).where(eq(tasks.leadId, leadId))).filter((t) => t.status === "open" && t.trackId);
+  }
+
+  it("No Answer starts the No answer track on the call's day, with the step for the lead's rep", async () => {
+    const { lead, id, call } = await matchedCall();
+    await deliver(callUpdatedBody(URL_, { id, disposition: "ProperlyPR Sales: No Answer" }));
+    const [track] = await tracksOf(lead.id);
+    expect(track).toMatchObject({ kind: "no_answer", status: "active", dayOne: easternDate(call.startedAt!), startedById: sehar.id });
+    const [step] = await openStepsOf(lead.id);
+    expect(step).toMatchObject({ title: "No answer: Day 3 call, new time of day", ownerId: sehar.id, createdById: null });
+    // JustCall's row is the rep's log; the CRM adds only its track row.
+    const rows = await historyOf(lead.id);
+    expect(rows.map((r) => [r.kind, r.source])).toEqual([
+      ["track_started", "crm"],
+      ["status_change", "justcall"],
+    ]);
+  });
+
+  it("the same disposition on the next call still lands on the timeline, and is that step's outcome", async () => {
+    const { lead, id } = await matchedCall();
+    await deliver(callUpdatedBody(URL_, { id, disposition: "ProperlyPR Sales: No Answer" }));
+    const [first] = await openStepsOf(lead.id);
+    const second = nextCallId();
+    await deliver(callCompletedBody(URL_, { id: second, contactNumber: `1${lead.phone}`, agentEmail: "sehar@properlypr.com", date: easternDate() }));
+    await db().update(tasks).set({ dueAt: new Date(Date.now() - 3600_000) }).where(eq(tasks.id, first.id));
+    await deliver(callUpdatedBody(URL_, { id: second, disposition: "ProperlyPR Sales: Voicemail Left" }));
+    const rows = await callRowsOf(lead.id);
+    expect(rows[0].note).toBe("JustCall disposition 'ProperlyPR Sales: Voicemail Left' set by Sehar.");
+    const [step] = await openStepsOf(lead.id);
+    expect(step.title).toBe("No answer: Day 6 call, new time of day");
+    await deliver(
+      callCompletedBody(URL_, { id: nextCallId(), contactNumber: `1${lead.phone}`, agentEmail: "sehar@properlypr.com", date: easternDate() }),
+    );
+    const third = callIds;
+    await db().update(tasks).set({ dueAt: new Date(Date.now() - 3600_000) }).where(eq(tasks.id, step.id));
+    await deliver(callUpdatedBody(URL_, { id: third, disposition: "ProperlyPR Sales: Voicemail Left" }));
+    expect((await callRowsOf(lead.id))[0].note).toBe("JustCall disposition 'ProperlyPR Sales: Voicemail Left' set by Sehar; the status was already Voicemail.");
+    expect((await storedLead(lead.id)).status).toBe("closed_for_now");
+  });
+
+  it("Email Requested set in JustCall after the rep logged it in the CRM keeps the step the CRM set", async () => {
+    const { lead, id } = await matchedCall();
+    session.user = sehar;
+    await changeLeadStatus(lead.id, "email_requested", "Wants the pricing");
+    const [step] = await openStepsOf(lead.id);
+    await deliver(callUpdatedBody(URL_, { id, disposition: "ProperlyPR Sales: Email Requested" }));
+    expect((await openStepsOf(lead.id)).map((s) => s.id)).toEqual([step.id]);
+    expect(await tracksOf(lead.id)).toHaveLength(1);
+    // JustCall's row is still on the timeline.
+    expect((await callRowsOf(lead.id))[0].note).toMatch(/^JustCall disposition 'ProperlyPR Sales: Email Requested' set by Sehar; the status was already Email requested\./);
+  });
+
+  it("No Answer set in JustCall for the final call the rep already logged leaves the lead in Closed for now", async () => {
+    const { lead, id } = await matchedCall();
+    session.user = sehar;
+    const dayCame = async () => {
+      const [step] = await openStepsOf(lead.id);
+      await db().update(tasks).set({ dueAt: new Date(Date.now() - 86_400_000) }).where(eq(tasks.id, step.id));
+    };
+    await changeLeadStatus(lead.id, "no_answer", "Day 1");
+    await dayCame();
+    await changeLeadStatus(lead.id, "no_answer", "Day 3");
+    await dayCame();
+    await changeLeadStatus(lead.id, "no_answer", "Day 6, last try");
+    expect((await storedLead(lead.id)).status).toBe("closed_for_now");
+
+    const { events } = await capture(() => deliver(callUpdatedBody(URL_, { id, disposition: "ProperlyPR Sales: No Answer" })));
+    expect((await storedLead(lead.id)).status).toBe("closed_for_now");
+    expect((await tracksOf(lead.id)).map((t) => t.status)).toEqual(["finished"]);
+    expect(await openStepsOf(lead.id)).toHaveLength(0);
+    // JustCall's row, then the CRM's row moving it back; both published live, the last with Closed for now.
+    const rows = await historyOf(lead.id);
+    expect(rows.slice(0, 2).map((r) => [r.kind, r.source, r.toStatus])).toEqual([
+      ["track_step", "crm", "closed_for_now"],
+      ["status_change", "justcall", "no_answer"],
+    ]);
+    const last = events.filter((e): e is LeadChangeEvent => e.type === "lead.changed").at(-1);
+    expect(last?.lead.status).toBe("closed_for_now");
+  });
+
+  it("Gatekeeper (not mapped) and Wrong number start no track", async () => {
+    const a = await matchedCall();
+    await deliver(callUpdatedBody(URL_, { id: a.id, disposition: "ProperlyPR Sales: Gatekeeper" }));
+    const b = await matchedCall();
+    await deliver(callUpdatedBody(URL_, { id: b.id, disposition: "ProperlyPR Sales: Wrong / Bad Number" }));
+    expect(await tracksOf(a.lead.id)).toHaveLength(0);
+    expect(await tracksOf(b.lead.id)).toHaveLength(0);
+  });
+
+  it("Interested / Qualified stops a running track and cancels its step", async () => {
+    const { lead, id } = await matchedCall();
+    await deliver(callUpdatedBody(URL_, { id, disposition: "ProperlyPR Sales: Email Requested" }));
+    const [step] = await openStepsOf(lead.id);
+    expect(step.title).toBe("Email requested: Send the email within 15 min");
+    await deliver(callUpdatedBody(URL_, { id, disposition: "ProperlyPR Sales: Interested / Qualified" }));
+    expect((await tracksOf(lead.id))[0]).toMatchObject({ status: "stopped" });
+    expect(await openStepsOf(lead.id)).toHaveLength(0);
+    expect((await historyOf(lead.id))[0]).toMatchObject({ kind: "track_ended", source: "crm" });
   });
 });

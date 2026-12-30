@@ -385,13 +385,26 @@ describe("a status change with a note", () => {
     expect(entry).toMatchObject({ kind: "status_change", toStatus: "voicemail", note: null });
   });
 
-  it("the status it already has, with a note, is kept as a plain note", async () => {
+  // Unit 3.7a: a call outcome logged again (No answer, Voicemail, ...) is a logged attempt that
+  // drives the follow-up track, so it is a status row from and to the same status.
+  it("a repeatable outcome it already has, with a note, is logged again and starts its track", async () => {
     const { lead } = await makeLead({ status: "voicemail" });
     const after = await changeLeadStatus(lead.id, "voicemail", "Left a second message");
     expect(after.status).toBe("voicemail");
     const history = await historyOf(lead.id);
+    const own = history.filter((r) => !r.kind.startsWith("track_"));
+    expect(own).toHaveLength(1);
+    expect(own[0]).toMatchObject({ kind: "status_change", fromStatus: "voicemail", toStatus: "voicemail", note: "Left a second message" });
+    expect(history.filter((r) => r.kind === "track_started")).toHaveLength(1);
+  });
+
+  it("a status that isn't a call outcome, set again with a note, is kept as a plain note", async () => {
+    const { lead } = await makeLead({ status: "interested" });
+    const after = await changeLeadStatus(lead.id, "interested", "Sent the deck");
+    expect(after.status).toBe("interested");
+    const history = await historyOf(lead.id);
     expect(history).toHaveLength(1);
-    expect(history[0]).toMatchObject({ kind: "note", fromStatus: "voicemail", toStatus: "voicemail", note: "Left a second message" });
+    expect(history[0]).toMatchObject({ kind: "note", fromStatus: "interested", toStatus: "interested", note: "Sent the deck" });
   });
 
   it("refuses a note that is too long", async () => {
@@ -558,7 +571,15 @@ describe("the Interested leads list", () => {
     const notInterested = await makeLead({ status: "not_interested" });
     await db().update(organizations).set({ name: `${tag} nope` }).where(eq(organizations.id, notInterested.org.id));
 
-    expect([...INTERESTED_STATUSES]).toEqual(["interested", "requested_more_info", "email_requested", "meeting_booked"]);
+    // Unit 3.7a adds Callback requested and Missed meeting (both still in play); Nurture is not on it.
+    expect([...INTERESTED_STATUSES]).toEqual([
+      "interested",
+      "requested_more_info",
+      "email_requested",
+      "callback_requested",
+      "meeting_booked",
+      "missed_meeting",
+    ]);
 
     session.user = sehar;
     const page = await listLeads(q({ q: tag, statuses: [...INTERESTED_STATUSES] }));

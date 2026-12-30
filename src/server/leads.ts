@@ -40,6 +40,7 @@ import {
   type LeadWorkChanges,
   type LeadWorkField,
 } from "@/lib/lead-work";
+import { REPEATABLE_OUTCOMES } from "@/lib/follow-up";
 import { CLOSED_STATUSES, isLeadStatus, PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
@@ -61,6 +62,7 @@ import {
   parseTaskOrThrow,
   publishTaskChange,
 } from "./tasks";
+import { followUpAfterChangeInTx, publishFollowUp, type FollowUpResult, type OutcomeLog } from "./follow-up";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -457,6 +459,14 @@ export interface WriteResult {
   lead: LeadSummary;
   change: ChangeEntry | null;
   previousAssignedRepId: string | null;
+  /** Unit 3.7a-1 (`writeLeadChange` only): the follow-up engine changed a step or a track. */
+  followUpChanged?: boolean;
+}
+
+/** A status change as the status controls see it (unit 3.7a-1): the lead, and whether the follow-up changed. */
+export interface StatusChangeResult {
+  lead: LeadSummary;
+  followUpChanged: boolean;
 }
 
 /** A transaction handle (what `db.transaction` passes to its callback). */
@@ -636,6 +646,13 @@ export interface AppliedLeadChange {
    * (`notifiedBy`). Paused leads carry their own (`PausedLead.notified`).
    */
   notified?: string[];
+  /**
+   * Unit 3.7a-1 (done rules follow-up.md 1 and 3): what the follow-up engine
+   * did with this change (src/server/follow-up.ts): steps added, done,
+   * cancelled or moved to a new rep, and the lead moved at the end of a
+   * track. `publishAppliedChange` publishes `task.changed` for them.
+   */
+  followUp?: FollowUpResult;
 }
 
 /**
@@ -680,6 +697,15 @@ export async function applyLeadChangeInTx(
     clearDoNotEmail?: boolean;
     /** Only from `claimLeadByCallInTx` (unit 2.11); see `CALL_CLAIM`. */
     [CALL_CLAIM]?: CallClaim;
+    /**
+     * Unit 3.7a-1 (done rule follow-up.md 1): this change logs a call outcome
+     * (a status change with a note, `changeLeadStatus`; or a JustCall
+     * disposition, src/server/justcall.ts), so the follow-up engine starts,
+     * advances or replaces the lead's track. Without it a change can still
+     * stop the track (a yes, do not call, Trash, Closed for now, Missed
+     * meeting) and hand its open step to a new rep.
+     */
+    outcome?: OutcomeLog;
   } = {},
 ): Promise<AppliedLeadChange> {
   if (!isUuid(leadId)) throw new NotFoundError();
@@ -814,6 +840,16 @@ export async function applyLeadChangeInTx(
         system ? null : user.id,
       );
   const told = notified.length ? { notified } : {};
+  // Unit 3.7a-1 (done rules follow-up.md 1 and 3): the follow-up engine, under
+  // this lock and in this transaction, before do not call cancels the lead's
+  // other outreach tasks below (so the track's own row names its step).
+  const followUp = await followUpAfterChangeInTx(tx, {
+    leadId,
+    before: lead,
+    outcome: options.outcome,
+    actorUserId: system ? null : user.id,
+  });
+  const followed = followUp ? { followUp } : {};
   const markedNow = !lead.doNotCall && doNotCall;
   let tasksCancelled: AppliedLeadChange["tasksCancelled"] | null = null;
   if (markedNow) {
@@ -868,12 +904,12 @@ export async function applyLeadChangeInTx(
     });
     const removals = await queueRemovalsForChange(tx, user, lead, set, markedNow);
     if (paused.length) {
-      return { previousAssignedRepId: lead.assignedRepId, row, paused, ...(removals ? { removals } : {}), ...cancelled, ...told };
+      return { previousAssignedRepId: lead.assignedRepId, row, paused, ...(removals ? { removals } : {}), ...cancelled, ...told, ...followed };
     }
-    return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}), ...cancelled, ...told };
+    return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}), ...cancelled, ...told, ...followed };
   }
   const removals = await queueRemovalsForChange(tx, user, lead, set, markedNow);
-  return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}), ...cancelled, ...told };
+  return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}), ...cancelled, ...told, ...followed };
 }
 
 /**
@@ -945,6 +981,8 @@ export async function writeLeadChange(
     ...options
   }: {
     clearDoNotCall?: boolean;
+    /** Unit 3.7a-1: the change logs a call outcome (see `applyLeadChangeInTx`). */
+    outcome?: OutcomeLog;
     /**
      * Unit 3.1a (done rule tasks.md 3): a task to add in the same
      * transaction, after the change (the note form's and "Change status with
@@ -961,7 +999,9 @@ export async function writeLeadChange(
   });
   const result = await publishAppliedChange(db, user, leadId, outcome);
   if (task) publishTaskChange(task.change);
-  return result;
+  // Unit 3.7a-1: whether the follow-up engine changed anything (a step or a track), so the
+  // status toast knows Undo couldn't put it back.
+  return { ...result, followUpChanged: Boolean(outcome.followUp) };
 }
 
 /**
@@ -1008,7 +1048,10 @@ async function publishLeadEvents(
 ): Promise<WriteResult> {
   const summary = await loadSummary(db, leadId, { includeDeleted: trashed });
   if (!summary) throw new NotFoundError();
-  if (!outcome.row) return { lead: summary, change: null, previousAssignedRepId: outcome.previousAssignedRepId };
+  if (!outcome.row) {
+    await publishFollowUp(db, leadId, outcome.followUp, { publishMove: true });
+    return { lead: summary, change: null, previousAssignedRepId: outcome.previousAssignedRepId };
+  }
 
   const change: ChangeEntry = {
     id: outcome.row.id,
@@ -1034,6 +1077,14 @@ async function publishLeadEvents(
   // Unit 3.1a: the change made the lead do not call and cancelled its open outreach tasks.
   if (outcome.tasksCancelled) {
     publishTaskChange({ leadId, leadAssignedRepId: summary.assignedRepId, ownerIds: outcome.tasksCancelled.ownerIds });
+  }
+  // Unit 3.7a-1: steps the follow-up engine added, finished, cancelled or moved, and the engine's own row
+  // when it moved the lead (the lead's own event, above, already carries the status; this brings the
+  // CRM's row, "… Moved to Closed for now.", to Today's "What changed" live too).
+  try {
+    await publishFollowUp(db, leadId, outcome.followUp, { publishMove: true });
+  } catch (error) {
+    console.error(`The follow-up steps on lead ${leadId} were saved but couldn't be published live.`, error);
   }
   // Unit 2.4b: the leads this change paused, so their open screens hide Call
   // and Export at once. Their pause is saved either way; a lead that can't be
@@ -1064,8 +1115,14 @@ async function changeStatusAs(
   toStatus: LeadStatus,
   note: string | null,
   alsoTask?: ParsedTask,
-): Promise<LeadSummary> {
+  agreedTime?: Date,
+): Promise<StatusChangeResult> {
   if (!isLeadStatus(toStatus)) throw new InvalidInputError("Choose one of the listed statuses.");
+  // Unit 3.7a-1 (done rule follow-up.md 1): a status change with a note logs
+  // the call's outcome, so the follow-up engine sets the lead's next step.
+  const outcome: OutcomeLog | undefined = note ? { at: new Date(), byUserId: user.id } : undefined;
+  // Callback requested carries the agreed time (rule 8).
+  const withTime = toStatus === "callback_requested" && agreedTime ? { agreedTime } : {};
   const result = await writeLeadChange(
     db,
     user,
@@ -1075,6 +1132,14 @@ async function changeStatusAs(
         // The status it already has: nothing to change. A note sent with it is
         // kept as a plain note, not a "moved it from X to X" entry.
         if (!note) return { set: {}, history: null };
+        // Unit 3.7a-1: except an outcome logged again ("No answer" on the Day 3
+        // call): one row that says so, "Sehar logged No answer again".
+        if (REPEATABLE_OUTCOMES.has(toStatus)) {
+          return {
+            set: { ...withTime },
+            history: { kind: "status_change", fromStatus: lead.status, toStatus, note, source: "manual" },
+          };
+        }
         return {
           set: {},
           history: { kind: "note", fromStatus: lead.status, toStatus: lead.status, note, source: "manual" },
@@ -1085,13 +1150,33 @@ async function changeStatusAs(
           status: toStatus,
           // Sticky: once do-not-call, always do-not-call (docs/architecture.md).
           doNotCall: lead.doNotCall || toStatus === "do_not_call",
+          ...withTime,
         },
         history: { kind: "status_change", fromStatus: lead.status, toStatus, note, source: "manual" },
       };
     },
-    alsoTask ? { alsoTask } : {},
+    { ...(alsoTask ? { alsoTask } : {}), ...(outcome ? { outcome } : {}) },
   );
-  return result.lead;
+  return { lead: result.lead, followUpChanged: Boolean(result.followUpChanged) };
+}
+
+/**
+ * Unit 3.7a-1 (done rule follow-up.md 8): the agreed time sent with Callback
+ * requested, US Eastern wall-clock "YYYY-MM-DDTHH:mm" (as the Agreed time
+ * field takes it), saved as the lead's agreed time. Optional (the record's
+ * form requires it); ignored for any other status.
+ */
+function parseCallbackTime(toStatus: LeadStatus, value: unknown): Date | undefined {
+  if (toStatus !== "callback_requested") return undefined;
+  const text = typeof value === "string" ? value.trim() : "";
+  // The record's form asks for it; the board's Move to and JustCall have none to give, so the
+  // callback's first step is then due now and its note says to agree a time (src/lib/follow-up.ts).
+  if (!text) return undefined;
+  const parsed = parseLeadWorkEdit({ agreedTime: text });
+  if (!parsed.ok || !parsed.changes.agreedTime) {
+    throw new InvalidInputError("The agreed time must be a date and a time in Eastern time, like 2026-12-22 14:30.");
+  }
+  return parsed.changes.agreedTime;
 }
 
 /**
@@ -1104,17 +1189,42 @@ async function changeStatusAs(
  * Unit 3.1a (done rule tasks.md 3): `task` ("Also add a task") is added in
  * the same transaction, after the change; a task that is refused refuses the
  * whole change. The task itself changes nothing on the lead.
+ *
+ * Unit 3.7a-1 (done rules follow-up.md 1 and 8): with a note, the change logs
+ * a call outcome and the follow-up engine sets the next step; an outcome that
+ * means something to the follow-up (No answer, Voicemail, Callback requested,
+ * Email requested, Not interested, Nurture) may be logged again with the
+ * status it already has. Callback requested takes `agreedTime` (Eastern),
+ * saved as the lead's agreed time; without one (the board's Move to) the
+ * callback's first step is due now.
  */
 export async function changeLeadStatus(
   leadId: string,
   toStatus: LeadStatus,
   note?: string | null,
   task?: TaskInput | null,
+  agreedTime?: string | null,
 ): Promise<LeadSummary> {
+  return (await changeLeadStatusReporting(leadId, toStatus, note, task, agreedTime)).lead;
+}
+
+/**
+ * `changeLeadStatus` for the status controls (unit 3.7a-1): also says whether
+ * the follow-up engine changed a step or a track, in which case the toast
+ * offers no Undo (a plain status change back couldn't undo the follow-up).
+ */
+export async function changeLeadStatusReporting(
+  leadId: string,
+  toStatus: LeadStatus,
+  note?: string | null,
+  task?: TaskInput | null,
+  agreedTime?: string | null,
+): Promise<StatusChangeResult> {
   const user = await requireUser();
   const db = await getDb();
   const alsoTask = task ? parseTaskOrThrow(task) : undefined;
-  return changeStatusAs(db, user, leadId, toStatus, cleanNote(note), alsoTask);
+  const cleaned = cleanNote(note);
+  return changeStatusAs(db, user, leadId, toStatus, cleaned, alsoTask, parseCallbackTime(toStatus, agreedTime));
 }
 
 /** Changes the status of several leads; each is checked on its own. */
@@ -1130,7 +1240,7 @@ export async function bulkChangeLeadStatus(
   const refused: { leadId: string; reason: string }[] = [];
   for (const leadId of new Set(leadIds)) {
     try {
-      changed.push(await changeStatusAs(db, user, leadId, toStatus, null));
+      changed.push((await changeStatusAs(db, user, leadId, toStatus, null)).lead);
     } catch (error) {
       if (error instanceof ForbiddenError || error instanceof NotFoundError) {
         refused.push({ leadId, reason: error.message });

@@ -52,11 +52,13 @@ interface ListedDisposition extends DispositionRule {
 
 const rule = (status: LeadStatus | null, wrongNumber = false): DispositionRule => ({ status, wrongNumber });
 
-/** The team's JustCall codes, verbatim from decisions.md (2026-12-19). */
+/** The team's JustCall codes, verbatim from decisions.md (2026-12-19; Callback Requested changed by unit 3.7a-1). */
 const TEAM: readonly [string, DispositionRule][] = [
   ["No Answer", rule("no_answer")],
   ["Voicemail Left", rule("voicemail")],
-  ["Callback Requested", rule("requested_more_info")],
+  // Unit 3.7a-1 (done rule follow-up.md 8): its own status now, which starts the callback follow-up;
+  // it was Requested more info (decisions.md, 2026-12-19).
+  ["Callback Requested", rule("callback_requested")],
   ["Connected - Follow-Up", rule("requested_more_info")],
   ["Interested / Qualified", rule("interested")],
   ["Appointment Booked", rule("meeting_booked")],

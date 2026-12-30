@@ -35,34 +35,46 @@ export function useLeadActions() {
     async function change(
       lead: LeadRef,
       to: LeadStatus,
-      options: { note?: string; isUndo?: boolean; task?: TaskInput } = {},
+      options: { note?: string; isUndo?: boolean; task?: TaskInput; agreedTime?: string } = {},
     ): Promise<LeadSummary | null> {
       const note = options.note?.trim() || undefined;
       if (lead.status === to && !note && !options.task) return null;
       local.begin(lead.id);
-      const result = await changeStatusAction(lead.id, to, note, options.task);
+      const result = await changeStatusAction(lead.id, to, note, options.task, options.agreedTime);
       if (!result.ok) {
         toast({ message: result.error, tone: "error" });
         return null;
       }
-      local.apply(result.data);
-      const stillDnc = result.data.doNotCall && to !== "do_not_call" ? " It stays do-not-call." : "";
+      const { lead: saved, followUpChanged } = result.data;
+      local.apply(saved);
+      if (lead.status === to && !options.isUndo) {
+        // Unit 3.7a-1: an outcome logged again ("No answer" on the Day 3 call); nothing to undo on the status.
+        toast({ message: `Logged ${statusLabel(to)} again on ${lead.organizationName}.` });
+        return saved;
+      }
+      const stillDnc = saved.doNotCall && to !== "do_not_call" ? " It stays do-not-call." : "";
+      // Unit 3.7a-1: the follow-up moved it on at once (Not interested goes to Nurture).
+      const movedOn = !options.isUndo && saved.status !== to ? ` The follow-up moved it to ${statusLabel(saved.status)}.` : "";
+      // Unit 3.7a-1: a change that started, moved, replaced or stopped the follow-up has no Undo
+      // (a plain status change back couldn't put the follow-up back); the rep logs the right outcome instead.
+      const noUndo = followUpChanged ? " The follow-up changed, so there is no Undo: log the right outcome to correct it." : "";
       const withNote = note && options.task ? " with a note and a task" : note ? " with a note" : options.task ? " with a task" : "";
       toast({
         message: options.isUndo
           ? `Moved ${lead.organizationName} back to ${statusLabel(to)}.${stillDnc}`
-          : `Moved ${lead.organizationName} to ${statusLabel(to)}${withNote}.${stillDnc}`,
-        action: options.isUndo
-          ? undefined
-          : {
-              label: "Undo",
-              run: () =>
-                startTransition(async () => {
-                  await change(result.data, lead.status, { isUndo: true });
-                }),
-            },
+          : `Moved ${lead.organizationName} to ${statusLabel(to)}${withNote}.${movedOn}${stillDnc}${noUndo}`,
+        action:
+          options.isUndo || followUpChanged
+            ? undefined
+            : {
+                label: "Undo",
+                run: () =>
+                  startTransition(async () => {
+                    await change(saved, lead.status, { isUndo: true });
+                  }),
+              },
       });
-      return result.data;
+      return saved;
     },
     [local, toast],
   );

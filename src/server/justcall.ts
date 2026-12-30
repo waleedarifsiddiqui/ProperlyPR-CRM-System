@@ -801,8 +801,9 @@ export type AppliedCallChange = Applied;
  * (`handledDisposition`, `timelineNotes`):
  * - a new disposition that maps to a status other than the lead's: a
  *   `status_change` with the call's notes (do not call sets the sticky flag);
- * - one that maps to the status the lead already has: the notes as a `note`,
- *   if there are new ones;
+ * - one that maps to the status the lead already has: a `note` saying it was
+ *   set (with any new notes), so every logged call is on the timeline (unit
+ *   3.7a-1, done rule follow-up.md 6);
  * - one that isn't mapped: a `note` saying so (plus new notes);
  * - new notes with no new disposition: a `note` with them.
  *
@@ -1040,8 +1041,9 @@ async function applyDisposition(
       }
       if (lead.status === status) {
         notes.push(`status already ${status}`);
-        // A wrong number is always on the timeline, since it adds a Review item.
-        if (!freshNotes && !onReview) return { set: {}, history: null };
+        // Unit 3.7a-1 (done rule follow-up.md 6, "every attempt and outcome lands on the timeline"):
+        // the disposition is the rep's log of this call, so it is on the timeline even when it
+        // repeats the status (No answer on the Day 3 call), with or without notes.
         return {
           set: {},
           history: {
@@ -1088,9 +1090,15 @@ async function applyDisposition(
     set.timelineNotes = freshNotes;
   }
 
+  // Unit 3.7a-1 (done rules follow-up.md 1 and 6): a disposition that maps to a
+  // status is the rep's log of the call's outcome, so the follow-up engine sets
+  // the lead's next step. When: the call's start (Day 1 of a track is the day
+  // of the call, even if the disposition is set later). Who: the call's agent.
+  const mapped = newDisposition && disposition ? (dispositionRule(disposition)?.status ?? null) : null;
+  const logged = mapped ? { outcome: { at: call.startedAt ?? new Date(), byUserId: call.agentUserId } } : {};
   let outcome: AppliedLeadChange | null = null;
   if (change) {
-    outcome = await applyLeadChangeInTx(tx, actor, leadId, change);
+    outcome = await applyLeadChangeInTx(tx, actor, leadId, change, logged);
     if (outcome.row) applied.push({ leadId, outcome });
   }
   // After the lead's lock and change (a lead in Trash threw above, so it gets no item).
