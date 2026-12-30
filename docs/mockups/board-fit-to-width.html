@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Organizations board, fit to width</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<style>
+body{margin:0;background:#121531}
+a{color:#8f9bff}a:hover{color:#b3bbff}
+button{font:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid #8f9bff;outline-offset:2px}
+</style>
+</helmet>
+<div style="min-height: 860px; box-sizing: border-box; padding: 20px 24px 28px; background: #121531; color: #e7e9f8; font-family: 'Atkinson Hyperlegible', 'Segoe UI', system-ui, sans-serif; font-size: 14px; display: flex; flex-direction: column; gap: 16px">
+
+  <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 16px">
+    <div style="max-width: 640px; display: flex; flex-direction: column; gap: 6px">
+      <h1 style="margin: 0; font-size: 23px; font-weight: 700; line-height: 1.2">Organizations</h1>
+      <p style="margin: 0; color: #a6abd4; line-height: 1.45">Every organization and its lead. Search, filter by work tab, rep and due date, drag leads between statuses, and download what you see as a CSV.</p>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+      <button type="button" style="background: #e7e9f8; color: #1f2557; border: 0; border-radius: 4px; padding: 9px 14px; font-weight: 700">Add organization</button>
+      <button type="button" style="background: transparent; color: #e7e9f8; border: 1px solid #30365f; border-radius: 4px; padding: 8px 14px; font-weight: 700">Import CSV</button>
+      <div style="display: flex; border: 1px solid #30365f; border-radius: 4px; overflow: hidden">
+        <button type="button" style="background: transparent; color: #a6abd4; border: 0; padding: 8px 14px">Table</button>
+        <button type="button" aria-pressed="true" style="background: #252a52; color: #e7e9f8; border: 0; padding: 8px 14px; font-weight: 700">Board</button>
+      </div>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+    <label style="display: flex; align-items: center; gap: 8px; background: #1b1f42; border: 1px solid #30365f; border-radius: 4px; padding: 0 12px; height: 40px; min-width: 280px; color: #a6abd4">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+      <input type="search" placeholder="Search name, person, phone" aria-label="Search organizations" style="background: transparent; border: 0; color: #e7e9f8; font: inherit; width: 100%; outline: none">
+    </label>
+    <button type="button" style="background: #1b1f42; color: #e7e9f8; border: 1px solid #30365f; border-radius: 4px; padding: 0 12px; height: 40px">Work tab ⌄</button>
+    <button type="button" style="background: #1b1f42; color: #e7e9f8; border: 1px solid #30365f; border-radius: 4px; padding: 0 12px; height: 40px">Rep ⌄</button>
+    <button type="button" style="background: #1b1f42; color: #e7e9f8; border: 1px solid #30365f; border-radius: 4px; padding: 0 12px; height: 40px">Due ⌄</button>
+    <button type="button" style="background: #1b1f42; color: #e7e9f8; border: 1px solid #30365f; border-radius: 4px; padding: 0 12px; height: 40px">Import ⌄</button>
+    <span style="flex: 1 1 auto"></span>
+    <button type="button" style="background: transparent; color: #a6abd4; border: 1px dashed #30365f; border-radius: 4px; padding: 0 12px; height: 40px">Columns: 7 pinned, 6 parked</button>
+  </div>
+
+  <div style="display: flex; gap: 10px; align-items: flex-start; min-width: 0">
+
+    <sc-for list="{{columns}}" as="col" hint-placeholder-count="7">
+      <div style="flex: 1 1 0; min-width: 0; background: #1b1f42; border: 1px solid #30365f; border-radius: 10px; display: flex; flex-direction: column; min-height: 560px">
+        <div style="display: flex; align-items: center; gap: 8px; padding: 12px 12px 8px; border-bottom: 1px solid #30365f">
+          <span aria-hidden="true" style="width: 9px; height: 9px; border-radius: 50%; background: {{col.color}}; flex: none"></span>
+          <span style="font-weight: 700; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{col.label}}</span>
+          <span style="margin-left: auto; color: #a6abd4; font-size: 13px">{{col.count}}</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 8px; padding: 10px">
+          <sc-for list="{{col.cards}}" as="card" hint-placeholder-count="2">
+            <article style="background: #121531; border: 1px solid #30365f; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px">
+              <span style="font-weight: 700; line-height: 1.3; overflow-wrap: anywhere">{{card.name}}</span>
+              <span style="color: #a6abd4; font-size: 13px">{{card.phone}}</span>
+              <span style="font-size: 13px; font-weight: 700; color: {{card.dueColor}}">{{card.due}}</span>
+              <div style="display: flex; align-items: center; gap: 10px; margin-top: 4px; font-size: 13px">
+                <span style="color: #a6abd4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{card.rep}}</span>
+                <a href="#record" style="margin-left: auto; font-weight: 700; text-decoration: underline; text-underline-offset: 3px">Record</a>
+              </div>
+            </article>
+          </sc-for>
+          <sc-if value="{{col.empty}}" hint-placeholder-val="{{ false }}">
+            <div style="border: 1px dashed #30365f; border-radius: 10px; padding: 18px 12px; text-align: center; color: #a6abd4; font-size: 13px; line-height: 1.4">Drag a lead here to move it to {{col.label}}.</div>
+          </sc-if>
+        </div>
+      </div>
+    </sc-for>
+
+    <sc-if value="{{openCol}}" hint-placeholder-val="{{ false }}">
+      <div style="flex: 1 1 0; min-width: 0; background: #1b1f42; border: 1px solid #8f9bff; border-radius: 10px; display: flex; flex-direction: column; min-height: 560px; animation: rise 140ms ease-out 1">
+        <div style="display: flex; align-items: center; gap: 8px; padding: 12px 12px 8px; border-bottom: 1px solid #30365f">
+          <span aria-hidden="true" style="width: 9px; height: 9px; border-radius: 50%; background: {{open.color}}; flex: none"></span>
+          <span style="font-weight: 700; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{open.label}}</span>
+          <span style="margin-left: auto; color: #a6abd4; font-size: 13px">{{open.count}}</span>
+          <button type="button" onClick="{{closeOpen}}" aria-label="Collapse this column" style="background: transparent; border: 0; color: #a6abd4; padding: 2px 4px; line-height: 1">✕</button>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 8px; padding: 10px">
+          <sc-for list="{{open.cards}}" as="card" hint-placeholder-count="2">
+            <article style="background: #121531; border: 1px solid #30365f; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px">
+              <span style="font-weight: 700; line-height: 1.3; overflow-wrap: anywhere">{{card.name}}</span>
+              <span style="color: #a6abd4; font-size: 13px">{{card.phone}}</span>
+              <span style="font-size: 13px; font-weight: 700; color: {{card.dueColor}}">{{card.due}}</span>
+              <div style="display: flex; align-items: center; gap: 10px; margin-top: 4px; font-size: 13px">
+                <span style="color: #a6abd4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{card.rep}}</span>
+                <a href="#record" style="margin-left: auto; font-weight: 700; text-decoration: underline; text-underline-offset: 3px">Record</a>
+              </div>
+            </article>
+          </sc-for>
+        </div>
+      </div>
+    </sc-if>
+
+    <div style="flex: 0 0 184px; background: #1b1f42; border: 1px solid #30365f; border-radius: 10px; display: flex; flex-direction: column; min-height: 560px">
+      <div style="padding: 12px 12px 8px; border-bottom: 1px solid #30365f; display: flex; flex-direction: column; gap: 2px">
+        <span style="font-weight: 700">Parked</span>
+        <span style="color: #a6abd4; font-size: 12px; line-height: 1.35">Statuses leads rest in. Click to open, drop a lead to move it.</span>
+      </div>
+      <div style="display: flex; flex-direction: column; padding: 6px">
+        <sc-for list="{{parked}}" as="p" hint-placeholder-count="6">
+          <button type="button" onClick="{{p.pick}}" aria-expanded="{{p.isOpen}}" style="display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 8px 8px; background: {{p.bg}}; border: 0; border-radius: 6px; color: #e7e9f8; text-align: left">
+            <span aria-hidden="true" style="width: 9px; height: 9px; border-radius: 50%; background: {{p.color}}; flex: none"></span>
+            <span style="flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{p.label}}</span>
+            <span style="color: #a6abd4; font-size: 13px">{{p.count}}</span>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#a6abd4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg>
+          </button>
+        </sc-for>
+      </div>
+      <div style="margin-top: auto; padding: 10px 12px; border-top: 1px solid #30365f; color: #a6abd4; font-size: 12px; line-height: 1.4">Pin or unpin any status from Columns. Your choice is remembered.</div>
+    </div>
+
+  </div>
+
+  <p style="margin: 0; color: #a6abd4; font-size: 13px">The board never scrolls sideways: the pinned columns share the width. On a phone the board stays the single-column list it is today.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"openParked":{"editor":"enum","options":["none","nurture","closed_for_now","not_connected","requested_more_info","missed_meeting","not_interested"],"default":"none","section":"Board"},"$preview":{"width":1600,"height":860}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { open: null };
+  }
+  renderVals() {
+    var late = '#ff8a7a', soon = '#e0a84a', ok = '#a6abd4';
+    var cols = [
+      { id: 'new', label: 'New', color: '#9ca2c8', cards: [
+        { name: '101 INC', phone: '(609) 520-0900', due: '27 days overdue', dueColor: late, rep: 'Unassigned' },
+        { name: 'Harbor Light Dental', phone: '(732) 555-0142', due: 'Due today', dueColor: soon, rep: 'Hamda' },
+        { name: 'Pinecrest Veterinary', phone: '(201) 555-0188', due: 'Due Fri', dueColor: ok, rep: 'Unassigned' } ] },
+      { id: 'no_answer', label: 'No answer', color: '#e0a84a', cards: [
+        { name: 'Bayside Physical Therapy', phone: '(973) 555-0117', due: 'Day 3 call, 11:00 AM ET', dueColor: soon, rep: 'Ali' },
+        { name: 'Summit Roofing Co', phone: '(908) 555-0163', due: 'Day 6 call, 3:00 PM ET', dueColor: ok, rep: 'Hamda' } ] },
+      { id: 'voicemail', label: 'Voicemail', color: '#d9a441', cards: [
+        { name: 'Oak & Iron Fitness', phone: '(856) 555-0129', due: 'Day 3 call, 3:00 PM ET', dueColor: soon, rep: 'Ali' } ] },
+      { id: 'callback_requested', label: 'Callback requested', color: '#4fbcd6', cards: [
+        { name: 'Riverside Family Law', phone: '(609) 555-0171', due: 'Call Fri 2:00 PM ET', dueColor: soon, rep: 'Hamda' } ] },
+      { id: 'email_requested', label: 'Email requested', color: '#6ca6e8', cards: [
+        { name: 'Maplewood Pediatrics', phone: '(973) 555-0150', due: 'Send email, 14 min left', dueColor: late, rep: 'Ali' },
+        { name: 'Clearwater Plumbing', phone: '(732) 555-0106', due: 'Day 3 call back', dueColor: ok, rep: 'Ali' } ] },
+      { id: 'interested', label: 'Interested', color: '#5fc48e', cards: [
+        { name: 'Northgate Realty Group', phone: '(201) 555-0194', due: 'Next step Mon', dueColor: ok, rep: 'Hamda' } ] },
+      { id: 'meeting_booked', label: 'Meeting booked', color: '#48b57b', cards: [] }
+    ];
+    var parkedDefs = [
+      { id: 'not_connected', label: 'Not connected', color: '#c98d5a', count: 9 },
+      { id: 'requested_more_info', label: 'Requested more info', color: '#57bdbe', count: 4 },
+      { id: 'missed_meeting', label: 'Missed meeting', color: '#b7c65c', count: 1 },
+      { id: 'nurture', label: 'Nurture', color: '#8fbaa2', count: 12 },
+      { id: 'closed_for_now', label: 'Closed for now', color: '#a79d8c', count: 31 },
+      { id: 'not_interested', label: 'Not interested', color: '#8a8fa8', count: 18 }
+    ];
+    var samples = {
+      nurture: [
+        { name: 'Lakeside Orthodontics', phone: '(908) 555-0133', due: 'Day 31 check-in, Jan 28', dueColor: ok, rep: 'Hamda' },
+        { name: 'Greenfield Auto Body', phone: '(856) 555-0177', due: 'Day 61 check-in, Feb 12', dueColor: ok, rep: 'Ali' } ],
+      closed_for_now: [
+        { name: 'Westbrook Insurance', phone: '(201) 555-0121', due: 'Closed Dec 29, reopens on a new call', dueColor: ok, rep: 'Ali' } ],
+      not_connected: [ { name: 'Elm Street Bakery', phone: '(732) 555-0158', due: 'Number checked Dec 30', dueColor: ok, rep: 'Unassigned' } ],
+      requested_more_info: [ { name: 'Harrison Legal Partners', phone: '(609) 555-0146', due: 'Info sent Dec 27', dueColor: ok, rep: 'Hamda' } ],
+      missed_meeting: [ { name: 'Crestview Dental Arts', phone: '(973) 555-0112', due: 'Missed Dec 30, 10:00 AM ET', dueColor: late, rep: 'Hamda' } ],
+      not_interested: [ { name: 'Sunset Landscaping', phone: '(908) 555-0199', due: 'Nurture check-in Mar 30', dueColor: ok, rep: 'Ali' } ]
+    };
+    var self = this;
+    var tweak = this.props.openParked && this.props.openParked !== 'none' ? this.props.openParked : null;
+    var openId = this.state.open === undefined ? tweak : (this.state.open || tweak);
+    var openDef = null;
+    var parked = parkedDefs.map(function (p) {
+      var isOpen = p.id === openId;
+      if (isOpen) openDef = p;
+      return {
+        id: p.id, label: p.label, color: p.color, count: p.count, isOpen: isOpen,
+        bg: isOpen ? '#252a52' : 'transparent',
+        pick: function () { self.setState({ open: isOpen ? '' : p.id }); }
+      };
+    });
+    return {
+      columns: cols.map(function (c) { return { label: c.label, color: c.color, count: c.cards.length, cards: c.cards, empty: c.cards.length === 0 }; }),
+      parked: parked,
+      openCol: Boolean(openDef),
+      open: openDef ? { label: openDef.label, color: openDef.color, count: openDef.count, cards: samples[openDef.id] || [] } : { label: '', color: '#30365f', count: 0, cards: [] },
+      closeOpen: function () { self.setState({ open: '' }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

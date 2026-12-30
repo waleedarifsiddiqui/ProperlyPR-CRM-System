@@ -194,3 +194,11 @@ Confirmed 2026-12-19 (second batch): bulk restore stays admin-only and reps rest
 ## Gap check additions (2026-12-31, user's words)
 
 - Asked "what else does a sales team crm have?"; shown fourteen items not on the roadmap with a recommendation to add four; user: "add 1 and 2 3 4". Added: 3.10 several contacts per organization, 3.11 call scripts and talk tracks (both after 3.9), lead source and attribution inside 4.3, 4.6 AI call scoring and coaching. The other ten stay on Later or out (open/click tracking and bulk email stay excluded).
+
+## Blocked units while the user is away (2026-12-31, user's words)
+
+- "dont pause the pipeline after 2 fails for now work with your best judgement to fix it til i am back and tell me what went wrong so i can know and maybe do it differently". Orchestrator's reading, until the user is back: when a unit fails two reviews in a row, the orchestrator picks the fix itself from the options it would have put to the user, sends it to the worker, and the fail count restarts; the choice and both reviews' findings are written up for the user (in `docs/internal/unit-timings.md` and the report when they return). The done rules themselves are still not changed by the orchestrator: if a rule cannot be met at all, that unit waits and the next independent one runs.
+
+## Board layout (2026-12-31, user's words)
+
+- "i dont like that they go off the page and i have to slide all the way to right make them into rows and columns 9x9? what would you suggest? dont you have the frontend skill did you not use it here?" Answer: the board predates the per-unit skill rule (1.2b, 2026-12-19); 3.7a-1 only added columns and flagged it (open question 57). Three layouts offered; user: "1" (fit to width, parked statuses collapsed), then "show me a mock up of how it would look and use frontend skill moving forward", then on the mockup "okay do it". Unit 1.2c, after 3.7a-2; rules `docs/done/board-layout.md`; from here every brief that touches a screen requires the `frontend-design` skill, and the orchestrator's own mockups go through it.
