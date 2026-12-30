@@ -161,3 +161,7 @@ Confirmed 2026-12-19 (second batch): bulk restore stays admin-only and reps rest
 ## Two Hunza addresses (2026-12-24, user's words)
 
 - "there are two emails but are valid and important,  hunza.k@properlypr.com is important that is how the crm is going to send all its emails to clients/leads/orgs and where we will recieve their emails and hunza@properly.com is another admin email." Orchestrator's reading: hunza.k@properlypr.com is the shared outbound mailbox (unit 2.15) and the inbox for replies; hunza@properlypr.com (the user wrote "properly.com") is Hunza's personal admin login and her JustCall agent email. Both are approved CRM admins; neither is a mistake. The CRM does not read the replies yet (shared-sender.md rule 4); reading them into the timeline would be a new unit.
+
+## Priorities of 2026-12-30 (user's words)
+
+- "start working on the sales dialer immediately as well as replies in the crm make that the next priority. and then start building the follow up system". Orchestrator's reading: queue is 2.16 Sales Dialer → 5.4 Replies into the CRM → the follow-up system (new units, source in `docs/follow-up-system.md`) → 3.2b. Since 5.4 now comes before 3.2b, the in-app timer (decisions.md "Scheduled jobs") is built in 5.4 and 3.2b reuses it. The user's meeting notes narrow the follow-up system's first release to "Step one and step two treated as essential" (after a cold call; when they say yes); proposal track, voice drops, AI email drafting and SMS are later.
