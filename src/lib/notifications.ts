@@ -1,4 +1,5 @@
 import type { ReviewReason } from "./import-types";
+import { replyNotificationTitle } from "./mailbox";
 import { formatPhone } from "./phone";
 import { formatPkt } from "./tasks";
 
@@ -16,7 +17,8 @@ import { formatPkt } from "./tasks";
  *   opens the Review page for the call instead.
  */
 
-export type LeadNotificationKind = "lead_assigned" | "review_item";
+/** Unit 5.4 adds `email_reply`: an email from one of their leads arrived ("<name> replied"). */
+export type LeadNotificationKind = "lead_assigned" | "review_item" | "email_reply";
 
 /**
  * Why a notification doesn't open its lead (rule 2: it still shows, and says
@@ -75,17 +77,23 @@ export const REVIEW_REASON_NOTICE: Record<ReviewReason, string> = {
   multi_match_call: "Call that matched several leads",
   email_bounced: "Email bounced",
   instantly_unmatched: "Instantly email that matched no lead",
+  email_unmatched: "Email that matched no lead",
+  email_set_aside: "Email the CRM couldn't store",
 };
 
-/** What happened, in a few words: "Lead assigned to you", "Review item: Email bounced". */
-export function notificationTitle(n: Pick<LeadNotification, "kind" | "reviewReason">): string {
+/** What happened, in a few words: "Lead assigned to you", "Review item: Email bounced", "Jane Doe replied". */
+export function notificationTitle(n: Pick<LeadNotification, "kind" | "reviewReason"> & { actorName?: string | null }): string {
   if (n.kind === "lead_assigned") return "Lead assigned to you";
+  // Unit 5.4 (email-replies.md rule 4): the sender's name (or address).
+  if (n.kind === "email_reply") return replyNotificationTitle(n.actorName ?? null);
   return n.reviewReason ? `Review item: ${REVIEW_REASON_NOTICE[n.reviewReason]}` : "New Review item";
 }
 
 /** Who did it and when, in Pakistan time (rule 2): "By Waleed · Dec 24, 2026, 3:05 PM PKT". */
-export function notificationByline(n: Pick<LeadNotification, "actorName" | "at">): string {
+export function notificationByline(n: Pick<LeadNotification, "actorName" | "at"> & { kind?: LeadNotificationKind }): string {
   const when = formatPkt(n.at);
+  // A reply names its sender in the title already: "Jane Doe replied", then when.
+  if (n.kind === "email_reply") return `Email · ${when}`;
   return n.actorName ? `By ${n.actorName} · ${when}` : when;
 }
 

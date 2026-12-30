@@ -198,6 +198,71 @@ describe("migrations on a fresh PGlite database", () => {
     }
   });
 
+  it("0027 (unit 5.4) applies on a database with 2.16's rows: received emails, the poll's place, scheduled jobs, the new kinds", async () => {
+    const journal = JSON.parse(readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const tags = journal.entries.map((e) => e.tag);
+    expect(tags).toContain("0027_email_replies");
+    const run = async (client: PGlite, tag: string) => {
+      const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
+      for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
+    };
+    const client = new PGlite();
+    try {
+      for (const tag of tags.slice(0, tags.indexOf("0027_email_replies"))) await run(client, tag);
+      await client.exec(`
+        insert into users (id, email, role, status) values ('00000000-0000-4000-8000-0000000000c1', 'rep27@properlypr.com', 'rep', 'approved');
+        insert into organizations (id, name) values ('00000000-0000-4000-8000-0000000000a2', 'Before 5.4');
+        insert into leads (id, organization_id, working_email, assigned_rep_id) values ('00000000-0000-4000-8000-0000000000b2', '00000000-0000-4000-8000-0000000000a2', 'maria@example.org', '00000000-0000-4000-8000-0000000000c1');
+        insert into notifications (user_id, kind, lead_id) values ('00000000-0000-4000-8000-0000000000c1', 'lead_assigned', '00000000-0000-4000-8000-0000000000b2');
+      `);
+      await run(client, "0027_email_replies");
+      // The old notification stays; the new kinds are allowed; anything else still isn't.
+      await client.exec(`
+        insert into notifications (user_id, kind, lead_id, actor_label) values ('00000000-0000-4000-8000-0000000000c1', 'email_reply', '00000000-0000-4000-8000-0000000000b2', 'Maria');
+        insert into lead_status_history (id, lead_id, kind, to_status, source, note) values
+          ('00000000-0000-4000-8000-0000000000d2', '00000000-0000-4000-8000-0000000000b2', 'email_received', 'new', 'mailbox', 'Hello');
+        insert into review_items (reason, details) values ('email_unmatched', '{}');
+      `);
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from notifications`)).rows[0].n).toBe(2);
+      await expect(
+        client.exec(`insert into notifications (user_id, kind) values ('00000000-0000-4000-8000-0000000000c1', 'sms')`),
+      ).rejects.toThrow();
+      // One row per Gmail message; a known way of matching only.
+      const email = (id: string, matched = "'thread'") =>
+        `insert into received_emails (gmail_message_id, gmail_thread_id, lead_id, history_id, from_email, received_at, matched_by)
+         values ('${id}', 't1', '00000000-0000-4000-8000-0000000000b2', '00000000-0000-4000-8000-0000000000d2', 'maria@example.org', now(), ${matched})`;
+      await client.exec(email("m1"));
+      await expect(client.exec(email("m1"))).rejects.toThrow();
+      await expect(client.exec(email("m2", "'guess'"))).rejects.toThrow();
+      // The poll's place: one row only.
+      await client.exec(`insert into mailbox_sync (id, history_id) values ('shared', '123')`);
+      await expect(client.exec(`insert into mailbox_sync (id) values ('other')`)).rejects.toThrow();
+      await client.exec(`insert into scheduled_jobs (name) values ('mailbox.poll')`);
+      // A message the poll couldn't store: one row per Gmail id, a count that can't go negative, the set-aside item.
+      await client.exec(`insert into review_items (id, reason, details) values ('00000000-0000-4000-8000-0000000000e2', 'email_set_aside', '{}')`);
+      await client.exec(
+        `insert into mailbox_failures (gmail_message_id, failures, last_error, review_item_id, set_aside_at) values ('m9', 3, 'x', '00000000-0000-4000-8000-0000000000e2', now())`,
+      );
+      await expect(client.exec(`insert into mailbox_failures (gmail_message_id) values ('m9')`)).rejects.toThrow();
+      await expect(client.exec(`insert into mailbox_failures (gmail_message_id, failures) values ('m10', -1)`)).rejects.toThrow();
+      // Resolving (deleting) the Review item keeps the row: the message stays set aside.
+      await client.exec(`delete from review_items where id = '00000000-0000-4000-8000-0000000000e2'`);
+      expect((await client.query<{ r: string | null }>(`select review_item_id as r from mailbox_failures where gmail_message_id = 'm9'`)).rows[0].r).toBeNull();
+      // The poll's "did the CRM send this?" lookups are indexed.
+      const indexes = (await client.query<{ indexname: string }>(`select indexname from pg_indexes where tablename in ('lead_emails', 'outreach_log', 'received_emails')`)).rows.map(
+        (r) => r.indexname,
+      );
+      expect(indexes).toEqual(expect.arrayContaining(["lead_emails_gmail_message_idx", "outreach_log_gmail_message_idx", "received_emails_history_idx"]));
+      // A lead deleted for good takes its emails with it.
+      await client.exec(`delete from notifications; delete from lead_status_history; delete from leads`);
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from received_emails`)).rows[0].n).toBe(0);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("rejects a role or status outside the allowed values", async () => {
     await expect(
       db().execute(sql`insert into users (email, role) values ('x1@properlypr.com', 'owner')`),

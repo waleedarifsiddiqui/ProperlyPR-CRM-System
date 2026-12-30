@@ -3,6 +3,7 @@
 import { startTransition, useId, useOptimistic, useRef, useState } from "react";
 import { parseEmailSentNote } from "@/lib/email";
 import { parseInstantlyReplyNote } from "@/lib/instantly-replies";
+import { parseReceivedEmailNote, receivedEmailHeadline } from "@/lib/mailbox";
 import { parsePromotedEmailNote } from "@/lib/promote-email";
 import type { LeadSummary, TimelineEntry } from "@/lib/lead-types";
 import { PIPELINE_ORDER, STATUS_META, statusLabel } from "@/lib/statuses";
@@ -413,7 +414,9 @@ export function LeadNoteForm({
  * edits, Trash and restore, do-not-call being cleared (with the reason),
  * exports to JustCall (unit 2.4), calls started through JustCall (unit 2.6),
  * Instantly's email events and do not email being cleared (unit 2.7), and
- * emails sent from the CRM (unit 2.10; from the shared mailbox since 2.15).
+ * emails sent from the CRM (unit 2.10; from the shared mailbox since 2.15),
+ * and emails that reached the shared mailbox (unit 5.4, with Reply through
+ * `entryAction`).
  */
 export function LeadTimeline({
   entries,
@@ -511,6 +514,14 @@ function TimelineItem({ entry, action }: { entry: TimelineEntry; action?: React.
     const { subject, rest } = parseEmailSentNote(entry.note);
     what = `Email sent by ${who}: “${subject}”`;
     note = rest;
+  } else if (entry.kind === "email_received") {
+    // Unit 5.4: "Reply from Jane Doe <jane@example.org>: 'Subject'", then the email itself (below).
+    const parsed = parseReceivedEmailNote(entry.note);
+    what = entry.email
+      ? receivedEmailHeadline(entry.email.fromName, entry.email.fromEmail, entry.email.subject)
+      : `Reply from ${who}: '${parsed.subject}'`;
+    // Only "Attached from Review by …" is left of the note; the sender is in the headline.
+    note = (parsed.rest ?? "").split("\n").filter((line) => line && !line.startsWith("From ")).join("\n") || null;
   } else if (entry.kind === "instantly_reply_sent") {
     // Unit 2.9: "Replied via Instantly (mailbox) by Sehar: “Re: …”", then the addresses and the campaign.
     const { subject, mailbox, rest } = parseInstantlyReplyNote(entry.note);
@@ -568,6 +579,7 @@ function TimelineItem({ entry, action }: { entry: TimelineEntry; action?: React.
           {note}
         </p>
       ) : null}
+      {entry.kind === "email_received" && entry.email ? <ReceivedEmailBody email={entry.email} /> : null}
       <p className="mt-1 text-xs text-copy">
         <time dateTime={entry.at}>
           {formatShortDate(easternDate(at))}, {formatEasternTime(at)} ET
@@ -575,6 +587,48 @@ function TimelineItem({ entry, action }: { entry: TimelineEntry; action?: React.
       </p>
       {action}
     </li>
+  );
+}
+
+/** Past this many characters a received email starts folded, with "Show the whole email". */
+const EMAIL_FOLD_AT = 700;
+
+/**
+ * Unit 5.4 (docs/done/email-replies.md rule 4): the received email's own
+ * words, in full (quoted earlier mail already taken out by the server), and
+ * its attachments by name (they aren't kept in the CRM). A long email starts
+ * folded.
+ */
+function ReceivedEmailBody({ email }: { email: NonNullable<TimelineEntry["email"]> }) {
+  const [open, setOpen] = useState(false);
+  const text = email.text.trim();
+  const long = text.length > EMAIL_FOLD_AT;
+  const shown = long && !open ? `${text.slice(0, EMAIL_FOLD_AT).trimEnd()}…` : text;
+  return (
+    <div className="mt-1 rounded-chip bg-pad px-3 py-2" data-received-email={email.id}>
+      {text ? (
+        <p className="text-[0.9375rem] leading-relaxed wrap-break-word whitespace-pre-line" data-received-email-text>
+          {shown}
+        </p>
+      ) : (
+        <p className="text-sm text-copy">The email had no text.</p>
+      )}
+      {long ? (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="mt-1 min-h-10 text-sm font-semibold text-copy underline underline-offset-2 hover:text-carbon"
+        >
+          {open ? "Show less" : "Show the whole email"}
+        </button>
+      ) : null}
+      {email.attachmentNames.length ? (
+        <p className="mt-1 text-sm text-copy wrap-break-word" data-received-email-attachments>
+          Attachments (not kept in the CRM; open them in Gmail): {email.attachmentNames.join(", ")}
+        </p>
+      ) : null}
+    </div>
   );
 }
 

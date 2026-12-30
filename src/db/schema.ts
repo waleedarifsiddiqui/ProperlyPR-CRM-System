@@ -157,6 +157,9 @@ export const historySource = pgEnum("history_source", [
   // Unit 2.12 (migration `0020`): the CRM itself, acting on its own after a change ("CRM (automatic)"),
   // e.g. taking a do-not-call lead out of JustCall and its Instantly campaigns.
   "crm",
+  // Unit 5.4 (migration `0027`): an email that arrived in the shared mailbox (hunza.k@properlypr.com) and
+  // was read into the lead's timeline by the inbox poll; `actorLabel` is the sender's name or address.
+  "mailbox",
 ]);
 /**
  * What a timeline entry records: a status change, a note, a change of rep, an
@@ -210,6 +213,10 @@ export const historyKind = pgEnum("history_kind", [
   // Unit 2.16 (migration `0026`): the CRM took the lead out of a Sales Dialer campaign because it became
   // do not call, paused or trashed; by "CRM (automatic)" ("Removed from Sales Dialer campaign “X”: …").
   "dialer_campaign_removed",
+  // Unit 5.4 (migration `0027`): an email from the lead (or someone in a thread the CRM started) arrived in
+  // the shared mailbox. The note's first line is the subject, the second "From <name> <address>";
+  // `received_emails` has the text. Status, rep, do not call and do not email never change with it.
+  "email_received",
 ]);
 /**
  * Why a record is on Review. Unit 2.3c (migration `0010`) adds
@@ -238,6 +245,12 @@ export const reviewReason = pgEnum("review_reason", [
   // Unit 2.12 (migration `0020`): the CRM couldn't take a lead out of JustCall or an Instantly campaign
   // after its retries (`outreach_removals`); admins only, shown even when the lead is in Trash.
   "removal_failed",
+  // Unit 5.4 (migration `0027`): an email in the shared mailbox from an address on no lead, or on several,
+  // outside a thread the CRM started (no lead; admins only). Attaching it links its thread to a lead.
+  "email_unmatched",
+  // Unit 5.4 (migration `0027`): an email the inbox poll failed to store on three runs, set aside so the poll
+  // goes on reading (`mailbox_failures`); names the message so an admin can deal with it in Gmail. No lead; admins only.
+  "email_set_aside",
 ]);
 
 /**
@@ -1000,6 +1013,8 @@ export const leadEmails = pgTable(
   (table) => [
     index("lead_emails_lead_idx").on(table.leadId, table.sentAt),
     index("lead_emails_thread_idx").on(table.gmailThreadId),
+    // Unit 5.4: the inbox poll asks, for every message it reads, whether the CRM sent it.
+    index("lead_emails_gmail_message_idx").on(table.gmailMessageId),
   ],
 );
 
@@ -1112,6 +1127,8 @@ export const outreachLog = pgTable(
   (table) => [
     index("outreach_log_user_idx").on(table.userId, table.at),
     index("outreach_log_at_idx").on(table.at),
+    // Unit 5.4: the inbox poll asks, for every message it reads, whether the dock sent it.
+    index("outreach_log_gmail_message_idx").on(table.gmailMessageId),
     check("outreach_log_channel_known", sql`${table.channel} IN ('call', 'email')`),
     check("outreach_log_call_phone", sql`${table.channel} <> 'call' OR ${table.phone} ~ '^[0-9]{10}$'`),
     check(
@@ -1120,6 +1137,151 @@ export const outreachLog = pgTable(
     ),
   ],
 );
+
+// --- Replies into the CRM (unit 5.4; docs/architecture.md, "Replies into the CRM (unit 5.4)") ---
+
+/**
+ * An email that arrived in the shared mailbox (hunza.k@properlypr.com) and
+ * that the CRM kept (done rules `docs/done/email-replies.md` 3, 4 and 7):
+ * either it matched one lead (`leadId` set, with its `email_received`
+ * timeline row in `historyId`), or it went to Review for admins
+ * (`reviewItemId`, `leadId` null until an admin attaches it). Mail that is
+ * neither (a newsletter, a notification) is never written here.
+ *
+ * - `gmailMessageId` is unique: a message is processed once, however often
+ *   the inbox is read again (after downtime, a fallback re-list).
+ * - `gmailThreadId`: the Gmail thread. A later message in a thread whose row
+ *   has a lead belongs to that lead too (an attached Review item links its
+ *   thread this way, rule 3).
+ * - `rfcMessageId` / `references`: the message's own `Message-ID` and
+ *   `References` headers, for a reply from the CRM (`In-Reply-To`,
+ *   `References`; rule 5).
+ * - `bodyText`: the plain text of the message's own words, quoted earlier
+ *   messages left out (rule 4), at most 100,000 characters. Cleared when an
+ *   admin dismisses the Review item. Attachments are listed by name only
+ *   (`attachmentNames`); their content is never read.
+ * - `matchedBy`: `thread` (a thread the CRM started or one already on the
+ *   lead), `address` (From or Reply-To on exactly one lead) or `attached`
+ *   (an admin attached it from Review); null while on Review.
+ */
+export const receivedEmails = pgTable(
+  "received_emails",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    gmailMessageId: text("gmail_message_id").notNull(),
+    gmailThreadId: text("gmail_thread_id").notNull(),
+    leadId: uuid("lead_id").references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    historyId: uuid("history_id").references((): AnyPgColumn => leadStatusHistory.id, { onDelete: "set null" }),
+    reviewItemId: uuid("review_item_id").references((): AnyPgColumn => reviewItems.id, { onDelete: "set null" }),
+    rfcMessageId: text("rfc_message_id"),
+    references: text("references"),
+    fromName: text("from_name"),
+    fromEmail: text("from_email").notNull(),
+    replyToEmail: text("reply_to_email"),
+    toEmails: text("to_emails").notNull().default(""),
+    subject: text("subject").notNull().default(""),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull(),
+    bodyText: text("body_text"),
+    attachmentNames: jsonb("attachment_names").$type<string[]>().notNull().default([]),
+    /** Gmail's `sizeEstimate` of the whole message, in bytes. */
+    rawSize: integer("raw_size"),
+    matchedBy: text("matched_by"),
+    attachedById: uuid("attached_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    attachedAt: timestamp("attached_at", { withTimezone: true }),
+    dismissedById: uuid("dismissed_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("received_emails_gmail_message_unique").on(table.gmailMessageId),
+    index("received_emails_thread_idx").on(table.gmailThreadId),
+    index("received_emails_lead_idx").on(table.leadId, table.receivedAt),
+    // The timeline reads a lead's emails by their timeline rows (`loadTimelineEmails`).
+    index("received_emails_history_idx").on(table.historyId),
+    check("received_emails_matched_by_known", sql`${table.matchedBy} IS NULL OR ${table.matchedBy} IN ('thread', 'address', 'attached')`),
+  ],
+);
+
+/**
+ * Where the inbox poll is (unit 5.4): one row (`id` = 'shared'). `historyId`
+ * is Gmail's history id the next read starts from (`users.history.list`);
+ * null before the first read, or after Gmail said it was too old, when the
+ * next read lists the last two days instead. `lastCheckedAt` / `lastError`
+ * are what Settings shows ("Inbox last checked …"). `readLostMailboxId` is
+ * the `shared_mailbox` row whose read permission Google refused: polling
+ * stays off for that connection (sending is unaffected) until hunza.k
+ * connects again, which gives the row a new id.
+ */
+export const mailboxSync = pgTable(
+  "mailbox_sync",
+  {
+    id: text("id").primaryKey(),
+    historyId: text("history_id"),
+    lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }),
+    lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    lastErrorAt: timestamp("last_error_at", { withTimezone: true }),
+    readLostMailboxId: uuid("read_lost_mailbox_id"),
+    readLostAt: timestamp("read_lost_at", { withTimezone: true }),
+    readLostReason: text("read_lost_reason"),
+    ...timestamps,
+  },
+  (table) => [check("mailbox_sync_one", sql`${table.id} = 'shared'`)],
+);
+
+/**
+ * Messages the inbox poll failed to store (unit 5.4; rule 2, "nothing
+ * missed"): one row per Gmail message id, with how many runs failed on it
+ * and the last error (no content of the message). A run that fails on a
+ * message stops there and keeps its place, so the message is tried again
+ * next minute; on the third failed run it is set aside (`setAsideAt`) with
+ * an `email_set_aside` Review item naming it (`reviewItemId`), and the poll
+ * reads on past it. A set-aside message is never tried again; a row whose
+ * message is later stored is deleted. Failures that are about the connection
+ * (permission, rate limit, timeout, network) aren't counted against a message.
+ */
+export const mailboxFailures = pgTable(
+  "mailbox_failures",
+  {
+    gmailMessageId: text("gmail_message_id").primaryKey(),
+    failures: integer("failures").notNull().default(0),
+    lastError: text("last_error"),
+    lastFailedAt: timestamp("last_failed_at", { withTimezone: true }),
+    setAsideAt: timestamp("set_aside_at", { withTimezone: true }),
+    reviewItemId: uuid("review_item_id").references((): AnyPgColumn => reviewItems.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [check("mailbox_failures_count", sql`${table.failures} >= 0`)],
+);
+
+/**
+ * The in-app timer's jobs (unit 5.4, built for unit 3.2b to extend; docs/decisions.md,
+ * "Scheduled jobs"): one row per named job in the registry (src/server/jobs.ts).
+ *
+ * - `nextRunAt`: when the job is due; null means now (never run).
+ * - `lockedUntil` / `lockToken`: the claimed run. A run starts only by
+ *   setting both with a conditional UPDATE (no unexpired lock), so two
+ *   instances (a deploy's overlap, a second replica) never run a job at the
+ *   same time; a lock whose instance died runs out by itself.
+ * - `lastStartedAt`, `lastFinishedAt`, `lastSuccessAt`, `lastError`,
+ *   `lastResult`, `lastTrigger` (`timer`, `startup` or `manual`) and
+ *   `lastRunById` (who pressed "Run now"): what Settings shows.
+ */
+export const scheduledJobs = pgTable("scheduled_jobs", {
+  name: text("name").primaryKey(),
+  nextRunAt: timestamp("next_run_at", { withTimezone: true }),
+  lockedUntil: timestamp("locked_until", { withTimezone: true }),
+  lockToken: uuid("lock_token"),
+  lastStartedAt: timestamp("last_started_at", { withTimezone: true }),
+  lastFinishedAt: timestamp("last_finished_at", { withTimezone: true }),
+  lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+  lastError: text("last_error"),
+  lastResult: jsonb("last_result").$type<Record<string, unknown>>(),
+  lastTrigger: text("last_trigger"),
+  lastRunById: uuid("last_run_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+  runCount: integer("run_count").notNull().default(0),
+  ...timestamps,
+});
 
 // --- Tasks (unit 3.1a; docs/architecture.md, "Tasks (unit 3.1a)") -----------
 
@@ -1188,7 +1350,7 @@ export const tasks = pgTable(
  * `lead_overdue` is allowed by the table now and written by unit 3.2b (the
  * Eastern-rollover past-due notice); nothing writes it yet.
  */
-export const NOTIFICATION_KINDS = ["lead_assigned", "review_item", "lead_overdue"] as const;
+export const NOTIFICATION_KINDS = ["lead_assigned", "review_item", "lead_overdue", "email_reply"] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 /**
@@ -1238,11 +1400,14 @@ export const notifications = pgTable(
     index("notifications_user_unread_idx").on(table.userId, table.readAt, table.createdAt),
     index("notifications_read_at_idx").on(table.readAt),
     uniqueIndex("notifications_lead_overdue_once").on(table.leadId).where(sql`${table.kind} = 'lead_overdue'`),
-    check("notifications_kind_known", sql`${table.kind} IN ('lead_assigned', 'review_item', 'lead_overdue')`),
+    // Unit 5.4 adds `email_reply`: an email from the lead arrived ("<name> replied"; `actorLabel` is the sender).
+    check("notifications_kind_known", sql`${table.kind} IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply')`),
   ],
 );
 
 export type Notification = typeof notifications.$inferSelect;
+export type ReceivedEmail = typeof receivedEmails.$inferSelect;
+export type ScheduledJob = typeof scheduledJobs.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
 export type OutreachLogRow = typeof outreachLog.$inferSelect;
 export type LeadEmailMessage = typeof leadEmailMessages.$inferSelect;

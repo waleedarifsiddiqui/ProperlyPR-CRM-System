@@ -221,7 +221,16 @@ function Candidate({
  * (GET /api/search), so only organizations the person may see, by name,
  * person, email or a phone number written like one.
  */
-function AttachSearch({ disabled, onAttach }: { disabled: boolean; onAttach: (lead: LeadSummary) => void }) {
+export function AttachSearch({
+  disabled,
+  onAttach,
+  label = "Search organizations to attach the call to",
+}: {
+  disabled: boolean;
+  onAttach: (lead: LeadSummary) => void;
+  /** Unit 5.4: the same search attaches an email. */
+  label?: string;
+}) {
   const id = useId();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<{ q: string; leads: LeadSummary[] } | null>(null);
@@ -253,7 +262,7 @@ function AttachSearch({ disabled, onAttach }: { disabled: boolean; onAttach: (le
   return (
     <div className="mt-3 rounded-panel border border-ruling bg-pad p-3" data-attach-search>
       <label htmlFor={`${id}-q`} className="text-sm font-semibold">
-        Search organizations to attach the call to
+        {label}
       </label>
       <input
         id={`${id}-q`}

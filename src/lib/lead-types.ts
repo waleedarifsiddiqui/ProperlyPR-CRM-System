@@ -113,10 +113,29 @@ export type TimelineKind =
   | "task_cancelled"
   // Unit 2.16: added to a JustCall Sales Dialer campaign by a person; taken out by the CRM.
   | "dialer_campaign_added"
-  | "dialer_campaign_removed";
+  | "dialer_campaign_removed"
+  // Unit 5.4: an email from the lead arrived in the shared mailbox ("Reply from <name> <address>: '<subject>'").
+  | "email_received";
 
-/** Where a timeline entry came from. `instantly` (unit 2.7): Instantly.ai's webhook. */
-export type TimelineSource = "manual" | "justcall" | "import" | "n8n" | "instantly" | "crm";
+/**
+ * Where a timeline entry came from. `instantly` (unit 2.7): Instantly.ai's
+ * webhook. `mailbox` (unit 5.4): an email read from the shared mailbox.
+ */
+export type TimelineSource = "manual" | "justcall" | "import" | "n8n" | "instantly" | "crm" | "mailbox";
+
+/** Unit 5.4: the email behind an `email_received` timeline row. */
+export interface TimelineEmail {
+  /** The `received_emails` row (what "Reply" answers). */
+  id: string;
+  fromName: string | null;
+  fromEmail: string;
+  subject: string;
+  /** The message's own words, quoted earlier messages left out. */
+  text: string;
+  attachmentNames: string[];
+  /** ISO instant it arrived. */
+  receivedAt: string;
+}
 
 export interface TimelineEntry {
   id: string;
@@ -132,6 +151,8 @@ export interface TimelineEntry {
   actorName: string | null;
   /** ISO instant. */
   at: string;
+  /** Unit 5.4: the email an `email_received` row is about (its text is shown folded). */
+  email?: TimelineEmail | null;
 }
 
 export interface LeadDetail extends LeadSummary {

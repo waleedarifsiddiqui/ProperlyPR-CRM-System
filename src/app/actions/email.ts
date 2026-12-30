@@ -20,10 +20,10 @@ import { GoogleApiError } from "@/server/google-api";
  * mailbox (hunza.k@properlypr.com) is not connected.
  */
 
-/** What the compose panel shows when it opens. Reads only. */
-export async function emailComposeInfoAction(leadId: string): Promise<ActionResult<ComposeInfo>> {
+/** What the compose panel shows when it opens. Reads only. `replyTo` (unit 5.4): the received email it answers. */
+export async function emailComposeInfoAction(leadId: string, replyTo?: string | null): Promise<ActionResult<ComposeInfo>> {
   try {
-    return { ok: true, data: await getEmailComposeInfo(leadId) };
+    return { ok: true, data: await getEmailComposeInfo(leadId, replyTo ?? null) };
   } catch (error) {
     unstable_rethrow(error);
     if (isExpectedError(error)) return { ok: false, error: error.message };
@@ -32,10 +32,14 @@ export async function emailComposeInfoAction(leadId: string): Promise<ActionResu
   }
 }
 
-/** Sends one email to the lead from the shared mailbox. */
-export async function sendLeadEmailAction(leadId: string, draft: { subject: string; body: string }): Promise<SendEmailResult> {
+/** Sends one email to the lead from the shared mailbox; with `replyTo` (unit 5.4), as a reply in that email's thread. */
+export async function sendLeadEmailAction(
+  leadId: string,
+  draft: { subject: string; body: string },
+  replyTo?: string | null,
+): Promise<SendEmailResult> {
   try {
-    const data = await sendLeadEmail(leadId, draft);
+    const data = await sendLeadEmail(leadId, draft, replyTo ? { replyTo } : {});
     refresh();
     return { ok: true, data };
   } catch (error) {

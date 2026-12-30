@@ -123,6 +123,9 @@ export default defineConfig({
       GOOGLE_CLIENT_ID: E2E_GOOGLE_CLIENT_ID,
       GOOGLE_CLIENT_SECRET: E2E_GOOGLE_CLIENT_SECRET,
       GOOGLE_API_BASE_URL: E2E_GOOGLE_API_BASE_URL,
+      // Scheduled jobs (unit 5.4): no timer in the e2e server, so a test
+      // decides when the inbox is read (POST /api/test/jobs, or Run now).
+      DISABLE_SCHEDULED_JOBS: "1",
     },
   },
 });

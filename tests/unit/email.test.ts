@@ -5,7 +5,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { leadEmails, leadStatusHistory, leads, organizations, reviewItems, sharedMailbox } from "@/db/schema";
 import type { Database } from "@/db/client";
 import { seedDatabase } from "@/db/seed-data";
-import { checkDraft, GMAIL_SEND_SCOPE, parseEmailSentNote, readConnectResult, safeReturnPath, SUBJECT_MAX } from "@/lib/email";
+import {
+  checkDraft,
+  GMAIL_READ_SCOPE,
+  GMAIL_SEND_SCOPE,
+  parseEmailSentNote,
+  readConnectResult,
+  safeReturnPath,
+  SUBJECT_MAX,
+} from "@/lib/email";
 import { isSharedSenderAccount, SHARED_SENDER_EMAIL, SHARED_SENDER_FROM, SHARED_SENDER_NAME } from "@/lib/shared-sender";
 import type { LeadStatus } from "@/lib/status-values";
 import { disconnectSharedMailboxAction, sendLeadEmailAction } from "@/app/actions/email";
@@ -357,7 +365,7 @@ describe("the draft and the return path", () => {
 describe("the Google client", () => {
   const config = googleConfig({ GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "csecret" })!;
 
-  it("asks for gmail.send incrementally, offline, with PKCE, for the given address in the Workspace", () => {
+  it("asks for gmail.send and (unit 5.4) gmail.readonly, incrementally, offline, with PKCE, for the given address in the Workspace", () => {
     const client = createGoogleClient(config, async () => new Response("{}"));
     const url = new URL(
       client.authorizeUrl({
@@ -374,7 +382,7 @@ describe("the Google client", () => {
       client_id: "cid",
       redirect_uri: `${BASE}/api/auth/callback/google`,
       response_type: "code",
-      scope: `openid email ${GMAIL_SEND_SCOPE}`,
+      scope: `openid email ${GMAIL_SEND_SCOPE} ${GMAIL_READ_SCOPE}`,
       access_type: "offline",
       include_granted_scopes: "true",
       prompt: "consent",
@@ -384,8 +392,9 @@ describe("the Google client", () => {
       code_challenge: "challenge",
       code_challenge_method: "S256",
     });
-    // gmail.send and nothing else from Gmail (no reading).
-    expect(GMAIL_CONNECT_SCOPES.filter((s) => s.includes("gmail"))).toEqual([GMAIL_SEND_SCOPE]);
+    // gmail.send and gmail.readonly, nothing else from Gmail (never modify, labels or full access): email-replies.md rule 1.
+    expect(GMAIL_CONNECT_SCOPES.filter((s) => s.includes("gmail"))).toEqual([GMAIL_SEND_SCOPE, GMAIL_READ_SCOPE]);
+    expect(GMAIL_READ_SCOPE).toBe("https://www.googleapis.com/auth/gmail.readonly");
   });
 
   it("maps Google's answers to error kinds, and never retries a send", async () => {

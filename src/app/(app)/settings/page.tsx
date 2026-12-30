@@ -3,11 +3,13 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { SharedMailboxCard } from "@/components/settings/gmail-connection";
 import { PendingCount } from "@/components/settings/pending-count";
+import { ScheduledJobsCard } from "@/components/settings/scheduled-jobs";
 import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { ROLE_LABEL } from "@/lib/user-types";
 import { requireUser } from "@/server/auth";
 import { getSharedMailbox } from "@/server/gmail-connect";
+import { listScheduledJobs } from "@/server/job-admin";
 import { canAssignReps } from "@/server/lead-access";
 import { getPendingUserCount } from "@/server/user-admin";
 
@@ -32,7 +34,11 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [pending, mailbox] = await Promise.all([admin ? getPendingUserCount() : Promise.resolve(null), getSharedMailbox()]);
+  const [pending, mailbox, jobs] = await Promise.all([
+    admin ? getPendingUserCount() : Promise.resolve(null),
+    getSharedMailbox(),
+    admin ? listScheduledJobs() : Promise.resolve(null),
+  ]);
 
   return (
     <div className="mt-6 grid gap-4 md:grid-cols-2">
@@ -114,6 +120,9 @@ async function SettingsIndex() {
       {/* Unit 2.15: the shared mailbox every email goes from, for admins and hunza.k (Connect and
           Disconnect for hunza.k only); reps see nothing about Gmail here. */}
       {admin || mailbox.canConnect ? <SharedMailboxCard initial={mailbox} /> : null}
+
+      {/* Unit 5.4: the in-app timer's jobs, their last run and error, and Run now (admins). */}
+      {jobs ? <ScheduledJobsCard jobs={jobs} /> : null}
 
       {/* Unit 2.14: the dock's calls and emails that matched no lead. */}
       <Link

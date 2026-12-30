@@ -99,11 +99,21 @@ export interface ComposeTarget {
     fromMailbox: string;
     campaignName: string | null;
   };
+  /**
+   * Unit 5.4: answering an email that reached hunza.k@properlypr.com (Reply on
+   * the timeline). Sent from the shared mailbox like any email, to its sender,
+   * "Re: subject", in the same Gmail thread.
+   */
+  gmailReply?: { receivedId: string; subject: string };
 }
 
 /** The same draft: the same lead, and the same email answered (or none). */
 function sameTarget(a: ComposeTarget, b: ComposeTarget): boolean {
-  return a.leadId === b.leadId && (a.reply?.messageId ?? null) === (b.reply?.messageId ?? null);
+  return (
+    a.leadId === b.leadId &&
+    (a.reply?.messageId ?? null) === (b.reply?.messageId ?? null) &&
+    (a.gmailReply?.receivedId ?? null) === (b.gmailReply?.receivedId ?? null)
+  );
 }
 
 /** A random UUID (v4) for the draft's send key. */
@@ -247,7 +257,10 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
       let result: Awaited<ReturnType<typeof emailComposeInfoAction>>;
       try {
         // Unit 2.14: a new email from the dock with no lead picked asks only who it is from.
-        result = target.leadId ? await emailComposeInfoAction(target.leadId) : await dockComposeInfoAction();
+        // Unit 5.4: a reply to a received email asks about that email too.
+        result = target.leadId
+          ? await emailComposeInfoAction(target.leadId, target.gmailReply?.receivedId ?? null)
+          : await dockComposeInfoAction();
       } catch {
         result = { ok: false, error: "The email couldn't be started. Check your connection and try again." };
       }
@@ -261,7 +274,7 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
 
   const begin = useCallback(
     (target: ComposeTarget, draft?: { subject: string; body: string }, notice: Compose["notice"] = null) => {
-      const initialSubject = target.reply?.subject ?? "";
+      const initialSubject = target.reply?.subject ?? target.gmailReply?.subject ?? "";
       setCompose((current) => ({
         target,
         info: null,
@@ -430,6 +443,8 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
       return;
     }
     const leadId = current.target.leadId;
+    const target = current.target;
+    const replyTo = current.target.gmailReply?.receivedId ?? null;
     // Unit 2.14: an address typed by hand in the dock; the server checks it against every lead.
     const typed = leadId ? null : parseAddressInput(current.target.toEmail);
     if (!leadId && !typed) {
@@ -445,7 +460,9 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
     startTransition(async () => {
       let result: Awaited<ReturnType<typeof sendDockEmailAction>> | Awaited<ReturnType<typeof sendLeadEmailAction>>;
       try {
-        result = leadId ? await sendLeadEmailAction(leadId, checked.draft) : await sendDockEmailAction({ to: typed!, ...checked.draft });
+        result = leadId
+          ? await sendLeadEmailAction(leadId, checked.draft, replyTo)
+          : await sendDockEmailAction({ to: typed!, ...checked.draft });
       } catch {
         result = {
           ok: false,
@@ -454,7 +471,7 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
         };
       }
       if (result.ok) {
-        setCompose((now) => (now && now.target.leadId === leadId && !now.target.reply ? null : now));
+        setCompose((now) => (now && sameTarget(now.target, target) ? null : now));
         // Unit 2.14: where a dock email went (a lead's timeline, or the person's own history); undefined from the record.
         const matched = (result.data as Partial<DockEmailSent>).matched;
         const from = result.data.fromEmail;
@@ -470,7 +487,7 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
       }
       const { error, refusal } = result;
       setCompose((now) => {
-        if (!now || now.target.leadId !== leadId || now.target.reply) return now;
+        if (!now || !sameTarget(now.target, target)) return now;
         const info = now.info && (refusal === "connect" || refusal === "reconnect") ? { ...now.info, connected: false } : now.info;
         return { ...now, info, phase: { kind: "error", message: error, refusal }, minimised: false };
       });
@@ -566,7 +583,7 @@ function statusLine(compose: Compose): { text: string; tone: "plain" | "good" | 
     // Unit 2.15, rule 3: nobody can send. hunza.k is asked to connect it; everyone else is told who can.
     return info.canConnect
       ? {
-          text: `${SHARED_SENDER_NOT_CONNECTED}, so nobody can send email from the CRM. Connect it: Google asks you once to let the CRM send as ${SHARED_SENDER_EMAIL}. The CRM never sees your password and can't read your mail.`,
+          text: `${SHARED_SENDER_NOT_CONNECTED}, so nobody can send email from the CRM. Connect it: Google asks you once to let the CRM send as ${SHARED_SENDER_EMAIL} and read the replies. The CRM never sees your password and never deletes, moves or labels your mail.`,
           tone: "bad",
         }
       : { text: NOT_CONNECTED_MESSAGE, tone: "bad" };
@@ -574,6 +591,13 @@ function statusLine(compose: Compose): { text: string; tone: "plain" | "good" | 
   if (!target.leadId) {
     return {
       text: `Type an address, or a name or organization to pick a lead. Sends from ${SHARED_SENDER_EMAIL}, the CRM's shared mailbox; to a lead, it goes on the lead's timeline under your name.`,
+      tone: "plain",
+    };
+  }
+  if (target.gmailReply) {
+    // Unit 5.4: answering an email that reached the shared mailbox.
+    return {
+      text: `Replies from ${SHARED_SENDER_EMAIL} in the same Gmail thread as their email. The lead's timeline says you sent it.`,
       tone: "plain",
     };
   }
@@ -618,7 +642,7 @@ function ComposePanel({
   const line = statusLine(compose);
   const toLabel = (reply ? replyInfo?.toName : info?.toName) ?? target.toName;
   const toEmail = (reply ? replyInfo?.toEmail : info?.toEmail) ?? target.toEmail;
-  const what = reply ? "Reply" : "Email";
+  const what = reply || target.gmailReply ? "Reply" : "Email";
   // Unit 2.14: a draft started from the dock, To not yet a lead (typed by hand, or empty).
   const freeTo = Boolean(target.dock && !target.leadId && !reply);
   const title = freeTo && !target.toEmail.trim() ? "New email" : `${what} to ${draftLabel(target)}`;
@@ -815,7 +839,13 @@ function ComposePanel({
                   {toLabel ? <span className="font-semibold">{toLabel}</span> : null}
                   <span className="break-all">{toEmail}</span>
                   <span className="text-xs text-copy">
-                    {reply ? "the address in this conversation" : target.dock ? `${target.organizationName}'s working email` : "the lead's working email"}
+                    {reply
+                      ? "the address in this conversation"
+                      : target.gmailReply
+                        ? "who wrote the email"
+                        : target.dock
+                          ? `${target.organizationName}'s working email`
+                          : "the lead's working email"}
                   </span>
                   {target.dock && !busy ? (
                     <button

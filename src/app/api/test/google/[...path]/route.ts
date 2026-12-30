@@ -1,5 +1,17 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { connection } from "next/server";
+import {
+  addFakeSent,
+  createFakeMailbox,
+  deliverFakeMail,
+  expireFakeHistory,
+  fakeHistoryPage,
+  fakeMessage,
+  fakeMessageList,
+  fakeProfile,
+  type FakeDelivery,
+  type FakeMailbox,
+} from "@/server/fake-gmail-mailbox";
 import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
 
 /**
@@ -19,14 +31,20 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  *                                            → a new access token, or 400 `invalid_grant` once revoked
  * - POST /api/test/google/revoke             `token=` → the grant is revoked
  * - POST /api/test/google/gmail/v1/users/me/messages/send
- *                                            Bearer access token, `{ raw }` → `{ id, threadId, labelIds }`;
+ *                                            Bearer access token, `{ raw, threadId? }` → `{ id, threadId, labelIds }`;
  *                                            401 for an unknown, expired or revoked token
+ * - Unit 5.4, reading (gmail.readonly; 403 without it), over a pretend inbox per account
+ *   (src/server/fake-gmail-mailbox.ts; sends are filed there under SENT):
+ *   GET .../gmail/v1/users/me/profile, .../history, .../messages (list), .../messages/{id}
  *
  * For the tests:
- * - POST /api/test/google/test/consent    `{ loginHint, as?, deny?, dropScope?, noRefresh? }`: how the next
- *                                         consent for that `login_hint` goes (once)
+ * - POST /api/test/google/test/consent    `{ loginHint, as?, deny?, dropScope?, dropReadScope?, noRefresh? }`:
+ *                                         how the next consent for that `login_hint` goes (once)
  * - POST /api/test/google/test/revoke     `{ email }`: the person removed the CRM at Google
  * - POST /api/test/google/test/expire     `{ email }`: their access tokens expire now
+ * - POST /api/test/google/test/inbox      `{ account, from, subject, text, threadId?, inReplyTo?, ... }`: an
+ *                                         email arrives in that account's inbox → `{ id, threadId, messageId }`
+ * - POST /api/test/google/test/expire-history `{ email }`: that inbox's old history ids answer 404 from now on
  * - GET  /api/test/google/test/state      the messages sent (headers and body decoded), the grants, the
  *                                         requests (no secrets)
  *
@@ -34,6 +52,7 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  */
 
 const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+const READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 
 interface FakeCode {
   email: string;
@@ -69,12 +88,15 @@ interface FakeSent {
   body: string;
   headers: Record<string, string>;
   at: string;
+  /** Unit 5.4: the thread the CRM asked to send into (a reply), or null. */
+  askedThreadId: string | null;
 }
 
 interface FakeConsent {
   as?: string;
   deny?: boolean;
   dropScope?: boolean;
+  dropReadScope?: boolean;
   noRefresh?: boolean;
 }
 
@@ -85,13 +107,23 @@ interface FakeState {
   consent: Record<string, FakeConsent>;
   sent: FakeSent[];
   requests: { method: string; path: string; params: Record<string, string> }[];
+  boxes: Record<string, FakeMailbox>;
 }
 
 const store = globalThis as unknown as { __fakeGoogle?: FakeState };
 function state(): FakeState {
-  store.__fakeGoogle ??= { codes: {}, grants: [], access: {}, consent: {}, sent: [], requests: [] };
+  store.__fakeGoogle ??= { codes: {}, grants: [], access: {}, consent: {}, sent: [], requests: [], boxes: {} };
+  store.__fakeGoogle.boxes ??= {};
   return store.__fakeGoogle;
 }
+
+function boxOf(s: FakeState, account: string): FakeMailbox {
+  const key = account.toLowerCase();
+  s.boxes[key] ??= createFakeMailbox(key);
+  return s.boxes[key];
+}
+
+const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const token = () => randomBytes(24).toString("base64url");
@@ -182,8 +214,37 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       as: typeof body.as === "string" ? body.as.toLowerCase() : undefined,
       deny: body.deny === true,
       dropScope: body.dropScope === true,
+      dropReadScope: body.dropReadScope === true,
       noRefresh: body.noRefresh === true,
     };
+    return json({ ok: true });
+  }
+  if (route === "test/inbox" && method === "POST") {
+    const body = await readJson(request);
+    const account = str(body.account);
+    const from = str(body.from);
+    if (!account || !from) return json({ error: "account and from are required" }, 400);
+    const mail: FakeDelivery = {
+      from,
+      to: str(body.to),
+      subject: typeof body.subject === "string" ? body.subject : "",
+      text: typeof body.text === "string" ? body.text : "",
+      html: str(body.html),
+      replyTo: str(body.replyTo),
+      threadId: str(body.threadId) ?? null,
+      inReplyTo: str(body.inReplyTo) ?? null,
+      references: str(body.references) ?? null,
+      headers: body.headers && typeof body.headers === "object" ? (body.headers as Record<string, string>) : undefined,
+      labels: Array.isArray(body.labels) ? body.labels.filter((l): l is string => typeof l === "string") : undefined,
+      attachments: Array.isArray(body.attachments) ? body.attachments.filter((a): a is string => typeof a === "string") : undefined,
+    };
+    return json(deliverFakeMail(boxOf(s, account), mail));
+  }
+  if (route === "test/expire-history" && method === "POST") {
+    const body = await readJson(request);
+    const email = str(body.email);
+    if (!email) return json({ error: "email is required" }, 400);
+    expireFakeHistory(boxOf(s, email));
     return json({ ok: true });
   }
   if ((route === "test/revoke" || route === "test/expire") && method === "POST") {
@@ -211,7 +272,9 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       return Response.redirect(back.toString(), 302);
     }
     const requested = (params.get("scope") ?? "").split(/\s+/).filter(Boolean);
-    const scopes = consent.dropScope ? requested.filter((x) => x !== SEND_SCOPE) : requested;
+    const scopes = requested.filter(
+      (x) => !(consent.dropScope && x === SEND_SCOPE) && !(consent.dropReadScope && x === READ_SCOPE),
+    );
     const code = token();
     s.codes[code] = {
       email: consent.as ?? hint,
@@ -290,20 +353,54 @@ async function handle(request: Request, path: string[]): Promise<Response> {
     const body = await readJson(request);
     if (typeof body.raw !== "string" || !body.raw) return json({ error: { code: 400, message: "Invalid raw" } }, 400);
     const { headers, body: text } = parseMessage(body.raw);
-    const id = randomUUID().replace(/-/g, "").slice(0, 16);
+    const askedThreadId = str(body.threadId) ?? null;
+    const filed = addFakeSent(boxOf(s, access.grant.email), { headers, body: text, threadId: askedThreadId });
     const sent: FakeSent = {
-      id,
-      threadId: id,
+      id: filed.id,
+      threadId: filed.threadId,
       account: access.grant.email,
       from: headers.from ?? "",
       to: headers.to ?? "",
       subject: headers.subject ?? "",
       body: text,
-      headers,
+      headers: { ...headers, "message-id": filed.messageId },
       at: new Date().toISOString(),
+      askedThreadId,
     };
     s.sent.push(sent);
-    return json({ id, threadId: id, labelIds: ["SENT"] });
+    return json({ id: filed.id, threadId: filed.threadId, labelIds: ["SENT"] });
+  }
+
+  // Unit 5.4: reading the inbox (gmail.readonly).
+  if (route.startsWith("gmail/v1/users/me/") && method === "GET") {
+    const url = new URL(request.url);
+    s.requests.push({ method, path: route.replace(/messages\/[^/]+$/, "messages/{id}"), params: {} });
+    const bearer = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+    const access = s.access[bearer];
+    if (!access || access.expiresAt < Date.now() || access.grant.revoked) {
+      return json({ error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" } }, 401);
+    }
+    if (!access.grant.scopes.includes(READ_SCOPE)) {
+      return json(
+        { error: { code: 403, message: "Request had insufficient authentication scopes.", status: "PERMISSION_DENIED", details: [{ reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT" }] } },
+        403,
+      );
+    }
+    const box = boxOf(s, access.grant.email);
+    const rest = route.slice("gmail/v1/users/me/".length);
+    const q = url.searchParams;
+    const max = Number(q.get("maxResults") ?? 100);
+    if (rest === "profile") return json(fakeProfile(box));
+    if (rest === "history") {
+      const page = fakeHistoryPage(box, { startHistoryId: q.get("startHistoryId") ?? "", pageToken: q.get("pageToken"), maxResults: max });
+      return page ? json(page) : json({ error: { code: 404, message: "Requested entity was not found.", status: "NOT_FOUND" } }, 404);
+    }
+    if (rest === "messages") return json(fakeMessageList(box, { q: q.get("q"), maxResults: max, pageToken: q.get("pageToken") }));
+    const one = /^messages\/([^/]+)$/.exec(rest);
+    if (one) {
+      const message = fakeMessage(box, decodeURIComponent(one[1]), { format: q.get("format") ?? "full", metadataHeaders: q.getAll("metadataHeaders") });
+      return message ? json(message) : json({ error: { code: 404, message: "Requested entity was not found.", status: "NOT_FOUND" } }, 404);
+    }
   }
 
   return json({ error: { code: 404, message: `No fake for ${method} ${route}` } }, 404);

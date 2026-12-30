@@ -191,7 +191,8 @@ describe("what a notification says (rule 2)", () => {
     // 10:05 UTC is 3:05 PM in Karachi (UTC+5, no daylight saving).
     expect(notificationByline(base)).toBe("By Waleed · Dec 24, 2026, 3:05 PM PKT");
     expect(notificationByline({ ...base, actorName: null })).toBe("Dec 24, 2026, 3:05 PM PKT");
-    expect(Object.keys(REVIEW_REASON_NOTICE)).toHaveLength(13);
+    // Unit 5.4 added `email_unmatched` and `email_set_aside` (15).
+    expect(Object.keys(REVIEW_REASON_NOTICE)).toHaveLength(15);
   });
 
   it("says why a lead can't be opened instead of opening it", () => {

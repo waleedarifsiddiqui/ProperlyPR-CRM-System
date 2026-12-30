@@ -1,12 +1,13 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { leadEmails, leads, organizations } from "@/db/schema";
+import { leadEmails, leads, organizations, receivedEmails } from "@/db/schema";
 import { checkDraft, emailSentNote, type ComposeInfo, type EmailSent } from "@/lib/email";
+import { replySubject } from "@/lib/instantly-replies";
 import { isUuid } from "@/lib/lead-query";
 import { isSharedSenderAccount, SHARED_SENDER_EMAIL, SHARED_SENDER_NAME } from "@/lib/shared-sender";
 import { requireUser } from "./auth";
-import { DoNotCallError, DoNotEmailError, InvalidInputError, NotConfiguredError, NotFoundError } from "./errors";
-import { buildMessage, InvalidAddressError, toBase64Url } from "./email-message";
+import { DoNotCallError, DoNotEmailError, ForbiddenError, InvalidInputError, NotConfiguredError, NotFoundError } from "./errors";
+import { buildMessage, InvalidAddressError, isPlainAddress, toBase64Url } from "./email-message";
 import {
   forgetSharedMailbox,
   GmailNotConnectedError,
@@ -19,7 +20,7 @@ import {
 import { currentGoogleClient, GOOGLE_NOT_CONFIGURED_MESSAGE, GoogleApiError, type GoogleClient } from "./google-api";
 import { canEditLead } from "./lead-access";
 import { applyLeadChangeInTx, publishAppliedChange, type Tx } from "./leads";
-import { assertAddressNotUnsubscribed, assertEmailAllowed, emailKey } from "./outreach";
+import { assertAddressEmailable, assertAddressNotUnsubscribed, assertEmailAllowed, emailKey } from "./outreach";
 
 /**
  * Email from the lead record (unit 2.10; docs/done/email.md rules 1, 3 and
@@ -44,8 +45,10 @@ import { assertAddressNotUnsubscribed, assertEmailAllowed, emailKey } from "./ou
  *     change); `assertEmailAllowed` (do not call, outreach paused, Trash,
  *     do not email, Email allowed = No) and `assertAddressNotUnsubscribed`
  *     (the address unsubscribed on another lead: the conservative reading of
- *     rule 3); the `email_sent` timeline row (status, rep and do-not-call
- *     untouched); then Gmail's `users.messages.send`; then `lead_emails` with
+ *     rule 3), or for a Reply (unit 5.4, to an address that need not be this
+ *     lead's) `assertAddressEmailable` instead: every lead with that address
+ *     must be emailable too (all-features.md rule 2); the `email_sent`
+ *     timeline row (status, rep and do-not-call untouched); then Gmail's `users.messages.send`; then `lead_emails` with
  *     Gmail's message and thread ids. If Gmail refuses, the transaction rolls
  *     back and nothing is recorded. Gmail is asked with the lead locked, so it
  *     can't be marked do not call or do not email between the check and the
@@ -90,34 +93,84 @@ async function readLead(reader: Database | Tx, leadId: string, lock: boolean): P
 }
 
 const NO_EMAIL_MESSAGE = "This lead has no working email. Add one on the record first.";
+const REPLY_GONE_MESSAGE = "That email is no longer on this lead's timeline.";
 
-/** What the compose panel shows when it opens: from, to, whether connected, and why the server would refuse. */
-export async function getEmailComposeInfo(leadId: string): Promise<ComposeInfo> {
+/** Unit 5.4: the email being answered, and where the reply goes. */
+interface ReplyTarget {
+  receivedId: string;
+  /** The sender's Reply-To if it had one, else its From. */
+  toEmail: string;
+  toName: string | null;
+  subject: string;
+  threadId: string;
+  rfcMessageId: string | null;
+  references: string | null;
+}
+
+/**
+ * Unit 5.4 (docs/done/email-replies.md rule 5): an email this lead sent to
+ * the shared mailbox, to answer from the CRM. Only an email on this lead's
+ * own timeline; anything else is "not found".
+ */
+async function readReplyTarget(reader: Database | Tx, leadId: string, receivedId: unknown): Promise<ReplyTarget> {
+  if (typeof receivedId !== "string" || !isUuid(receivedId)) throw new NotFoundError(REPLY_GONE_MESSAGE);
+  const [row] = await reader
+    .select()
+    .from(receivedEmails)
+    .where(and(eq(receivedEmails.id, receivedId), eq(receivedEmails.leadId, leadId)))
+    .limit(1);
+  if (!row) throw new NotFoundError(REPLY_GONE_MESSAGE);
+  const toEmail = (row.replyToEmail ?? row.fromEmail).trim().toLowerCase();
+  if (!isPlainAddress(toEmail)) throw new InvalidInputError("The sender's address can't be answered from the CRM. Reply from Gmail instead.");
+  return {
+    receivedId: row.id,
+    toEmail,
+    toName: row.replyToEmail ? null : row.fromName,
+    subject: row.subject,
+    threadId: row.gmailThreadId,
+    rfcMessageId: row.rfcMessageId,
+    references: row.references,
+  };
+}
+
+/**
+ * What the compose panel shows when it opens: from, to, whether connected,
+ * and why the server would refuse. With `replyTo` (unit 5.4, a received
+ * email's id): To is that email's sender and the subject "Re: …"; the same
+ * checks apply, to the sender's address.
+ */
+export async function getEmailComposeInfo(leadId: string, replyTo?: unknown): Promise<ComposeInfo> {
   const user = await requireUser();
   if (typeof leadId !== "string" || !isUuid(leadId)) throw new NotFoundError();
   const db = await getDb();
   const row = await readLead(db, leadId, false);
   if (!row || row.deletedAt || row.orgDeletedAt || !canEditLead(user, row.assignedRepId)) throw new NotFoundError();
-  const toEmail = row.workingEmail?.trim() ?? "";
+  const reply = replyTo == null ? null : await readReplyTarget(db, leadId, replyTo);
+  const toEmail = reply ? reply.toEmail : (row.workingEmail?.trim() ?? "");
   if (!toEmail) throw new InvalidInputError(NO_EMAIL_MESSAGE);
   let blocked: string | null = null;
   try {
     await assertEmailAllowed(db, leadId);
-    await assertAddressNotUnsubscribed(db, toEmail);
+    // A reply may go to an address that isn't this lead's own: every lead with it counts.
+    if (reply) await assertAddressEmailable(db, toEmail);
+    else await assertAddressNotUnsubscribed(db, toEmail);
   } catch (error) {
-    if (error instanceof DoNotCallError || error instanceof DoNotEmailError) blocked = error.message;
-    else throw error;
+    // ForbiddenError: a reply's address belongs to a lead in Trash (`assertAddressEmailable`, the dock's class).
+    if (error instanceof DoNotCallError || error instanceof DoNotEmailError || (reply && error instanceof ForbiddenError)) {
+      blocked = error.message;
+    } else throw error;
   }
   return {
     leadId,
     organizationName: row.organizationName,
-    toName: row.personName?.trim() || null,
+    toName: reply ? reply.toName : row.personName?.trim() || null,
     toEmail,
     fromName: SHARED_SENDER_NAME,
     fromEmail: SHARED_SENDER_EMAIL,
     connected: await hasSharedMailbox(db),
     canConnect: isSharedSenderAccount(user.email),
     blocked,
+    ...(reply ? { reply: { receivedId: reply.receivedId, subject: replySubject(reply.subject) } } : {}),
   };
 }
 
@@ -134,18 +187,20 @@ export async function sendThroughGmail(
   access: SharedAccess,
   raw: string,
   now: () => number,
+  /** Unit 5.4: a reply goes into the Gmail thread of the email it answers. */
+  threadId: string | null = null,
 ): Promise<{ id: string; threadId: string | null; mailboxId: string }> {
   // The row whose token actually sent it (after a retry, possibly a reconnected one): `mailboxId` in
   // the answer, so "last email" on Settings is marked on that row.
   let mailboxId = access.mailboxId;
   try {
     try {
-      return { ...(await client.sendMessage(access.token, raw)), mailboxId };
+      return { ...(await client.sendMessage(access.token, raw, threadId)), mailboxId };
     } catch (error) {
       if (!(error instanceof GoogleApiError) || error.kind !== "unauthorized") throw error;
       const fresh = await sharedAccessToken(reader, client, { force: true, now: now() });
       mailboxId = fresh.mailboxId;
-      return { ...(await client.sendMessage(fresh.token, raw)), mailboxId };
+      return { ...(await client.sendMessage(fresh.token, raw, threadId)), mailboxId };
     }
   } catch (error) {
     if (error instanceof GoogleApiError && ["unauthorized", "invalid_grant", "insufficient_scope"].includes(error.kind)) {
@@ -194,7 +249,20 @@ export async function rethrowFailedSend(db: Database, error: unknown): Promise<n
  * GmailNotConnectedError, GmailReconnectError, NotConfiguredError or
  * GoogleApiError; in every one of those cases nothing was sent.
  */
-export async function sendLeadEmail(leadId: string, draft: { subject?: unknown; body?: unknown }, deps: Deps = {}): Promise<EmailSent> {
+export async function sendLeadEmail(
+  leadId: string,
+  draft: { subject?: unknown; body?: unknown },
+  deps: Deps & {
+    /**
+     * Unit 5.4 (docs/done/email-replies.md rule 5): the id of an email on this
+     * lead's timeline that this answers. To is its sender (its Reply-To if it
+     * had one); the message carries `In-Reply-To` and `References` and goes
+     * into the same Gmail thread. Every check below is the same, applied to
+     * that address.
+     */
+    replyTo?: unknown;
+  } = {},
+): Promise<EmailSent> {
   const user = await requireUser();
   if (typeof leadId !== "string" || !isUuid(leadId)) throw new NotFoundError();
   const checked = checkDraft(draft ?? {});
@@ -204,13 +272,16 @@ export async function sendLeadEmail(leadId: string, draft: { subject?: unknown; 
   if (!client) throw new NotConfiguredError(GOOGLE_NOT_CONFIGURED_MESSAGE);
   const now = deps.now ?? Date.now;
   const db = await getDb();
+  const replying = deps.replyTo != null;
 
   // 2. A first look, so a lead that may not be emailed costs no Google call at all.
   const seen = await readLead(db, leadId, false);
   if (!seen || seen.deletedAt || seen.orgDeletedAt || !canEditLead(user, seen.assignedRepId)) throw new NotFoundError();
   await assertEmailAllowed(db, leadId);
-  if (!emailKey(seen.workingEmail)) throw new InvalidInputError(NO_EMAIL_MESSAGE);
-  await assertAddressNotUnsubscribed(db, seen.workingEmail!);
+  const firstTo = replying ? (await readReplyTarget(db, leadId, deps.replyTo)).toEmail : seen.workingEmail;
+  if (!emailKey(firstTo)) throw new InvalidInputError(NO_EMAIL_MESSAGE);
+  if (replying) await assertAddressEmailable(db, firstTo!);
+  else await assertAddressNotUnsubscribed(db, firstTo!);
   if (!(await hasSharedMailbox(db))) throw new GmailNotConnectedError();
 
   // 3. The access token, outside the transaction (a refresh is a Google call).
@@ -223,19 +294,28 @@ export async function sendLeadEmail(leadId: string, draft: { subject?: unknown; 
       const row = await readLead(tx, leadId, true);
       if (!row || row.deletedAt || row.orgDeletedAt || !canEditLead(user, row.assignedRepId)) throw new NotFoundError();
       await assertEmailAllowed(tx, leadId);
-      const toEmail = row.workingEmail?.trim() ?? "";
+      const reply = replying ? await readReplyTarget(tx, leadId, deps.replyTo) : null;
+      const toEmail = reply ? reply.toEmail : (row.workingEmail?.trim() ?? "");
       if (!toEmail) throw new InvalidInputError(NO_EMAIL_MESSAGE);
-      await assertAddressNotUnsubscribed(tx, toEmail);
+      // Unit 5.4: a reply's address may belong to other leads; any of them that may not be emailed refuses it.
+      if (reply) await assertAddressEmailable(tx, toEmail);
+      else await assertAddressNotUnsubscribed(tx, toEmail);
 
       let raw: string;
       try {
         raw = toBase64Url(
           buildMessage({
-            toName: row.personName?.trim() || null,
+            toName: reply ? reply.toName : row.personName?.trim() || null,
             toEmail,
             subject,
             body,
             date: new Date(now()),
+            ...(reply
+              ? {
+                  inReplyTo: reply.rfcMessageId,
+                  references: [reply.references, reply.rfcMessageId].filter(Boolean).join(" ") || null,
+                }
+              : {}),
           }),
         );
       } catch (error) {
@@ -256,7 +336,7 @@ export async function sendLeadEmail(leadId: string, draft: { subject?: unknown; 
         },
       }));
 
-      const sent = await sendThroughGmail(tx, client, access, raw, now);
+      const sent = await sendThroughGmail(tx, client, access, raw, now, reply?.threadId ?? null);
 
       const sentAt = new Date(now());
       await tx.insert(leadEmails).values({

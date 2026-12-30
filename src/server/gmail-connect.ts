@@ -3,12 +3,15 @@ import { eq } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
 import { ALLOWED_EMAIL_DOMAIN, sharedMailbox } from "@/db/schema";
 import {
+  GMAIL_READ_SCOPE,
   GMAIL_SEND_SCOPE,
+  hasScope,
   NOT_CONNECTED_MESSAGE,
   safeReturnPath,
   type GmailConnectResult,
   type SharedMailboxView,
 } from "@/lib/email";
+import { loadInboxReadView } from "./mailbox-sync";
 import {
   isSharedSenderAccount,
   SHARED_SENDER_EMAIL,
@@ -38,8 +41,8 @@ import { decryptToken, encryptToken, TokenDecryptError } from "./token-crypto";
  * The sign-in itself is unchanged (Auth.js, Google, `openid email profile`,
  * no stored tokens). Someone signed in to the CRM as hunza.k@properlypr.com
  * presses "Connect" on Settings (or in the compose panel), which sends the
- * browser to `/api/gmail/connect`; that asks Google for one more scope,
- * `gmail.send`, with incremental authorization (`include_granted_scopes`),
+ * browser to `/api/gmail/connect`; that asks Google for `gmail.send` and
+ * (unit 5.4) `gmail.readonly`, with incremental authorization (`include_granted_scopes`),
  * `access_type=offline` (a refresh token) and PKCE; Google shows its consent
  * screen. Google returns to the sign-in's own redirect URI
  * (`/api/auth/callback/google`, so nothing new is registered in Google
@@ -58,7 +61,9 @@ import { decryptToken, encryptToken, TokenDecryptError } from "./token-crypto";
  * hunza.k@properlypr.com, verified, in the properlypr.com Workspace. Any other
  * Google account is refused (`wrong_account`), its grant revoked at once, and
  * nothing is stored. Without the `gmail.send` scope or a refresh token,
- * nothing is stored either.
+ * nothing is stored either. Without `gmail.readonly` (unticked on Google's
+ * screen) the connection is stored and sends, but the inbox isn't read
+ * (`connected_no_read`; Settings says reading needs a reconnect).
  *
  * The refresh token (and the current access token) are stored encrypted in
  * `shared_mailbox` (src/server/token-crypto.ts, bound to `TOKEN_CONTEXT`),
@@ -89,8 +94,12 @@ export const TOKEN_CONTEXT = `shared-mailbox:${SHARED_SENDER_EMAIL}`;
 /** Refresh a little early, so a token doesn't expire on its way to Gmail. */
 const EXPIRY_MARGIN_MS = 60_000;
 
-/** What the CRM asks Google for: who it is (to check the account) and sending. Nothing else. */
-export const GMAIL_CONNECT_SCOPES = ["openid", "email", GMAIL_SEND_SCOPE];
+/**
+ * What the CRM asks Google for: who it is (to check the account), sending,
+ * and (unit 5.4, docs/done/email-replies.md rule 1) reading, on the same one
+ * connection. Read only: nothing in the mailbox can be changed with these.
+ */
+export const GMAIL_CONNECT_SCOPES = ["openid", "email", GMAIL_SEND_SCOPE, GMAIL_READ_SCOPE];
 
 /** The shared mailbox isn't connected: nobody can send (rule 3). */
 export class GmailNotConnectedError extends Error {
@@ -293,7 +302,8 @@ export async function finishGmailConnect(
     return back("failed");
   }
   publishMailboxChanged({ connected: true });
-  return back("connected");
+  // Unit 5.4 (rule 1): without the read permission it still sends; Settings says reading needs a reconnect.
+  return back(hasScope(grant.scope, GMAIL_READ_SCOPE) ? "connected" : "connected_no_read");
 }
 
 /** Whether the shared mailbox is connected. Can't tell: says it is (leave the grant alone rather than risk it). */
@@ -320,6 +330,7 @@ export async function getSharedMailbox(): Promise<SharedMailboxView> {
     connectedAt: row?.connectedAt.toISOString() ?? null,
     lastSentAt: row?.lastSentAt?.toISOString() ?? null,
     canConnect: isSharedSenderAccount(user.email),
+    reading: await loadInboxReadView(db, { configured: currentGoogleClient() !== null }),
   };
 }
 

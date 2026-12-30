@@ -7,6 +7,15 @@ import { areTestRoutesEnabled } from "./test-routes";
  * and Gmail's `users.messages.send`
  * (https://developers.google.com/gmail/api/reference/rest/v1/users.messages/send).
  *
+ * Unit 5.4 adds reading, with the `gmail.readonly` scope and only these GET
+ * requests (nothing here can change the mailbox): `users.getProfile` (the
+ * current history id), `users.history.list` (what arrived since a history id;
+ * 404 when it is too old, https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.history/list),
+ * `users.messages.list` (a bounded search, for the first read and after a
+ * 404) and `users.messages.get` (`metadata` with named headers to decide,
+ * `full` only for a message the CRM keeps). Sending can name a `threadId`, so
+ * a reply from the CRM stays in the lead's Gmail thread.
+ *
  * - The OAuth client is the sign-in's own (`GOOGLE_CLIENT_ID`,
  *   `GOOGLE_CLIENT_SECRET`); the redirect URI is the sign-in's too
  *   (`<AUTH_URL>/api/auth/callback/google`), where src/app/api/auth's route
@@ -82,6 +91,8 @@ export function googleConfig(env: Env = process.env): GoogleConfig | null {
  * - `client`: Google refused the CRM's client id or secret.
  * - `rejected`: Google refused the request itself (its message says why).
  * - `rate_limited`, `server`, `network`, `timeout`: try again later.
+ * - `not_found` (unit 5.4, reading): the history id is too old, or the
+ *   message is gone.
  */
 export type GoogleErrorKind =
   | "invalid_grant"
@@ -92,7 +103,8 @@ export type GoogleErrorKind =
   | "rate_limited"
   | "server"
   | "network"
-  | "timeout";
+  | "timeout"
+  | "not_found";
 
 /** A Google request failed. The message is safe to show to people. */
 export class GoogleApiError extends Error {
@@ -141,16 +153,66 @@ export interface AuthorizeParams {
   hostedDomain: string;
 }
 
+/** A message as Gmail's lists name it. */
+export interface GmailMessageRef {
+  id: string;
+  threadId: string;
+}
+
+/** One MIME part of a Gmail message (`users.messages.get`). */
+export interface GmailPart {
+  mimeType: string;
+  filename: string;
+  headers: { name: string; value: string }[];
+  /** base64url `data` when the part's content is inline; `attachmentId` when it isn't (never fetched). */
+  body: { size: number; data: string | null; attachmentId: string | null };
+  parts: GmailPart[];
+}
+
+/** A Gmail message (`users.messages.get`, `metadata` or `full`). */
+export interface GmailMessage {
+  id: string;
+  threadId: string;
+  labelIds: string[];
+  snippet: string;
+  /** Milliseconds since the epoch, when Gmail received it. */
+  internalDate: number | null;
+  sizeEstimate: number | null;
+  payload: GmailPart;
+}
+
+/** What arrived after a history id, in history order (`users.history.list`, `messageAdded`). */
+export interface GmailHistoryPage {
+  records: { id: string; messages: GmailMessageRef[] }[];
+  nextPageToken: string | null;
+  /** The mailbox's current history id. */
+  historyId: string;
+}
+
 export interface GoogleClient {
   readonly clientId: string;
   /** Where to send the browser to ask for the permission. */
   authorizeUrl(params: AuthorizeParams): string;
   exchangeCode(input: { code: string; redirectUri: string; codeVerifier: string }): Promise<TokenGrant>;
   refresh(refreshToken: string): Promise<TokenGrant>;
-  /** Gmail `users.messages.send` for the token's own account; `raw` is base64url. */
-  sendMessage(accessToken: string, raw: string): Promise<{ id: string; threadId: string | null }>;
+  /**
+   * Gmail `users.messages.send` for the token's own account; `raw` is
+   * base64url. `threadId` (unit 5.4): send it into that thread (a reply).
+   */
+  sendMessage(accessToken: string, raw: string, threadId?: string | null): Promise<{ id: string; threadId: string | null }>;
   /** Revokes the grant behind a refresh or access token. */
   revoke(token: string): Promise<void>;
+  /** Unit 5.4: `users.getProfile` (the address and the current history id). */
+  getProfile(accessToken: string): Promise<{ emailAddress: string; historyId: string }>;
+  /** Unit 5.4: `users.history.list` of `messageAdded` after `startHistoryId`. Throws `not_found` when it is too old. */
+  listHistory(accessToken: string, input: { startHistoryId: string; pageToken?: string | null }): Promise<GmailHistoryPage>;
+  /** Unit 5.4: `users.messages.list` with a search query, newest first. */
+  listMessages(
+    accessToken: string,
+    input: { q: string; maxResults: number; pageToken?: string | null },
+  ): Promise<{ messages: GmailMessageRef[]; nextPageToken: string | null }>;
+  /** Unit 5.4: `users.messages.get`; `metadata` returns only `metadataHeaders`, `full` the parts too. */
+  getMessage(accessToken: string, id: string, input: { format: "metadata" | "full"; metadataHeaders?: string[] }): Promise<GmailMessage>;
 }
 
 /** The ID token's claims, read without checking its signature (see `checkIdClaims`). Null when it isn't one. */
@@ -279,11 +341,11 @@ export function createGoogleClient(config: GoogleConfig, fetchImpl: FetchLike = 
       return token({ grant_type: "refresh_token", refresh_token: refreshToken });
     },
 
-    async sendMessage(accessToken, raw) {
+    async sendMessage(accessToken, raw, threadId) {
       const response = await call(`${config.gmailUrl}/users/me/messages/send`, {
         method: "POST",
         headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ raw }),
+        body: JSON.stringify(threadId ? { raw, threadId } : { raw }),
       });
       const body = await readBody(response);
       if (!response.ok) {
@@ -316,6 +378,115 @@ export function createGoogleClient(config: GoogleConfig, fetchImpl: FetchLike = 
         throw new GoogleApiError(response.status >= 500 ? "server" : "rejected", `Google didn't confirm the revoke (HTTP ${response.status}).`, response.status);
       }
     },
+
+    async getProfile(accessToken) {
+      const body = await read(accessToken, "users/me/profile", new URLSearchParams());
+      const historyId = idText(body.historyId);
+      if (!historyId) throw new GoogleApiError("server", "Gmail's answer had no history id.");
+      return { emailAddress: typeof body.emailAddress === "string" ? body.emailAddress : "", historyId };
+    },
+
+    async listHistory(accessToken, { startHistoryId, pageToken }) {
+      const params = new URLSearchParams({ startHistoryId, historyTypes: "messageAdded", maxResults: "500" });
+      if (pageToken) params.set("pageToken", pageToken);
+      const body = await read(accessToken, "users/me/history", params);
+      const records = (Array.isArray(body.history) ? body.history : []).flatMap((record: unknown) => {
+        const r = (record && typeof record === "object" ? record : {}) as Record<string, unknown>;
+        const id = idText(r.id);
+        if (!id) return [];
+        const added = Array.isArray(r.messagesAdded) ? r.messagesAdded : [];
+        const messages = added.flatMap((a: unknown) => {
+          const m = ((a && typeof a === "object" ? (a as Record<string, unknown>).message : null) ?? {}) as Record<string, unknown>;
+          return typeof m.id === "string" && m.id ? [{ id: m.id, threadId: typeof m.threadId === "string" ? m.threadId : m.id }] : [];
+        });
+        return [{ id, messages }];
+      });
+      const historyId = idText(body.historyId);
+      if (!historyId) throw new GoogleApiError("server", "Gmail's answer had no history id.");
+      return { records, nextPageToken: typeof body.nextPageToken === "string" && body.nextPageToken ? body.nextPageToken : null, historyId };
+    },
+
+    async listMessages(accessToken, { q, maxResults, pageToken }) {
+      const params = new URLSearchParams({ q, maxResults: String(maxResults) });
+      if (pageToken) params.set("pageToken", pageToken);
+      const body = await read(accessToken, "users/me/messages", params);
+      const messages = (Array.isArray(body.messages) ? body.messages : []).flatMap((m: unknown) => {
+        const r = (m && typeof m === "object" ? m : {}) as Record<string, unknown>;
+        return typeof r.id === "string" && r.id ? [{ id: r.id, threadId: typeof r.threadId === "string" ? r.threadId : r.id }] : [];
+      });
+      return { messages, nextPageToken: typeof body.nextPageToken === "string" && body.nextPageToken ? body.nextPageToken : null };
+    },
+
+    async getMessage(accessToken, id, { format, metadataHeaders = [] }) {
+      const params = new URLSearchParams({ format });
+      if (format === "metadata") for (const header of metadataHeaders) params.append("metadataHeaders", header);
+      const body = await read(accessToken, `users/me/messages/${encodeURIComponent(id)}`, params);
+      return readGmailMessage(body, id);
+    },
+  };
+
+  /** A Gmail GET (reading only, unit 5.4), with the read's own error kinds. */
+  async function read(accessToken: string, path: string, params: URLSearchParams): Promise<Record<string, unknown>> {
+    const query = params.toString();
+    const response = await call(`${config.gmailUrl}/${path}${query ? `?${query}` : ""}`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
+    });
+    const body = await readBody(response);
+    if (response.ok) return body;
+    const details = JSON.stringify(body).toLowerCase();
+    if (response.status === 401) throw new GoogleApiError("unauthorized", "Gmail didn't accept the CRM's permission.", 401);
+    if (response.status === 403 && /insufficient|scope/.test(details)) {
+      throw new GoogleApiError("insufficient_scope", "The CRM's permission doesn't cover reading the mailbox.", 403);
+    }
+    if (response.status === 429 || (response.status === 403 && /ratelimit|rate limit|quota|limit exceeded/.test(details))) {
+      throw new GoogleApiError("rate_limited", "Gmail's reading limit was reached. The CRM tries again in a minute.", response.status);
+    }
+    if (response.status === 404) throw new GoogleApiError("not_found", "Gmail no longer has that.", 404);
+    if (response.status >= 500) throw new GoogleApiError("server", "Gmail had a problem. The CRM tries again in a minute.", response.status);
+    throw new GoogleApiError("rejected", `Gmail refused the read (HTTP ${response.status}).`, response.status);
+  }
+}
+
+/** Gmail's ids (history ids are uint64, sent as strings; numbers accepted too). */
+function idText(value: unknown): string | null {
+  if (typeof value === "string" && /^[0-9A-Za-z_-]{1,64}$/.test(value)) return value;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return String(value);
+  return null;
+}
+
+function readPart(value: unknown, depth = 0): GmailPart {
+  const p = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const body = (p.body && typeof p.body === "object" ? p.body : {}) as Record<string, unknown>;
+  const headers = (Array.isArray(p.headers) ? p.headers : []).flatMap((h: unknown) => {
+    const r = (h && typeof h === "object" ? h : {}) as Record<string, unknown>;
+    return typeof r.name === "string" && typeof r.value === "string" ? [{ name: r.name, value: r.value }] : [];
+  });
+  return {
+    mimeType: typeof p.mimeType === "string" ? p.mimeType.toLowerCase() : "",
+    filename: typeof p.filename === "string" ? p.filename : "",
+    headers,
+    body: {
+      size: typeof body.size === "number" ? body.size : 0,
+      data: typeof body.data === "string" && body.data ? body.data : null,
+      attachmentId: typeof body.attachmentId === "string" && body.attachmentId ? body.attachmentId : null,
+    },
+    // A message nests parts a few levels deep at most; a hostile one can't make this recurse forever.
+    parts: depth < 12 && Array.isArray(p.parts) ? p.parts.slice(0, 100).map((x: unknown) => readPart(x, depth + 1)) : [],
+  };
+}
+
+/** A `users.messages.get` answer as the CRM reads it. */
+export function readGmailMessage(body: Record<string, unknown>, fallbackId: string): GmailMessage {
+  const internal = typeof body.internalDate === "string" ? Number(body.internalDate) : typeof body.internalDate === "number" ? body.internalDate : NaN;
+  return {
+    id: typeof body.id === "string" && body.id ? body.id : fallbackId,
+    threadId: typeof body.threadId === "string" && body.threadId ? body.threadId : fallbackId,
+    labelIds: Array.isArray(body.labelIds) ? body.labelIds.filter((l): l is string => typeof l === "string") : [],
+    snippet: typeof body.snippet === "string" ? body.snippet : "",
+    internalDate: Number.isFinite(internal) ? internal : null,
+    sizeEstimate: typeof body.sizeEstimate === "number" ? body.sizeEstimate : null,
+    payload: readPart(body.payload),
   };
 }
 

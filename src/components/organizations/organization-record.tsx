@@ -19,6 +19,7 @@ import {
 } from "@/components/leads/lead-record-parts";
 import { CallButton } from "@/components/leads/click-to-call";
 import { EmailButton } from "@/components/email/email-button";
+import { replyToEmailAction } from "@/components/email/reply-button";
 import { LeadClocks } from "@/components/time/two-zone";
 import { DoNotEmailValue } from "@/components/leads/do-not-email";
 import { InstantlyCampaignValue } from "@/components/leads/instantly-campaign";
@@ -273,7 +274,7 @@ function ReadyRecord({
                 <LeadTimeline
                   entries={lead.timeline}
                   headingId="record-timeline-title"
-                  entryAction={(entry) => callBackAction(lead, entry)}
+                  entryAction={(entry) => callBackAction(lead, entry) ?? replyToEmailAction(lead, entry)}
                 />
               </section>
             </>

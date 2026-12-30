@@ -34,7 +34,20 @@ export type ReviewReason =
    * Instantly campaigns after its retries. Admins only, Trash included; a
    * later successful removal (Retry) resolves it.
    */
-  | "removal_failed";
+  | "removal_failed"
+  /**
+   * Unit 5.4: an email in the shared mailbox (hunza.k@properlypr.com) from an
+   * address on no lead, or on several, outside a thread the CRM started. No
+   * lead, so admins only; they attach it to a lead (which links its thread)
+   * or dismiss it.
+   */
+  | "email_unmatched"
+  /**
+   * Unit 5.4: an email in the shared mailbox the inbox poll failed to store on
+   * three runs, set aside so reading goes on. No lead, so admins only; they
+   * deal with it in Gmail and mark it resolved.
+   */
+  | "email_set_aside";
 
 /** What happens to one row of the file. */
 export type ImportRowAction =
@@ -207,6 +220,26 @@ export interface ReviewItemView {
    * is never named to a rep.
    */
   dncMark?: DncMarkView;
+  /** Unit 5.4, `email_unmatched`: the email, and the leads whose address it came from (admins only). */
+  email?: EmailReviewView | null;
+}
+
+/** An email on Review (unit 5.4): who sent it, what it says, and the leads with that address. */
+export interface EmailReviewView {
+  receivedId: string;
+  fromName: string | null;
+  fromEmail: string;
+  replyToEmail: string | null;
+  subject: string;
+  /** ISO instant. */
+  receivedAt: string;
+  /** The first 300 characters of its own words. */
+  snippet: string;
+  attachmentNames: string[];
+  gmailMessageId: string;
+  gmailThreadId: string;
+  /** Leads outside Trash with the sender's (or Reply-To) address, when there are several. */
+  candidates: { leadId: string; organizationName: string; assignedRepName: string | null }[];
 }
 
 /** The do-not-call lead behind a propagated `dnc_phone` item (units 2.4b and 2.4d). */
@@ -310,6 +343,8 @@ export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
   multi_match_call: "Calls that matched several leads",
   email_bounced: "Emails that bounced",
   instantly_unmatched: "Instantly emails that matched no lead",
+  email_unmatched: "Emails that matched no lead",
+  email_set_aside: "Emails the CRM couldn't store",
 };
 
 /** What the person should do about each kind of item. */
@@ -335,4 +370,8 @@ export const REVIEW_REASON_HINTS: Record<ReviewReason, string> = {
     "Instantly couldn't deliver a campaign email to this address. Fix the email on the organization's record, then mark it resolved. Nothing else was changed.",
   instantly_unmatched:
     "Instantly reported an email event for an address that isn't the working or published email of any lead outside Trash. Add the address to the right organization, then mark it resolved.",
+  email_unmatched:
+    "Emails that arrived in hunza.k@properlypr.com from an address that is on no lead, or on several, outside a thread the CRM started. Attach each to its lead (later emails in the same thread then go there by themselves), or dismiss it. Only admins see these.",
+  email_set_aside:
+    "Emails in hunza.k@properlypr.com that the CRM tried to store three times and couldn't, so it set them aside and went on reading the inbox. They are not on any lead. Find each in Gmail (by sender, subject and date), deal with it by hand, then mark it resolved. Only admins see these.",
 };

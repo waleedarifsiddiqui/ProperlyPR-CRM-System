@@ -4,6 +4,7 @@ import { refresh } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import type { ActionResult } from "@/lib/lead-types";
 import { attachCallToLead, markCallWrongNumber, type AttachCallResult } from "@/server/call-review";
+import { attachEmailToLead, type AttachEmailResult } from "@/server/email-replies";
 import { ConflictError, isExpectedError, NotFoundError } from "@/server/errors";
 import { resolveReviewItem } from "@/server/review";
 
@@ -39,6 +40,14 @@ export async function attachCallAction(itemId: string, leadId: string): Promise<
 
 export async function wrongNumberCallAction(itemId: string): Promise<ActionResult<{ itemId: string }>> {
   return run("Marking a call as a wrong number", () => markCallWrongNumber(itemId));
+}
+
+/**
+ * Attaching an email that matched no lead to a lead (unit 5.4). Admins only:
+ * `attachEmailToLead` (src/server/email-replies.ts) checks.
+ */
+export async function attachEmailAction(itemId: string, leadId: string): Promise<ActionResult<AttachEmailResult>> {
+  return run("Attaching an email", () => attachEmailToLead(itemId, leadId));
 }
 
 async function run<T>(what: string, work: () => Promise<T>): Promise<ActionResult<T>> {

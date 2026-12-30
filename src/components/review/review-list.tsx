@@ -18,6 +18,7 @@ import { useLocalChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { CallReviewItem, type RunReviewAction } from "./call-review-item";
+import { EmailReviewItem } from "./email-review-item";
 
 /**
  * Review's list: unresolved items grouped by reason. The organization's name
@@ -52,6 +53,10 @@ export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: nu
 
   const resolve = (item: ReviewItemView) =>
     run(item, () => resolveReviewItemAction(item.id), () => `Marked ${item.organizationName ?? "the item"} resolved.`);
+
+  // Unit 5.4: dismissing an email that matched no lead is resolving its item (the server clears its text).
+  const dismissEmail = (item: ReviewItemView) =>
+    run(item, () => resolveReviewItemAction(item.id), () => "Dismissed the email. Its text is deleted from the CRM.");
 
   // Unit 2.3c: a lead whose phone is a do-not-call lead's number can be
   // marked do not call itself, which also resolves its item (on the server).
@@ -92,7 +97,16 @@ export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: nu
             <p className="mt-0.5 max-w-[65ch] text-sm text-copy">{REVIEW_REASON_HINTS[group.reason]}</p>
             <ul className="mt-3 divide-y divide-ruling overflow-hidden rounded-panel bg-sheet">
               {items.map((item) =>
-                item.call ? (
+                item.email ? (
+                  <EmailReviewItem
+                    key={item.id}
+                    item={item}
+                    email={item.email}
+                    busy={busy === item.id}
+                    run={run}
+                    onResolve={() => dismissEmail(item)}
+                  />
+                ) : item.call ? (
                   <CallReviewItem
                     key={item.id}
                     item={item}
@@ -213,9 +227,29 @@ function describe(item: ReviewItemView): string {
           : " The row says do not call; the same organization was marked do not call.";
       return `${errors.join(". ")}.${dnc}`;
     }
+    case "email_set_aside":
+      return describeSetAside(d);
     default:
       return typeof d.note === "string" ? d.note : "";
   }
+}
+
+/**
+ * Unit 5.4, `email_set_aside`: the email the inbox poll couldn't store, named
+ * so an admin can find it in Gmail (sender, subject and date when its headers
+ * could be read; always the Gmail id and what went wrong).
+ */
+function describeSetAside(d: Record<string, unknown>): string {
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const from = text(d.fromEmail) ? (text(d.fromName) ? `${text(d.fromName)} <${text(d.fromEmail)}>` : text(d.fromEmail)) : null;
+  const received = text(d.receivedAt);
+  const parts = [
+    from ? `From ${from}` : "Its sender couldn't be read",
+    text(d.subject) ? `subject '${text(d.subject)}'` : null,
+    received ? `received ${formatEasternMoment(received)}` : null,
+  ].filter(Boolean);
+  const tries = Number(d.failures ?? 3);
+  return `${parts.join(", ")}. Gmail id ${text(d.gmailMessageId) ?? "unknown"}. Storing it failed ${tries} times (${text(d.error) ?? "unknown error"}), so the CRM set it aside and went on reading. Find it in Gmail, deal with it by hand, then mark this resolved.`;
 }
 
 /**
@@ -325,7 +359,11 @@ function ReviewRow({
           ? "A JustCall call"
           : item.reason === "instantly_unmatched"
             ? `Instantly email to ${typeof d.email === "string" ? d.email : "an unknown address"}`
-            : "Row without an organization name");
+            : item.reason === "email_unmatched"
+              ? `Email from ${typeof d.fromEmail === "string" ? d.fromEmail : "an unknown address"}`
+              : item.reason === "email_set_aside"
+                ? `Email the CRM couldn't store${typeof d.fromEmail === "string" ? `, from ${d.fromEmail}` : ""}`
+                : "Row without an organization name");
   return (
     <li data-review-item={item.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0">

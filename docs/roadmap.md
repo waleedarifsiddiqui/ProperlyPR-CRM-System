@@ -93,11 +93,9 @@ Order: 2.11, then 2.12, 2.13 and 2.14 (the dock, rules `docs/done/dock.md`), one
 | 5.1 | Emails due and Sales inbox | todo |
 | 5.2 | Email from the lead record with history, templates and snippets, sent from the rep's own Google Workspace mailbox through the Gmail API (user decision 2026-12-19: "Google Workspace for individual emails") | todo |
 | 5.3 | Twilio SMS from the lead record with history | todo |
-| 5.4 | Replies into the CRM (moved up 2026-12-24 after the user asked "would emails not arrive on the crm then?" and said "plan it"): read permission added to the 2.15 shared connection, the hunza.k@properlypr.com inbox polled every minute by the 3.2b timer ("go with polling"), replies matched by thread then by address, full text on the timeline with a bell notification, unmatched mail to Review for admins, Reply in the same thread; open/click tracking not included; rules in `docs/done/email-replies.md`; built right after 2.16 and before 3.2b (user 2026-12-30: "replies in the crm make that the next priority"); builds the in-app timer that 3.2b then reuses | todo |
+| 5.4 | Replies into the CRM (moved up 2026-12-24 after the user asked "would emails not arrive on the crm then?" and said "plan it"): read permission added to the 2.15 shared connection, the hunza.k@properlypr.com inbox polled every minute by the 3.2b timer ("go with polling"), replies matched by thread then by address, full text on the timeline with a bell notification, unmatched mail to Review for admins, Reply in the same thread; open/click tracking not included; rules in `docs/done/email-replies.md`; built right after 2.16 and before 3.2b (user 2026-12-30: "replies in the crm make that the next priority"); builds the in-app timer that 3.2b then reuses | done (FAIL, FAIL, then after the user's decision of 2026-12-31 (control characters stripped, a message that fails 3 runs is set aside with an admin Review item, reviewers' notes folded in) PASS WITH NOTES, 2026-12-31; migration 0027; hunza.k must reconnect once on Settings for the read permission) |
 | 5.5 | Sequences / cadences: automated email campaigns run in Instantly (phase 2b, user decision 2026-12-19), so this unit covers SMS and call-task cadences and the stop-on-reply rule across both; absorbs Nurture (~90-day follow-up); refused for do-not-call leads (done rules 2 and 5) | todo |
 | 5.6 | Meetings: Google Calendar sync and booking links; meetings on the record and Today | todo |
-| 5.7 | Codebase audit (user 2026-12-30: "do audit after the app is built end of phase 5"): a fresh reviewer audits security (sign-in, permissions, token handling, webhooks, secrets) and the choke points (lead writes, review items, removals, email sending, the scheduler) and test honesty; findings to the user as a ranked list, fixes planned as units | todo |
-| 5.8 | Design pass (user 2026-12-30: "per unit now and then a design pass once all is built"): with the `frontend-design` skill, review the whole app's visual system (typography, spacing, colour, empty states, phone layout) against a direction the user chooses, delivered as reviewed diffs; done rules to be approved first | todo |
 
 ## Phase 6: Platform
 
@@ -107,6 +105,15 @@ Order: 2.11, then 2.12, 2.13 and 2.14 (the dock, rules `docs/done/dock.md`), one
 | 6.2 | Outbound webhooks and a public API so N8N and other tools can react to CRM changes | todo |
 | 6.3 | Global audit log: who changed what, searchable by admins | todo |
 | 6.4 | Full data export (everything, not one list) | todo |
+
+## Phase 7: After launch (added 2026-12-31; user: "the audit and design pass take them out that is after everything is built and we can do that after people have been using it" and "put both of them at the end of the roadmap")
+
+Runs after phases 3 to 6 are built and the team has been using the app.
+
+| # | Unit | Status |
+| --- | --- | --- |
+| 7.1 | Codebase audit (was 5.7; user 2026-12-30: "do audit after the app is built"): a fresh reviewer audits security (sign-in, permissions, token handling, webhooks, secrets) and the choke points (lead writes, review items, removals, email sending, the scheduler) and test honesty; findings to the user as a ranked list, fixes planned as units | todo |
+| 7.2 | Design pass (was 5.8; user 2026-12-30: "per unit now and then a design pass once all is built"): with the `frontend-design` skill, review the whole app's visual system (typography, spacing, colour, empty states, phone layout) against a direction the user chooses, delivered as reviewed diffs; done rules to be approved first. The per-unit use of the skill from 3.7a on continues meanwhile | todo |
 
 ## Later
 

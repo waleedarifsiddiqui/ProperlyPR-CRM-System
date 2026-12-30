@@ -7,8 +7,9 @@ import { SHARED_SENDER_FROM } from "@/lib/shared-sender";
  *
  * Only what the compose panel has: From, To (the lead's working email, or
  * the dock's address), Subject, Date and the body. No attachments, no HTML,
- * no Reply-To, Cc, Bcc or other headers. Gmail adds the Message-ID and files
- * a copy in the sending mailbox's Sent folder.
+ * no Reply-To, Cc, Bcc or other headers, except a reply's `In-Reply-To` and
+ * `References` (unit 5.4). Gmail adds the Message-ID and files a copy in the
+ * sending mailbox's Sent folder.
  *
  * From is not an input (unit 2.15, docs/done/shared-sender.md rule 1): it is
  * always `ProperlyPR <hunza.k@properlypr.com>` (`SHARED_SENDER_FROM`),
@@ -28,6 +29,14 @@ export interface OutgoingEmail {
   body: string;
   /** For tests; defaults to now. */
   date?: Date;
+  /**
+   * Unit 5.4: answering a received email. Its `Message-ID` becomes
+   * `In-Reply-To`, and `References` its references plus that id (RFC 5322
+   * 3.6.4), so Gmail and the lead's mail program keep the thread together.
+   * Only `<…>` ids without spaces are written; anything else is dropped.
+   */
+  inReplyTo?: string | null;
+  references?: string | null;
 }
 
 /** Thrown when the To address can't go into a message (it isn't a plain email address). */
@@ -111,6 +120,20 @@ function base64Lines(text: string): string {
   return lines.join("\r\n");
 }
 
+/** `<id>` tokens only (no spaces, no control characters, no angle brackets inside), at most `max`, the last ones kept. */
+function idTokens(value: string | null | undefined, max: number): string[] {
+  if (!value) return [];
+  return (value.match(/<[\x21-\x3b\x3d\x3f-\x7e]{1,250}>/g) ?? []).slice(-max);
+}
+
+/** `In-Reply-To` and `References` for a reply (unit 5.4), folded at the spaces between ids. */
+function threadHeaders(email: OutgoingEmail): string[] {
+  const parent = idTokens(email.inReplyTo, 1)[0];
+  if (!parent) return [];
+  const refs = [...idTokens(email.references, 20).filter((id) => id !== parent), parent];
+  return [`In-Reply-To: ${parent}`, `References: ${refs.join("\r\n ")}`];
+}
+
 /** The whole message, CRLF line endings. */
 export function buildMessage(email: OutgoingEmail): string {
   const body = email.body.replace(/\r\n?/g, "\n").replace(/\n/g, "\r\n");
@@ -120,6 +143,7 @@ export function buildMessage(email: OutgoingEmail): string {
     `To: ${mailbox(email.toName, email.toEmail)}`,
     `Subject: ${headerText(email.subject)}`,
     `Date: ${rfc5322Date(email.date ?? new Date())}`,
+    ...threadHeaders(email),
     "MIME-Version: 1.0",
     'Content-Type: text/plain; charset="UTF-8"',
     "Content-Transfer-Encoding: base64",

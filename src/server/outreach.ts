@@ -1,9 +1,10 @@
-import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { leadStatusHistory, leads, organizations, reviewItems } from "@/db/schema";
+import { DOCK_REFUSALS } from "@/lib/dock";
 import { isUuid } from "@/lib/lead-query";
 import { DNC_PROPAGATION_SOURCE, outreachBlock, type DncPropagationCause, type OutreachBlock } from "@/lib/outreach";
-import { AddressUnsubscribedError, DoNotCallError, DoNotEmailError, NotFoundError, OutreachPausedError } from "./errors";
+import { AddressUnsubscribedError, DoNotCallError, DoNotEmailError, ForbiddenError, NotFoundError, OutreachPausedError } from "./errors";
 import type { Tx } from "./leads";
 import { insertReviewItemsInTx, labelActor, personActor } from "./notifications";
 import { queueOutreachRemovalsInTx } from "./outreach-removal-queue";
@@ -199,6 +200,52 @@ export async function unsubscribedAddresses(reader: Reader, emails: (string | nu
  */
 export async function assertAddressNotUnsubscribed(reader: Reader, email: string): Promise<void> {
   if ((await unsubscribedAddresses(reader, [email])).size) throw new AddressUnsubscribedError();
+}
+
+/**
+ * The guard for email to an address that need not be the lead's own (unit
+ * 5.4's Reply goes to the received email's Reply-To, else its From; done rule
+ * all-features.md 2). After `assertEmailAllowed` on the lead whose timeline it
+ * is, this refuses the address itself when any lead has it as its working
+ * email or published candidate and that lead is:
+ *  - do not call (DoNotCallError), or paused by an open `dnc_phone` item
+ *    (OutreachPausedError);
+ *  - in Trash (ForbiddenError, as the dock: the CRM doesn't email a lead in Trash);
+ *  - marked do not email, or "Email allowed" No (DoNotEmailError);
+ * and then an address that unsubscribed (`unsubscribedAddresses`; what is left
+ * by then is an unsubscribe Instantly reported while no lead had it), with
+ * AddressUnsubscribedError. The same refusals, error classes and wording as
+ * the dock's email to a typed address (src/server/dock.ts `routeAddress`).
+ * Those leads' rows are locked FOR SHARE (in id order),
+ * so none of them can be marked between this check and the caller's commit.
+ */
+export async function assertAddressEmailable(reader: Reader, email: string): Promise<void> {
+  const key = emailKey(email);
+  if (!key) return;
+  const working = sql`lower(btrim(${leads.workingEmail}))`;
+  const published = sql`lower(btrim(${leads.publishedEmailCandidate}))`;
+  const rows = await reader
+    .select({
+      doNotCall: leads.doNotCall,
+      doNotEmail: leads.doNotEmail,
+      emailAllowed: leads.emailAllowed,
+      deletedAt: leads.deletedAt,
+      orgDeletedAt: organizations.deletedAt,
+      paused: openDncPhoneItem(leads.id).mapWith(Boolean),
+    })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .where(or(sql`${working} = ${key}`, sql`${published} = ${key}`))
+    .orderBy(asc(leads.id))
+    .for("share", { of: leads });
+  if (rows.some((r) => r.doNotCall)) throw new DoNotCallError(DOCK_REFUSALS.emailDoNotCall);
+  if (rows.some((r) => r.paused)) throw new OutreachPausedError(DOCK_REFUSALS.emailPaused);
+  if (rows.some((r) => r.deletedAt || r.orgDeletedAt)) throw new ForbiddenError(DOCK_REFUSALS.emailTrash);
+  if (rows.some((r) => r.doNotEmail)) throw new DoNotEmailError(DOCK_REFUSALS.emailDoNotEmail);
+  if (rows.some((r) => r.emailAllowed === "no")) throw new DoNotEmailError(DOCK_REFUSALS.emailNotAllowed);
+  // Every lead with the address is emailable, so what's left is an unsubscribe Instantly reported while no lead
+  // had it: the dock's wording, which names no lead.
+  if ((await unsubscribedAddresses(reader, [key])).size) throw new AddressUnsubscribedError(DOCK_REFUSALS.emailUnsubscribed);
 }
 
 /** A do-not-call lead that has a given phone number. */

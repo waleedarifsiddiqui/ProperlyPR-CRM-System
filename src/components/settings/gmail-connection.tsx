@@ -1,11 +1,12 @@
 "use client";
 
-import { startTransition, useState } from "react";
+import { startTransition, useCallback, useEffect, useState } from "react";
 import { disconnectSharedMailboxAction, sharedMailboxAction } from "@/app/actions/email";
 import { useMailboxChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
-import type { SharedMailboxView } from "@/lib/email";
+import { READ_NEEDS_RECONNECT, type InboxReadView, type SharedMailboxView } from "@/lib/email";
 import { SHARED_SENDER_NOT_CONNECTED, SHARED_SENDER_WHO_CONNECTS } from "@/lib/shared-sender";
+import { formatPkt } from "@/lib/tasks";
 import { formatEasternMoment } from "@/lib/time";
 
 /**
@@ -26,7 +27,7 @@ export function SharedMailboxCard({ initial }: { initial: SharedMailboxView }) {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
 
-  useMailboxChanges(() => {
+  const reload = useCallback(() => {
     startTransition(async () => {
       try {
         const result = await sharedMailboxAction();
@@ -35,7 +36,18 @@ export function SharedMailboxCard({ initial }: { initial: SharedMailboxView }) {
         // Offline: the next visit shows the state.
       }
     });
-  });
+  }, []);
+  useMailboxChanges(reload);
+
+  // Unit 5.4 (rule 2): "Inbox last checked" stays current while the page is open.
+  const reading = view.connected && view.reading.state === "on";
+  useEffect(() => {
+    if (!reading) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") reload();
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [reading, reload]);
 
   const disconnect = () => {
     setBusy(true);
@@ -88,6 +100,7 @@ export function SharedMailboxCard({ initial }: { initial: SharedMailboxView }) {
       {view.connected && !view.canConnect ? (
         <p className="mt-1 text-sm text-copy">Only {view.email} can connect or disconnect it.</p>
       ) : null}
+      {view.connected ? <InboxReading reading={view.reading} email={view.email} canConnect={view.canConnect} /> : null}
 
       {view.canConnect ? (
         view.connected ? (
@@ -118,8 +131,8 @@ export function SharedMailboxCard({ initial }: { initial: SharedMailboxView }) {
         ) : (
           <>
             <p className="mt-2 text-sm text-copy">
-              Google asks you once to let the CRM send email as {view.email}. The CRM never sees your password and can&apos;t read your
-              mail.
+              Google asks you once to let the CRM send email as {view.email} and read the replies to it. The CRM never sees your
+              password and never deletes, moves, labels or archives your mail.
             </p>
             <a
               href="/api/gmail/connect?returnTo=%2Fsettings"
@@ -137,5 +150,58 @@ export function SharedMailboxCard({ initial }: { initial: SharedMailboxView }) {
         for anyone who connected; tell reps they can remove it, if they wish, at myaccount.google.com/permissions.
       </p>
     </section>
+  );
+}
+
+/**
+ * Unit 5.4 (docs/done/email-replies.md rules 1, 2 and 7): whether the CRM
+ * reads replies from the shared mailbox, when it last checked (PKT), and the
+ * last error. Without the read permission (connected before 5.4, or Google's
+ * box unticked) or after Google stopped allowing it, sending still works and
+ * this says reading needs hunza.k to connect again; hunza.k gets the button.
+ */
+function InboxReading({ reading, email, canConnect }: { reading: InboxReadView; email: string; canConnect: boolean }) {
+  const checked = reading.lastCheckedAt ? `Inbox last checked ${formatPkt(reading.lastCheckedAt)}.` : "Inbox not checked yet.";
+  const reconnect = canConnect ? (
+    <a
+      href="/api/gmail/connect?returnTo=%2Fsettings"
+      data-shared-mailbox-reconnect
+      className="mt-2 inline-flex min-h-11 max-w-full items-center rounded-chip bg-carbon px-4 text-sm font-semibold break-all text-sheet hover:bg-focus"
+    >
+      Connect {email} again
+    </a>
+  ) : null;
+  if (reading.state === "on") {
+    return (
+      <div className="mt-3 border-t border-ruling pt-2" data-inbox-reading="on">
+        <p className="text-sm leading-relaxed">
+          Replies to {email} go on their leads; the CRM checks the inbox about once a minute and never deletes, moves, labels or archives
+          anything. Emails that match no lead go on Review for admins.
+        </p>
+        <p className="mt-1 text-sm text-copy" data-inbox-last-checked>
+          {checked}
+        </p>
+        {reading.lastError ? (
+          <p className="mt-1 rounded-chip bg-stop-wash px-3 py-2 text-sm leading-snug wrap-break-word" role="status" data-inbox-error>
+            <span className="font-semibold text-stop">The last check failed:</span> {reading.lastError}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
+  if (reading.state === "off") return null;
+  return (
+    <div className="mt-3 border-t border-ruling pt-2" data-inbox-reading={reading.state}>
+      <p className="rounded-chip bg-stop-wash px-3 py-2 text-sm leading-snug wrap-break-word" role="status" data-inbox-error>
+        <span className="font-semibold text-stop">{READ_NEEDS_RECONNECT}.</span>{" "}
+        {reading.state === "lost"
+          ? `Google no longer lets the CRM read ${email} (the permission was removed or narrowed), so replies aren't being read into the CRM.`
+          : "Replies aren't read into the CRM until then."}{" "}
+        Sending email works.
+        {canConnect ? " Connect again and leave “View your email messages and settings” ticked." : ` Only ${email} can do that.`}
+      </p>
+      {reading.lastCheckedAt ? <p className="mt-1 text-sm text-copy">{checked}</p> : null}
+      {reconnect}
+    </div>
   );
 }

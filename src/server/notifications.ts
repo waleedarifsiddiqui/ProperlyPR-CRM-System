@@ -163,6 +163,31 @@ export async function notifyUnmatchedCallInTx(
 }
 
 /**
+ * Unit 5.4 (docs/done/email-replies.md rule 4): an email from the lead
+ * arrived in the shared mailbox. The lead's rep gets "<name> replied", opening
+ * the lead; a lead with no rep (or in Trash) notifies nobody. `sender` is the
+ * sender's name or address, kept as the notification's `actorLabel`.
+ * Returns who was notified.
+ */
+export async function notifyEmailReplyInTx(tx: Tx, input: { leadId: string; sender: string }): Promise<string[]> {
+  const [lead] = await tx
+    .select({ repId: leads.assignedRepId })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .where(and(eq(leads.id, input.leadId), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
+    .limit(1);
+  if (!lead?.repId) return [];
+  await tx.insert(notifications).values({
+    userId: lead.repId,
+    kind: "email_reply",
+    leadId: input.leadId,
+    actorId: null,
+    actorLabel: input.sender.slice(0, 200),
+  });
+  return [lead.repId];
+}
+
+/**
  * Inserts Review items and notifies the reps of their leads (rule 1(b)):
  * the one way the server adds a Review item on a lead, so none is missed.
  * Returns the new items' ids (in the order given) and who was notified.
@@ -226,8 +251,8 @@ export async function loadLeadNotifications(reader: Reader, viewer: Viewer): Pro
     .where(
       and(
         eq(notifications.userId, viewer.id),
-        // Only these kinds exist in this unit; 3.2b adds lead_overdue to the screen with its wording.
-        inArray(notifications.kind, ["lead_assigned", "review_item"]),
+        // 3.2b adds lead_overdue to the screen with its wording; 5.4 added email_reply.
+        inArray(notifications.kind, ["lead_assigned", "review_item", "email_reply"]),
         // About a lead, or (rule 8) a call that matched no single lead, whose Review item it opens.
         or(isNotNull(leads.id), and(isNull(notifications.leadId), inArray(reviewItems.reason, [...CALL_ITEM_REASONS]))),
       ),

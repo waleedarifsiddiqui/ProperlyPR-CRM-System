@@ -14,6 +14,7 @@ import { DNC_PROPAGATION_SOURCE } from "@/lib/outreach";
 import { addDays, easternDate, formatEasternMoment } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { CALL_REVIEW_REASONS, isCallAgentItem, isCallReviewReason, loadCallViews } from "./call-review";
+import { dismissEmailInTx, EMAIL_UNMATCHED, loadEmailReviewViews } from "./email-replies";
 import { ForbiddenError, NotFoundError } from "./errors";
 import { DNC_CALL_REASON } from "./justcall";
 import { canEditLeadWork, canViewLead } from "./lead-access";
@@ -359,10 +360,12 @@ export async function listReviewItems(filter: { reason?: ReviewReason | null } =
           .orderBy(desc(reviewItems.createdAt), sql`${organizations.name} asc nulls last`, desc(reviewItems.id))
           .limit(PER_REASON);
         // Calls with no single lead show the call itself (unit 2.2).
-        const [callViews, matchViews, markViews] = await Promise.all([
+        // Emails that matched no lead show the email (unit 5.4; admins only).
+        const [callViews, matchViews, markViews, emailViews] = await Promise.all([
           loadCallViews(db, user, rows),
           loadMatchViews(db, user, rows),
           loadDncMarkViews(db, user, rows),
+          user.role === "admin" ? loadEmailReviewViews(db, rows) : Promise.resolve(new Map()),
         ]);
         return {
           reason: t.reason,
@@ -370,6 +373,7 @@ export async function listReviewItems(filter: { reason?: ReviewReason | null } =
           total: t.n,
           items: rows.map((r) => {
             const view = toView(user, r, matchViews.get(r.id), markViews.get(r.id));
+            if (r.reason === EMAIL_UNMATCHED) return { ...view, email: emailViews.get(r.id) ?? null };
             return isCallReviewReason(r.reason) ? { ...view, call: callViews.get(r.id) ?? null } : view;
           }),
         };
@@ -500,6 +504,8 @@ export async function resolveReviewItem(itemId: string): Promise<{ id: string }>
       .update(reviewItems)
       .set({ resolvedAt: new Date(), resolvedById: user.id, updatedAt: new Date() })
       .where(eq(reviewItems.id, itemId));
+    // Unit 5.4: dismissing an email that matched no lead clears its text.
+    if (item.reason === EMAIL_UNMATCHED) await dismissEmailInTx(tx, itemId, user.id);
     const name = displayName(user);
     if (item.reason === DNC_CALL_REASON && item.leadId) {
       // Unit 2.11: who resolved it goes on the lead's timeline. Nothing else

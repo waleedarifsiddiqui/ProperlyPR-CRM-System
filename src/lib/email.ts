@@ -14,8 +14,19 @@ import { SHARED_SENDER_EMAIL, SHARED_SENDER_NOT_CONNECTED, SHARED_SENDER_WHO_CON
  * 2.8). Nothing in the CRM opens a mail program or a `mailto:` link.
  */
 
-/** The one extra Google permission the CRM asks for: send mail as the shared mailbox, nothing else (no reading). */
+/** The Google permission to send mail as the shared mailbox (unit 2.10). */
 export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+/**
+ * Unit 5.4 (docs/done/email-replies.md rule 1): the permission to read the
+ * shared mailbox, so replies reach the lead's timeline. Read only: the CRM
+ * can't delete, move, label or archive anything with it.
+ */
+export const GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+
+/** Whether a space-separated scope list (as Google returns it) includes `scope`. */
+export function hasScope(scopes: string | null | undefined, scope: string): boolean {
+  return (scopes ?? "").split(/\s+/).includes(scope);
+}
 
 /** Longest subject the compose panel and the server accept. */
 export const SUBJECT_MAX = 200;
@@ -39,6 +50,12 @@ export interface ComposeInfo {
   canConnect: boolean;
   /** Why the server won't send to this lead right now (do not call, do not email, ...), or null. */
   blocked: string | null;
+  /**
+   * Unit 5.4: answering an email the lead sent to the shared mailbox ("Reply"
+   * on its timeline row): To is that email's sender, and the send goes into
+   * the same Gmail thread.
+   */
+  reply?: { receivedId: string; subject: string } | null;
 }
 
 /** Why a send didn't happen, for the compose panel. */
@@ -75,7 +92,31 @@ export interface SharedMailboxView {
   lastSentAt: string | null;
   /** Whether the viewer may connect and disconnect it (signed in as hunza.k@properlypr.com). */
   canConnect: boolean;
+  /** Unit 5.4: whether replies are being read from it, and when it was last checked. */
+  reading: InboxReadView;
 }
+
+/**
+ * Unit 5.4 (docs/done/email-replies.md rules 1, 2 and 7): reading replies
+ * from the shared mailbox, as Settings shows it.
+ * - `on`: connected with the read permission; the inbox is checked every minute.
+ * - `needs_reconnect`: connected before reading existed (or the read box was
+ *   unticked): sending works, reading doesn't until hunza.k connects again.
+ * - `lost`: Google refused the read permission; polling stopped (sending is unaffected).
+ * - `off`: not connected, or Google isn't set up on this server.
+ */
+export interface InboxReadView {
+  state: "on" | "needs_reconnect" | "lost" | "off";
+  /** ISO instant of the last check (successful or not). */
+  lastCheckedAt: string | null;
+  /** ISO instant of the last check that read the inbox without an error. */
+  lastSuccessAt: string | null;
+  /** The last check's error, in words, or null. */
+  lastError: string | null;
+}
+
+/** Rule 1: Settings' line while the connection can send but not read. */
+export const READ_NEEDS_RECONNECT = `Reading replies needs ${SHARED_SENDER_EMAIL} to connect again`;
 
 /** Rule 3: the compose panel's and Settings' line while nobody can send. */
 export const NOT_CONNECTED_MESSAGE = `${SHARED_SENDER_NOT_CONNECTED}, so nobody can send email from the CRM. ${SHARED_SENDER_WHO_CONNECTS}`;
@@ -121,7 +162,8 @@ export function parseEmailSentNote(note: string | null): { subject: string; rest
  * compose panel shows for it.
  */
 export const GMAIL_CONNECT_RESULTS = {
-  connected: `${SHARED_SENDER_EMAIL} is connected: every email from the CRM goes out from it.`,
+  connected: `${SHARED_SENDER_EMAIL} is connected: every email from the CRM goes out from it, and replies to it show on the leads.`,
+  connected_no_read: `${SHARED_SENDER_EMAIL} is connected for sending, but Google didn't give the CRM permission to read it, so replies won't show in the CRM. Connect again and leave “View your email messages and settings” ticked.`,
   denied: `Google wasn't given permission, so ${SHARED_SENDER_EMAIL} is still not connected. Connect again when you're ready.`,
   wrong_account: `That wasn't ${SHARED_SENDER_EMAIL}. The CRM only sends from ${SHARED_SENDER_EMAIL}: connect again and choose that account on Google's screen. Nothing was stored.`,
   not_allowed: `Only ${SHARED_SENDER_EMAIL} can connect the CRM's mailbox, signed in to the CRM as that account. Nothing was stored.`,

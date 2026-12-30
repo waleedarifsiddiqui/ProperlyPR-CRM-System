@@ -25,7 +25,8 @@ import {
  * - hunza.k@properlypr.com (an approved admin, as in production) picks
  *   another Google account: refused, the grant revoked, nothing stored.
  * - hunza.k@properlypr.com connects on Settings: Google is asked for
- *   gmail.send for exactly that address; everyone sees it connected.
+ *   gmail.send (and, unit 5.4, gmail.readonly) for exactly that address;
+ *   everyone sees it connected, and Settings says replies are read.
  *
  * The mailbox stays connected for the email tests; shared-mailbox.teardown.ts
  * disconnects it after them.
@@ -196,7 +197,16 @@ setup("hunza.k@properlypr.com connects the shared mailbox on Settings; another G
       code_challenge_method: "S256",
       redirect_uri: "http://localhost:3100/api/auth/callback/google",
     });
-    expect(asked[asked.length - 1].params.scope.split(" ")).toEqual(["openid", "email", "https://www.googleapis.com/auth/gmail.send"]);
+    // Unit 5.4 (email-replies.md rule 1): the one connection asks for reading too.
+    expect(asked[asked.length - 1].params.scope.split(" ")).toEqual([
+      "openid",
+      "email",
+      "https://www.googleapis.com/auth/gmail.send",
+      "https://www.googleapis.com/auth/gmail.readonly",
+    ]);
+    // Settings: replies are read from this inbox.
+    await expect(card(p).locator('[data-inbox-reading="on"]')).toBeVisible();
+    await expect(card(p).locator("[data-inbox-last-checked]")).toBeVisible();
     expect(asked[asked.length - 1].params.state).toMatch(/^gmail\./);
     expect(state.grants.filter((g) => g.email === SHARED_EMAIL && !g.revoked)).toHaveLength(1);
   } finally {

@@ -20,7 +20,7 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
-import { leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
+import { leadStatusHistory, leads, organizations, receivedEmails, reviewItems, users } from "@/db/schema";
 import { ORGANIZATION_CSV_COLUMNS, toCsv } from "@/lib/csv";
 import { EXPORT_LIMIT, isUuid, PAGE_SIZE, phoneSearchDigits, type LeadQuery } from "@/lib/lead-query";
 import type {
@@ -28,6 +28,7 @@ import type {
   LeadDetail,
   LeadPage,
   LeadSummary,
+  TimelineEmail,
   TimelineEntry,
   TodayData,
 } from "@/lib/lead-types";
@@ -246,6 +247,38 @@ function toTimeline(row: {
   };
 }
 
+/** Unit 5.4: the received emails of these `email_received` timeline rows, by row id. */
+async function loadTimelineEmails(db: Database, historyIds: string[]): Promise<Map<string, TimelineEmail>> {
+  const out = new Map<string, TimelineEmail>();
+  if (!historyIds.length) return out;
+  const rows = await db
+    .select({
+      historyId: receivedEmails.historyId,
+      id: receivedEmails.id,
+      fromName: receivedEmails.fromName,
+      fromEmail: receivedEmails.fromEmail,
+      subject: receivedEmails.subject,
+      text: receivedEmails.bodyText,
+      attachmentNames: receivedEmails.attachmentNames,
+      receivedAt: receivedEmails.receivedAt,
+    })
+    .from(receivedEmails)
+    .where(inArray(receivedEmails.historyId, historyIds));
+  for (const r of rows) {
+    if (!r.historyId) continue;
+    out.set(r.historyId, {
+      id: r.id,
+      fromName: r.fromName,
+      fromEmail: r.fromEmail,
+      subject: r.subject,
+      text: r.text ?? "",
+      attachmentNames: Array.isArray(r.attachmentNames) ? r.attachmentNames : [],
+      receivedAt: r.receivedAt.toISOString(),
+    });
+  }
+  return out;
+}
+
 /** One lead with its organization and timeline, for the slide-over. */
 export async function getLead(leadId: string): Promise<LeadDetail> {
   const user = await requireUser();
@@ -299,6 +332,11 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     .where(eq(leadStatusHistory.leadId, leadId))
     .orderBy(desc(leadStatusHistory.createdAt), desc(leadStatusHistory.id))
     .limit(200);
+  // Unit 5.4: the emails behind `email_received` rows (their text is shown folded under the row).
+  const emails = await loadTimelineEmails(
+    db,
+    history.filter((h) => h.kind === "email_received").map((h) => h.id),
+  );
   const instantlyCampaigns = await loadLeadCampaigns(db, leadId);
   const dialerCampaigns = await loadLeadDialerCampaigns(db, leadId);
   const outreachRemovals = await loadOutreachRemovals(db, leadId);
@@ -318,7 +356,10 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     researchSource: row.researchSource,
     permissionEvidence: row.permissionEvidence,
     importedStatus: row.importedStatus,
-    timeline: history.map(toTimeline),
+    timeline: history.map((h) => {
+      const entry = toTimeline(h);
+      return h.kind === "email_received" ? { ...entry, email: emails.get(h.id) ?? null } : entry;
+    }),
     canEdit: canEditLead(user, row.assignedRepId),
     canEditWork: canEditLeadWork(user, row.assignedRepId),
     canClaim: canClaimLead(user, row.assignedRepId),
@@ -489,8 +530,21 @@ export interface CrmActor {
   system: "crm";
 }
 
+/**
+ * An email that arrived in the shared mailbox (unit 5.4, src/server/mailbox-poll.ts;
+ * docs/done/email-replies.md). Its timeline row has no `changedById`,
+ * `source: "mailbox"` and `actorLabel` the sender ("Jane Doe", or the
+ * address). It may only write one `email_received` row and set nothing:
+ * never the status, the rep, do not call or do not email (rule 6).
+ */
+export interface MailboxActor {
+  system: "mailbox";
+  /** The sender, as the timeline and Today name them. */
+  label: string;
+}
+
 /** An integration acting without a session. */
-export type SystemActor = JustCallActor | N8nActor | InstantlyActor | CrmActor;
+export type SystemActor = JustCallActor | N8nActor | InstantlyActor | CrmActor | MailboxActor;
 
 export const JUSTCALL_ACTOR: JustCallActor = Object.freeze({ system: "justcall" });
 export const INSTANTLY_ACTOR: InstantlyActor = Object.freeze({ system: "instantly" });
@@ -520,6 +574,7 @@ export const N8N_LEAD_COLUMNS: ReadonlySet<string> = new Set([
 /** The author shown for an integration's change: "JustCall", "N8N (workflow name)" or "Instantly". */
 export function systemActorLabel(actor: SystemActor): string {
   if (actor.system === "crm") return CRM_ACTOR_LABEL;
+  if (actor.system === "mailbox") return actor.label;
   return actor.system === "n8n" ? actor.label : actor.system === "instantly" ? "Instantly" : "JustCall";
 }
 
@@ -699,6 +754,11 @@ export async function applyLeadChangeInTx(
       throw new ForbiddenError("The CRM's automatic removal can only record a removal.");
     }
   }
+  // An email that arrived (unit 5.4, done rule email-replies.md 6): one timeline row, nothing else changes.
+  if (system && user.system === "mailbox") {
+    if (Object.keys(set).length || organizationRep !== undefined) throw new ForbiddenError("An incoming email can't change the lead.");
+    if (history && history.kind !== "email_received") throw new ForbiddenError("An incoming email can only add itself to the timeline.");
+  }
   if (!history) return { previousAssignedRepId: lead.assignedRepId, row: null };
 
   // Sticky: nothing clears the do-not-call flag once set (docs/architecture.md),
@@ -799,7 +859,10 @@ export async function applyLeadChangeInTx(
       // N8N can't turn the flag on (refused above); JustCall and people can.
       // N8N can give a do-not-call lead a phone (an empty one, done rule n8n.md 4).
       // Instantly can do neither (refused above); typed for completeness.
-      via: (markedNow && row.source === "n8n") || row.source === "instantly" || row.source === "crm" ? "manual" : row.source,
+      via:
+        (markedNow && row.source === "n8n") || row.source === "instantly" || row.source === "crm" || row.source === "mailbox"
+          ? "manual"
+          : row.source,
       cause: markedNow ? "mark" : "phone_change",
       at: row.createdAt,
     });
