@@ -1,8 +1,13 @@
 import { areTestRoutesEnabled } from "./test-routes";
 
 /**
- * A small client for JustCall's REST API v2.1 (unit 2.4), contacts only:
+ * A small client for JustCall's REST API v2.1 (unit 2.4), contacts:
  * https://developer.justcall.io/reference (Contacts: list, get, create, update).
+ * Since unit 2.16 also Sales Dialer campaigns: list them, which campaigns
+ * have a number, add a number to one, take one contact out of one
+ * (developer.justcall.io/reference/sales_dialer_campaign_list_v21,
+ * …/sales_dialer_add_contact_to_campaign_v21,
+ * …/sales_dialer_remove_contact_from_campaign_v21).
  *
  * - Notes (unit 2.4c): JustCall adds every note an update sends to the
  *   contact's list (seen on the live API, 2026-12-20: three presses left three
@@ -168,7 +173,59 @@ export interface JustCallClient {
    * deleted it, false when it has no such contact (already gone).
    */
   deleteContact(id: string): Promise<boolean>;
+  /**
+   * Unit 2.16: the account's active Sales Dialer campaigns
+   * (`GET /v2.1/sales_dialer/campaigns?status=active`, 50 a page, at most
+   * DIALER_CAMPAIGN_PAGES pages), with the agents each is assigned to.
+   */
+  listDialerCampaigns(): Promise<DialerCampaign[]>;
+  /**
+   * Unit 2.16: the ids of the Sales Dialer campaigns (any status) that have a
+   * contact with this number (`GET /v2.1/sales_dialer/campaigns?contact_number=`).
+   * Empty when Sales Dialer has no contact with it (JustCall answers that
+   * with 400 "The entered contact_number is not present in the account.").
+   */
+  dialerCampaignIdsWithNumber(phone: string): Promise<string[]>;
+  /**
+   * Unit 2.16: adds the number to a Sales Dialer campaign
+   * (`POST /v2.1/sales_dialer/campaigns/contact`); JustCall creates the
+   * Sales Dialer contact if it has none with the number, or updates it with
+   * the name and email sent. Returns the Sales Dialer contact's id when
+   * JustCall gives one. Never sent twice.
+   */
+  addToDialerCampaign(input: DialerCampaignContactInput): Promise<{ contactId: string | null }>;
+  /**
+   * Unit 2.16: takes one contact out of a Sales Dialer campaign
+   * (`DELETE /v2.1/sales_dialer/campaigns/contact?campaign_id=&contact_id=`,
+   * or `&phone_number=` without a contact id). `remove_all` is never sent.
+   * True when JustCall removed it, false when it wasn't there.
+   */
+  removeFromDialerCampaign(input: { campaignId: string; contactId: string | null; phone: string }): Promise<boolean>;
 }
+
+/** Unit 2.16: a Sales Dialer campaign, as much of it as the CRM uses. */
+export interface DialerCampaign {
+  /** JustCall's id (a number there), as text. */
+  id: string;
+  name: string;
+  /** JustCall's status: "Remaining" (active) or "Completed". */
+  status: string | null;
+  /** The agents it is assigned to (`assigned_to_id.team_members`). */
+  agents: { name: string | null; email: string }[];
+}
+
+/** Unit 2.16: what the CRM sends to add a lead's number to a Sales Dialer campaign. */
+export interface DialerCampaignContactInput {
+  campaignId: string;
+  /** `+1` and ten digits. */
+  phone: string;
+  name: string;
+  /** Empty: no email is sent. */
+  email: string;
+}
+
+/** Unit 2.16: how many pages of 50 campaigns the CRM reads at most. */
+export const DIALER_CAMPAIGN_PAGES = 10;
 
 export function createJustCallClient(options: JustCallClientOptions): JustCallClient {
   const doFetch = options.fetch ?? fetch;
@@ -426,7 +483,111 @@ export function createJustCallClient(options: JustCallClientOptions): JustCallCl
       if (json && json.status === "failed") throw rejected(status, json, text);
       return true;
     },
+
+    async listDialerCampaigns() {
+      const out: DialerCampaign[] = [];
+      const seen = new Set<string>();
+      for (let page = 0; page < DIALER_CAMPAIGN_PAGES; page++) {
+        const { status, json, text } = await request("GET", "/v2.1/sales_dialer/campaigns", {
+          query: { status: "active", per_page: "50", page: String(page) },
+        });
+        if (status < 200 || status >= 300) throw rejected(status, json, text);
+        const list = Array.isArray(json?.data) ? json.data : [];
+        for (const campaign of dialerCampaignsIn(list)) {
+          if (seen.has(campaign.id)) continue;
+          seen.add(campaign.id);
+          out.push(campaign);
+        }
+        const next = typeof json?.next_page_link === "string" ? json.next_page_link.trim() : "";
+        if (list.length < 50 || !next) break;
+      }
+      return out;
+    },
+
+    async dialerCampaignIdsWithNumber(phone) {
+      const ids = new Set<string>();
+      for (let page = 0; page < DIALER_CAMPAIGN_PAGES; page++) {
+        const { status, json, text } = await request("GET", "/v2.1/sales_dialer/campaigns", {
+          query: { contact_number: phone, status: "all", per_page: "50", page: String(page) },
+        });
+        // A number Sales Dialer has no contact for (seen on the live API, 2026-12-30).
+        if (status === 400 && /not\s+present/i.test(messageOf(json, text) ?? "")) return [];
+        if (status < 200 || status >= 300) throw rejected(status, json, text);
+        const list = Array.isArray(json?.data) ? json.data : [];
+        for (const campaign of dialerCampaignsIn(list)) ids.add(campaign.id);
+        const next = typeof json?.next_page_link === "string" ? json.next_page_link.trim() : "";
+        if (list.length < 50 || !next) break;
+      }
+      return [...ids];
+    },
+
+    async addToDialerCampaign(input) {
+      const campaignId = Number(input.campaignId);
+      if (!Number.isSafeInteger(campaignId) || campaignId <= 0 || !/^\+1\d{10}$/.test(input.phone)) {
+        throw new JustCallApiError("rejected", "The CRM didn't send it: the campaign or the number isn't valid.");
+      }
+      const body: Json = { campaign_id: campaignId, phone_number: input.phone, name: input.name };
+      if (input.email.trim()) body.email = input.email.trim();
+      const { status, json, text } = await request("POST", "/v2.1/sales_dialer/campaigns/contact", { body });
+      if (status < 200 || status >= 300) throw rejected(status, json, text);
+      if (json && json.status === "failed") throw rejected(status, json, text);
+      const data = Array.isArray(json?.data) ? json.data[0] : json?.data;
+      const id = data && typeof data === "object" ? (data as Json).id : null;
+      return { contactId: typeof id === "number" || (typeof id === "string" && /^\d+$/.test(id)) ? String(id) : null };
+    },
+
+    async removeFromDialerCampaign({ campaignId, contactId, phone }) {
+      const campaign = Number(campaignId);
+      const contact = contactId === null ? NaN : Number(contactId);
+      // Never a request that names no contact: one contact at a time, and `remove_all` is never sent.
+      const byContact = Number.isSafeInteger(contact) && contact > 0;
+      if (!Number.isSafeInteger(campaign) || campaign <= 0 || (!byContact && !/^\+1\d{10}$/.test(phone))) {
+        throw new JustCallApiError("rejected", "The CRM didn't ask JustCall: the campaign or the number isn't valid.");
+      }
+      const query: Record<string, string> = { campaign_id: String(campaign) };
+      if (byContact) query.contact_id = String(contact);
+      // As in JustCall's reference for this endpoint ("1213566XXXX": the country code, no "+").
+      else query.phone_number = phone.slice(1);
+      // Sending it twice (after a timeout) is harmless: the second finds nothing.
+      const { status, json, text } = await request("DELETE", "/v2.1/sales_dialer/campaigns/contact", { query });
+      if (status === 404 || (status === 400 && /not\s*(found|present|exist|in\s+(the|this)\s+campaign|part\s+of)|does\s*n[o']t\s+exist/i.test(messageOf(json, text) ?? ""))) {
+        return false;
+      }
+      if (status < 200 || status >= 300) throw rejected(status, json, text);
+      if (json && json.status === "failed") throw rejected(status, json, text);
+      return true;
+    },
   };
+}
+
+/**
+ * Unit 2.16: Sales Dialer campaigns as the CRM reads them. The agents are
+ * `assigned_to_id.team_members` (`{ id, name, email }`, seen on the live
+ * API, 2026-12-30; the field's name says "id" but it is an object).
+ */
+function dialerCampaignsIn(list: unknown[]): DialerCampaign[] {
+  const out: DialerCampaign[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const c = item as Json;
+    const id = typeof c.id === "number" || (typeof c.id === "string" && /^\d+$/.test(c.id.trim())) ? String(c.id).trim() : null;
+    if (!id) continue;
+    const assigned = c.assigned_to_id && typeof c.assigned_to_id === "object" ? (c.assigned_to_id as Json).team_members : null;
+    const agents: DialerCampaign["agents"] = [];
+    for (const member of Array.isArray(assigned) ? assigned : []) {
+      if (!member || typeof member !== "object") continue;
+      const m = member as Json;
+      if (typeof m.email !== "string" || !m.email.trim()) continue;
+      agents.push({ name: typeof m.name === "string" && m.name.trim() ? m.name.trim() : null, email: m.email.trim() });
+    }
+    out.push({
+      id,
+      name: typeof c.name === "string" && c.name.trim() ? c.name.trim() : `Campaign ${id}`,
+      status: typeof c.status === "string" ? c.status : null,
+      agents,
+    });
+  }
+  return out;
 }
 
 /** JustCall's answers for an id it doesn't have: 404, or 400 "Contact not found" (seen on the live API). */

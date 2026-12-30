@@ -148,6 +148,56 @@ describe("migrations on a fresh PGlite database", () => {
     }
   });
 
+  it("0026 (unit 2.16) applies on a database with 2.12's removals: Sales Dialer rows, the new target and timeline kinds", async () => {
+    const journal = JSON.parse(readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const tags = journal.entries.map((e) => e.tag);
+    expect(tags).toContain("0026_sales_dialer");
+    const run = async (client: PGlite, tag: string) => {
+      const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
+      for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
+    };
+    const client = new PGlite();
+    try {
+      for (const tag of tags.slice(0, tags.indexOf("0026_sales_dialer"))) await run(client, tag);
+      // A lead with a JustCall removal already done (2.12), as on staging before this unit.
+      await client.exec(`
+        insert into organizations (id, name) values ('00000000-0000-4000-8000-0000000000a1', 'Before 2.16');
+        insert into leads (id, organization_id, phone) values ('00000000-0000-4000-8000-0000000000b1', '00000000-0000-4000-8000-0000000000a1', '6095550101');
+        insert into outreach_removals (lead_id, target, reason, status) values ('00000000-0000-4000-8000-0000000000b1', 'justcall', 'do_not_call', 'done');
+      `);
+      await run(client, "0026_sales_dialer");
+      // The old row stays; the new target is allowed; anything else still isn't.
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from outreach_removals`)).rows[0].n).toBe(1);
+      await client.exec(
+        `insert into outreach_removals (lead_id, target, reason) values ('00000000-0000-4000-8000-0000000000b1', 'sales_dialer', 'trashed')`,
+      );
+      await expect(
+        client.exec(`insert into outreach_removals (lead_id, target, reason, status) values ('00000000-0000-4000-8000-0000000000b1', 'sms', 'trashed', 'done')`),
+      ).rejects.toThrow();
+      // One open row per lead, campaign and number; a closed one doesn't count; another number may be open too.
+      const row = (closed: boolean, phone = "+16095550101") =>
+        `insert into lead_dialer_campaigns (lead_id, campaign_id, campaign_name, phone${closed ? ", removed_at" : ""})
+         values ('00000000-0000-4000-8000-0000000000b1', '3458521', 'Spring calls', '${phone}'${closed ? ", now()" : ""})`;
+      await client.exec(row(true));
+      await client.exec(row(false));
+      await expect(client.exec(row(false))).rejects.toThrow();
+      await client.exec(row(false, "+16095550102"));
+      // The timeline kinds exist.
+      await client.exec(`
+        insert into lead_status_history (lead_id, kind, to_status, note) values
+          ('00000000-0000-4000-8000-0000000000b1', 'dialer_campaign_added', 'new', 'Added to Sales Dialer campaign “Spring calls”'),
+          ('00000000-0000-4000-8000-0000000000b1', 'dialer_campaign_removed', 'new', 'Removed from Sales Dialer campaign “Spring calls”: moved to Trash.');
+      `);
+      // A lead deleted for good takes its rows with it.
+      await client.exec(`delete from outreach_removals; delete from lead_status_history; delete from leads`);
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from lead_dialer_campaigns`)).rows[0].n).toBe(0);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("rejects a role or status outside the allowed values", async () => {
     await expect(
       db().execute(sql`insert into users (email, role) values ('x1@properlypr.com', 'owner')`),

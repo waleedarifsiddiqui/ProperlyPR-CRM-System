@@ -393,6 +393,28 @@ When a lead becomes do not call, paused or trashed (and, for Instantly, do not e
 
 **What the errors mean.** "JustCall export is not set up on this server" / "Instantly isn't set up on this server": the keys are missing on `crm-app`. "JustCall refused it (HTTP 4xx): …" / "Instantly refused it …": the service's own reason; remove it there by hand or Retry later. A removal shown as "Not needed" ran after the lead stopped being blocked (restored, its pause resolved) and did nothing.
 
+### Sales Dialer campaigns (unit 2.16)
+
+**Add to Sales Dialer** (the JustCall row of the record and the slide-over, and the bulk bar of Organizations and Interested) puts leads into a JustCall Sales Dialer campaign, exporting them to JustCall first if they aren't there yet. A rep is offered the active campaigns JustCall assigns to their email; admins every active campaign. A lead that becomes do not call, paused or trashed is taken out of those campaigns by the 2.12 runner. How it works: `docs/architecture.md`, "Sales Dialer campaigns (unit 2.16)".
+
+**Nothing to configure.** It uses `JUSTCALL_API_KEY` / `JUSTCALL_API_SECRET` as they are. Campaigns are made and assigned to agents in JustCall, not in the CRM. A rep sees a campaign only when the JustCall agent assigned to it has the same email as their CRM sign-in.
+
+**1. Migration.** `drizzle/0026_sales_dialer.sql`: two new `history_kind` values (`dialer_campaign_added`, `dialer_campaign_removed`; `ALTER TYPE … ADD VALUE`, not used in the same migration), a new table `lead_dialer_campaigns` (foreign keys to `leads` with `ON DELETE CASCADE` and to `users` with `ON DELETE SET NULL`, two indexes and a partial unique index for one open row per lead and campaign), and the check constraint on `outreach_removals.target` dropped and re-added to allow `sales_dialer`. Existing rows all pass the new check, and nothing else is rewritten, so it is safe in Railway's pre-deploy step. The previous release ignores the table; a rolled-back app would show the two new timeline kinds as plain lines. Nothing to back-fill: no lead is in a campaign through the CRM before the release.
+
+**2. Check it on staging** (staging's key is the team's real JustCall account; use a test campaign and a test organization with a number you own):
+
+1. In JustCall, make a test Sales Dialer campaign and assign it to your agent (the same email you sign in to the CRM with).
+2. As a rep, open the test lead's slide-over, press **Add to Sales Dialer**: the picker lists your campaign (and not campaigns assigned only to others). Pick it. The toast says it was exported and added (or only added, if it was in JustCall already); the JustCall row says "In Sales Dialer campaign “…” since …"; the timeline "Added to Sales Dialer campaign “…” by <you>". In JustCall's Sales Dialer the number is in the campaign; **note the name JustCall shows** ("<Person> (<Organization>)").
+3. Press **Add to Sales Dialer** again with the same campaign: "… is already in “…”", and JustCall's campaign still has the number once.
+4. Call it from the campaign in JustCall and set a disposition: the call shows on the record's Calls and the status follows the disposition, as for any JustCall call.
+5. **Mark do not call**. Within seconds, without a reload, the JustCall row says "Removed from Sales Dialer campaign “…” on …: marked do not call." and the timeline has the row by "CRM (automatic)". In JustCall the number is no longer in the campaign (the contact itself may stay in Sales Dialer's contacts: the CRM doesn't delete it).
+6. A rep with no campaign assigned sees "No Sales Dialer campaigns are assigned to you in JustCall".
+7. The removal by number (used when JustCall's own copy of the number was found in the campaign, or the contact id is stale): in JustCall, add a second test number to the test campaign by hand; in the CRM give a test lead that number, **Add to Sales Dialer** (it says "Found in Sales Dialer campaign …"), then **Mark do not call**. Check in JustCall that the number really left the campaign. If it is still there while the CRM says "Removed from Sales Dialer campaign …", report it: JustCall then wants another number format for `phone_number`.
+
+**3. On production after the release:** as an admin, open the picker once: it lists JustCall's active campaigns. Add one test lead you own to a test campaign and remove it with **Mark do not call** as above (step 5), then clear its do not call or move it to Trash.
+
+**What the errors mean.** "JustCall export is not set up on this server": the keys are missing on `crm-app`. "That Sales Dialer campaign isn't active in JustCall any more" / "isn't assigned to you in JustCall": the campaign was completed or reassigned in JustCall; pick another. "JustCall refused it (HTTP 4xx): …": JustCall's own reason for that lead. "JustCall's hourly API limit …, so adding to the Sales Dialer stopped": try the rest after the time it gives. A failed removal is shown in red on the record ("Removal from the Sales Dialer campaigns failed …") and on Review for admins ("May still be in a Sales Dialer campaign"); remove the number from the campaign in JustCall by hand, or press **Retry**.
+
 ## Known limits
 
 - Click-to-call (unit 2.6) opens JustCall; it can't tell whether the rep then dialled. "Call started by …" on the timeline means the CRM allowed the call and opened JustCall; the call itself appears on the Calls panel when JustCall's webhook reports it. The phone deep link (`justcall://app/call?number=`) comes from JustCall's team on a public forum, not JustCall's developer docs, and wasn't tried on a real phone.

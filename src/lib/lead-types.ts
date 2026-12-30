@@ -1,5 +1,6 @@
 import type { OutreachBlock } from "./outreach";
 import type { OutreachRemovals } from "./outreach-removals";
+import type { DialerCampaignView } from "./sales-dialer";
 import type { LeadStatus } from "./status-values";
 import type { NotificationSummary } from "./task-summary";
 import type { TaskOwnerChoice, TaskView } from "./tasks";
@@ -109,7 +110,10 @@ export type TimelineKind =
   | "task_completed"
   | "task_edited"
   | "task_deleted"
-  | "task_cancelled";
+  | "task_cancelled"
+  // Unit 2.16: added to a JustCall Sales Dialer campaign by a person; taken out by the CRM.
+  | "dialer_campaign_added"
+  | "dialer_campaign_removed";
 
 /** Where a timeline entry came from. `instantly` (unit 2.7): Instantly.ai's webhook. */
 export type TimelineSource = "manual" | "justcall" | "import" | "n8n" | "instantly" | "crm";
@@ -161,6 +165,8 @@ export interface LeadDetail extends LeadSummary {
   canClearDoNotEmail: boolean;
   /** The Instantly campaigns the CRM put the lead in and it hasn't left (unit 2.8), oldest first. */
   instantlyCampaigns: LeadCampaignView[];
+  /** Unit 2.16: the JustCall Sales Dialer campaigns the CRM put the lead in and it hasn't left, oldest first. */
+  dialerCampaigns: DialerCampaignView[];
   /**
    * Unit 2.12: the latest removal from JustCall and from Instantly ("Being
    * removed…", failed, or done), shown on the JustCall and Instantly rows.

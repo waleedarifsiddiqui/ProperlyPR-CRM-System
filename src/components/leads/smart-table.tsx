@@ -20,6 +20,8 @@ import { describeInstantlyAdd, type InstantlyAddResult } from "@/lib/instantly-c
 import { FilterBar, useQueryNavigation } from "./filter-bar";
 import { CampaignPicker, InstantlyAddPanel, useInstantlyAdd } from "./instantly-campaign";
 import { JustCallExportPanel, JustCallMark, useJustCallExport } from "./justcall-export";
+import { DialerAddPanel, DialerCampaignPicker, useDialerAdd } from "./sales-dialer";
+import { describeDialerAdd, type DialerAddResult } from "@/lib/sales-dialer";
 import { SavedViews } from "./saved-views";
 import { DoNotCallMark, StatusTag } from "./status";
 
@@ -103,6 +105,8 @@ export function SmartTable({
   const [exportResult, setExportResult] = useState<JustCallExportResult | null>(null);
   // What the last "Add to Instantly campaign" from the bulk bar did (unit 2.8).
   const [instantlyResult, setInstantlyResult] = useState<InstantlyAddResult | null>(null);
+  // What the last "Add to Sales Dialer" from the bulk bar did (unit 2.16).
+  const [dialerResult, setDialerResult] = useState<DialerAddResult | null>(null);
   const visibleSelected = rows.filter((r) => selected.has(r.id));
   const allSelected = rows.length > 0 && visibleSelected.length === rows.length;
   const params = leadQueryToParams(query).toString();
@@ -150,6 +154,7 @@ export function SmartTable({
 
       {exportResult ? <JustCallExportPanel result={exportResult} onClose={() => setExportResult(null)} /> : null}
       {instantlyResult ? <InstantlyAddPanel result={instantlyResult} onClose={() => setInstantlyResult(null)} /> : null}
+      {dialerResult ? <DialerAddPanel result={dialerResult} onClose={() => setDialerResult(null)} /> : null}
 
       <div className={`mt-3 transition-opacity ${isPending ? "opacity-60" : ""}`} aria-busy={isPending}>
         {rows.length === 0 ? (
@@ -259,6 +264,7 @@ export function SmartTable({
           onDone={() => setSelected(new Set())}
           onExported={setExportResult}
           onInstantly={setInstantlyResult}
+          onDialer={setDialerResult}
         />
       ) : null}
     </div>
@@ -464,6 +470,7 @@ function BulkBar({
   onDone,
   onExported,
   onInstantly,
+  onDialer,
 }: {
   leads: LeadSummary[];
   team: TeamMember[];
@@ -475,13 +482,18 @@ function BulkBar({
   onExported: (result: JustCallExportResult) => void;
   /** Shows what an "Add to Instantly campaign" did (unit 2.8). */
   onInstantly: (result: InstantlyAddResult) => void;
+  /** Shows what an "Add to Sales Dialer" did (unit 2.16). */
+  onDialer: (result: DialerAddResult) => void;
 }) {
   const toast = useToast();
   const local = useLocalChanges();
   const { trashMany } = useTrashActions();
   const exportLeads = useJustCallExport();
   const addToCampaign = useInstantlyAdd();
+  const addToDialer = useDialerAdd();
   const [picking, setPicking] = useState(false);
+  const [pickingDialer, setPickingDialer] = useState(false);
+  const [dialing, setDialing] = useState(false);
   const [status, setStatus] = useState<LeadStatus | "">("");
   const [rep, setRep] = useState<string>("");
   const [busy, setBusy] = useState(false);
@@ -548,6 +560,20 @@ function BulkBar({
     if (!result.ok) return;
     onInstantly(result.data);
     toast({ message: describeInstantlyAdd(result.data), tone: result.data.skipped ? "error" : "done" });
+    onDone();
+  };
+
+  // Unit 2.16: the Sales Dialer picker runs this; the server exports first what isn't in JustCall,
+  // refuses do-not-call, paused, trashed and no-phone leads, and the panel lists each with its reason.
+  const applyDialer = async (campaignId: string) => {
+    setBusy(true);
+    setDialing(true);
+    const result = await addToDialer(ids, campaignId);
+    setBusy(false);
+    setDialing(false);
+    if (!result.ok) return;
+    onDialer(result.data);
+    toast({ message: describeDialerAdd(result.data), tone: result.data.skipped ? "error" : "done" });
     onDone();
   };
 
@@ -641,29 +667,48 @@ function BulkBar({
           </button>
         </div>
       ) : null}
-      <button
-        type="button"
-        disabled={busy}
-        onClick={applyExport}
-        className="min-h-10 shrink-0 rounded-chip border border-sheet/40 px-3 text-sm font-semibold disabled:opacity-50"
-      >
-        {exporting ? `Sending ${count} to JustCall` : "Export to JustCall"}
-      </button>
+      {/* Unit 2.16: on phones the three "send to" buttons share rows two by two, so the bar stays
+          short enough to leave the rows above it reachable; from `sm` up they sit in the bar's own row. */}
+      <div className="grid grid-cols-2 gap-2 sm:contents">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={applyExport}
+          className="min-h-10 shrink-0 rounded-chip border border-sheet/40 px-3 text-sm font-semibold disabled:opacity-50"
+        >
+          {exporting ? `Sending ${count} to JustCall` : "Export to JustCall"}
+        </button>
+        {/* Unit 2.8: the server refuses leads that may not be emailed and lists them as skipped. */}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setPicking(true)}
+          className="min-h-10 shrink-0 rounded-chip border border-sheet/40 px-3 text-sm font-semibold disabled:opacity-50"
+        >
+          Add to Instantly campaign
+        </button>
+        {/* Unit 2.16: JustCall's Sales Dialer campaigns (the server checks every lead again). */}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setPickingDialer(true)}
+          className="min-h-10 shrink-0 rounded-chip border border-sheet/40 px-3 text-sm font-semibold disabled:opacity-50"
+        >
+          {dialing ? `Adding ${count} to the Sales Dialer` : "Add to Sales Dialer"}
+        </button>
+      </div>
       {exporting ? (
         <p className="text-sm" role="status">
           This can take a minute for many leads: JustCall limits how fast contacts can be sent.
         </p>
       ) : null}
-      {/* Unit 2.8: the server refuses leads that may not be emailed and lists them as skipped. */}
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => setPicking(true)}
-        className="min-h-10 shrink-0 rounded-chip border border-sheet/40 px-3 text-sm font-semibold disabled:opacity-50"
-      >
-        Add to Instantly campaign
-      </button>
       {picking ? <CampaignPicker what={count} onPick={applyCampaign} onClose={() => setPicking(false)} /> : null}
+      {dialing ? (
+        <p className="text-sm" role="status">
+          This can take a minute for many leads: JustCall limits how fast they can be added.
+        </p>
+      ) : null}
+      {pickingDialer ? <DialerCampaignPicker what={count} onPick={applyDialer} onClose={() => setPickingDialer(false)} /> : null}
       {canTrash ? (
         confirmTrash ? (
           <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Confirm Move to Trash">

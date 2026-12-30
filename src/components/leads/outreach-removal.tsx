@@ -15,14 +15,19 @@ import { useToast } from "@/components/workspace/toasts";
  * Retry for admins), and when it did. The server decides; this only shows it.
  */
 
+/** Changes after which the record's server data (removals, Sales Dialer campaigns) is read again. */
+const REFRESH_KINDS = new Set(["outreach_removed", "dialer_campaign_added", "dialer_campaign_removed"]);
+
 /**
- * The page's server data (the removal's state) is read again when the CRM
- * records a removal on this lead, from this tab's change or anyone's.
+ * The page's server data (the removal's state; since unit 2.16 the Sales
+ * Dialer campaigns too) is read again when the CRM records a removal on this
+ * lead, or someone adds it to a Sales Dialer campaign, from this tab's change
+ * or anyone's.
  */
 export function useRefreshOnRemoval(leadId: string) {
   const router = useRouter();
   useLeadChanges((event) => {
-    if (event.lead.id === leadId && event.change.kind === "outreach_removed") router.refresh();
+    if (event.lead.id === leadId && REFRESH_KINDS.has(event.change.kind)) router.refresh();
   });
 }
 
@@ -68,10 +73,11 @@ export function RemovalStatusLine({
   onRetried,
 }: {
   removal: OutreachRemovalView | null;
-  place: "JustCall" | "Instantly";
+  place: "JustCall" | "Instantly" | "Sales Dialer";
   canRetry: boolean;
   onRetried?: () => void;
 }) {
+  if (place === "Sales Dialer") return <DialerRemovalLine removal={removal} canRetry={canRetry} onRetried={onRetried} />;
   if (!removal) return null;
   if (removal.status === "queued") {
     return (
@@ -102,6 +108,54 @@ export function RemovalStatusLine({
       {what}
       {when}: {removalReasonText(removal.reason)}.
       {kept ? ` The JustCall contact was kept, because ${sharedWithText(removal.keptFor)} uses it too.` : null}
+    </span>
+  );
+}
+
+/**
+ * Unit 2.16: the Sales Dialer campaigns' removal line under the JustCall row:
+ * "Being removed from its Sales Dialer campaigns…", the failure (red, Retry
+ * for admins), or "Removed from Sales Dialer campaign “X” on …: marked do not call."
+ */
+function DialerRemovalLine({
+  removal,
+  canRetry,
+  onRetried,
+}: {
+  removal: OutreachRemovalView | null;
+  canRetry: boolean;
+  onRetried?: () => void;
+}) {
+  if (!removal) return null;
+  if (removal.status === "queued") {
+    return (
+      <span className="text-sm font-semibold text-copy" data-removal-state="queued" data-removal-target="sales_dialer" role="status">
+        Being removed from its Sales Dialer campaigns…
+      </span>
+    );
+  }
+  if (removal.status === "failed") {
+    return (
+      <span className="flex flex-col gap-2" data-removal-state="failed" data-removal-target="sales_dialer">
+        <span className="text-sm font-semibold wrap-break-word text-stop">
+          Removal from the Sales Dialer campaigns failed ({removal.error ?? "unknown error"}); remove it from the campaigns in
+          JustCall&apos;s Sales Dialer by hand.
+        </span>
+        {canRetry ? <RemovalRetryButton removal={removal} place="the Sales Dialer campaigns" onRetried={onRetried} /> : null}
+      </span>
+    );
+  }
+  const when = removal.finishedAt ? ` on ${formatEasternMoment(removal.finishedAt)}` : "";
+  const what = removal.campaigns.length
+    ? `Removed from Sales Dialer campaign ${removal.campaigns.map((c) => `“${c}”`).join(", ")}`
+    : "Removed from its Sales Dialer campaigns";
+  return (
+    <span className="text-sm wrap-break-word text-copy" data-removal-state="done" data-removal-target="sales_dialer">
+      {what}
+      {when}: {removalReasonText(removal.reason)}.
+      {removal.keptFor.length
+        ? ` The number was left in the campaign, because ${sharedWithText(removal.keptFor)} has the same number there.`
+        : null}
     </span>
   );
 }

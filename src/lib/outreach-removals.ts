@@ -4,7 +4,11 @@
  * work; docs/architecture.md, "Leaving outreach automatically").
  */
 
-export const REMOVAL_TARGETS = ["justcall", "instantly"] as const;
+/**
+ * Where the CRM takes a lead out of: its JustCall contact, its Instantly
+ * campaigns, and (unit 2.16) the JustCall Sales Dialer campaigns it added it to.
+ */
+export const REMOVAL_TARGETS = ["justcall", "instantly", "sales_dialer"] as const;
 export type RemovalTarget = (typeof REMOVAL_TARGETS)[number];
 
 export const REMOVAL_REASONS = ["do_not_call", "paused", "trashed", "do_not_email", "email_not_allowed"] as const;
@@ -28,6 +32,7 @@ export const REMOVAL_REASON_TEXT: Record<RemovalReason, string> = {
 export const REMOVAL_TARGET_LABELS: Record<RemovalTarget, string> = {
   justcall: "JustCall",
   instantly: "Instantly",
+  sales_dialer: "Sales Dialer",
 };
 
 export const REMOVAL_STATUS_LABELS: Record<RemovalStatus, string> = {
@@ -69,6 +74,20 @@ export function instantlyRemovedNote(campaignName: string, reason: string): stri
   return `Removed from Instantly campaign “${campaignName}”: ${removalReasonText(reason)}.`;
 }
 
+/** Unit 2.16: the timeline note for a lead the CRM took out of a Sales Dialer campaign. */
+export function dialerRemovedNote(campaignName: string, reason: string): string {
+  return `Removed from Sales Dialer campaign “${campaignName}”: ${removalReasonText(reason)}.`;
+}
+
+/**
+ * Unit 2.16: the timeline note when another lead with the same number, not
+ * blocked, is in the same Sales Dialer campaign (JustCall keeps one contact
+ * per number): the CRM stops showing this lead in it and leaves the number there.
+ */
+export function dialerKeptNote(campaignName: string, reason: string, sharedWith: string[]): string {
+  return `No longer shown in Sales Dialer campaign “${campaignName}”: ${removalReasonText(reason)}. The number was left in the campaign, because ${sharedWithText(sharedWith)} has the same number there and is still being called.`;
+}
+
 /**
  * The latest removal of a lead from one place, as the record and the
  * slide-over show it next to "JustCall" and "Instantly".
@@ -83,11 +102,12 @@ export interface OutreachRemovalView {
   error: string | null;
   /** ISO instant it finished (done or failed). */
   finishedAt: string | null;
-  /** For a done Instantly removal: the campaigns it left. */
+  /** For a done Instantly or Sales Dialer removal: the campaigns it left. */
   campaigns: string[];
   /**
-   * For a done JustCall removal that kept the contact: the organizations
-   * still using it (not blocked). Empty when the contact was deleted.
+   * For a done JustCall removal that kept the contact, or a Sales Dialer
+   * removal that left the number in a campaign: the organizations still
+   * using it (not blocked). Empty when nothing was kept.
    */
   keptFor: string[];
 }
@@ -95,6 +115,8 @@ export interface OutreachRemovalView {
 export interface OutreachRemovals {
   justcall: OutreachRemovalView | null;
   instantly: OutreachRemovalView | null;
+  /** Unit 2.16: the latest removal from the Sales Dialer campaigns. Optional for views built before it. */
+  sales_dialer?: OutreachRemovalView | null;
 }
 
 /** One row of Settings → Leaving outreach (admins only). */

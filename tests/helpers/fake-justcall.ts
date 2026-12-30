@@ -41,11 +41,34 @@ export interface FakeRequest {
 
 type Override = { status: number; body?: unknown; headers?: Record<string, string> };
 
+/**
+ * Unit 2.16: a Sales Dialer campaign in the fake, in the shape seen on the
+ * live API (2026-12-30): `assigned_to_id.team_members[{ id, name, email }]`,
+ * status "Remaining" (active) or "Completed".
+ */
+export interface FakeDialerCampaign {
+  id: number;
+  name: string;
+  status: "Remaining" | "Completed";
+  agents: { name: string; email: string }[];
+  /** The Sales Dialer contacts in it, by id. */
+  contactIds: number[];
+}
+
+export interface FakeDialerContact {
+  id: number;
+  name: string;
+  phone_number: string;
+  email: string;
+}
+
 export function createFakeJustCall({ key, secret }: { key: string; secret: string }) {
   const contacts: FakeContact[] = [];
   const requests: FakeRequest[] = [];
-  /** Answers to give instead of the normal ones, by method, in order. */
-  const overrides: { method: string; reply: Override }[] = [];
+  const dialerCampaigns: FakeDialerCampaign[] = [];
+  const dialerContacts: FakeDialerContact[] = [];
+  /** Answers to give instead of the normal ones, by method (and path, when given), in order. */
+  const overrides: { method: string; path: string | null; reply: Override }[] = [];
   const options: { newestFirst: boolean; notesInLookup: boolean | "empty" } = { newestFirst: false, notesInLookup: true };
   let nextId = 900;
   let noteSeconds = 0;
@@ -75,12 +98,72 @@ export function createFakeJustCall({ key, secret }: { key: string; secret: strin
     const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
     requests.push({ method, url, headers, body });
 
-    const index = overrides.findIndex((o) => o.method === method);
+    const index = overrides.findIndex((o) => o.method === method && (o.path === null || o.path === url.pathname));
     if (index !== -1) {
       const [{ reply }] = overrides.splice(index, 1);
       return json(reply.status, reply.body ?? {}, reply.headers);
     }
     if (headers.Authorization !== `${key}:${secret}`) return json(401, { status: "failed", message: "Unauthorized" });
+
+    // Unit 2.16: Sales Dialer campaigns.
+    if (url.pathname === "/v2.1/sales_dialer/campaigns" && method === "GET") {
+      const status = url.searchParams.get("status") ?? "";
+      const number = url.searchParams.get("contact_number");
+      let list = dialerCampaigns.filter((c) => (status === "active" ? c.status === "Remaining" : true));
+      if (number !== null) {
+        const contact = /^\+?1\d{10}$/.test(number) ? dialerContacts.find((c) => digits(c.phone_number) === digits(number)) : undefined;
+        if (!contact) return json(400, { status: "failed", error: "The entered contact_number is not present in the account." });
+        list = list.filter((c) => c.contactIds.includes(contact.id));
+      }
+      const page = Number(url.searchParams.get("page") ?? "0") || 0;
+      const perPage = Math.min(50, Number(url.searchParams.get("per_page") ?? "10") || 10);
+      const data = list.slice(page * perPage, (page + 1) * perPage).map((c) => ({
+        id: c.id,
+        name: c.name,
+        type: "PowerDial",
+        status: c.status,
+        assigned_to_id: { team_members: c.agents.map((a, i) => ({ id: 40000 + i, name: a.name, email: a.email })) },
+      }));
+      const more = (page + 1) * perPage < list.length;
+      return json(200, {
+        status: "success",
+        count: data.length,
+        total_count: list.length,
+        current_page: page,
+        per_page: perPage,
+        next_page_link: more ? `https://api.justcall.io/v2.1/sales_dialer/campaigns?page=${page + 1}` : "",
+        prev_page_link: "",
+        data,
+      });
+    }
+    if (url.pathname === "/v2.1/sales_dialer/campaigns/contact" && method === "POST") {
+      const campaign = dialerCampaigns.find((c) => c.id === Number(body?.campaign_id));
+      if (!campaign) return json(404, { status: "failed", message: "Campaign not found" });
+      const phone = str(body?.phone_number);
+      let contact = dialerContacts.find((c) => digits(c.phone_number) === digits(phone));
+      if (!contact) {
+        contact = { id: nextId++, name: "", phone_number: `+1${digits(phone)}`, email: "" };
+        dialerContacts.push(contact);
+      }
+      if (str(body?.name)) contact.name = str(body?.name);
+      if (str(body?.email)) contact.email = str(body?.email);
+      if (!campaign.contactIds.includes(contact.id)) campaign.contactIds.push(contact.id);
+      return json(200, { status: "success", data: { ...contact, status: "Active" } });
+    }
+    if (url.pathname === "/v2.1/sales_dialer/campaigns/contact" && method === "DELETE") {
+      const campaign = dialerCampaigns.find((c) => c.id === Number(url.searchParams.get("campaign_id")));
+      if (!campaign) return json(404, { status: "failed", message: "Campaign not found" });
+      const byId = url.searchParams.get("contact_id");
+      const byPhone = url.searchParams.get("phone_number");
+      const contact = byId
+        ? dialerContacts.find((c) => c.id === Number(byId))
+        : byPhone
+          ? dialerContacts.find((c) => digits(c.phone_number) === digits(byPhone))
+          : undefined;
+      if (!contact || !campaign.contactIds.includes(contact.id)) return json(404, { status: "failed", message: "Contact not found in the campaign" });
+      campaign.contactIds = campaign.contactIds.filter((id) => id !== contact.id);
+      return json(200, { status: "success" });
+    }
 
     const byId = /^\/v2\.1\/contacts\/(\d+)$/.exec(url.pathname);
     if (byId && method === "GET") {
@@ -137,9 +220,9 @@ export function createFakeJustCall({ key, secret }: { key: string; secret: strin
     contacts,
     requests,
     options,
-    /** The next request with this method gets this answer instead. */
-    answerNext(method: "GET" | "POST" | "PUT" | "DELETE", reply: Override) {
-      overrides.push({ method, reply });
+    /** The next request with this method (and, when given, this path, e.g. "/v2.1/sales_dialer/campaigns/contact") gets this answer instead. */
+    answerNext(method: "GET" | "POST" | "PUT" | "DELETE", reply: Override, path: string | null = null) {
+      overrides.push({ method, path, reply });
     },
     /** A contact already in JustCall (e.g. from an older import); `notes` as text, oldest first. */
     addContact(values: Partial<Omit<FakeContact, "notes">> & { contact_number: string; notes?: string[] }): FakeContact {
@@ -165,10 +248,42 @@ export function createFakeJustCall({ key, secret }: { key: string; secret: strin
     requestsAbout(phone: string): FakeRequest[] {
       return requests.filter((r) => JSON.stringify(r.body ?? {}).includes(phone) || r.url.search.includes(phone));
     },
+    dialerCampaigns,
+    dialerContacts,
+    /** Unit 2.16: a Sales Dialer campaign assigned to these agents' emails. */
+    addDialerCampaign(values: { name: string; agentEmails?: string[]; status?: "Remaining" | "Completed" }): FakeDialerCampaign {
+      const campaign: FakeDialerCampaign = {
+        id: nextId++,
+        name: values.name,
+        status: values.status ?? "Remaining",
+        agents: (values.agentEmails ?? []).map((email) => ({ name: email.split("@")[0], email })),
+        contactIds: [],
+      };
+      dialerCampaigns.push(campaign);
+      return campaign;
+    },
+    /** Unit 2.16: puts a number (ten digits) in a campaign, as if added in JustCall by hand. */
+    putInDialerCampaign(campaignId: number, phone: string): FakeDialerContact {
+      let contact = dialerContacts.find((c) => digits(c.phone_number) === digits(phone));
+      if (!contact) {
+        contact = { id: nextId++, name: "By hand", phone_number: `+1${digits(phone)}`, email: "" };
+        dialerContacts.push(contact);
+      }
+      const campaign = dialerCampaigns.find((c) => c.id === campaignId)!;
+      if (!campaign.contactIds.includes(contact.id)) campaign.contactIds.push(contact.id);
+      return contact;
+    },
+    /** Unit 2.16: the numbers in a campaign (`+1…`). */
+    dialerPhones(campaignId: number): string[] {
+      const campaign = dialerCampaigns.find((c) => c.id === campaignId);
+      return (campaign?.contactIds ?? []).map((id) => dialerContacts.find((c) => c.id === id)?.phone_number ?? "");
+    },
     reset() {
       contacts.length = 0;
       requests.length = 0;
       overrides.length = 0;
+      dialerCampaigns.length = 0;
+      dialerContacts.length = 0;
       options.newestFirst = false;
       options.notesInLookup = true;
     },

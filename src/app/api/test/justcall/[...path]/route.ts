@@ -33,10 +33,40 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * it was handed:
  * - POST /api/test/justcall/sdk/dial?number=%2B1…   recorded with path `sdk/dial` (204)
  *
+ * Sales Dialer campaigns (unit 2.16), answering in the shapes seen on the
+ * live API (2026-12-30: `assigned_to_id.team_members[{ id, name, email }]`,
+ * status "Remaining"/"Completed", 400 "not present in the account" for a
+ * number Sales Dialer has no contact for):
+ * - GET    /api/test/justcall/v2.1/sales_dialer/campaigns?status=active|all&contact_number=…&page=
+ * - POST   /api/test/justcall/v2.1/sales_dialer/campaigns/contact   `{ campaign_id, phone_number, name, email }`
+ * - DELETE /api/test/justcall/v2.1/sales_dialer/campaigns/contact?campaign_id=&contact_id=|phone_number=
+ * - POST   /api/test/justcall/test/dialer-campaigns `{ campaigns: [{ name, agentEmails, status? }] }`
+ *          makes campaigns (and clears the CRM's cached list); answers `{ campaigns: [{ id, name }] }`
+ * - POST   /api/test/justcall/test/dialer-contacts `{ campaignId, phone }` puts a number in a campaign
+ * - POST   /api/test/justcall/test/fail-dialer-remove `{ campaignId, times }` the next `times` removals answer 422
+ * - GET    /api/test/justcall/requests also returns `dialerCampaigns`
+ *
  * It answers like the real API was seen to (401 `{"status":"failed","message":"Unauthorized"}`
  * without the right key, 400 "Contact not found" for an unknown id) and keeps
  * everything in memory for the life of the dev server.
  */
+
+interface FakeDialerCampaign {
+  id: number;
+  name: string;
+  status: "Remaining" | "Completed";
+  type: string;
+  assigned_to_id: { team_members: { id: number; name: string; email: string }[] };
+  /** The Sales Dialer contacts in it, by id. */
+  contactIds: number[];
+}
+
+interface FakeDialerContact {
+  id: number;
+  name: string;
+  phone_number: string;
+  email: string;
+}
 
 interface FakeContact {
   id: number;
@@ -57,14 +87,163 @@ interface FakeState {
   requests: { method: string; path: string; query: Record<string, string>; rawQuery?: string; body: unknown }[];
   /** Unit 2.12: how many more deletes of a contact (by id) answer 422. */
   failDeletes: Record<string, number>;
+  /** Unit 2.16: Sales Dialer. */
+  dialerCampaigns: FakeDialerCampaign[];
+  dialerContacts: FakeDialerContact[];
+  /** Unit 2.16: how many more removals from a campaign (by id) answer 422. */
+  failDialerRemovals: Record<string, number>;
 }
 
 const store = globalThis as unknown as { __fakeJustCall?: FakeState };
 function state(): FakeState {
-  store.__fakeJustCall ??= { nextId: 5000, contacts: [], requests: [], failDeletes: {} };
-  // A dev server started before unit 2.12 kept a state without it.
+  store.__fakeJustCall ??= {
+    nextId: 5000,
+    contacts: [],
+    requests: [],
+    failDeletes: {},
+    dialerCampaigns: [],
+    dialerContacts: [],
+    failDialerRemovals: {},
+  };
+  // A dev server started before units 2.12 and 2.16 kept a state without them.
   store.__fakeJustCall.failDeletes ??= {};
+  store.__fakeJustCall.dialerCampaigns ??= [];
+  store.__fakeJustCall.dialerContacts ??= [];
+  store.__fakeJustCall.failDialerRemovals ??= {};
   return store.__fakeJustCall;
+}
+
+/** A campaign as JustCall's list answers with it. */
+function dialerView(c: FakeDialerCampaign) {
+  const { contactIds, ...rest } = c;
+  return { ...rest, contacts_count: { uploaded: contactIds.length, imported: 0, duplicate_contacts: 0, without_phone_number: 0, deleted: 0 } };
+}
+
+/** Unit 2.16: the fake's Sales Dialer endpoints; null when the route isn't one of them. */
+async function handleDialer(request: Request, route: string, url: URL, s: FakeState): Promise<Response | null> {
+  if (route === "test/dialer-campaigns" && request.method === "POST") {
+    const body = (await request.json().catch(() => null)) as { campaigns?: { name?: unknown; agentEmails?: unknown; status?: unknown }[] } | null;
+    const made = (body?.campaigns ?? []).map((c) => {
+      const campaign: FakeDialerCampaign = {
+        id: s.nextId++,
+        name: text(c.name) || "Campaign",
+        status: c.status === "Completed" ? "Completed" : "Remaining",
+        type: "PowerDial",
+        assigned_to_id: {
+          team_members: (Array.isArray(c.agentEmails) ? c.agentEmails : []).map((email) => ({
+            id: s.nextId++,
+            name: text(email).split("@")[0],
+            email: text(email),
+          })),
+        },
+        contactIds: [],
+      };
+      s.dialerCampaigns.push(campaign);
+      return { id: campaign.id, name: campaign.name };
+    });
+    // The CRM keeps the list for a minute; a test that has just made campaigns wants them seen.
+    const { resetDialerCampaignCache } = await import("@/server/sales-dialer");
+    resetDialerCampaignCache();
+    return Response.json({ campaigns: made }, { headers: { "Cache-Control": "no-store" } });
+  }
+  if (route === "test/dialer-contacts" && request.method === "POST") {
+    const body = (await request.json().catch(() => null)) as { campaignId?: unknown; phone?: unknown } | null;
+    const campaign = s.dialerCampaigns.find((c) => c.id === Number(body?.campaignId));
+    if (!campaign) return Response.json({ error: "no such campaign" }, { status: 404 });
+    const phone = `+1${digits(body?.phone)}`;
+    let contact = s.dialerContacts.find((c) => digits(c.phone_number) === digits(phone));
+    if (!contact) {
+      contact = { id: s.nextId++, name: "Already there", phone_number: phone, email: "" };
+      s.dialerContacts.push(contact);
+    }
+    if (!campaign.contactIds.includes(contact.id)) campaign.contactIds.push(contact.id);
+    return Response.json({ contact }, { headers: { "Cache-Control": "no-store" } });
+  }
+  if (route === "test/fail-dialer-remove" && request.method === "POST") {
+    const body = (await request.json().catch(() => null)) as { campaignId?: unknown; times?: unknown } | null;
+    s.failDialerRemovals[String(body?.campaignId)] = typeof body?.times === "number" ? body.times : 1;
+    return Response.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
+  }
+  if (route !== "v2.1/sales_dialer/campaigns" && route !== "v2.1/sales_dialer/campaigns/contact") return null;
+  if (!authorized(request)) return Response.json({ status: "failed", message: "Unauthorized" }, { status: 401 });
+
+  if (route === "v2.1/sales_dialer/campaigns" && request.method === "GET") {
+    s.requests.push({ method: "GET", path: route, query: Object.fromEntries(url.searchParams), body: null });
+    const status = url.searchParams.get("status") ?? "";
+    const number = url.searchParams.get("contact_number");
+    let list = s.dialerCampaigns.filter((c) => (status === "all" ? true : status === "active" ? c.status === "Remaining" : true));
+    if (number !== null) {
+      // As live: ten digits alone, or a number Sales Dialer has no contact for, is refused.
+      const contact = /^\+?1\d{10}$/.test(number) ? s.dialerContacts.find((c) => digits(c.phone_number) === digits(number)) : undefined;
+      if (!contact) {
+        return Response.json(
+          { status: "failed", error: "The entered contact_number is not present in the account." },
+          { status: 400, headers: rateHeaders() },
+        );
+      }
+      list = list.filter((c) => c.contactIds.includes(contact.id));
+    }
+    const page = Number(url.searchParams.get("page") ?? "0") || 0;
+    const perPage = Math.min(50, Number(url.searchParams.get("per_page") ?? "10") || 10);
+    const data = list.slice(page * perPage, (page + 1) * perPage).map(dialerView);
+    const more = (page + 1) * perPage < list.length;
+    return Response.json(
+      {
+        status: "success",
+        count: data.length,
+        total_count: list.length,
+        current_page: page,
+        per_page: perPage,
+        next_page_link: more ? `${url.origin}${url.pathname}?page=${page + 1}` : "",
+        prev_page_link: "",
+        data,
+      },
+      { headers: rateHeaders() },
+    );
+  }
+
+  if (route === "v2.1/sales_dialer/campaigns/contact" && request.method === "POST") {
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    s.requests.push({ method: "POST", path: route, query: {}, body });
+    const campaign = s.dialerCampaigns.find((c) => c.id === Number(body?.campaign_id));
+    if (!campaign) return Response.json({ status: "failed", message: "Campaign not found" }, { status: 404, headers: rateHeaders() });
+    const phone = text(body?.phone_number);
+    if (!/^\+?1?\d{10}$/.test(phone)) return Response.json({ status: "failed", message: "Invalid phone number" }, { status: 400 });
+    let contact = s.dialerContacts.find((c) => digits(c.phone_number) === digits(phone));
+    if (!contact) {
+      contact = { id: s.nextId++, name: "", phone_number: `+1${digits(phone)}`, email: "" };
+      s.dialerContacts.push(contact);
+    }
+    // Existing contact: updated with the details sent (JustCall's docs).
+    if (text(body?.name)) contact.name = text(body?.name);
+    if (text(body?.email)) contact.email = text(body?.email);
+    if (!campaign.contactIds.includes(contact.id)) campaign.contactIds.push(contact.id);
+    return Response.json({ status: "success", data: { ...contact, status: "Active" } }, { headers: rateHeaders() });
+  }
+
+  if (route === "v2.1/sales_dialer/campaigns/contact" && request.method === "DELETE") {
+    s.requests.push({ method: "DELETE", path: route, query: Object.fromEntries(url.searchParams), body: null });
+    const campaignId = url.searchParams.get("campaign_id") ?? "";
+    if ((s.failDialerRemovals[campaignId] ?? 0) > 0) {
+      s.failDialerRemovals[campaignId]--;
+      return Response.json({ status: "failed", message: "Contact can't be removed right now" }, { status: 422, headers: rateHeaders() });
+    }
+    const campaign = s.dialerCampaigns.find((c) => c.id === Number(campaignId));
+    if (!campaign) return Response.json({ status: "failed", message: "Campaign not found" }, { status: 404, headers: rateHeaders() });
+    const byId = url.searchParams.get("contact_id");
+    const byPhone = url.searchParams.get("phone_number");
+    const contact = byId
+      ? s.dialerContacts.find((c) => c.id === Number(byId))
+      : byPhone
+        ? s.dialerContacts.find((c) => digits(c.phone_number) === digits(byPhone))
+        : undefined;
+    if (!contact || !campaign.contactIds.includes(contact.id)) {
+      return Response.json({ status: "failed", message: "Contact not found in the campaign" }, { status: 404, headers: rateHeaders() });
+    }
+    campaign.contactIds = campaign.contactIds.filter((id) => id !== contact.id);
+    return Response.json({ status: "success" }, { headers: rateHeaders() });
+  }
+  return Response.json({ status: "failed", message: "Method not allowed" }, { status: 405 });
 }
 
 /** A note as JustCall lists it: an id and "yyyy-mm-dd hh:mm:ss". */
@@ -101,8 +280,21 @@ async function handle(request: Request, path: string[]): Promise<Response> {
   const s = state();
 
   if (route === "requests" && request.method === "GET") {
-    return Response.json({ requests: s.requests, contacts: s.contacts }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json(
+      {
+        requests: s.requests,
+        contacts: s.contacts,
+        dialerCampaigns: s.dialerCampaigns.map((c) => ({
+          id: c.id,
+          name: c.name,
+          phones: c.contactIds.map((id) => s.dialerContacts.find((d) => d.id === id)?.phone_number ?? ""),
+        })),
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    );
   }
+  const dialer = await handleDialer(request, route, url, s);
+  if (dialer) return dialer;
   if ((route === "dialer" || route === "app/call") && request.method === "GET") {
     s.requests.push({ method: "GET", path: route, query: Object.fromEntries(url.searchParams), rawQuery: url.search, body: null });
     if (route === "app/call") return new Response(null, { status: 204 });

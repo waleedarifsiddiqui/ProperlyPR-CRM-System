@@ -422,6 +422,9 @@ function ChangeLine({ change, fresh }: { change: ChangeEntry; fresh: boolean }) 
   else if (change.kind === "email_sent") what = <>sent an email to</>;
   else if (change.kind === "instantly_reply_sent") what = <>replied through Instantly to</>;
   else if (change.kind === "outreach_removed") what = <>took out of outreach (JustCall or Instantly):</>;
+  // Unit 2.16: JustCall's Sales Dialer campaigns.
+  else if (change.kind === "dialer_campaign_added") what = <>added to a Sales Dialer campaign:</>;
+  else if (change.kind === "dialer_campaign_removed") what = <>took out of a Sales Dialer campaign:</>;
   // Unit 3.1a: tasks on the lead.
   else if (change.kind === "task_created") what = <>added a task to</>;
   else if (change.kind === "task_completed") what = <>completed a task on</>;

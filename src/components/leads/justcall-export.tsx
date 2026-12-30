@@ -6,6 +6,8 @@ import { describeJustCallExport, skipText, type JustCallExportResult } from "@/l
 import type { ActionResult, LeadSummary } from "@/lib/lead-types";
 import type { OutreachRemovals } from "@/lib/outreach-removals";
 import { RemovalStatusLine, useRefreshOnRemoval } from "@/components/leads/outreach-removal";
+import { AddToDialerButton, DialerCampaignLines } from "@/components/leads/sales-dialer";
+import type { DialerCampaignView } from "@/lib/sales-dialer";
 import { formatEasternMoment } from "@/lib/time";
 import { useLocalChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
@@ -55,6 +57,8 @@ type RowLead = Pick<LeadSummary, "id" | "organizationName" | "phone" | "outreach
   /** Unit 2.12: the latest removal from JustCall, and whether the viewer may retry a failed one. */
   outreachRemovals?: OutreachRemovals;
   canRetryRemovals?: boolean;
+  /** Unit 2.16: the Sales Dialer campaigns the CRM put it in. */
+  dialerCampaigns?: DialerCampaignView[];
 };
 
 /**
@@ -75,6 +79,10 @@ export function JustCallValue({ lead, onExported }: { lead: RowLead; onExported?
   const stored = lead.outreachRemovals?.justcall ?? null;
   // A done removal speaks only while the lead isn't in JustCall again (exported since).
   const removal = stored && (stored.status !== "done" || !since) ? stored : null;
+  // Unit 2.16: the same for the Sales Dialer campaigns (a done one only while it is in none again).
+  const dialerCampaigns = lead.dialerCampaigns ?? [];
+  const storedDialer = lead.outreachRemovals?.sales_dialer ?? null;
+  const dialerRemoval = storedDialer && (storedDialer.status !== "done" || !dialerCampaigns.length) ? storedDialer : null;
 
   let hint: string | null = null;
   if (blocked) {
@@ -112,17 +120,25 @@ export function JustCallValue({ lead, onExported }: { lead: RowLead; onExported?
           {since ?? (removal?.status === "done" ? "Not in JustCall" : "Not in JustCall yet")}
         </span>
         {canExport ? (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={run}
-            className="inline-flex min-h-10 items-center rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash disabled:opacity-60"
-          >
-            {busy ? "Sending to JustCall" : since ? "Update in JustCall" : "Export to JustCall"}
-          </button>
+          <span className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={run}
+              className="inline-flex min-h-10 items-center rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash disabled:opacity-60"
+            >
+              {busy ? "Sending to JustCall" : since ? "Update in JustCall" : "Export to JustCall"}
+            </button>
+            {/* Unit 2.16: exports first if needed, then adds the number to the campaign picked. */}
+            {lead.dialerCampaigns ? (
+              <AddToDialerButton leadId={lead.id} organizationName={lead.organizationName} onAdded={onExported} />
+            ) : null}
+          </span>
         ) : null}
       </span>
+      <DialerCampaignLines campaigns={dialerCampaigns} />
       <RemovalStatusLine removal={removal} place="JustCall" canRetry={Boolean(lead.canRetryRemovals)} onRetried={onExported} />
+      <RemovalStatusLine removal={dialerRemoval} place="Sales Dialer" canRetry={Boolean(lead.canRetryRemovals)} onRetried={onExported} />
       {hint ? <span className="text-sm text-copy">{hint}</span> : null}
     </span>
   );

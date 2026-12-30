@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import { after } from "next/server";
 import type { Database } from "@/db/client";
-import { leadCampaigns, leads, outreachRemovals } from "@/db/schema";
+import { leadCampaigns, leadDialerCampaigns, leads, outreachRemovals } from "@/db/schema";
 import type { OutreachRemovals, OutreachRemovalView, RemovalReason, RemovalTarget } from "@/lib/outreach-removals";
 import type { Tx } from "./leads";
 
@@ -26,15 +26,25 @@ type Reader = Database | Tx;
 /**
  * Queues removals for these leads, in the caller's transaction: JustCall for
  * each lead with a JustCall contact, Instantly for each lead with an open
- * `lead_campaigns` row (`targets` limits which). A lead that already has a
- * queued or running removal for that place keeps it (one at a time).
- * Returns how many rows it added.
+ * `lead_campaigns` row, and (unit 2.16) Sales Dialer for each lead with an
+ * open `lead_dialer_campaigns` row (`targets` limits which). A lead that
+ * already has a queued or running removal for that place keeps it (one at a
+ * time). Returns how many rows it added.
+ *
+ * Every change that makes a lead do not call, paused or trashed calls this
+ * with the default targets, so the Sales Dialer removal is queued in the same
+ * transaction as the JustCall contact's deletion (done rule sales-dialer.md 4);
+ * do not email and Email allowed No name `instantly` only, so they never
+ * take a lead out of the Sales Dialer.
  */
 export async function queueOutreachRemovalsInTx(
   tx: Reader,
   leadIds: string[],
   reason: RemovalReason,
-  { targets = ["justcall", "instantly"], requestedById = null }: { targets?: RemovalTarget[]; requestedById?: string | null } = {},
+  {
+    targets = ["justcall", "instantly", "sales_dialer"],
+    requestedById = null,
+  }: { targets?: RemovalTarget[]; requestedById?: string | null } = {},
 ): Promise<number> {
   const ids = [...new Set(leadIds)];
   if (!ids.length || !targets.length) return 0;
@@ -52,6 +62,13 @@ export async function queueOutreachRemovalsInTx(
       .from(leadCampaigns)
       .where(and(inArray(leadCampaigns.leadId, ids), isNull(leadCampaigns.removedAt)));
     for (const lead of campaigned) rows.push({ leadId: lead.id, target: "instantly", reason, requestedById });
+  }
+  if (targets.includes("sales_dialer")) {
+    const dialled = await tx
+      .selectDistinct({ id: leadDialerCampaigns.leadId })
+      .from(leadDialerCampaigns)
+      .where(and(inArray(leadDialerCampaigns.leadId, ids), isNull(leadDialerCampaigns.removedAt)));
+    for (const lead of dialled) rows.push({ leadId: lead.id, target: "sales_dialer", reason, requestedById });
   }
   if (!rows.length) return 0;
   const added = await tx.insert(outreachRemovals).values(rows).onConflictDoNothing().returning({ id: outreachRemovals.id });
@@ -87,8 +104,8 @@ export async function loadOutreachRemovals(reader: Reader, leadId: string): Prom
     .where(and(eq(outreachRemovals.leadId, leadId), ne(outreachRemovals.status, "cancelled")))
     .orderBy(desc(outreachRemovals.createdAt))
     .limit(20);
-  const out: OutreachRemovals = { justcall: null, instantly: null };
-  for (const target of ["justcall", "instantly"] as const) {
+  const out: OutreachRemovals = { justcall: null, instantly: null, sales_dialer: null };
+  for (const target of ["justcall", "instantly", "sales_dialer"] as const) {
     const mine = rows.filter((r) => r.target === target);
     const active = mine.find((r) => r.status === "queued" || r.status === "running");
     out[target] = active ? viewOf(active) : (mine.map(viewOf).find((v) => v !== null) ?? null);

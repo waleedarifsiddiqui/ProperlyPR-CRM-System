@@ -41,14 +41,16 @@ export function OutreachRemovalsManager({ rows }: { rows: OutreachRemovalRow[] }
         toast({ message: result.error, tone: "error" });
         return;
       }
-      const { queued, justcall, instantly, waiting } = result.data;
+      const { queued, justcall, instantly, sales_dialer: salesDialer, waiting } = result.data;
       const restarted = waiting
         ? ` ${waiting} ${waiting === 1 ? "removal was" : "removals were"} still waiting to run; ${waiting === 1 ? "it was" : "they were"} started again.`
         : "";
+      // Unit 2.16: Sales Dialer campaigns too, when there are any.
+      const dialer = salesDialer ? `, ${salesDialer} from Sales Dialer campaigns` : "";
       setReport(
         queued
-          ? `Queued ${queued} ${queued === 1 ? "removal" : "removals"}: ${justcall} from JustCall, ${instantly} from Instantly. They run now; reload this page in a minute to see how they went.${restarted}`
-          : `Nothing new to queue: no blocked lead is still in JustCall or an Instantly campaign, or each one is queued already.${restarted}`,
+          ? `Queued ${queued} ${queued === 1 ? "removal" : "removals"}: ${justcall} from JustCall, ${instantly} from Instantly${dialer}. They run now; reload this page in a minute to see how they went.${restarted}`
+          : `Nothing new to queue: no blocked lead is still in JustCall, an Instantly campaign or a Sales Dialer campaign, or each one is queued already.${restarted}`,
       );
     });
   };

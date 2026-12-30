@@ -46,7 +46,7 @@ import { requireUser, type CurrentUser } from "@/server/auth";
 import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange, publishNotificationsChanged } from "./events";
 import { labelActor, notifyLeadsAssignedInTx, personActor, type NotificationActor } from "./notifications";
-import { displayName, loadLeadCampaigns, loadSummary, summaryColumns, summaryQuery, toSummary } from "./lead-summary";
+import { displayName, loadLeadCampaigns, loadLeadDialerCampaigns, loadSummary, summaryColumns, summaryQuery, toSummary } from "./lead-summary";
 import { canAssignReps, canClaimLead, canEditLead, canEditLeadWork, canUnassignLead, isCallClaimant } from "./lead-access";
 import { hasOpenDncPhoneItem, pauseLeadsSharingPhone, type PausedLead } from "./outreach";
 import { CRM_ACTOR_LABEL, type RemovalReason } from "@/lib/outreach-removals";
@@ -300,6 +300,7 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     .orderBy(desc(leadStatusHistory.createdAt), desc(leadStatusHistory.id))
     .limit(200);
   const instantlyCampaigns = await loadLeadCampaigns(db, leadId);
+  const dialerCampaigns = await loadLeadDialerCampaigns(db, leadId);
   const outreachRemovals = await loadOutreachRemovals(db, leadId);
   // Unit 3.1a: anyone who may see the lead sees its tasks.
   const leadTasks = await loadLeadTasks(db, user, leadId);
@@ -325,6 +326,7 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     canUnassign: canUnassignLead(user),
     canClearDoNotEmail: user.role === "admin",
     instantlyCampaigns,
+    dialerCampaigns,
     outreachRemovals,
     canRetryRemovals: user.role === "admin",
     tasks: leadTasks,

@@ -486,7 +486,12 @@ function TimelineItem({ entry, action }: { entry: TimelineEntry; action?: React.
   if (task) {
     what = task.what;
     note = task.note;
-  } else if (entry.kind === "outreach_removed") {
+  } else if (entry.kind === "dialer_campaign_added") {
+    // Unit 2.16: "Added to Sales Dialer campaign “Spring calls” by Sehar"; any further lines are the note.
+    const [first, ...rest] = (entry.note ?? "Added to a Sales Dialer campaign").split("\n");
+    what = `${first} by ${who}`;
+    note = rest.join("\n").trim() || null;
+  } else if (entry.kind === "outreach_removed" || entry.kind === "dialer_campaign_removed") {
     // Unit 2.12: "CRM (automatic): Removed from JustCall: marked do not call."; any further lines are the note.
     const [first, ...rest] = (entry.note ?? "Removed from outreach").split("\n");
     what = `${who}: ${first}`;

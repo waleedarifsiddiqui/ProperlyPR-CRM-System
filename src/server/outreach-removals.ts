@@ -3,6 +3,7 @@ import { getDb, type Database } from "@/db/client";
 import {
   instantlyWebhookEvents,
   leadCampaigns,
+  leadDialerCampaigns,
   leadEmailMessages,
   leadStatusHistory,
   leads,
@@ -14,6 +15,8 @@ import {
 import { isUuid } from "@/lib/lead-query";
 import {
   CRM_ACTOR_LABEL,
+  dialerKeptNote,
+  dialerRemovedNote,
   instantlyRemovedNote,
   justCallKeptNote,
   justCallRemovedNote,
@@ -168,11 +171,13 @@ async function drain(deps: RunnerDeps): Promise<RunSummary> {
 async function claimNext(db: Database, now: Date): Promise<Row | null> {
   const due = sql`((${outreachRemovals.status} = 'queued' and ${outreachRemovals.nextAttemptAt} <= ${now})
     or (${outreachRemovals.status} = 'running' and ${outreachRemovals.lockedUntil} < ${now}))`;
+  // Unit 2.16: rows queued together run Sales Dialer and Instantly first and the
+  // JustCall contact's deletion last, so the campaign is asked while the contact is surely there.
   const candidates = await db
     .select({ id: outreachRemovals.id })
     .from(outreachRemovals)
     .where(due)
-    .orderBy(outreachRemovals.nextAttemptAt, outreachRemovals.createdAt)
+    .orderBy(outreachRemovals.nextAttemptAt, outreachRemovals.createdAt, sql`(${outreachRemovals.target} = 'justcall')`)
     .limit(5);
   for (const { id } of candidates) {
     const [row] = await db
@@ -287,7 +292,9 @@ async function runOne(db: Database, row: Row, deps: RunnerDeps, now: () => Date)
     const written =
       row.target === "justcall"
         ? await removeFromJustCall(db, row, lead, deps, now)
-        : await removeFromInstantly(db, row, lead, deps, now, lastAttempt);
+        : row.target === "sales_dialer"
+          ? await removeFromSalesDialer(db, row, deps, now)
+          : await removeFromInstantly(db, row, lead, deps, now, lastAttempt);
     await publishWritten(db, written, log);
     return "done";
   } catch (error) {
@@ -336,13 +343,25 @@ async function finish(
 
 /** The timeline row when a removal ran out of attempts. */
 function failedNote(target: RemovalTarget, message: string): string {
-  return target === "justcall"
-    ? `Removal from JustCall failed (${message}); remove it in JustCall by hand.`
-    : `Removal from Instantly failed (${message}); remove it in Instantly by hand.`;
+  if (target === "justcall") return `Removal from JustCall failed (${message}); remove it in JustCall by hand.`;
+  if (target === "sales_dialer") {
+    return `Removal from the Sales Dialer campaigns failed (${message}); remove it from the campaigns in JustCall's Sales Dialer by hand.`;
+  }
+  return `Removal from Instantly failed (${message}); remove it in Instantly by hand.`;
 }
 
-/** Locks the lead, bumps its version and writes the CRM's timeline row. */
-async function writeRemovalRow(tx: Tx, leadId: string, note: string, set: Partial<typeof leads.$inferInsert> = {}): Promise<Written | null> {
+/**
+ * Locks the lead, bumps its version and writes the CRM's timeline row
+ * (`outreach_removed`, or since unit 2.16 `dialer_campaign_removed` for a
+ * Sales Dialer campaign it left).
+ */
+async function writeRemovalRow(
+  tx: Tx,
+  leadId: string,
+  note: string,
+  set: Partial<typeof leads.$inferInsert> = {},
+  kind: "outreach_removed" | "dialer_campaign_removed" = "outreach_removed",
+): Promise<Written | null> {
   const [lead] = await tx
     .select({
       status: leads.status,
@@ -365,7 +384,7 @@ async function writeRemovalRow(tx: Tx, leadId: string, note: string, set: Partia
     .insert(leadStatusHistory)
     .values({
       leadId,
-      kind: "outreach_removed",
+      kind,
       fromStatus: lead.status,
       toStatus: lead.status,
       note,
@@ -444,6 +463,121 @@ async function removeFromJustCall(db: Database, row: Row, lead: LeadState, deps:
   // This run picks the new rows up; the kick covers a run that stops early.
   if (queuedOthers) kickOutreachRemovals();
   return written;
+}
+
+// --- Sales Dialer (unit 2.16) ----------------------------------------------------------
+
+interface OpenDialerRow {
+  id: string;
+  campaignId: string;
+  campaignName: string;
+  phone: string;
+  dialerContactId: string | null;
+}
+
+/**
+ * Done rule sales-dialer.md 4: a lead that became do not call, paused or
+ * trashed leaves every Sales Dialer campaign the CRM put it in (its open
+ * `lead_dialer_campaigns` rows), by `DELETE /v2.1/sales_dialer/campaigns/contact`
+ * with the Sales Dialer contact id the add returned, or the number sent then.
+ * JustCall keeps one Sales Dialer contact per number: when another lead with
+ * the same number, not blocked, is in the same campaign through the CRM, the
+ * number is left there (as 2.12 keeps a shared JustCall contact) and only
+ * this lead's row is closed. Retries, failure and Review are the runner's.
+ */
+async function removeFromSalesDialer(db: Database, row: Row, deps: RunnerDeps, now: () => Date): Promise<Written[]> {
+  const open: OpenDialerRow[] = await db
+    .select({
+      id: leadDialerCampaigns.id,
+      campaignId: leadDialerCampaigns.campaignId,
+      campaignName: leadDialerCampaigns.campaignName,
+      phone: leadDialerCampaigns.phone,
+      dialerContactId: leadDialerCampaigns.dialerContactId,
+    })
+    .from(leadDialerCampaigns)
+    .where(and(eq(leadDialerCampaigns.leadId, row.leadId), isNull(leadDialerCampaigns.removedAt)));
+  if (!open.length) {
+    await finish(db, row.id, { status: "done", result: { removed: false, campaigns: [] } }, now());
+    await resolveReviewItems(db, row);
+    return [];
+  }
+
+  const keptFor = new Map<string, string[]>();
+  for (const r of open) {
+    const others = await db
+      .select(leadStateColumns)
+      .from(leadDialerCampaigns)
+      .innerJoin(leads, eq(leadDialerCampaigns.leadId, leads.id))
+      .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+      .where(
+        and(
+          eq(leadDialerCampaigns.campaignId, r.campaignId),
+          eq(leadDialerCampaigns.phone, r.phone),
+          isNull(leadDialerCampaigns.removedAt),
+          ne(leadDialerCampaigns.leadId, row.leadId),
+        ),
+      );
+    const stillCalled = others
+      .map(({ deletedAt, orgDeletedAt, ...rest }) => ({ ...rest, inTrash: Boolean(deletedAt || orgDeletedAt), paused: Boolean(rest.paused) }))
+      .filter((o) => !stillBlocked(o, "sales_dialer"));
+    if (stillCalled.length) keptFor.set(r.id, [...new Set(stillCalled.map((o) => o.organizationName))]);
+  }
+
+  const toRemove = open.filter((r) => !keptFor.has(r.id));
+  const alreadyGone: string[] = [];
+  if (toRemove.length) {
+    const client = deps.justcall === undefined ? justCallClientFromEnv() : deps.justcall;
+    if (!client) throw new AttemptError(JUSTCALL_NOT_CONFIGURED);
+    for (const r of toRemove) {
+      let removed = await client.removeFromDialerCampaign({ campaignId: r.campaignId, contactId: r.dialerContactId, phone: r.phone });
+      // The contact id JustCall gave may be gone while the number is still there (a contact made again).
+      if (!removed && r.dialerContactId) {
+        removed = await client.removeFromDialerCampaign({ campaignId: r.campaignId, contactId: null, phone: r.phone });
+      }
+      if (!removed) alreadyGone.push(r.campaignName);
+    }
+  }
+
+  return db.transaction(async (tx) => {
+    const at = now();
+    await tx
+      .update(leadDialerCampaigns)
+      .set({ removedAt: at, removedReason: row.reason, updatedAt: at })
+      .where(
+        and(
+          inArray(
+            leadDialerCampaigns.id,
+            open.map((r) => r.id),
+          ),
+          isNull(leadDialerCampaigns.removedAt),
+        ),
+      );
+    // One line per campaign and outcome (a lead added again after a phone edit has two rows in one campaign).
+    const lines = new Set(
+      open.map((r) => {
+        const kept = keptFor.get(r.id);
+        return kept ? dialerKeptNote(r.campaignName, row.reason, kept) : dialerRemovedNote(r.campaignName, row.reason);
+      }),
+    );
+    const w = await writeRemovalRow(tx, row.leadId, [...lines].join("\n"), {}, "dialer_campaign_removed");
+    const kept = [...new Set([...keptFor.values()].flat())];
+    await finish(
+      tx,
+      row.id,
+      {
+        status: "done",
+        result: {
+          removed: true,
+          campaigns: [...new Set(open.map((r) => r.campaignName))],
+          ...(alreadyGone.length ? { alreadyGone } : {}),
+          ...(kept.length ? { kept: true, keptFor: kept } : {}),
+        },
+      },
+      at,
+    );
+    await resolveReviewItems(tx, row);
+    return w ? [w] : [];
+  });
 }
 
 // --- Instantly -------------------------------------------------------------------------
@@ -723,8 +857,8 @@ async function raiseReviewItem(tx: Tx, row: Row, message: string): Promise<strin
     .limit(1);
   const [lead] = await tx.select({ organizationId: leads.organizationId }).from(leads).where(eq(leads.id, row.leadId)).limit(1);
   if (!lead) return [];
-  const where = row.target === "justcall" ? "JustCall" : "its Instantly campaigns";
-  const by = row.target === "justcall" ? "in JustCall" : "in Instantly";
+  const where = row.target === "justcall" ? "JustCall" : row.target === "sales_dialer" ? "its Sales Dialer campaigns" : "its Instantly campaigns";
+  const by = row.target === "justcall" ? "in JustCall" : row.target === "sales_dialer" ? "in JustCall's Sales Dialer" : "in Instantly";
   const note = `The CRM couldn't remove this lead from ${where} (${removalReasonText(row.reason)}): ${message}. Remove it ${by} by hand, or retry from the record or Settings → Leaving outreach.`;
   const details = { note, target: row.target, removalId: row.id, reason: row.reason, error: message };
   if (open) {
@@ -804,7 +938,7 @@ function reasonFor(lead: { doNotCall: boolean; inTrash: boolean; paused: boolean
   if (lead.doNotCall) return "do_not_call";
   if (lead.inTrash) return "trashed";
   if (lead.paused) return "paused";
-  if (target === "justcall") return null;
+  if (target !== "instantly") return null;
   if (lead.doNotEmail) return "do_not_email";
   if (lead.emailAllowed === "no") return "email_not_allowed";
   return null;
@@ -833,6 +967,8 @@ export interface BackfillCounts {
   queued: number;
   justcall: number;
   instantly: number;
+  /** Unit 2.16: Sales Dialer campaign removals queued. */
+  sales_dialer: number;
   waiting: number;
 }
 
@@ -842,6 +978,8 @@ export async function queueBlockedLeads(db: Database, requestedById: string | nu
     and ${reviewItems.reason} = 'dnc_phone' and ${reviewItems.resolvedAt} is null)`;
   const inCampaign = sql<boolean>`exists (select 1 from ${leadCampaigns} where ${leadCampaigns.leadId} = ${leads.id}
     and ${leadCampaigns.removedAt} is null)`;
+  const inDialer = sql<boolean>`exists (select 1 from ${leadDialerCampaigns} where ${leadDialerCampaigns.leadId} = ${leads.id}
+    and ${leadDialerCampaigns.removedAt} is null)`;
   const candidates = await db
     .select({
       id: leads.id,
@@ -853,11 +991,12 @@ export async function queueBlockedLeads(db: Database, requestedById: string | nu
       orgDeletedAt: organizations.deletedAt,
       paused,
       inCampaign,
+      inDialer,
     })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-    .where(and(or(isNotNull(leads.justcallContactId), inCampaign), or(eq(leads.doNotCall, true), isNotNull(leads.deletedAt), isNotNull(organizations.deletedAt), paused, eq(leads.doNotEmail, true), eq(leads.emailAllowed, "no"))));
-  const counts: BackfillCounts = { queued: 0, justcall: 0, instantly: 0, waiting: 0 };
+    .where(and(or(isNotNull(leads.justcallContactId), inCampaign, inDialer), or(eq(leads.doNotCall, true), isNotNull(leads.deletedAt), isNotNull(organizations.deletedAt), paused, eq(leads.doNotEmail, true), eq(leads.emailAllowed, "no"))));
+  const counts: BackfillCounts = { queued: 0, justcall: 0, instantly: 0, sales_dialer: 0, waiting: 0 };
   const [{ active }] = await db
     .select({ active: sql<number>`count(*)::int` })
     .from(outreachRemovals)
@@ -866,8 +1005,9 @@ export async function queueBlockedLeads(db: Database, requestedById: string | nu
   await db.transaction(async (tx) => {
     for (const c of candidates) {
       const lead = { ...c, inTrash: Boolean(c.deletedAt || c.orgDeletedAt), paused: Boolean(c.paused) };
-      for (const target of ["justcall", "instantly"] as const) {
-        if (target === "justcall" ? !c.justcallContactId : !c.inCampaign) continue;
+      for (const target of ["justcall", "instantly", "sales_dialer"] as const) {
+        const inPlace = target === "justcall" ? Boolean(c.justcallContactId) : target === "instantly" ? Boolean(c.inCampaign) : Boolean(c.inDialer);
+        if (!inPlace) continue;
         const reason = reasonFor(lead, target);
         if (!reason) continue;
         const added = await queueOutreachRemovalsInTx(tx, [c.id], reason, { targets: [target], requestedById });
@@ -888,7 +1028,16 @@ function summaryOf(row: Row): string | null {
   const result = (row.result ?? {}) as Record<string, unknown>;
   if (row.status === "cancelled") return "Not needed: the lead isn't blocked any more.";
   if (row.status !== "done") return null;
-  if (!result.removed) return row.target === "justcall" ? "It wasn't in JustCall." : "It was in no Instantly campaign.";
+  if (!result.removed) {
+    if (row.target === "justcall") return "It wasn't in JustCall.";
+    return row.target === "sales_dialer" ? "It was in no Sales Dialer campaign." : "It was in no Instantly campaign.";
+  }
+  if (row.target === "sales_dialer") {
+    const left = Array.isArray(result.campaigns) ? (result.campaigns as string[]) : [];
+    const names = Array.isArray(result.keptFor) ? (result.keptFor as string[]) : [];
+    const kept = names.length ? ` The number was left where ${sharedWithText(names)} has it too.` : "";
+    return `${left.length ? `Left Sales Dialer campaign ${left.map((c) => `“${c}”`).join(", ")}.` : "Left its Sales Dialer campaigns."}${kept}`;
+  }
   if (row.target === "justcall") {
     if (result.kept) {
       const names = Array.isArray(result.keptFor) ? (result.keptFor as string[]) : [];

@@ -183,6 +183,13 @@
       "when": 1798127487156,
       "tag": "0025_shared_sender",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798646432367,
+      "tag": "0026_sales_dialer",
+      "breakpoints": true
     }
   ]
 }

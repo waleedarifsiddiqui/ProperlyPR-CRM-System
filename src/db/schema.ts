@@ -204,6 +204,12 @@ export const historyKind = pgEnum("history_kind", [
   // Unit 3.1a (migration `0022`): the lead became do not call, so its open outreach tasks were cancelled
   // (one row for all of them: "Cancelled 2 open tasks: the lead is do not call").
   "task_cancelled",
+  // Unit 2.16 (migration `0026`): someone added the lead to a JustCall Sales Dialer campaign from the CRM.
+  // The note's first line names the campaign ("Added to Sales Dialer campaign “Spring calls”").
+  "dialer_campaign_added",
+  // Unit 2.16 (migration `0026`): the CRM took the lead out of a Sales Dialer campaign because it became
+  // do not call, paused or trashed; by "CRM (automatic)" ("Removed from Sales Dialer campaign “X”: …").
+  "dialer_campaign_removed",
 ]);
 /**
  * Why a record is on Review. Unit 2.3c (migration `0010`) adds
@@ -819,6 +825,47 @@ export const leadCampaigns = pgTable(
 );
 
 /**
+ * Unit 2.16: a lead the CRM put into a JustCall Sales Dialer campaign ("Add
+ * to Sales Dialer"), or found already there when it tried. The record's and
+ * the slide-over's JustCall row show the open rows ("In Sales Dialer campaign
+ * X since …"). `phone` is the number sent to JustCall (`+1` and ten digits)
+ * and `dialerContactId` the Sales Dialer contact JustCall answered with (null
+ * when it was already there); the removal (unit 2.12's runner, target
+ * `sales_dialer`) uses them, so a later change of the lead's phone doesn't
+ * leave the old number in the campaign. One open row per lead, campaign and
+ * number: a lead whose phone was edited and that was added again has a row
+ * for each number the CRM put in the campaign, and leaving takes out all of them.
+ */
+export const leadDialerCampaigns = pgTable(
+  "lead_dialer_campaigns",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    /** JustCall's campaign id (a number there), as text. */
+    campaignId: text("campaign_id").notNull(),
+    /** The campaign's name when the lead was added. */
+    campaignName: text("campaign_name").notNull(),
+    phone: text("phone").notNull(),
+    dialerContactId: text("dialer_contact_id"),
+    addedById: uuid("added_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    /** Why it left the campaign (`do_not_call`, `paused`, `trashed`). */
+    removedReason: text("removed_reason"),
+    ...timestamps,
+  },
+  (table) => [
+    index("lead_dialer_campaigns_lead_idx").on(table.leadId),
+    index("lead_dialer_campaigns_campaign_idx").on(table.campaignId, table.phone),
+    uniqueIndex("lead_dialer_campaigns_open_unique")
+      .on(table.leadId, table.campaignId, table.phone)
+      .where(sql`${table.removedAt} is null`),
+  ],
+);
+
+/**
  * Unit 2.12: taking a lead out of JustCall or out of its Instantly campaigns
  * because it became do not call, paused, trashed (and, for Instantly, do not
  * email or Email allowed = No). The change that blocks the lead queues a row
@@ -867,7 +914,9 @@ export const outreachRemovals = pgTable(
     uniqueIndex("outreach_removals_active_unique")
       .on(table.leadId, table.target)
       .where(sql`${table.status} in ('queued', 'running')`),
-    check("outreach_removals_target_known", sql`${table.target} IN ('justcall', 'instantly')`),
+    // Unit 2.16 (migration `0026`) adds `sales_dialer`: take it out of the Sales Dialer campaigns in its open
+    // `lead_dialer_campaigns` rows.
+    check("outreach_removals_target_known", sql`${table.target} IN ('justcall', 'instantly', 'sales_dialer')`),
     check(
       "outreach_removals_reason_known",
       sql`${table.reason} IN ('do_not_call', 'paused', 'trashed', 'do_not_email', 'email_not_allowed')`,

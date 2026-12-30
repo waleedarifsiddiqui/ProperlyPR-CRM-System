@@ -371,7 +371,11 @@ function ReviewRow({
             data-removal-failed={typeof item.details.target === "string" ? item.details.target : undefined}
             className="mt-1 inline-block rounded-chip border border-stop px-2 py-0.5 text-xs font-bold text-stop"
           >
-            {item.details.target === "justcall" ? "May still be in JustCall" : "Instantly may still be emailing it"}
+            {item.details.target === "justcall"
+              ? "May still be in JustCall"
+              : item.details.target === "sales_dialer"
+                ? "May still be in a Sales Dialer campaign"
+                : "Instantly may still be emailing it"}
           </p>
         ) : null}
         {item.dncMark && !onRecord ? (

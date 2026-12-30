@@ -1,8 +1,9 @@
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "@/db/client";
-import { importBatches, leadCampaigns, leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
+import { importBatches, leadCampaigns, leadDialerCampaigns, leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
 import type { ChangeEntry, LeadCampaignView, LeadSummary } from "@/lib/lead-types";
+import type { DialerCampaignView } from "@/lib/sales-dialer";
 import { outreachBlock } from "@/lib/outreach";
 
 /**
@@ -198,6 +199,37 @@ export async function loadLeadCampaigns(db: Database, leadId: string): Promise<L
     addedAt: r.addedAt.toISOString(),
     addedByName: r.addedByEmail ? displayName({ name: r.addedByName, email: r.addedByEmail }) : null,
   }));
+}
+
+/**
+ * Unit 2.16: the Sales Dialer campaigns the CRM put the lead in that it
+ * hasn't left (`lead_dialer_campaigns` without `removedAt`), oldest first,
+ * for the JustCall row ("In Sales Dialer campaign X since …"). One entry per
+ * campaign: a lead added again after a phone edit has a row for each number
+ * (both are taken out when it leaves), shown once, since the first add.
+ */
+export async function loadLeadDialerCampaigns(db: Database, leadId: string): Promise<DialerCampaignView[]> {
+  const rows = await db
+    .select({
+      campaignId: leadDialerCampaigns.campaignId,
+      campaignName: leadDialerCampaigns.campaignName,
+      addedAt: leadDialerCampaigns.addedAt,
+      addedByName: actors.name,
+      addedByEmail: actors.email,
+    })
+    .from(leadDialerCampaigns)
+    .leftJoin(actors, eq(leadDialerCampaigns.addedById, actors.id))
+    .where(and(eq(leadDialerCampaigns.leadId, leadId), isNull(leadDialerCampaigns.removedAt)))
+    .orderBy(asc(leadDialerCampaigns.addedAt), asc(leadDialerCampaigns.id));
+  const seen = new Set<string>();
+  return rows
+    .filter((r) => !seen.has(r.campaignId) && Boolean(seen.add(r.campaignId)))
+    .map((r) => ({
+      campaignId: r.campaignId,
+      campaignName: r.campaignName,
+      addedAt: r.addedAt.toISOString(),
+      addedByName: r.addedByEmail ? displayName({ name: r.addedByName, email: r.addedByEmail }) : null,
+    }));
 }
 
 /** An existing lead an import gave a rep (see `LeadsImportedEvent` in events.ts). */

@@ -327,15 +327,20 @@ export async function exportLeadsToJustCall(
   };
 }
 
-class NoPhoneError extends Error {}
+/** The lead has no phone (under the lock). Unit 2.16's "Add to Sales Dialer" reads it too. */
+export class NoPhoneError extends Error {}
 
 /**
  * One lead, in its own transaction: lock the lead, check the person and the
  * outreach guard under the lock, send it to JustCall, store the contact id and
  * a timeline row. Publishes `lead.changed` after the commit. If JustCall
  * fails, the transaction rolls back and nothing is stored.
+ *
+ * Unit 2.16's "Add to Sales Dialer" calls this same function for a lead
+ * that isn't in JustCall yet, before it adds it to the campaign (done rule
+ * sales-dialer.md 1: "the existing export, with all its refusals").
  */
-async function exportOne(
+export async function exportOne(
   db: Database,
   user: CurrentUser,
   leadId: string,
