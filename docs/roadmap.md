@@ -97,6 +97,7 @@ Order: 2.11, then 2.12, 2.13 and 2.14 (the dock, rules `docs/done/dock.md`), one
 | 5.5 | Sequences / cadences: automated email campaigns run in Instantly (phase 2b, user decision 2026-12-19), so this unit covers SMS and call-task cadences and the stop-on-reply rule across both; absorbs Nurture (~90-day follow-up); refused for do-not-call leads (done rules 2 and 5) | todo |
 | 5.6 | Meetings: Google Calendar sync and booking links; meetings on the record and Today | todo |
 | 5.7 | Codebase audit (user 2026-12-30: "do audit after the app is built end of phase 5"): a fresh reviewer audits security (sign-in, permissions, token handling, webhooks, secrets) and the choke points (lead writes, review items, removals, email sending, the scheduler) and test honesty; findings to the user as a ranked list, fixes planned as units | todo |
+| 5.8 | Design pass (user 2026-12-30: "per unit now and then a design pass once all is built"): with the `frontend-design` skill, review the whole app's visual system (typography, spacing, colour, empty states, phone layout) against a direction the user chooses, delivered as reviewed diffs; done rules to be approved first | todo |
 
 ## Phase 6: Platform
 

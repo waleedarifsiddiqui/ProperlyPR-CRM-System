@@ -170,3 +170,7 @@ Confirmed 2026-12-19 (second batch): bulk restore stays admin-only and reps rest
 
 - "audit after 5.4", after asking "is everything being built properly? i dont want this vibecoded". Orchestrator's reading: before unit 3.7a starts, a fresh reviewer not tied to any unit audits the whole codebase, security (sign-in, permissions, token handling, webhooks, secrets) and correctness of the choke points (lead writes, review items, removals, email sending, the new timer), and the findings go to the user as a list; fixes are then planned as units with the user's say. No feature work runs during the audit.
 - Changed the same day: "do audit after the app is built end of phase 5". The audit moves to the end of phase 5 (after 5.6 Meetings), not before 3.7a. Queue: 5.4 → 3.7a → 3.7b → 3.7c → 2.17 → 3.2b → the rest of phases 3 to 5 → audit.
+
+## Front-end design skill (2026-12-30, user's words)
+
+- "per unit now and then a design pass once all is built", after being told the `frontend-design` skill is installed. Orchestrator's reading: from 3.7a on, every worker brief that touches a screen tells the worker to load the `frontend-design` skill before building new UI, within the project's existing theme and components; a separate design-pass unit (5.8, after the 5.7 audit) reviews the whole app's visual system against a direction the user picks, with its own done rules.
