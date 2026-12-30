@@ -1,0 +1,12 @@
+# Done rules: campaign contacts into the CRM (unit 2.17)
+
+Drafted by the orchestrator on 2026-12-30 (in chat) after the first live Sales Dialer run sent calls to numbers the CRM doesn't hold, and approved by the user the same day ("Recommendation: A, plus the small "Create lead from this call" button from B on Review"; order: "do 2.17 after the followup system is finished"). The user's words are those two quotes and the 2026-12-19 decision quoted in rule 5; the rest is the orchestrator's wording. Only the user changes this file.
+
+## Rules
+
+1. **Import from a campaign.** On Settings → JustCall, an admin picks one Sales Dialer campaign and presses Import; the CRM reads every contact in it from JustCall and creates a lead for each number the CRM doesn't have: organization from the contact's company (or its name when there is no company), person name, phone, email; status New; assigned to the campaign's JustCall team member when there is exactly one and their email is a CRM user, otherwise unassigned; a timeline row "Imported from Sales Dialer campaign <name> by <admin>". Each imported lead is recorded as being in that campaign (as 2.16 records adds), so do-not-call removal applies to it. A number the CRM already has is not changed, only recorded as in the campaign. Shared or duplicate numbers get the same Review items a CSV import gives. Running the import again adds only what's new. A result panel shows created / already here / skipped, with reasons.
+2. **Clears the backlog.** Open "unmatched call" Review items whose number now matches a lead are attached to that lead and resolved automatically, the call landing on the lead's timeline, so the rows from earlier dialling disappear once the campaign is imported.
+3. **"Create lead from this call".** On an unmatched-call Review item, admins and the rep who made the call get a button that creates a lead from the call's number and the JustCall contact name (New, assigned to that rep), attaches the call to it, and resolves the item.
+4. **Do-not-call.** A contact whose number belongs to a do-not-call lead is never created or recorded; the import lists it as skipped, and 2.16's removal takes it out of the campaign.
+5. **Everything else unchanged.** Calls to numbers the CRM still doesn't know keep going to Review (user decision 2026-12-19: unmatched calls "go for an admin and rep to sort out"); nothing is auto-created from a call.
+6. `all-features.md` rules apply as always.
