@@ -202,3 +202,7 @@ Confirmed 2026-12-19 (second batch): bulk restore stays admin-only and reps rest
 ## Board layout (2026-12-31, user's words)
 
 - "i dont like that they go off the page and i have to slide all the way to right make them into rows and columns 9x9? what would you suggest? dont you have the frontend skill did you not use it here?" Answer: the board predates the per-unit skill rule (1.2b, 2026-12-19); 3.7a-1 only added columns and flagged it (open question 57). Three layouts offered; user: "1" (fit to width, parked statuses collapsed), then "show me a mock up of how it would look and use frontend skill moving forward", then on the mockup "okay do it". Unit 1.2c, after 3.7a-2; rules `docs/done/board-layout.md`; from here every brief that touches a screen requires the `frontend-design` skill, and the orchestrator's own mockups go through it.
+
+## Step-due notifications and the overdue digest (2026-12-31, user's words)
+
+- Asked "after three days the leads automatically move to their next steps according to the diagram correct? with notifications for the reps to follow up and or it shows up on their dashboard to follow up on?". Answer: steps appear on Today and the bell on their due day; the status moves only on a logged outcome or at the end of a track, never on the calendar. Orchestrator proposed a bell notification at the step's due time and a daily admin digest of overdue steps per rep, in 3.2b; user: "sure". Rule 9 of `docs/done/notifications.md`.
