@@ -7,6 +7,8 @@ import {
   meetingAhead,
   missedCallAlreadyCounted,
   parseFollowUpTimes,
+  rescheduleFollowUpLine,
+  rescheduleShift,
   stepDueAt,
   stepNote,
   TRACK_LABELS,
@@ -49,6 +51,9 @@ import type { Tx } from "./leads";
  *    `completeTask` and `deleteTask` (tasks.ts): completing the open step by
  *    hand sets the next one (as if the call went unanswered; an email step is
  *    done by sending it); deleting it stops the track.
+ *  - `followUpStepMovedInTx`, from `rescheduleTask` and `updateTask`
+ *    (tasks.ts; unit 3.21): a person moved the open step, so the steps after
+ *    it are counted from its new date (`lead_tracks.shift_days`).
  *
  * Steps are tasks (`tasks.trackId`), owned by the lead's rep (or, with no rep,
  * by the person whose outcome started it, or JustCall's agent). Everything
@@ -203,6 +208,9 @@ async function createStep(run: Run, lead: LeadRow, track: TrackRow): Promise<Tas
     now: run.now,
     // Unit 3.7c: Missed meeting's "After 15 min" counts from when the track started.
     startedAt: track.createdAt,
+    // Unit 3.21 (done rule reschedule-step.md 2): a step moved by a person moves the steps after it.
+    shiftDays: track.shiftDays,
+    shiftMinutes: track.shiftMinutes,
   };
   const ownerId = lead.assignedRepId ?? run.fallbackOwnerId;
   const [task] = await run.tx
@@ -537,6 +545,39 @@ export async function followUpStepDeletedInTx(
   const run = await startRun(tx, by.id);
   await stopTrack(run, { ...lead }, track, null, `its open step was deleted by ${displayName(by) ?? by.email}`);
   return resultOf(run);
+}
+
+/**
+ * Unit 3.21 (done rule reschedule-step.md 2): a person moved the track's open
+ * step from `from` to `to` (`rescheduleTask`, or a step's due time changed
+ * with Edit; the caller has locked the lead and the task, checked the
+ * person, and moves the task itself). The steps set after it are counted
+ * from the new date, keeping their spacing: the track's shift grows by the
+ * move (`rescheduleShift`). The track's sequence, its end, the default times
+ * and the steps already done don't change. Returns the timeline's line about
+ * the rest of the track (or null), and null for a task that isn't the open
+ * step of its lead's running track (a plain task moves alone).
+ */
+export async function followUpStepMovedInTx(
+  tx: Tx,
+  input: { lead: LeadRow; task: TaskRow; from: Date; to: Date },
+): Promise<{ line: string | null; shiftDays: number } | null> {
+  const { lead, task, from, to } = input;
+  if (!task.trackId || task.status !== "open" || task.trackStep === null) return null;
+  const track = await activeTrack(tx, lead.id);
+  if (!track || track.id !== task.trackId || track.stepIndex !== task.trackStep) return null;
+  const shift = rescheduleShift(from, to);
+  if (shift.days !== 0 || shift.minutes !== 0) {
+    await tx
+      .update(leadTracks)
+      .set({
+        shiftDays: sql`${leadTracks.shiftDays} + ${shift.days}`,
+        shiftMinutes: sql`${leadTracks.shiftMinutes} + ${shift.minutes}`,
+        updatedAt: new Date(),
+      })
+      .where(eq(leadTracks.id, track.id));
+  }
+  return { line: rescheduleFollowUpLine(track.kind, track.variant as TrackVariant, track.stepIndex, shift.days), shiftDays: shift.days };
 }
 
 /**

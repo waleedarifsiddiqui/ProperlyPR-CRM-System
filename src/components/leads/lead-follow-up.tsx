@@ -10,6 +10,7 @@ import { PktDueTime, TwoZoneTime, useLeadZone } from "@/components/time/two-zone
 import { useNow } from "@/components/time/use-now";
 import { CallButton } from "./click-to-call";
 import { OverdueChip, type TaskLead } from "./lead-tasks";
+import { RescheduleTask } from "./reschedule-task";
 import { StatusLamp, StatusTag } from "./status";
 
 /**
@@ -31,7 +32,9 @@ import { StatusLamp, StatusTag } from "./status";
  *   and how the last track ended, if there was one (`lead_tracks`).
  *
  * The step's own Complete, Edit and Delete stay in the Tasks section below;
- * this panel is about the track. It reloads with the record (live).
+ * this panel is about the track. Unit 3.21: the open step has Reschedule
+ * too, and the steps to come are dated from a moved step. It reloads with
+ * the record (live).
  */
 
 type FollowUpLead = TaskLead & { followUp: FollowUpView; canEdit?: boolean };
@@ -215,6 +218,12 @@ function StepItem({
                 ) : null}
               </div>
             )
+          ) : null}
+          {/* Unit 3.21 (reschedule-step.md 1): move the step; the steps to come follow it (rule 2). */}
+          {step.canManage && step.taskId ? (
+            <div className="mt-2 flex flex-wrap items-center gap-2" data-follow-up-reschedule>
+              <RescheduleTask task={{ id: step.taskId, title, dueAt: step.dueAt }} zone={zone} />
+            </div>
           ) : null}
         </>
       ) : null}

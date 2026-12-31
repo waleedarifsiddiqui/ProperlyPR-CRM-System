@@ -1471,6 +1471,12 @@ export const tasks = pgTable(
  *   day" step goes to the other default slot.
  * - `startedById`: who logged the outcome that started it (null for JustCall
  *   without a known agent).
+ * - `shiftDays`, `shiftMinutes` (unit 3.21, migration 0040; done rule
+ *   reschedule-step.md 2): how far a person has moved the track's steps by
+ *   rescheduling them, added up. The steps set after a moved step are
+ *   counted from it: a day step is due on Day N + `shiftDays` (at its default
+ *   time), an "after N minutes" step `shiftMinutes` later. `dayOne` stays
+ *   the real Day 1. Steps that go by the meeting time are not moved.
  */
 export const LEAD_TRACK_KINDS = ["no_answer", "callback", "email", "nurture", "meeting", "missed_meeting"] as const;
 export const LEAD_TRACK_STATUSES = ["active", "finished", "stopped", "replaced"] as const;
@@ -1491,6 +1497,8 @@ export const leadTracks = pgTable(
     startedById: uuid("started_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     endedAt: timestamp("ended_at", { withTimezone: true }),
     endReason: text("end_reason"),
+    shiftDays: integer("shift_days").notNull().default(0),
+    shiftMinutes: integer("shift_minutes").notNull().default(0),
     ...timestamps,
   },
   (table) => [

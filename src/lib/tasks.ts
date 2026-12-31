@@ -74,6 +74,12 @@ export interface TaskView {
   cancelReason: string | null;
   /** Whether the viewer may complete, edit, reopen or delete it: its owner or an admin (rule 1). */
   canManage: boolean;
+  /**
+   * Unit 3.21 (done rule reschedule-step.md 3): whether the viewer may delete
+   * it. As `canManage`, except that only an admin deletes a follow-up step.
+   * The server always sets it; read it with `taskCanDelete`.
+   */
+  canDelete?: boolean;
   /** Unit 3.7a-1: a step of a follow-up track (made by the CRM; it can't be reopened once done). */
   followUp: boolean;
   /**
@@ -95,6 +101,15 @@ export interface TaskStepInfo {
 /** Unit 3.7a-1: why a done follow-up step can't be reopened. */
 export const FOLLOW_UP_REOPEN_MESSAGE =
   "A follow-up step can't be reopened once it's done: its track has moved on. Log the call's outcome to set a new step, or add a task.";
+
+/** Unit 3.21 (done rule reschedule-step.md 3): why a rep can't delete a follow-up step. */
+export const FOLLOW_UP_DELETE_MESSAGE =
+  "A follow-up step can't be deleted. Use Reschedule to move it, or log the call's outcome to move the follow-up on. An admin can stop a follow-up.";
+
+/** Whether to offer Delete on a task (unit 3.21): the server's `canDelete`; without it, never on a follow-up step. */
+export function taskCanDelete(task: Pick<TaskView, "canDelete" | "canManage" | "followUp">): boolean {
+  return task.canDelete ?? (task.canManage && !task.followUp);
+}
 
 /** How a cancelled task says why (`tasks.cancelReason`). */
 export function cancelledTaskLine(cancelReason: string | null): string {

@@ -4,10 +4,11 @@ import { refresh } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import type { ActionResult } from "@/lib/lead-types";
 import type { NotificationSummary } from "@/lib/task-summary";
+import type { RescheduleInput } from "@/lib/reschedule";
 import type { TaskInput, TaskView } from "@/lib/tasks";
 import { isExpectedError } from "@/server/errors";
 import { markTasksSeen } from "@/server/task-summary";
-import { completeTask, createTask, deleteTask, reopenTask, updateTask } from "@/server/tasks";
+import { completeTask, createTask, deleteTask, rescheduleTask, reopenTask, updateTask, type RescheduleResult } from "@/server/tasks";
 
 /**
  * Server Actions for tasks on a lead (unit 3.1a). Thin wrappers like
@@ -44,6 +45,14 @@ export async function completeTaskAction(taskId: string): Promise<ActionResult<T
 
 export async function reopenTaskAction(taskId: string): Promise<ActionResult<TaskView>> {
   return run(() => reopenTask(taskId));
+}
+
+/**
+ * Unit 3.21: Reschedule an open task or follow-up step to a day and time in
+ * US Eastern (`rescheduleTask` checks the person, the lead and the time).
+ */
+export async function rescheduleTaskAction(taskId: string, input: RescheduleInput): Promise<ActionResult<RescheduleResult>> {
+  return run(() => rescheduleTask(taskId, input));
 }
 
 export async function deleteTaskAction(taskId: string): Promise<ActionResult<{ id: string; leadId: string }>> {

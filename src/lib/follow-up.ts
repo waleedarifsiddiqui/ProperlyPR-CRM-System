@@ -1,6 +1,6 @@
 import type { FollowUpTemplateKey } from "./email-templates";
 import type { LeadStatus } from "./status-values";
-import { addDays, easternDate, easternInstant, easternParts, formatEasternMoment, formatLongDate, formatShortDate } from "./time";
+import { addDays, daysBetween, easternDate, easternInstant, easternParts, formatEasternMoment, formatLongDate, formatShortDate } from "./time";
 
 /**
  * The follow-up system's rules (unit 3.7a-1; done rules
@@ -414,7 +414,18 @@ export function trackLength(kind: TrackKind): number | null {
  * `meetingAt`, the meeting time (the lead's agreed time) for the Meeting
  * booked steps.
  */
-export function stepWhenText(step: Pick<TrackStep, "timing">, dayOne: string, { meetingAt = null }: { meetingAt?: Date | string | null } = {}): string {
+export function stepWhenText(
+  step: Pick<TrackStep, "timing">,
+  dayOne: string,
+  {
+    meetingAt = null,
+    shiftDays = 0,
+  }: {
+    meetingAt?: Date | string | null;
+    /** Unit 3.21: the track's steps were moved this many days by rescheduling (`lead_tracks.shift_days`). */
+    shiftDays?: number;
+  } = {},
+): string {
   const { timing } = step;
   if (timing.at === "agreed") return "At the time agreed with them";
   if (timing.at === "soon") return `Within ${timing.minutes} minutes`;
@@ -426,7 +437,8 @@ export function stepWhenText(step: Pick<TrackStep, "timing">, dayOne: string, { 
     const day = easternDate(new Date(meetingAt));
     return `${words}, ${formatShortDate(timing.when === "before" ? addDays(day, -1) : day)}`;
   }
-  return `Day ${timing.day}, ${formatShortDate(addDays(dayOne, timing.day - 1))}${timing.slot === "new" ? ", at a new time of day" : ""}`;
+  const moved = shiftDays ? ` (moved ${shiftWords(shiftDays)})` : "";
+  return `Day ${timing.day}, ${formatShortDate(addDays(dayOne, timing.day - 1 + shiftDays))}${moved}${timing.slot === "new" ? ", at a new time of day" : ""}`;
 }
 
 /** Unit 3.7a-2 (done rule 5): how the track ends, for the Follow-up panel. */
@@ -523,6 +535,14 @@ export interface DueContext {
   now: Date;
   /** Unit 3.7c: when the track started (for "After 15 min"); `now` when not given. */
   startedAt?: Date | null;
+  /**
+   * Unit 3.21 (done rule reschedule-step.md 2): how far people have moved the
+   * track by rescheduling its steps (`lead_tracks.shift_days`,
+   * `shift_minutes`). A day step is due `shiftDays` later, an "after N
+   * minutes" step `shiftMinutes` later; 0 when not given.
+   */
+  shiftDays?: number;
+  shiftMinutes?: number;
 }
 
 /** Unit 3.7c: the lead's agreed time as the meeting's, when it is still ahead; else null. */
@@ -546,7 +566,9 @@ export function stepDueAt(step: Pick<TrackStep, "timing">, ctx: DueContext): Dat
   }
   if (timing.at === "soon") return new Date(ctx.now.getTime() + timing.minutes * 60_000);
   if (timing.at === "now") return ctx.now;
-  if (timing.at === "after_start") return notPast(new Date((ctx.startedAt ?? ctx.now).getTime() + timing.minutes * 60_000));
+  if (timing.at === "after_start") {
+    return notPast(new Date((ctx.startedAt ?? ctx.now).getTime() + (timing.minutes + (ctx.shiftMinutes ?? 0)) * 60_000));
+  }
   const first = ctx.times.firstSlotMinutes;
   if (timing.at === "meeting") {
     const meeting = meetingAhead(ctx);
@@ -560,7 +582,56 @@ export function stepDueAt(step: Pick<TrackStep, "timing">, ctx: DueContext): Dat
     return notPast(due);
   }
   const minutes = slotMinutes(ctx.times, timing.slot, ctx.lastAttemptAt);
-  return notPast(easternInstant(addDays(ctx.dayOne, timing.day - 1), Math.floor(minutes / 60), minutes % 60));
+  return notPast(easternInstant(addDays(ctx.dayOne, timing.day - 1 + (ctx.shiftDays ?? 0)), Math.floor(minutes / 60), minutes % 60));
+}
+
+// --- Rescheduling (unit 3.21) ------------------------------------------------------
+
+/**
+ * Unit 3.21 (done rule reschedule-step.md 2): what moving a step from `from`
+ * to `to` adds to its track's shift. `days`: US Eastern calendar days between
+ * the two (a Day 3 step moved two days later is 2, whatever the times of
+ * day), so the day steps after it keep their spacing and their default times
+ * (rule 3: the default times don't change); `minutes`: the exact difference,
+ * for "after N minutes" steps (Missed meeting's "Email new times after 15
+ * min" stays 10 minutes after the call before it).
+ */
+export function rescheduleShift(from: Date, to: Date): { days: number; minutes: number } {
+  return {
+    days: daysBetween(easternDate(from), easternDate(to)),
+    minutes: Math.round((to.getTime() - from.getTime()) / 60_000),
+  };
+}
+
+/** "2 days later", "1 day earlier". */
+export function shiftWords(days: number): string {
+  const n = Math.abs(days);
+  return `${n} ${n === 1 ? "day" : "days"} ${days > 0 ? "later" : "earlier"}`;
+}
+
+/**
+ * Unit 3.21: the line under "… moved from … to …" on the timeline, saying
+ * what happens to the rest of the track (rule 2), or null when nothing comes
+ * after the step (the last step: the track's end is unchanged) or nothing
+ * moves (moved within its day).
+ */
+export function rescheduleFollowUpLine(kind: TrackKind, variant: TrackVariant, index: number, shiftDays: number): string | null {
+  const later: TrackStep[] = [];
+  // Nurture never ends (every check-in is a day step): its next check-in stands for the rest.
+  const last = kind === "nurture" ? index + 1 : (trackLength(kind) ?? 0) - 1;
+  for (let i = index + 1; i <= last; i++) {
+    const step = trackStep(kind, variant, i);
+    if (step) later.push(step);
+  }
+  if (!later.length) return null;
+  if (!later.some((s) => s.timing.at === "day" || s.timing.at === "after_start")) {
+    return kind === "meeting" ? "The steps after it still go by the meeting time." : null;
+  }
+  if (shiftDays === 0) return null;
+  const end = trackEndStatus(kind);
+  return `The steps after it move ${shiftWords(shiftDays)} too, keeping their spacing${
+    end ? `; the follow-up still ends the same way.` : kind === "nurture" ? "; the check-ins go on every 90 days from there." : "."
+  }`;
 }
 
 /**
