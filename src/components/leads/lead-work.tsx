@@ -11,10 +11,12 @@ import {
   type LeadWorkValues,
 } from "@/lib/lead-work";
 import type { LeadZone } from "@/lib/lead-zone";
-import { describeDue, easternDate, formatShortDate } from "@/lib/time";
+import { obligationOf, obligationTitle, REVIEW_REASON_LABELS } from "@/lib/obligation";
+import { formatShortDate } from "@/lib/time";
 import { AgreedPreview } from "@/components/time/agreed-preview";
 import { TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
 import { DetailRow as Row } from "./lead-record-parts";
+import { AppointmentLine, ObligationDue, StateTag } from "./obligation-parts";
 import { useLeadActions } from "./use-lead-actions";
 
 /**
@@ -30,6 +32,14 @@ import { useLeadActions } from "./use-lead-actions";
  *
  * `before` and `after` are extra rows each screen shows around these four
  * (the rep, "Do not call", "Status in CSV").
+ *
+ * Run 2 (the shared rule, R01): the Work panel's state, next step, due time
+ * and owner are the lead's open obligation (`LeadSummary.obligation`), so
+ * it says what Today and the lists say; an email that can't go yet offers
+ * Add email (`onAddEmail`, the screen's Edit details). The stored next step
+ * and due date are shown as history, never as the active step or overdue.
+ * The imported work tab is no longer here or editable (lead-states.md 4):
+ * it is read-only under the lead's details, "Work tab (imported)".
  */
 
 type WorkLead = Pick<
@@ -44,6 +54,8 @@ type WorkLead = Pick<
   | "doNotCall"
   | "mailingAddress"
   | "phone"
+  | "obligation"
+  | "assignedRepId"
 > & { canEditWork: boolean };
 
 export function LeadWork({
@@ -52,6 +64,7 @@ export function LeadWork({
   before,
   after,
   onSaved,
+  onAddEmail,
 }: {
   lead: WorkLead;
   /** The section's heading element; the Edit button sits beside it. */
@@ -59,9 +72,11 @@ export function LeadWork({
   before?: React.ReactNode;
   after?: React.ReactNode;
   onSaved?: () => void;
+  /** Run 2 (R01): opens the screen's contact form, for an email owed to a lead with no working address. */
+  onAddEmail?: () => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const today = easternDate();
+  const obligation = obligationOf(lead);
   // Unit 3.0: the agreed time in the lead's zone first, then the viewer's.
   const zone = useLeadZone(lead);
 
@@ -93,25 +108,53 @@ export function LeadWork({
         {before}
         {editing ? null : (
           <>
+            {/* Run 2, the shared rule: state, next step, due time and owner come from the lead's open
+                obligation (src/server/obligation.ts), the same as every list and Today. */}
+            <Row term="State">
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-work="state">
+                <StateTag state={obligation.state} />
+                {obligation.state === "review" && obligation.reviewReason ? (
+                  <span className="text-sm text-copy">{REVIEW_REASON_LABELS[obligation.reviewReason]}</span>
+                ) : null}
+              </span>
+            </Row>
             <Row term="Next step">
-              {lead.nextStep ? (
-                <span data-work="next-step">{lead.nextStep}</span>
-              ) : (
-                <span className="text-copy">None set</span>
-              )}
+              <span data-work="next-step">{obligationTitle(obligation)}</span>
             </Row>
             <Row term="Due">
-              {lead.dueDate ? (
-                <span data-work="due" className={lead.dueDate < today && !lead.doNotCall ? "font-semibold text-stop" : ""}>
-                  {describeDue(lead.dueDate, today)}
-                  {describeDue(lead.dueDate, today) !== formatShortDate(lead.dueDate)
-                    ? ` (${formatShortDate(lead.dueDate)})`
-                    : ""}
-                </span>
-              ) : (
-                <span className="text-copy">No due date</span>
-              )}
+              <span data-work="due">
+                <ObligationDue obligation={obligation} withLabel />
+              </span>
             </Row>
+            {obligation.appointmentAt && obligation.kind !== "meeting" ? (
+              <Row term="Meeting">
+                <AppointmentLine obligation={obligation} />
+              </Row>
+            ) : null}
+            {obligation.ownerId ? (
+              <Row term="Owner">
+                <span data-work="owner">{obligation.ownerName ?? "Someone no longer here"}</span>
+              </Row>
+            ) : null}
+            {obligation.blocker ? (
+              <Row term="Email">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-work="blocker">
+                  <span className="font-semibold text-stop">
+                    {obligation.blocker === "no_email" ? "No working email yet" : "Do not email"}
+                  </span>
+                  {obligation.blocker === "no_email" && onAddEmail ? (
+                    <button
+                      type="button"
+                      onClick={onAddEmail}
+                      className="min-h-10 rounded-chip border border-ruling bg-sheet px-3 text-sm font-semibold hover:border-copy"
+                      data-work-add-email
+                    >
+                      Add email
+                    </button>
+                  ) : null}
+                </span>
+              </Row>
+            ) : null}
             <Row term="Agreed time">
               {lead.agreedTime ? (
                 <span data-work="agreed" className="block">
@@ -121,7 +164,17 @@ export function LeadWork({
                 <span className="text-copy">None agreed</span>
               )}
             </Row>
-            <Row term="Work tab">{lead.workTab ?? <span className="text-copy">None</span>}</Row>
+            {/* The stored next step and due date (typed here, or imported) are history: never the active step,
+                never overdue (R01: an old "Cold call 2" stays visible, not active). */}
+            {lead.nextStep || lead.dueDate ? (
+              <Row term="Saved next step">
+                <span className="text-copy" data-work="saved-step">
+                  {lead.nextStep ?? "No step"}
+                  {lead.dueDate ? `, dated ${formatShortDate(lead.dueDate)}` : ""}
+                  <span className="block text-sm">History only; the next step above is what is owed.</span>
+                </span>
+              </Row>
+            ) : null}
           </>
         )}
         {after}
@@ -156,7 +209,6 @@ function LeadWorkForm({
     agreedTime: `${formId}-agreed-time`,
     agreedHint: `${formId}-agreed-hint`,
     agreedPreview: `${formId}-agreed-preview`,
-    workTab: `${formId}-work-tab`,
   };
 
   const set = (field: LeadWorkField, value: string) => setValues((v) => ({ ...v, [field]: value }));
@@ -192,6 +244,10 @@ function LeadWorkForm({
 
   return (
     <form onSubmit={onSubmit} aria-label="Edit work details" className="mt-2 space-y-3 rounded-panel bg-pad p-3" noValidate>
+      <p className="text-sm text-copy">
+        The next step and due date saved here are kept with the lead as history. What is owed, and when, comes from the
+        lead&apos;s open follow-up step or task (add a task to set one).
+      </p>
       {error ? (
         <p role="alert" className="rounded-chip border border-stop bg-sheet px-3 py-2 text-[0.9375rem] font-semibold text-stop">
           {error.message}
@@ -258,21 +314,7 @@ function LeadWorkForm({
           <AgreedPreview id={ids.agreedPreview} value={values.agreedTime} zone={zone} />
         </div>
       </div>
-      <div>
-        <label htmlFor={ids.workTab} className="text-sm font-semibold">
-          {LEAD_WORK_FIELDS.workTab.label}
-        </label>
-        <input
-          id={ids.workTab}
-          type="text"
-          maxLength={LEAD_WORK_FIELDS.workTab.max}
-          autoComplete="off"
-          value={values.workTab}
-          aria-invalid={invalid("workTab")}
-          onChange={(e) => set("workTab", e.target.value)}
-          className={`${control("workTab")} min-h-11`}
-        />
-      </div>
+      {/* Run 2 (lead-states.md 4): no work tab field; the imported text is read-only under the lead's details. */}
       <div className="flex flex-wrap gap-2">
         <button
           type="submit"

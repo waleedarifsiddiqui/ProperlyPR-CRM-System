@@ -25,7 +25,9 @@ import type { LeadSummary } from "@/lib/lead-types";
 import { formatPhone } from "@/lib/phone";
 import { PIPELINE_ORDER, STATUS_META } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
-import { describeDue, easternDate } from "@/lib/time";
+import { easternDate } from "@/lib/time";
+import { obligationOf } from "@/lib/obligation";
+import { ObligationDue, StateTag } from "./obligation-parts";
 import { TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
 import { useFlashKey, useLiveLeads } from "@/components/workspace/live";
 import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
@@ -601,7 +603,8 @@ function CardBody({
   actions?: React.ReactNode;
   children?: React.ReactNode;
 }) {
-  const overdue = lead.dueDate !== null && lead.dueDate < today && !lead.doNotCall && lead.status !== "not_interested";
+  // Run 2: the card's state and due time come from the lead's obligation (the shared rule), not the stored due date.
+  const obligation = obligationOf(lead);
   const agreedToday = lead.agreedTime && easternDate(new Date(lead.agreedTime)) === today;
   const zone = useLeadZone(lead);
   return (
@@ -610,11 +613,10 @@ function CardBody({
       {lead.personName ? <p className="mt-0.5 truncate text-copy">{lead.personName}</p> : null}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         {lead.doNotCall ? <DoNotCallMark /> : lead.phone ? <span className="tabular-nums">{formatPhone(lead.phone)}</span> : null}
+        {lead.doNotCall ? null : <StateTag state={obligation.state} />}
         {/* Unit 3.0: the lead's zone first, the viewer's muted after it. */}
-        {agreedToday ? <TwoZoneTime instant={lead.agreedTime!} zone={zone} leadClassName="font-semibold" /> : null}
-        {lead.dueDate && !agreedToday ? (
-          <span className={overdue ? "font-semibold text-stop" : "text-copy"}>{describeDue(lead.dueDate, today)}</span>
-        ) : null}
+        {agreedToday && !obligation.dueAt ? <TwoZoneTime instant={lead.agreedTime!} zone={zone} leadClassName="font-semibold" /> : null}
+        {obligation.dueAt ? <ObligationDue obligation={obligation} className="text-copy" /> : null}
       </div>
       <p
         className={

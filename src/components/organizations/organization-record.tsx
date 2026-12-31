@@ -190,10 +190,15 @@ function ReadyRecord({
                       </>
                     }
                     after={
-                      <Row term="Status in CSV">
-                        {lead.importedStatus ?? <span className="text-copy">Not imported from a file</span>}
-                      </Row>
+                      <>
+                        <Row term="Status in CSV">
+                          {lead.importedStatus ?? <span className="text-copy">Not imported from a file</span>}
+                        </Row>
+                        {/* Run 2 (lead-states.md 4): the imported work tab, read-only; the lead's state replaced it. */}
+                        <Row term="Work tab (imported)">{lead.workTab ?? <span className="text-copy">None</span>}</Row>
+                      </>
                     }
+                    onAddEmail={record.canEdit ? () => setEditing(true) : undefined}
                   />
                 </div>
                 {/* Unit 3.7a-2: the lead's follow-up track (done rule follow-up.md 5), above its tasks. */}

@@ -33,6 +33,8 @@ import { DoNotEmailValue } from "./do-not-email";
 import { InstantlyCampaignValue } from "./instantly-campaign";
 import { JustCallValue } from "./justcall-export";
 import { LeadWork } from "./lead-work";
+import { StateTag } from "./obligation-parts";
+import { obligationOf } from "@/lib/obligation";
 import { OutreachBanner } from "./outreach-banner";
 import { PublishedEmailValue } from "./promote-email";
 
@@ -294,6 +296,8 @@ function LeadRecord({
                 "No contact name yet"
               )}
             </p>
+            {/* Run 2 (lead-states.md 2): the lead's one state, from the shared rule. */}
+            <StateTag state={obligationOf(lead).state} className="mt-1" />
           </div>
           <NewTaskButton lead={lead} onClick={() => setTaskFormOpen(true)} />
         </div>
@@ -391,6 +395,7 @@ function LeadRecord({
             </Row>
           }
           onSaved={onChanged}
+          onAddEmail={lead.canEdit ? () => setEditing(true) : undefined}
         />
       </section>
 
@@ -473,6 +478,8 @@ function LeadRecord({
           {lead.mission ? <Row term="Mission">{sentenceCase(lead.mission)}</Row> : null}
           {lead.researchNotes ? <Row term="Research notes">{lead.researchNotes}</Row> : null}
           {lead.importedStatus ? <Row term="Status in CSV">{lead.importedStatus}</Row> : null}
+          {/* Run 2 (lead-states.md 4): the imported work tab, read-only; the lead's state replaced it. */}
+          {lead.workTab ? <Row term="Work tab (imported)">{lead.workTab}</Row> : null}
         </dl>
       </section>
 

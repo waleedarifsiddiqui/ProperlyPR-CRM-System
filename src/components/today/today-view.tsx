@@ -144,7 +144,7 @@ export function TodayView({
                 .
               </span>
             )}{" "}
-            Times are US Eastern (ET).
+            <AgreedCounts agreed={arranged.agreed} /> Times are US Eastern (ET).
           </p>
         </div>
         {work.canSeeEveryone ? <ScopeSwitch everyone={everyone} filtered={Boolean(work.owner)} hydrated={hydrated} /> : null}
@@ -174,6 +174,29 @@ export function TodayView({
 
       {changes ? <ChangedToday today={changes.today} initial={changes.changes} /> : null}
     </div>
+  );
+}
+
+/**
+ * Run 2 (R02-C): today's agreed times in the header, callbacks and meetings
+ * counted apart ("1 callback · 1 meeting"), each a link to the agreed-time
+ * sections, whose rows they count. A meeting is never called a call.
+ */
+function AgreedCounts({ agreed }: { agreed: TodayWork["agreed"] }) {
+  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  const target = "#today-missed";
+  return (
+    <span data-today-agreed>
+      Agreed times:{" "}
+      <a href={target} className="font-semibold text-carbon underline-offset-2 hover:underline" data-today-callbacks={agreed.callbacks}>
+        {plural(agreed.callbacks, "callback")}
+      </a>{" "}
+      ·{" "}
+      <a href={target} className="font-semibold text-carbon underline-offset-2 hover:underline" data-today-meetings={agreed.meetings}>
+        {plural(agreed.meetings, "meeting")}
+      </a>
+      .
+    </span>
   );
 }
 
@@ -278,7 +301,7 @@ function TodayRow({
             {due ? (
               <>
                 <span className={row.overdue ? "font-semibold text-stop" : "font-semibold"}>
-                  {row.kind === "callback" || row.kind === "meeting" ? "Agreed for " : "Due "}
+                  {row.kind === "callback" || row.kind === "meeting" ? "Agreed for " : row.invite ? "Invite due " : "Due "}
                   {due.at}
                 </span>
                 {due.late ? <span className="font-semibold text-stop"> · {due.late}</span> : null}
@@ -287,6 +310,28 @@ function TodayRow({
               <span className="text-copy">No call on record yet</span>
             )}
           </p>
+          {/* Run 2 (R02): the meeting's own time, apart from the invitation's deadline. */}
+          {row.appointmentAt ? (
+            <p className="mt-0.5 text-[0.9375rem] text-copy" data-today-appointment>
+              Meeting {describeTodayDue(row.appointmentAt, now).at}
+            </p>
+          ) : null}
+          {/* Run 2 (R01): the email can't go yet; the repair opens the lead (Edit details there adds the address). */}
+          {row.blocker ? (
+            <p className="mt-0.5 text-[0.9375rem]" data-today-blocker={row.blocker}>
+              <span className="font-semibold text-stop">{row.blocker === "no_email" ? "No working email." : "Do not email."}</span>{" "}
+              {row.blocker === "no_email" ? (
+                <button
+                  type="button"
+                  onClick={() => openLead(lead.id)}
+                  className="min-h-9 font-semibold underline underline-offset-2"
+                  data-today-add-email
+                >
+                  Add email
+                </button>
+              ) : null}
+            </p>
+          ) : null}
           {everyone ? (
             <p className="mt-0.5 text-sm text-copy" data-today-owner>
               Owner: {row.ownerName ?? "Nobody"}

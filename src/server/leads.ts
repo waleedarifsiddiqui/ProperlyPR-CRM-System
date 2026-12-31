@@ -7,11 +7,9 @@ import {
   gte,
   ilike,
   inArray,
-  isNotNull,
   isNull,
   like,
   lt,
-  lte,
   ne,
   notInArray,
   or,
@@ -20,6 +18,20 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
+import {
+  dueWhere,
+  obligationDueAt,
+  obligationOwnerJoin,
+  obligationOwners,
+  obligationTask,
+  obligationTaskJoin,
+  stateRank,
+  stateWhere,
+  toObligation,
+  warmWhere,
+  obligationColumns,
+} from "./obligation";
+import { LEAD_STATE_LABELS, obligationTitle } from "@/lib/obligation";
 import { leadStatusHistory, leads, organizations, receivedEmails, reviewItems, users } from "@/db/schema";
 import { ORGANIZATION_CSV_COLUMNS, toCsv } from "@/lib/csv";
 import { EXPORT_LIMIT, isUuid, PAGE_SIZE, phoneSearchDigits, type LeadQuery } from "@/lib/lead-query";
@@ -41,7 +53,7 @@ import {
   type LeadWorkField,
 } from "@/lib/lead-work";
 import { REPEATABLE_OUTCOMES } from "@/lib/follow-up";
-import { CLOSED_STATUSES, isChoosableStatus, isLeadStatus, PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
+import { CLOSED_STATUSES, INTERESTED_STATUSES, isChoosableStatus, isLeadStatus, PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
 import { parseOrganizationEdit } from "@/lib/organization-record";
 import type { LeadStatus } from "@/lib/status-values";
 import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
@@ -49,7 +61,7 @@ import { requireUser, type CurrentUser } from "@/server/auth";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange, publishNotificationsChanged } from "./events";
 import { labelActor, notifyLeadsAssignedInTx, personActor, type NotificationActor } from "./notifications";
-import { displayName, loadLeadCampaigns, loadLeadDialerCampaigns, loadSummary, summaryColumns, summaryQuery, toSummary } from "./lead-summary";
+import { displayName, leadSummaryColumns, loadLeadCampaigns, loadLeadDialerCampaigns, loadSummary, summaryQuery, toSummary } from "./lead-summary";
 import { canAssignReps, canClaimLead, canEditLead, canEditLeadWork, canUnassignLead, isCallClaimant } from "./lead-access";
 import { hasOpenDncPhoneItem, pauseLeadsSharingPhone, unsubscribedAddresses, type PausedLead } from "./outreach";
 import { CRM_ACTOR_LABEL, type RemovalReason } from "@/lib/outreach-removals";
@@ -103,8 +115,12 @@ function escapeLike(text: string): string {
   return text.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
-/** The WHERE clause for a list query's filters (not visibility). */
-function filtersFor(query: LeadQuery, today: string): SQL | undefined {
+/**
+ * The WHERE clause for a list query's filters (not visibility). Run 2: state
+ * and due read the lead's obligation (src/server/obligation.ts), so the query
+ * must join `obligationTask` (`listFrom`); `warm` is the Interested list (R01).
+ */
+function filtersFor(query: LeadQuery, now: Date, { warm = false }: { warm?: boolean } = {}): SQL | undefined {
   const conditions: (SQL | undefined)[] = [];
 
   if (query.q) {
@@ -115,13 +131,13 @@ function filtersFor(query: LeadQuery, today: string): SQL | undefined {
         ilike(organizations.name, pattern),
         ilike(leads.personName, pattern),
         ilike(leads.workingEmail, pattern),
-        ilike(leads.workTab, pattern),
         digits !== null ? like(leads.phone, `%${digits}%`) : undefined,
       ),
     );
   }
+  if (warm) conditions.push(warmWhere(INTERESTED_STATUSES, now));
   if (query.statuses.length) conditions.push(inArray(leads.status, query.statuses));
-  if (query.workTabs.length) conditions.push(inArray(leads.workTab, query.workTabs));
+  if (query.states.length) conditions.push(stateWhere(query.states, now));
   if (query.batch && isUuid(query.batch)) conditions.push(eq(organizations.importBatchId, query.batch));
   if (query.reps.length) {
     const ids = query.reps.filter(isUuid);
@@ -132,22 +148,8 @@ function filtersFor(query: LeadQuery, today: string): SQL | undefined {
       ),
     );
   }
-  switch (query.due) {
-    case "overdue":
-      // Same as Today's overdue list: open statuses only, never do-not-call
-      // (the flag outlives a later move back to an open status).
-      conditions.push(lt(leads.dueDate, today), notInArray(leads.status, CLOSED), eq(leads.doNotCall, false));
-      break;
-    case "today":
-      conditions.push(eq(leads.dueDate, today));
-      break;
-    case "week":
-      conditions.push(gte(leads.dueDate, today), lte(leads.dueDate, addDays(today, 6)));
-      break;
-    case "none":
-      conditions.push(isNull(leads.dueDate));
-      break;
-  }
+  // Run 2 (R02): Overdue, Due today (late work included), the combined queue, this week, none: the obligation's due time.
+  if (query.due) conditions.push(dueWhere(query.due, now));
   return conditions.length ? and(...conditions) : undefined;
 }
 
@@ -155,14 +157,15 @@ const STATUS_RANK = sql.raw(
   `CASE "leads"."status" ${PIPELINE_ORDER.map((s, i) => `WHEN '${s}' THEN ${i}`).join(" ")} END`,
 );
 
-function orderFor(query: LeadQuery): SQL[] {
+function orderFor(query: LeadQuery, now: Date): SQL[] {
   const dir = query.dir === "desc" ? sql.raw("desc") : sql.raw("asc");
   const primary: Record<LeadQuery["sort"], SQL> = {
     organization: sql`${organizations.name} ${dir}`,
     status: sql`${STATUS_RANK} ${dir}`,
     rep: sql`coalesce(${users.name}, ${users.email}) ${dir} nulls last`,
-    tab: sql`${leads.workTab} ${dir} nulls last`,
-    due: sql`${leads.dueDate} ${dir} nulls last`,
+    // Run 2: the derived state (lead-states.md 4 replaced the work tab) and the obligation's due time.
+    state: sql`${stateRank(now)} ${dir}`,
+    due: sql`${obligationDueAt} ${dir} nulls last`,
     agreed: sql`${leads.agreedTime} ${dir} nulls last`,
     updated: sql`${leads.updatedAt} ${dir}`,
   };
@@ -174,27 +177,44 @@ interface Clock {
   now?: Date;
 }
 
-/** A page of leads for the table, filtered, searched and sorted. */
-export async function listLeads(query: LeadQuery, { now = new Date() }: Clock = {}): Promise<LeadPage> {
-  const user = await requireUser();
-  const db = await getDb();
-  const where = and(visibleTo(user), filtersFor(query, easternDate(now)));
-  const [counts] = await db
+/**
+ * The lead lists' counts (the table and Download CSV): the same FROM as
+ * `summaryQuery`, so the filters can read the lead's obligation (Run 2).
+ */
+function countLeads(db: Database | Tx, where: SQL | undefined) {
+  return db
     .select({
       total: count(),
+      dnc: sql<number>`count(*) filter (where ${leads.doNotCall} = true)`.mapWith(Number),
       // What Download CSV would write (it leaves do-not-call leads out).
       downloadable: sql<number>`count(*) filter (where ${leads.doNotCall} = false)`.mapWith(Number),
     })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
     .leftJoin(users, eq(leads.assignedRepId, users.id))
+    .leftJoin(obligationTask, obligationTaskJoin)
+    .leftJoin(obligationOwners, obligationOwnerJoin)
     .where(where);
+}
+
+/**
+ * A page of leads for the table, filtered, searched and sorted. `warm`: the
+ * Interested list (R01: a warm status or a warm open obligation).
+ */
+export async function listLeads(
+  query: LeadQuery,
+  { now = new Date(), warm = false }: Clock & { warm?: boolean } = {},
+): Promise<LeadPage> {
+  const user = await requireUser();
+  const db = await getDb();
+  const where = and(visibleTo(user), filtersFor(query, now, { warm }));
+  const [counts] = await countLeads(db, where);
   const total = counts.total;
   const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const page = Math.min(query.page, lastPage);
-  const rows = await summaryQuery(db)
+  const rows = await summaryQuery(db, now)
     .where(where)
-    .orderBy(...orderFor(query))
+    .orderBy(...orderFor(query, now))
     .limit(PAGE_SIZE)
     .offset((page - 1) * PAGE_SIZE);
   return { rows: rows.map((r) => toSummary(r)), total, page, pageSize: PAGE_SIZE, downloadable: counts.downloadable };
@@ -207,27 +227,14 @@ export async function listBoardLeads(
 ): Promise<{ rows: LeadSummary[]; truncated: boolean }> {
   const user = await requireUser();
   const db = await getDb();
-  const rows = await summaryQuery(db)
-    .where(and(visibleTo(user), filtersFor({ ...query, statuses: [] }, easternDate(now))))
-    .orderBy(sql`${leads.dueDate} asc nulls last`, asc(organizations.name))
+  const rows = await summaryQuery(db, now)
+    .where(and(visibleTo(user), filtersFor({ ...query, statuses: [] }, now)))
+    .orderBy(sql`${obligationDueAt} asc nulls last`, asc(organizations.name))
     .limit(BOARD_LIMIT + 1);
   return {
     rows: rows.slice(0, BOARD_LIMIT).map((r) => toSummary(r)),
     truncated: rows.length > BOARD_LIMIT,
   };
-}
-
-/** The work tabs in use, for the filter chips. */
-export async function listWorkTabs(): Promise<string[]> {
-  const user = await requireUser();
-  const db = await getDb();
-  const rows = await db
-    .selectDistinct({ workTab: leads.workTab })
-    .from(leads)
-    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-    .where(and(visibleTo(user), isNotNull(leads.workTab)))
-    .orderBy(asc(leads.workTab));
-  return rows.map((r) => r.workTab!).filter(Boolean);
 }
 
 const actors = alias(users, "actors");
@@ -304,7 +311,8 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
   if (!isUuid(leadId)) throw new NotFoundError();
   const [row] = await db
     .select({
-      ...summaryColumns,
+      // Run 2: with the lead's obligation and state (the Work panel, Tasks and the header read it).
+      ...leadSummaryColumns(),
       ein: organizations.ein,
       domain: organizations.domain,
       focusArea: organizations.focusArea,
@@ -319,6 +327,8 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
     .leftJoin(users, eq(leads.assignedRepId, users.id))
+    .leftJoin(obligationTask, obligationTaskJoin)
+    .leftJoin(obligationOwners, obligationOwnerJoin)
     .where(and(eq(leads.id, leadId), visibleTo(user)))
     .limit(1);
   if (!row) throw new NotFoundError();
@@ -1590,6 +1600,8 @@ export async function updateLeadWork(
   const db = await getDb();
   const parsed = parseLeadWorkEdit(changes);
   if (!parsed.ok) throw new InvalidInputError(parsed.error);
+  // Run 2 (lead-states.md 4): the imported work tab stays on the record, read-only; only an import sets it.
+  if ("workTab" in parsed.changes) throw new InvalidInputError("The work tab is imported and can't be edited.");
 
   let changed: LeadWorkField[] = [];
   const result = await writeLeadChange(db, user, leadId, (lead) => {
@@ -1863,16 +1875,20 @@ export async function claimLeadByCallInTx(
 
 const EMAIL_ALLOWED_CSV = { yes: "Yes", no: "No", unknown: "Unknown" } as const;
 
+/** Run 2 (lead-states.md 2): the columns after the 24 import columns; the import ignores them. */
+const LEAD_STATE_CSV_COLUMNS = ["State", "Current next step", "Current due (ET)", "Current owner"] as const;
+
 /**
  * The current filter as a CSV in the 24-column organizations format
- * (docs/samples/organizations.csv), all matching rows, not just one page.
+ * (docs/samples/organizations.csv), all matching rows, not just one page,
+ * followed by the lead's state and current obligation (Run 2).
  *
  * Do-not-call leads are always left out: nothing the CRM produces may carry a
  * do-not-call lead's contact details out of it (done rules 2 and 5).
  */
 export async function exportLeadsCsv(
   query: LeadQuery,
-  { now = new Date() }: Clock = {},
+  options: Clock & { warm?: boolean } = {},
 ): Promise<{
   csv: string;
   rowCount: number;
@@ -1884,24 +1900,21 @@ export async function exportLeadsCsv(
 }> {
   const user = await requireUser();
   const db = await getDb();
-  const where = and(visibleTo(user), filtersFor(query, easternDate(now)));
+  const now = options.now ?? new Date();
+  const where = and(visibleTo(user), filtersFor(query, now, { warm: Boolean(options.warm) }));
 
   // One snapshot for the counts and the rows, so the headers and the file agree
   // even while someone else is changing leads.
   const { dnc, matchingRows, rows } = await db.transaction(
     async (tx) => {
-      const [counts] = await tx
-        .select({
-          dnc: sql<number>`count(*) filter (where ${leads.doNotCall} = true)`.mapWith(Number),
-          matchingRows: sql<number>`count(*) filter (where ${leads.doNotCall} = false)`.mapWith(Number),
-        })
-        .from(leads)
-        .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-        .leftJoin(users, eq(leads.assignedRepId, users.id))
-        .where(where);
+      const [counts] = await countLeads(tx, where);
 
       const rows = await tx
         .select({
+          // Run 2 (lead-states.md 2): the state and the current obligation, after the 24 import columns.
+          ...obligationColumns(now),
+          assignedRepId: leads.assignedRepId,
+          doNotEmail: leads.doNotEmail,
           organization: organizations.name,
           ein: organizations.ein,
           personName: leads.personName,
@@ -1931,16 +1944,19 @@ export async function exportLeadsCsv(
         .from(leads)
         .innerJoin(organizations, eq(leads.organizationId, organizations.id))
         .leftJoin(users, eq(leads.assignedRepId, users.id))
+        .leftJoin(obligationTask, obligationTaskJoin)
+        .leftJoin(obligationOwners, obligationOwnerJoin)
         .where(and(where, eq(leads.doNotCall, false)))
-        .orderBy(...orderFor(query))
+        .orderBy(...orderFor(query, now))
         .limit(EXPORT_LIMIT);
-      return { ...counts, rows };
+      return { dnc: counts.dnc, matchingRows: counts.downloadable, rows };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );
 
   const body = rows.map((r) => {
     const rep = r.repEmail ? displayName({ name: r.repName, email: r.repEmail }) : null;
+    const obligation = toObligation(r);
     return [
       r.organization,
       r.ein,
@@ -1966,10 +1982,15 @@ export async function exportLeadsCsv(
       r.nextStep,
       r.dueDate,
       r.agreedTime ? formatEasternCsv(r.agreedTime) : "",
+      // Run 2: the derived state and the current obligation (the stored next step and due date above are history).
+      LEAD_STATE_LABELS[obligation.state],
+      obligationTitle(obligation),
+      obligation.dueAt ? formatEasternCsv(new Date(obligation.dueAt)) : "",
+      obligation.ownerName ?? "",
     ];
   });
   return {
-    csv: toCsv(ORGANIZATION_CSV_COLUMNS, body),
+    csv: toCsv([...ORGANIZATION_CSV_COLUMNS, ...LEAD_STATE_CSV_COLUMNS], body),
     rowCount: rows.length,
     matchingRows,
     truncated: matchingRows > EXPORT_LIMIT,
