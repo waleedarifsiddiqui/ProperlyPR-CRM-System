@@ -11,18 +11,19 @@ import {
   MAX_GUESTS,
   MEETING_DURATIONS,
   parseGuests,
+  sameAsEastern,
   type BookingSlots,
   type LeadMeetingsView,
   type MeetingView,
 } from "@/lib/meetings";
 import { SHARED_SENDER_EMAIL } from "@/lib/shared-sender";
-import { formatDayIn, formatTimeIn, formatWeekdayIn, KARACHI, zoneInstant } from "@/lib/time";
+import { EASTERN, formatDayIn, formatTimeIn, formatWeekdayIn, zoneInstant } from "@/lib/time";
 import { CancelledQuestion, CancelMeetingForm, MeetingState, MeetingWhen, OutcomeForm } from "./meeting-parts";
 
 /**
  * The record's Meetings section (unit 5.6; docs/done/meetings.md 2–4):
  * "Book a meeting" opens the booking panel (the rep's free slots from their
- * own Google Calendar, each in the lead's time and PKT; extra guests, Hunza
+ * own Google Calendar, each in US Eastern and the lead's time; extra guests, Hunza
  * one tap away), and every meeting of the lead with its Google Meet link and
  * what can be done with it: Reschedule and Cancel for the person who booked
  * it, the outcome once it has started, and the question when it was
@@ -229,6 +230,8 @@ function BookingPanel({
 
   const zone = slots?.zone ?? "America/New_York";
   const label = (iso: string) => (slots?.zoneKnown ? zoneLabel(zone, iso) : "ET");
+  // The lead's time beside the Eastern one, when it says something Eastern doesn't (unit 3.15).
+  const forLead = (iso: string) => (slots?.zoneKnown && !sameAsEastern(iso, zone) ? `${formatTimeIn(iso, zone)} ${label(iso)}` : null);
   const current = slots?.days[day] ?? null;
 
   const confirm = () => {
@@ -277,7 +280,8 @@ function BookingPanel({
           <h3 className="text-base font-bold">{reschedule ? "Move to another time" : "Book a meeting"}</h3>
           <p className="text-sm text-copy">
             Free times on your Google Calendar, 9 AM to 5 PM in the lead&apos;s time
-            {slots && !slots.zoneKnown ? " (the lead's zone isn't known, so US Eastern)" : ""}, with Pakistan time under each.
+            {slots && !slots.zoneKnown ? " (the lead's zone isn't known, so US Eastern)" : ""}. Each shows US Eastern time (ET)
+            {slots?.zoneKnown ? ", with the lead's time under it when it differs" : ""}.
           </p>
         </div>
         <button type="button" onClick={onClose} disabled={saving} className="min-h-10 rounded-chip px-3 text-sm font-semibold hover:bg-wash">
@@ -358,11 +362,11 @@ function BookingPanel({
                     picked === slot.start ? "border-carbon bg-carbon text-sheet" : "border-ruling bg-pad hover:border-copy"
                   }`}
                 >
-                  <span className="block text-[0.9375rem] font-semibold tabular-nums">
-                    {formatTimeIn(slot.start, zone)} {label(slot.start)}
+                  <span className="block text-[0.9375rem] font-semibold tabular-nums" data-zone-time="et">
+                    {formatTimeIn(slot.start, EASTERN)} ET
                   </span>
-                  <span className={`block text-xs tabular-nums ${picked === slot.start ? "text-sheet" : "text-copy"}`}>
-                    {formatTimeIn(slot.start, KARACHI)} PKT
+                  <span className={`block text-xs tabular-nums ${picked === slot.start ? "text-sheet" : "text-copy"}`} data-zone-time="lead">
+                    {forLead(slot.start) ?? "\u00a0"}
                   </span>
                 </button>
               ))}
@@ -453,7 +457,7 @@ function BookingPanel({
         </button>
         <p className="min-w-0 flex-1 basis-56 text-sm text-copy" aria-live="polite">
           {picked
-            ? `${formatWeekdayIn(picked, zone)} ${formatDayIn(picked, zone)}, ${formatTimeIn(picked, zone)} ${label(picked)} (${formatTimeIn(picked, KARACHI)} PKT). Google Calendar sends the invite${reschedule ? " update" : ", with a Meet link"}.`
+            ? `${formatWeekdayIn(picked, EASTERN)} ${formatDayIn(picked, EASTERN)}, ${formatTimeIn(picked, EASTERN)} ET${forLead(picked) ? ` (${forLead(picked)} for the lead)` : ""}. Google Calendar sends the invite${reschedule ? " update" : ", with a Meet link"}.`
             : "Pick a time."}
         </p>
       </div>

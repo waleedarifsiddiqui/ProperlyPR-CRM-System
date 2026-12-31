@@ -13,7 +13,7 @@ import {
   type LeadNotification,
 } from "@/lib/notifications";
 import { badgeCount, badgeText, bucketNotifications, overdueFor, type NotificationItem } from "@/lib/task-summary";
-import { formatPkt } from "@/lib/tasks";
+import { formatEastern } from "@/lib/tasks";
 import { EmailButton } from "@/components/email/email-button";
 import { FollowUpChip } from "@/components/leads/follow-up-chip";
 import { RescheduleTask } from "@/components/leads/reschedule-task";
@@ -25,10 +25,10 @@ import { useWorkspace } from "@/components/workspace/workspace-provider";
 /**
  * The notification bell (unit 3.1b; done rule tasks.md 5): in the desktop top
  * bar and in the phone's header, with one number for both, the person's open
- * tasks that are overdue or due today (Karachi day), plus tasks someone else
+ * tasks that are overdue or due today (US Eastern day), plus tasks someone else
  * gave them since they last looked. The number comes from the live stream
  * (`useTaskSummary`): sent when the stream opens and after every change, and
- * recounted at Karachi midnight, so it is right without a refresh. It is
+ * recounted at Eastern midnight, so it is right without a refresh. It is
  * drawn only after hydration (null before), like the clocks.
  *
  * Opening it shows the three lists; every row opens its lead in the
@@ -388,7 +388,7 @@ function BellList({
               <span className="block text-sm wrap-break-word text-copy">{item.leadName}</span>
               <span className={`block text-sm ${overdue ? "font-semibold text-stop" : "text-copy"}`}>
                 {overdue ? `Overdue ${overdueFor(item.at, now)} · ` : "Due "}
-                {formatPkt(item.at)}
+                {formatEastern(item.at)}
               </span>
               {kind === "assigned" && item.fromName ? (
                 <span className="block text-sm text-copy">From {item.fromName}</span>

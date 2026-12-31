@@ -28,6 +28,8 @@ import { useLeadActions } from "./use-lead-actions";
  *  - Email requested: the email, only when the lead has no working email
  *    (pre-filled with the published address).
  * Do not call asks to confirm (it is sticky: nothing clears it but an admin).
+ * R06: a lead already do not call (whatever its status) gets no "Do not call"
+ * button, and a line saying an outcome starts no follow-up on it.
  *
  * R08-C: every click carries an id (`requestKey`) that the server saves with
  * the change; the same id again for the same lead writes nothing. A double
@@ -169,7 +171,11 @@ export function OutcomeButtons({
     save(to, { agreedTime: `${date}T${time}`, ...(to === "meeting_booked" && !hasEmail && email.trim() ? { email: email.trim() } : {}) });
   }
 
-  const buttons = main.filter((s) => !(s === "do_not_call" && lead.status === "do_not_call"));
+  // R06: a lead that is already do not call gets no second "Do not call" (whatever its status now): the
+  // Contact stopped state above says so, and nothing a status edit does clears the stop.
+  // The flag decides when the lead carries it; the status only stands in for a caller that doesn't pass it.
+  const stopped = lead.doNotCall ?? lead.status === "do_not_call";
+  const buttons = main.filter((s) => !(s === "do_not_call" && stopped));
   // The lead's own status only when logging it again means something to the follow-up (Nurture, Missed meeting).
   const more = MORE_STATUSES.filter((s) => !main.includes(s) && (s !== lead.status || REPEATABLE_OUTCOMES.has(s)));
 
@@ -217,6 +223,12 @@ export function OutcomeButtons({
         ) : null}
       </div>
 
+      {stopped ? (
+        <p className="mt-2 text-sm text-copy" data-outcome-stopped>
+          Contact stopped: an outcome is kept on the timeline, but it starts no follow-up and the lead stays do not call.
+        </p>
+      ) : null}
+
       {open === "more" ? (
         <div className="mt-2 rounded-chip border border-ruling bg-sheet p-2" data-outcome-more>
           <p className="px-1 text-xs text-copy">Other statuses</p>
@@ -236,7 +248,7 @@ export function OutcomeButtons({
           <p className="text-sm font-semibold">{open === "meeting_booked" ? "When is the meeting? (ET)" : "When should we call back? (ET)"}</p>
           <div className="flex flex-wrap gap-2">
             <label className="min-w-0 flex-1 basis-36 text-sm">
-              <span className="block text-copy">Date</span>
+              <span className="block text-copy">Date (ET)</span>
               <input
                 type="date"
                 value={date}

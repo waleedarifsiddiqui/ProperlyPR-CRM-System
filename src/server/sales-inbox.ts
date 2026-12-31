@@ -10,7 +10,7 @@ import {
   EMAILS_DUE_LIMIT,
   emailStepBlock,
   firstLine,
-  pktDayRange,
+  easternDayRange,
   UNASSIGNED,
   type DueItem,
   type EmailsDue,
@@ -22,9 +22,10 @@ import {
   type ThreadMessage,
 } from "@/lib/sales-inbox";
 import { SHARED_SENDER_FROM } from "@/lib/shared-sender";
-import { nextKarachiMidnight } from "@/lib/task-summary";
+import { nextEasternMidnight } from "@/lib/time";
 import { requireUser, type CurrentUser } from "./auth";
 import { NotFoundError } from "./errors";
+import { notEmailStopped } from "./contact-stop";
 import { canEditLead } from "./lead-access";
 import { displayName, summaryColumns } from "./lead-summary";
 import { visibleTo } from "./leads";
@@ -48,7 +49,7 @@ import { visibleTo } from "./leads";
  *   in the same Gmail thread with `sent_at` after the email's `received_at`.
  * - **Emails due (rule 3).** Open follow-up steps that send an email (Send
  *   info or the call-and-email Follow up, with an email template) due before
- *   the end of today in Pakistan time (so today's and overdue ones), on leads
+ *   the end of today in US Eastern time (so today's and overdue ones), on leads
  *   outside Trash and not Closed for now, as Today lists tasks. Reps: their
  *   own steps; admins: everyone's, or one person's.
  *
@@ -87,7 +88,7 @@ function filtersFor(query: Pick<InboxQuery, "q" | "unanswered" | "rep" | "from" 
   if (query.unanswered) conditions.push(sql`not ${answeredSql}`);
   if (query.rep === UNASSIGNED) conditions.push(isNull(leads.assignedRepId));
   else if (query.rep && isUuid(query.rep)) conditions.push(eq(leads.assignedRepId, query.rep));
-  const { start, end } = pktDayRange(query.from, query.to);
+  const { start, end } = easternDayRange(query.from, query.to);
   if (start) conditions.push(gte(receivedEmails.receivedAt, start));
   if (end) conditions.push(lt(receivedEmails.receivedAt, end));
   return conditions.length ? and(...conditions) : undefined;
@@ -353,7 +354,7 @@ export async function markInboxEmailUnread(emailId: unknown): Promise<void> {
 // --- Emails due (rule 3) ---------------------------------------------------------------
 
 /**
- * Rule 3: the follow-up steps that send an email, due today (Pakistan day) or
+ * Rule 3: the follow-up steps that send an email, due today (US Eastern day) or
  * overdue, soonest first (so the most overdue first). Reps: their own steps.
  * Admins: everyone's, or one person's (`owner`, a user id; anything else is
  * ignored). Each opens the compose panel from the step (its template, or its
@@ -410,10 +411,13 @@ export async function loadEmailsDue(
         eq(tasks.status, "open"),
         // Email steps are saved as Send info (email) or Follow up (call and email); `trackStep` below confirms each.
         inArray(tasks.type, ["send_info", "follow_up"]),
-        lt(tasks.dueAt, nextKarachiMidnight(now)),
+        lt(tasks.dueAt, nextEasternMidnight(now)),
         ne(leads.status, "closed_for_now"),
         isNull(leads.deletedAt),
         isNull(organizations.deletedAt),
+        // R06: Emails due is a work queue: no step on a stopped contact (do not call, paused, or do not
+        // email). The step stays on the lead's record.
+        notEmailStopped(),
         scope === "mine" ? eq(tasks.ownerId, user.id) : ownerFilter ? eq(tasks.ownerId, ownerFilter.id) : undefined,
       ),
     )

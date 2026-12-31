@@ -28,7 +28,7 @@ import { LeadWork } from "@/components/leads/lead-work";
 import { callBackAction, LeadTasks, NewTaskButton } from "@/components/leads/lead-tasks";
 import { LeadFollowUp } from "@/components/leads/lead-follow-up";
 import { LeadMeetings } from "@/components/meetings/lead-meetings";
-import { OutreachBanner } from "@/components/leads/outreach-banner";
+import { OutreachBanner, StoppedAction } from "@/components/leads/outreach-banner";
 import { PublishedEmailValue } from "@/components/leads/promote-email";
 import { LeadCallsPanel } from "@/components/calls/lead-calls-panel";
 import { LeadConversationLoader } from "@/components/leads/lead-conversation";
@@ -161,7 +161,8 @@ function ReadyRecord({
         </div>
       </header>
 
-      <OutreachBanner block={lead?.outreachBlock ?? null} className="mt-4" />
+      {/* R06: the one "Contact stopped" state: why, by whom and when, and who can clear it. */}
+      {lead ? <OutreachBanner lead={lead} className="mt-4" /> : null}
 
       <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] lg:gap-8">
         <div className="min-w-0 space-y-6">
@@ -176,18 +177,10 @@ function ReadyRecord({
                     lead={lead}
                     heading={<h2 className="text-sm font-semibold text-copy">Work</h2>}
                     before={
-                      <>
-                        <Row term="Do not call">
-                          {lead.doNotCall ? (
-                            <span className="font-semibold text-stop">Yes, never contact them</span>
-                          ) : (
-                            "No"
-                          )}
-                        </Row>
-                        <Row term="Rep">
-                          <LeadRepValue lead={lead} />
-                        </Row>
-                      </>
+                      // R06: no separate "Do not call" row; the Contact stopped state above is the one place.
+                      <Row term="Rep">
+                        <LeadRepValue lead={lead} />
+                      </Row>
                     }
                     after={
                       <Row term="Status in CSV">
@@ -308,7 +301,7 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
           <h2 id="contact-title" className="text-sm font-semibold text-copy">
             Contact
           </h2>
-          {/* Unit 3.0: the lead's local time beside the viewer's, before the number. */}
+          {/* Unit 3.15: the lead's local time beside US Eastern, before the number. */}
           <LeadClocks lead={lead} className="mt-2" />
           <dl className="mt-2 divide-y divide-ruling border-y border-ruling">
             <Row term="Phone">
@@ -319,6 +312,7 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
                   </span>
                   {/* Unit 2.6: Call through JustCall; none for do-not-call or paused leads (the server refuses them too). */}
                   <CallButton lead={lead} />
+                  <StoppedAction lead={lead} channel="call" />
                 </span>
               ) : (
                 <span className="text-copy">No phone number</span>
@@ -332,6 +326,7 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
                   </span>
                   {/* Unit 2.10: the CRM's own compose panel (from the shared mailbox, unit 2.15); none for leads that may not be emailed. */}
                   <EmailButton lead={lead} />
+                  <StoppedAction lead={lead} channel="email" />
                 </span>
               ) : (
                 none

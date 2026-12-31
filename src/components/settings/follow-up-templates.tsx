@@ -5,7 +5,7 @@ import { resetFollowUpTemplateAction, saveFollowUpTemplateAction } from "@/app/a
 import { useToast } from "@/components/workspace/toasts";
 import { BODY_MAX, SUBJECT_MAX } from "@/lib/email";
 import { PLACEHOLDER_NAMES, PLACEHOLDERS, parseTemplateInput, type TemplateView } from "@/lib/email-templates";
-import { formatPkt } from "@/lib/tasks";
+import { formatEastern } from "@/lib/tasks";
 
 /**
  * Settings → "Follow-up email templates" (unit 3.7a-2; done rule
@@ -48,7 +48,7 @@ export function FollowUpTemplatesCard({ initial }: { initial: TemplateView[] }) 
 function savedLine(template: TemplateView): string {
   if (template.isDefault && !template.updatedAt) return "The default text.";
   const who = template.updatedByName ? ` by ${template.updatedByName}` : "";
-  const when = template.updatedAt ? `, ${formatPkt(template.updatedAt)}` : "";
+  const when = template.updatedAt ? `, ${formatEastern(template.updatedAt)}` : "";
   return template.isDefault ? `The default text (put back${who}${when}).` : `Changed${who}${when}.`;
 }
 

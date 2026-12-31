@@ -24,6 +24,7 @@ import { FollowUpChip } from "@/components/leads/follow-up-chip";
 import { OutcomeButtons } from "@/components/leads/outcome-buttons";
 import { StatusTag } from "@/components/leads/status";
 import { TodayMeetings } from "@/components/meetings/today-meetings";
+import { leadHalfText, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
 import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
 import { useLeadChanges, usePendingUsers } from "@/components/workspace/live";
@@ -38,7 +39,8 @@ import { TodayTasksSection, useHydrated } from "./today-tasks";
  * `todayWork` (src/server/today-work.ts); never from the imported due date.
  *
  * Each row: the organization (opens the slide-over), the contact, the phone,
- * what is owed, when it is due in Eastern time (and how late), Call (and
+ * what is owed, when it is due in Eastern time (and how late) with the
+ * lead's own time under it (unit 3.15; lead-time.md 4), Call (and
  * Email for an email row), and the outcome buttons (R08). Logging an outcome
  * takes the lead's rows away at once and puts the focus on the next row
  * (R09-B); the server's next Today (the save's refresh) then replaces the
@@ -144,7 +146,7 @@ export function TodayView({
                 .
               </span>
             )}{" "}
-            Times are US Eastern (ET).
+            Times are US Eastern (ET), with the lead&apos;s own time under each.
           </p>
         </div>
         {work.canSeeEveryone ? <ScopeSwitch everyone={everyone} filtered={Boolean(work.owner)} hydrated={hydrated} /> : null}
@@ -244,6 +246,9 @@ function TodayRow({
   const { openLead } = useWorkspace();
   const { lead } = row;
   const due = row.dueAt ? describeTodayDue(row.dueAt, now) : null;
+  const zone = useLeadZone(lead);
+  // The lead's own time under the Eastern one (lead-time.md 4, eastern-times.md 1): reps call across US zones.
+  const forLead = row.dueAt ? leadHalfText(row.dueAt, zone, false) : null;
   return (
     <li className="py-3" data-today-row={row.key} data-lead-row={lead.id} data-overdue={row.overdue ? "true" : undefined}>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
@@ -282,6 +287,9 @@ function TodayRow({
                   {due.at}
                 </span>
                 {due.late ? <span className="font-semibold text-stop"> · {due.late}</span> : null}
+                <span data-zone-time="lead" className="block text-sm text-copy">
+                  {forLead}
+                </span>
               </>
             ) : (
               <span className="text-copy">No call on record yet</span>

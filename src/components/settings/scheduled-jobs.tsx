@@ -4,7 +4,7 @@ import { startTransition, useState } from "react";
 import { runJobNowAction } from "@/app/actions/jobs";
 import { useToast } from "@/components/workspace/toasts";
 import { JOB_TRIGGER_LABEL, jobResultSummary, type JobView } from "@/lib/jobs";
-import { formatPkt } from "@/lib/tasks";
+import { formatEastern } from "@/lib/tasks";
 
 /**
  * Settings → "Scheduled jobs" (unit 5.4; admins only, the page decides and
@@ -36,7 +36,7 @@ function JobRow({ job }: { job: JobView }) {
   const [busy, setBusy] = useState(false);
   const summary = jobResultSummary(job.lastResult);
   const last = job.lastFinishedAt
-    ? `Last run ${formatPkt(job.lastFinishedAt)}${job.lastTrigger ? `, ${JOB_TRIGGER_LABEL[job.lastTrigger]}` : ""}${
+    ? `Last run ${formatEastern(job.lastFinishedAt)}${job.lastTrigger ? `, ${JOB_TRIGGER_LABEL[job.lastTrigger]}` : ""}${
         job.lastTrigger === "manual" && job.lastRunByName ? ` (${job.lastRunByName})` : ""
       }.`
     : "Not run yet.";

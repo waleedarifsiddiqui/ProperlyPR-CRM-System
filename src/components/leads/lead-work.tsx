@@ -24,9 +24,9 @@ import { useLeadActions } from "./use-lead-actions";
  * same way through the same Server Action (`updateLeadWorkAction` →
  * `updateLeadWork` in src/server/leads.ts, which checks the person again).
  *
- * Unit 3.0: the agreed time shows in the lead's zone first, then the
- * viewer's (`TwoZoneTime`). It is still entered as Eastern; the form says so,
- * and shows what the typed time is for the lead and for the viewer.
+ * Unit 3.15: the agreed time shows in US Eastern first, then the lead's own
+ * time (`TwoZoneTime`). It is entered as Eastern and read as Eastern on the
+ * server; the form says so, and shows what the typed time is for the lead.
  *
  * `before` and `after` are extra rows each screen shows around these four
  * (the rep, "Do not call", "Status in CSV").
@@ -44,7 +44,8 @@ type WorkLead = Pick<
   | "doNotCall"
   | "mailingAddress"
   | "phone"
-> & { canEditWork: boolean };
+> &
+  Partial<Pick<LeadSummary, "outreachBlock">> & { canEditWork: boolean };
 
 export function LeadWork({
   lead,
@@ -62,11 +63,16 @@ export function LeadWork({
 }) {
   const [editing, setEditing] = useState(false);
   const today = easternDate();
-  // Unit 3.0: the agreed time in the lead's zone first, then the viewer's.
+  // Unit 3.15: the agreed time in US Eastern first, then the lead's own time.
   const zone = useLeadZone(lead);
+  // R06: on a stopped contact (do not call, or paused) the stored next step, due date and work tab (an
+  // imported "Nurture in 90 days", "Follow-up") are history, not something to do: shown muted, under a line
+  // that says so, never as overdue.
+  const stopped = lead.doNotCall || Boolean(lead.outreachBlock);
+  const past = stopped ? "text-copy" : "";
 
   return (
-    <div>
+    <div data-work-stopped={stopped ? "true" : undefined}>
       <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1">
         {heading}
         {lead.canEditWork && !editing ? (
@@ -89,39 +95,53 @@ export function LeadWork({
           }}
         />
       ) : null}
+      {stopped && !editing ? (
+        <p className="mt-1 text-sm leading-relaxed text-copy" data-work-history>
+          Contact stopped: the next step, due date and work tab below are from before the stop. They are kept as history;
+          nothing here is due.
+        </p>
+      ) : null}
       <dl className="mt-2 divide-y divide-ruling border-y border-ruling">
         {before}
         {editing ? null : (
           <>
-            <Row term="Next step">
+            <Row term={stopped ? "Next step (before the stop)" : "Next step"}>
               {lead.nextStep ? (
-                <span data-work="next-step">{lead.nextStep}</span>
+                <span data-work="next-step" className={past}>
+                  {lead.nextStep}
+                </span>
               ) : (
                 <span className="text-copy">None set</span>
               )}
             </Row>
             <Row term="Due">
               {lead.dueDate ? (
-                <span data-work="due" className={lead.dueDate < today && !lead.doNotCall ? "font-semibold text-stop" : ""}>
-                  {describeDue(lead.dueDate, today)}
-                  {describeDue(lead.dueDate, today) !== formatShortDate(lead.dueDate)
-                    ? ` (${formatShortDate(lead.dueDate)})`
-                    : ""}
-                </span>
+                stopped ? (
+                  <span data-work="due" className={past}>
+                    Was due {formatShortDate(lead.dueDate)}
+                  </span>
+                ) : (
+                  <span data-work="due" className={lead.dueDate < today ? "font-semibold text-stop" : ""}>
+                    {describeDue(lead.dueDate, today)}
+                    {describeDue(lead.dueDate, today) !== formatShortDate(lead.dueDate)
+                      ? ` (${formatShortDate(lead.dueDate)})`
+                      : ""}
+                  </span>
+                )
               ) : (
                 <span className="text-copy">No due date</span>
               )}
             </Row>
             <Row term="Agreed time">
               {lead.agreedTime ? (
-                <span data-work="agreed" className="block">
+                <span data-work="agreed" className={`block ${past}`}>
                   <TwoZoneTime instant={lead.agreedTime} zone={zone} variant="row" withDate />
                 </span>
               ) : (
                 <span className="text-copy">None agreed</span>
               )}
             </Row>
-            <Row term="Work tab">{lead.workTab ?? <span className="text-copy">None</span>}</Row>
+            <Row term="Work tab">{lead.workTab ? <span className={past}>{lead.workTab}</span> : <span className="text-copy">None</span>}</Row>
           </>
         )}
         {after}

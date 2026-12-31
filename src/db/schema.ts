@@ -228,7 +228,7 @@ export const historyKind = pgEnum("history_kind", [
   // The note says which and why ("Removed from JustCall: marked do not call.").
   "outreach_removed",
   // Unit 3.1a (migration `0022`): a task on the lead was added, completed, edited (or reopened) or deleted
-  // by a person. The note's first line names the task ("Call back (due Dec 24, 2026 at 11:00 AM PKT)").
+  // by a person. The note's first line names the task ("Call back (due Dec 24, 2026 at 11:00 AM ET)"; rows written before unit 3.15 say PKT).
   "task_created",
   "task_completed",
   "task_edited",
@@ -1398,8 +1398,8 @@ export const scheduledJobs = pgTable("scheduled_jobs", {
 /**
  * A reminder on one lead for one person (done rules `docs/done/tasks.md`):
  * call back, send information, follow up, or a custom task, due at an
- * instant. Due times are entered and shown in Pakistan time (Asia/Karachi)
- * and stored here in UTC (rule 7).
+ * instant. Due times are entered and shown in US Eastern time (unit 3.15,
+ * eastern-times.md; before it, Pakistan time) and stored here in UTC.
  *
  * - `ownerId`: the person it is assigned to (the creator, or a person an
  *   admin chose). Null only if that account was removed since; then only
