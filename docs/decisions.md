@@ -250,3 +250,14 @@ Orchestrator's reading: 3.8 is not briefed until the user lifts the hold; the re
 Shown open questions 95 (no AI drafts for the five meeting emails), 96 (a callback's agreed time stands in for the meeting time until the rep sets the real one, when Meeting booked arrives without a time) and 100 (an unanswered call during the Meeting booked track leaves the track running while the lead's status shows No answer), each with the orchestrator's recommendation to change it, the user said: **"keep all three"**.
 
 Orchestrator's reading: the behaviour built by 3.7c stands on all three points; rules 9a and 10 of `docs/done/follow-up.md` are unchanged; no 3.7c-2 unit. The three rows stay in `docs/known-limits.md` as descriptions of how it works, not as things to fix.
+
+## Run on through phases 4, 5 and 6 (user, 2026-12-31)
+
+After "keep all three", the user: **"phase 4 til 6 too"**.
+
+Orchestrator's reading: the pipeline does not stop for confirmation at the end of phase 3; it continues unit by unit through phase 4 (4.1–4.6), phase 5 (5.1, 5.2, 5.5, 5.6) and phase 6 (6.1–6.4) under the same standing instructions (one worker at a time; after two FAILs the orchestrator picks the fix and writes it up; a rule that can't be met waits for the user while the next independent unit runs; nothing goes to production unless the user says so). Phase 7 (audit, design pass) stays after launch, as the user set it. 3.8 SMS stays on hold until the user gives the monthly SMS volume.
+
+Items that will need the user along the way, none of which stop the rest of the queue:
+- 4.3: the "lead source and attribution" rule is to be added to `docs/done/reporting.md` when 4.3 is briefed. The user's words are "add 1 and 2 3 4" on the gap-check options; the orchestrator will write the rule from the option text the user chose, flag it as orchestrator's wording, and show it.
+- 5.2 and 5.6: each rep connects their own Google mail / Google Calendar; the Gmail and Calendar scopes must be on the Google consent screen (the user's task in Google Cloud), and Hunza reconnects hunza.k@. The code can be built and tested against fakes before that.
+- Any BLOCKED unit the orchestrator resolves itself is written up here and in the unit's commit message.
