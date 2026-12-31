@@ -166,6 +166,13 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 169. **"Open full record" link removed from the panel (Run 4, R10):** full record reachable by direct link only. Confirm.
 170. **Sales Dialer campaign rows have no Previous/Next sequence (Run 4, R10):** two tables on one page. OK? *(Numbering note: 3.23's questions, briefed "from 170", are filed from 171.)*
 
+180. **`country_code: "US"` on campaign create (3.24):** JustCall's reference example uses "US"; whether the live account accepts it is the first real check (deployment.md step 1).
+181. **Who owns a new campaign (3.24):** `assign_agents` takes JustCall agent ids, which the CRM doesn't store, and an Autodial campaign takes one agent; today JustCall decides, so a rep's new campaign assigned elsewhere drops out of that rep's picker afterwards. Should the CRM assign the creator?
+182. **Plan limit on Sales Dialer campaigns (3.24):** the docs claim 3 per type below the top plan; unconfirmed. A refusal shows JustCall's message.
+183. **Does real JustCall list a just-created, empty campaign as active (3.24)?** The reference example shows "Completed". If not, the same-name check and the picker won't see new campaigns and duplicates are possible. Check on staging (deployment.md step 3).
+184. **Should reps create campaigns at all (3.24), or admins only?** Today any approved user can, matching who may use Add to Sales Dialer.
+185. **Local databases that ran the branch-numbered migration (3.24 merge):** any dev PGlite that applied the branch's original `0040_dialer_campaigns_created` (the CRM-324 worktree) must be reset before running staging's migrations; staging and production never ran it. Orchestrator note, no decision needed.
+186. **Architecture migration list (3.24 merge):** the list near the top of `docs/architecture.md` has no line for `0042_dialer_campaigns_created`; to add in a docs pass.
 190. **No permanent delete exists (3.22):** rule 1 says "any permanent delete from Trash" needs typed DELETE; the CRM only soft-deletes (decisions.md: "soft delete only"), so none was built. Want a permanent delete? It is a new feature.
 191. **One lead to Trash is two taps today (3.22):** Move to Trash, a short confirm, then the toast with Undo. Rule 1 says it "stays one tap with Undo"; kept as is. Want a literal single tap?
 192. **"Queue removals for existing blocked leads" (3.22):** takes many leads out of JustCall, Instantly and Sales Dialer at once but deletes no CRM data; it is a compliance safeguard, so it did not get the typed box. Should it?
