@@ -6,17 +6,19 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useOptimistic,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import {
+  BOARD_ASSUMED_WIDTH,
   BOARD_STATUSES,
-  boardMinWidth,
+  BOARD_WIDTH_COOKIE,
   countByStatus,
-  openAfterPinsChange,
-  splitBoard,
+  fitBoard,
+  sameBoardFit,
   toggleOpenParked,
 } from "@/lib/board-layout";
 import { matchesQuery, type LeadQuery } from "@/lib/lead-query";
@@ -37,18 +39,27 @@ import { useLeadActions } from "./use-lead-actions";
  * The pipeline: one column per status (done rule 2, "dragging a lead between
  * columns saves it").
  *
- * - Computer (unit 1.2c, docs/done/board-layout.md): the board never scrolls
- *   sideways. The person's pinned statuses are full columns sharing the width;
- *   the rest are parked in the "Parked" rail on the right, each with its
- *   colour, name and count. Clicking a rail row opens that status as a column
- *   beside the rail (the others shrink; one open at a time); clicking it again
- *   or the column's Close collapses it. Do not call isn't on it. The pins come
- *   from the person's own row (`useBoardPins`, the Columns control). Whether
- *   the columns fit is decided in CSS: the `board:` variant
- *   (src/app/globals.css) applies only when the window is `lg` or wider and
- *   the board is at least `boardMinWidth(pins)` wide; otherwise the board is
- *   the phone's list, so the server HTML is already right and nothing jumps
- *   after hydration.
+ * - Computer, `lg` and up (units 1.2c and 1.2d, docs/done/board-layout.md):
+ *   always columns and the rail, and the board never scrolls sideways. The
+ *   person's pinned statuses are full columns sharing the width; the rest are
+ *   parked in the "Parked" rail on the right, each with its colour, name and
+ *   count. When the board is too narrow for every pin at 160 px, the rightmost
+ *   pins fold into the rail (marked with a pin) until the rest fit; they come
+ *   back when it is wider, and the pins themselves don't change. Clicking a
+ *   rail row opens that status as a column beside the rail (the others shrink;
+ *   one open at a time; one more pin folds while it is open if the columns
+ *   would otherwise go under 160 px); clicking it again or the column's Close
+ *   collapses it. Do not call isn't on it. The pins come from the person's own
+ *   row (`useBoardPins`, the Columns control).
+ * - Folding needs the board's real width, so the board measures itself
+ *   (ResizeObserver) and `fitBoard` turns width, pins and the open status into
+ *   the split. The first render, on the server and while hydrating, can't
+ *   measure: it uses the width the board had on the person's last full load
+ *   (the `board_w` cookie), or a 1366 px laptop window on a first visit. The
+ *   measurement runs in a layout effect right after hydration, so the
+ *   corrected split is what the hydrated board first paints; until the board
+ *   has hydrated, a window of another width briefly shows the guessed split.
+ *   A client-side navigation to the board measures before its first paint.
  * - Drag a card with the mouse onto a column or a rail row. The card moves at
  *   once (useOptimistic), the status is saved by a Server Action that also
  *   writes the timeline, and the card rolls back with a message if the save is
@@ -57,10 +68,10 @@ import { useLeadActions } from "./use-lead-actions";
  * - Everywhere: each card has "Move to", which opens a list of statuses with
  *   an optional note saved with the change (unit 1.6). That is the touch and
  *   keyboard path. Dragging stays one step, without a note.
- * - Phones (below 1024px), and computer windows too narrow for the pins: one
- *   column at a time, chosen from a status list, so nothing scrolls sideways.
- *   The list is unavailable until the board is hydrated (useHydrated), so a
- *   column chosen early can't be reset. Unit 1.2c changes nothing here.
+ * - Phones (below 1024px, the `board:` variant's line): one column at a time,
+ *   chosen from a status list, so nothing scrolls sideways. The list is
+ *   unavailable until the board is hydrated (useHydrated), so a column chosen
+ *   early can't be reset. Units 1.2c and 1.2d change nothing here.
  */
 
 interface Props {
@@ -68,6 +79,8 @@ interface Props {
   query: LeadQuery;
   today: string;
   truncated: boolean;
+  /** The board's width on the person's last full load (the `board_w` cookie), for the first render's split. */
+  initialWidth?: number | null;
 }
 
 interface DragState {
@@ -115,7 +128,7 @@ function dropTargetAt(x: number, y: number): LeadStatus | null {
   return null;
 }
 
-export function PipelineBoard({ leads: serverLeads, query, today, truncated }: Props) {
+export function PipelineBoard({ leads: serverLeads, query, today, truncated, initialWidth }: Props) {
   const include = useCallback(
     (lead: LeadSummary) => matchesQuery(lead, { ...query, statuses: [] }, today),
     [query, today],
@@ -132,17 +145,46 @@ export function PipelineBoard({ leads: serverLeads, query, today, truncated }: P
   const idPrefix = useId();
 
   const { pins } = useBoardPins();
-  const { pinned, parked } = splitBoard(pins);
-  const pinnedSet = new Set(pinned);
+  const boardRef = useRef<HTMLDivElement>(null);
+  const [boardWidth, setBoardWidth] = useState(() => initialWidth ?? BOARD_ASSUMED_WIDTH);
   const [openParked, setOpenParked] = useState<LeadStatus | null>(null);
-  // A status pinned while it was open is a column now; don't bring it back open if it's unpinned later.
-  const [pinsSeen, setPinsSeen] = useState(pins);
-  if (pins !== pinsSeen) {
-    setPinsSeen(pins);
-    setOpenParked(openAfterPinsChange(openParked, pins));
-  }
-  const open = openAfterPinsChange(openParked, pins);
+  const fit = fitBoard(boardWidth, pins, openParked);
+  // A status that no longer opens (pinned and there's room for its column, or pinned while open and it fits) is
+  // simply shown in its place; forget it, so it doesn't come back open if the window narrows or it's unpinned later.
+  if (fit.open !== openParked) setOpenParked(fit.open);
+  const { columns, folded, parked, open } = fit;
+  const onBoardSet = new Set<LeadStatus>(open ? [...columns, open] : columns);
+  const foldedSet = new Set(folded);
+  const railStatuses = [...folded, ...parked];
   const railRows = useRef(new Map<LeadStatus, HTMLButtonElement>());
+
+  // Measure the board: its width decides how many pins fit as columns (rule 1's folding). A layout effect, so the
+  // first measurement after hydration (or a client-side mount) is applied before the browser paints. Renders again
+  // only when the split could change, not on every pixel of a resize. The width is kept in a cookie so the next
+  // full load's server HTML starts from it.
+  useLayoutEffect(() => {
+    const element = boardRef.current;
+    if (!element) return;
+    let saved: number | null = null;
+    const measured = (width: number) => {
+      // 0 while the board isn't laid out (in a hidden container); keep the current split until it is.
+      if (!(width > 0)) return;
+      setBoardWidth((current) => (sameBoardFit(current, width) ? current : width));
+      const whole = Math.floor(width);
+      // Only a computer-sized window's width is worth keeping: a phone's would fold most pins on a later desktop load.
+      const computer = window.matchMedia("(width >= 64rem)").matches;
+      if (computer && whole > 0 && (saved === null || !sameBoardFit(saved, whole))) {
+        saved = whole;
+        document.cookie = `${BOARD_WIDTH_COOKIE}=${whole}; path=/organizations; max-age=31536000; SameSite=Lax`;
+      }
+    };
+    measured(element.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) measured(entry.contentRect.width);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   const [dragging, setDragging] = useState<{ lead: LeadSummary; width: number } | null>(null);
   const [overColumn, setOverColumn] = useState<LeadStatus | null>(null);
@@ -244,7 +286,7 @@ export function PipelineBoard({ leads: serverLeads, query, today, truncated }: P
   }
 
   function toggleParked(status: LeadStatus) {
-    setOpenParked((current) => toggleOpenParked(current, status, pins));
+    setOpenParked((current) => toggleOpenParked(current, status, railStatuses));
   }
 
   /** The open column's Close: collapse it and put focus back on its rail row (the button it had is gone). */
@@ -261,13 +303,8 @@ export function PipelineBoard({ leads: serverLeads, query, today, truncated }: P
 
   return (
     <>
-      {/* The `pipeline` container: its width and data-board-min decide between columns and the phone list. */}
-      <div className="mt-5 @container/pipeline" data-board-min={boardMinWidth(pinned.length)}>
-        {/* A computer window too narrow for the pinned columns shows the phone's list; say why and what to do. */}
-        <p className="mb-3 hidden text-sm text-copy lg:block board:hidden" data-board-too-narrow>
-          This window is too narrow to show {pinned.length} pinned {pinned.length === 1 ? "status" : "statuses"} side by
-          side, so the board shows one status at a time. Unpin some in Columns, or widen the window, to see the columns.
-        </p>
+      {/* Measured (boardRef): its width decides how many pins fit as columns. data-board-columns is for the tests. */}
+      <div ref={boardRef} className="mt-5" data-board-columns={columns.length} data-board-folded={folded.length}>
         <div className="mb-3 flex flex-col gap-2 board:hidden">
           <label htmlFor="board-column" className="text-sm font-semibold">
             Show leads at
@@ -291,11 +328,11 @@ export function PipelineBoard({ leads: serverLeads, query, today, truncated }: P
         </div>
 
         <div role="region" aria-label="Pipeline board" className="flex flex-col gap-3 board:flex-row board:items-start board:gap-[8px]">
-          {/* In the order they show (pinned, then the open parked one beside the rail), so the tab order matches. */}
-          {[...pinned, ...(open ? [open] : []), ...SECTIONS.filter((s) => !pinnedSet.has(s) && s !== open)].map((status) => {
+          {/* In the order they show (the pins that fit, then the open one beside the rail), so the tab order matches. */}
+          {[...columns, ...(open ? [open] : []), ...SECTIONS.filter((s) => !onBoardSet.has(s))].map((status) => {
             const columnLeads = leads.filter((l) => l.status === status);
             const isOpen = status === open;
-            const onBoard = pinnedSet.has(status) || isOpen;
+            const onBoard = onBoardSet.has(status);
             return (
               <section
                 key={status}
@@ -361,13 +398,15 @@ export function PipelineBoard({ leads: serverLeads, query, today, truncated }: P
             );
           })}
 
-          {pinned.length === 0 && !open ? (
+          {columns.length === 0 && !open ? (
             <p className="hidden rounded-panel border border-dashed border-ruling px-4 py-6 text-center text-sm text-copy board:block board:flex-1">
-              No statuses are pinned. Open one from Parked, or pin some in Columns.
+              {folded.length
+                ? "This window is too narrow for a column. Open a status from Parked, or widen the window."
+                : "No statuses are pinned. Open one from Parked, or pin some in Columns."}
             </p>
           ) : null}
 
-          {parked.length ? (
+          {fit.rail ? (
             <aside
               aria-label="Parked statuses"
               className="hidden w-[184px] shrink-0 flex-col rounded-panel bg-wash p-2 board:flex"
@@ -376,12 +415,15 @@ export function PipelineBoard({ leads: serverLeads, query, today, truncated }: P
                 <h2 className="text-sm font-semibold">Parked</h2>
                 <p className="mt-0.5 text-2xs leading-snug text-copy">Click one to open it. Drop a lead on one to move it there.</p>
               </div>
+              {/* Folded pins first, carrying on the columns' order, then the parked statuses; a rule between the two. */}
               <ul className="flex flex-col gap-0.5">
-                {parked.map((status) => {
+                {railStatuses.map((status, index) => {
                   const isOpen = status === open;
+                  const isFolded = foldedSet.has(status);
                   const count = counts.get(status) ?? 0;
+                  const firstParked = index === folded.length && index > 0;
                   return (
-                    <li key={status}>
+                    <li key={status} className={firstParked ? "mt-1 border-t border-ruling pt-1" : undefined}>
                       <button
                         type="button"
                         ref={(el) => {
@@ -389,9 +431,11 @@ export function PipelineBoard({ leads: serverLeads, query, today, truncated }: P
                           else railRows.current.delete(status);
                         }}
                         data-rail-status={status}
+                        data-folded={isFolded ? "" : undefined}
                         aria-expanded={isOpen}
                         aria-controls={sectionId(status)}
-                        aria-label={`${STATUS_META[status].label}, ${count} ${count === 1 ? "lead" : "leads"}`}
+                        aria-label={`${STATUS_META[status].label}, ${count} ${count === 1 ? "lead" : "leads"}${isFolded ? ", pinned, folded to fit the window" : ""}`}
+                        title={isFolded ? "Pinned. Folded here until the window is wide enough for its column." : undefined}
                         onClick={() => toggleParked(status)}
                         className={[
                           "flex min-h-11 w-full items-center gap-1.5 rounded-chip px-1.5 py-1.5 text-left text-sm",
@@ -401,6 +445,7 @@ export function PipelineBoard({ leads: serverLeads, query, today, truncated }: P
                       >
                         <StatusLamp status={status} />
                         <span className="min-w-0 flex-1 leading-snug break-words">{STATUS_META[status].label}</span>
+                        {isFolded ? <PinMark /> : null}
                         <span className="text-copy tabular-nums">{count}</span>
                         <svg
                           aria-hidden="true"
@@ -417,7 +462,15 @@ export function PipelineBoard({ leads: serverLeads, query, today, truncated }: P
                   );
                 })}
               </ul>
-              <p className="mt-auto border-t border-ruling px-2 pt-2 text-2xs leading-snug text-copy">Choose what&apos;s pinned in Columns.</p>
+              <p className="mt-auto border-t border-ruling px-2 pt-2 text-2xs leading-snug text-copy">
+                {folded.length ? (
+                  <span className="mb-1 flex items-start gap-1" data-folded-note>
+                    <PinMark className="mt-px" />
+                    <span>Pinned, folded here to fit the window. Widen it to see their columns.</span>
+                  </span>
+                ) : null}
+                Choose what&apos;s pinned in Columns.
+              </p>
             </aside>
           ) : null}
         </div>
@@ -446,6 +499,25 @@ export function PipelineBoard({ leads: serverLeads, query, today, truncated }: P
         />
       ) : null}
     </>
+  );
+}
+
+/** A small pin, in the muted text colour: marks a rail row that is one of the person's pins, folded for width. */
+function PinMark({ className = "" }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 12 12"
+      className={`size-3 shrink-0 text-copy ${className}`}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      data-pin-mark
+    >
+      <path d="M4.25 1.5h3.5M4.75 1.5v3L3 6.75h6L7.25 4.5v-3M6 6.75v3.75" />
+    </svg>
   );
 }
 

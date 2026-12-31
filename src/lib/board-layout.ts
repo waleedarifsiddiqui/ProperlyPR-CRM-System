@@ -1,21 +1,20 @@
 import { LEAD_STATUSES, type LeadStatus } from "./status-values";
 
 /**
- * The pipeline board's computer layout (unit 1.2c, docs/done/board-layout.md).
- * Pure data and maths, safe to import from client components and the server.
+ * The pipeline board's computer layout (units 1.2c and 1.2d,
+ * docs/done/board-layout.md). Pure data and maths, safe to import from client
+ * components and the server.
  *
  * - Statuses are pinned (a full column) or parked (a row in the "Parked" rail
  *   on the right). Each person chooses their own pins; `null` in the database
  *   means "the defaults", so a person who never changed them follows any
  *   later change to the defaults.
  * - Do not call is never on the computer board (rule 2), pinned or parked.
- * - The columns share the board's width. Each needs at least
- *   `BOARD_COLUMN_MIN` px; when the board is narrower than that the window is
- *   treated as a phone (rule 1). Room is kept for one parked status opened
- *   beside the rail, so opening one never pushes a column under the minimum
- *   or switches the board to the phone list under the person's click (rule 3).
- *   `src/app/globals.css` holds the same thresholds as container queries (the
- *   `board:` variant); tests/unit/board-layout.test.ts keeps the two in step.
+ * - The columns share the board's width, each at least `BOARD_COLUMN_MIN` px
+ *   (rule 1). When the board is too narrow for every pin, the rightmost pins
+ *   fold into the rail until the rest fit (`fitBoard`); opening a status from
+ *   the rail folds one more pin while it is open (rule 3). Folding is only
+ *   what one screen shows: the person's pins are never changed by it.
  */
 
 /**
@@ -119,35 +118,94 @@ export function setPinned(pins: readonly LeadStatus[], status: LeadStatus, pinne
   return inBoardOrder(next);
 }
 
+/** The width every status needs as a column with no rail: all 13 at 160 px and the gaps between them. */
+export const BOARD_FULL_WIDTH = BOARD_STATUSES.length * BOARD_COLUMN_MIN + (BOARD_STATUSES.length - 1) * BOARD_GAP;
+
 /**
- * The narrowest board, in CSS px, that shows these pins as columns: every
- * column at least `BOARD_COLUMN_MIN` wide, the rail, the gaps, and room for
- * one parked status opened beside the rail. Narrower than this, the window is
- * treated as a phone. With every status pinned there is no rail and nothing to
- * open.
+ * The board's width assumed before the browser has measured it (the server
+ * HTML on a first visit): a 1366 px laptop window less the 15rem sidebar and
+ * the page's 24 px padding on each side. The board corrects it as soon as it
+ * has hydrated, before the hydrated board is painted.
  */
-export function boardMinWidth(pinnedCount: number): number {
-  const pinned = Math.max(0, Math.min(BOARD_STATUSES.length, Math.floor(pinnedCount)));
-  if (pinned === BOARD_STATUSES.length) {
-    return pinned * BOARD_COLUMN_MIN + (pinned - 1) * BOARD_GAP;
-  }
-  const columns = pinned + 1; // the pinned ones plus room for one opened from the rail
-  return columns * (BOARD_COLUMN_MIN + BOARD_GAP) + BOARD_RAIL_WIDTH;
+export const BOARD_ASSUMED_WIDTH = 1366 - 240 - 2 * 24;
+
+/**
+ * How many columns, each at least `BOARD_COLUMN_MIN` px, fit beside the rail
+ * on a board this many CSS px wide: n columns take n × (160 + 8) px plus the
+ * 184 px rail.
+ */
+export function boardColumnRoom(width: number): number {
+  if (!Number.isFinite(width) || width <= 0) return 0;
+  return Math.max(0, Math.floor((width - BOARD_RAIL_WIDTH) / (BOARD_COLUMN_MIN + BOARD_GAP)));
+}
+
+/** True when two board widths give the same split for any pins (so the board needn't render again). */
+export function sameBoardFit(a: number, b: number): boolean {
+  return boardColumnRoom(a) === boardColumnRoom(b) && (a >= BOARD_FULL_WIDTH) === (b >= BOARD_FULL_WIDTH);
+}
+
+/** What one screen shows: columns, the rail's rows and the open status, all in board order. */
+export interface BoardFit {
+  /** Pinned statuses shown as columns (the open one is not among them). */
+  columns: LeadStatus[];
+  /** Pinned statuses folded into the rail because the board is too narrow (the open one too, when it is a pin). */
+  folded: LeadStatus[];
+  /** Statuses the person hasn't pinned. */
+  parked: LeadStatus[];
+  /** The status open as a column beside the rail, or null. */
+  open: LeadStatus | null;
+  /** Whether the Parked rail shows. */
+  rail: boolean;
 }
 
 /**
- * The parked status open beside the rail after a click on a rail row (rule 3):
- * a closed row opens (closing any other, one at a time); the open row closes.
- * A status that isn't parked has no rail row, so nothing changes.
+ * The board's split for a measured width (rules 1 and 3): every pin a column
+ * while they all fit at 160 px or more; otherwise the rightmost pins fold into
+ * the rail until the rest fit. With a status open from the rail, one more pin
+ * folds while it is open, so the open column never squeezes a column under
+ * 160 px. The pins themselves are never changed.
+ *
+ * - All 13 pinned and room for them all with no rail: no rail, nothing open.
+ * - `open` may be a parked status or a folded pin. A pin that fits as an
+ *   ordinary column (the window got wider) is shown in its place and is no
+ *   longer open. Anything else (not on the board) is ignored.
+ * - On a board too narrow for even one column the open status still shows,
+ *   squeezed, rather than nothing; at `lg` and up with the sidebar the board is
+ *   at least 736 px, room for three.
  */
-export function toggleOpenParked(open: LeadStatus | null, clicked: LeadStatus, pins: readonly LeadStatus[]): LeadStatus | null {
-  if (!splitBoard(pins).parked.includes(clicked)) return open;
+export function fitBoard(width: number, pins: readonly LeadStatus[], open: LeadStatus | null = null): BoardFit {
+  const { pinned, parked } = splitBoard(pins);
+  if (parked.length === 0 && width >= BOARD_FULL_WIDTH) {
+    return { columns: pinned, folded: [], parked, open: null, rail: false };
+  }
+  const room = boardColumnRoom(width);
+  let opened = open !== null && isBoardStatus(open) ? open : null;
+  if (opened !== null && pinned.indexOf(opened) !== -1 && pinned.indexOf(opened) < room) opened = null;
+  const others = opened === null ? pinned : pinned.filter((s) => s !== opened);
+  const columns = others.slice(0, Math.max(0, opened === null ? room : room - 1));
+  const shown = new Set(columns);
+  return { columns, folded: pinned.filter((s) => !shown.has(s)), parked, open: opened, rail: true };
+}
+
+/**
+ * The status open beside the rail after a click on a rail row (rule 3): a
+ * closed row opens (closing any other, one at a time); the open row closes.
+ * `rail` is the statuses with a rail row (folded pins and parked statuses);
+ * any other status has no row, so nothing changes.
+ */
+export function toggleOpenParked(open: LeadStatus | null, clicked: LeadStatus, rail: readonly LeadStatus[]): LeadStatus | null {
+  if (!rail.includes(clicked)) return open;
   return open === clicked ? null : clicked;
 }
 
-/** The open parked status once the pins change: closed if it was pinned (it is a column now). */
-export function openAfterPinsChange(open: LeadStatus | null, pins: readonly LeadStatus[]): LeadStatus | null {
-  return open !== null && splitBoard(pins).parked.includes(open) ? open : null;
+/** The cookie that keeps the board's last measured width, so the next full load's server HTML is already split right. */
+export const BOARD_WIDTH_COOKIE = "board_w";
+
+/** The board width from the cookie, or null when it is missing or not a plausible width in whole CSS px. */
+export function parseBoardWidth(value: string | undefined | null): number | null {
+  if (value == null || !/^\d{1,5}$/.test(value)) return null;
+  const width = Number(value);
+  return width > 0 && width <= 20000 ? width : null;
 }
 
 /**
@@ -160,9 +218,4 @@ export function countByStatus(leads: readonly { status: LeadStatus }[]): Map<Lea
   const counts = new Map<LeadStatus, number>(LEAD_STATUSES.map((s) => [s, 0]));
   for (const lead of leads) counts.set(lead.status, (counts.get(lead.status) ?? 0) + 1);
   return counts;
-}
-
-/** Every threshold the CSS must hold, one per possible number of pins. */
-export function allBoardMinWidths(): { pinned: number; minWidth: number }[] {
-  return Array.from({ length: BOARD_STATUSES.length + 1 }, (_, pinned) => ({ pinned, minWidth: boardMinWidth(pinned) }));
 }

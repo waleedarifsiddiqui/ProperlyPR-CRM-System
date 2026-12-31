@@ -6,18 +6,22 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { leads, organizations, users } from "@/db/schema";
 import { seedDatabase } from "@/db/seed-data";
 import {
-  allBoardMinWidths,
+  BOARD_ASSUMED_WIDTH,
   BOARD_COLUMN_MIN,
+  BOARD_FULL_WIDTH,
   BOARD_GAP,
   BOARD_RAIL_WIDTH,
   BOARD_STATUSES,
-  boardMinWidth,
+  BOARD_WIDTH_COOKIE,
+  boardColumnRoom,
   countByStatus,
   DEFAULT_PINNED,
+  fitBoard,
   isDefaultPins,
-  openAfterPinsChange,
   parseBoardPins,
+  parseBoardWidth,
   pinsFromStored,
+  sameBoardFit,
   setPinned,
   splitBoard,
   toggleOpenParked,
@@ -36,16 +40,20 @@ import { setupTestDb } from "../helpers/db";
 import { userByEmail, type TestSession } from "../helpers/session";
 
 /**
- * Unit 1.2c, the pipeline board's computer layout (docs/done/board-layout.md):
+ * Units 1.2c and 1.2d, the pipeline board's computer layout
+ * (docs/done/board-layout.md):
  *
- * - rule 1: the width maths (each column at least 160 px, the rail, room for
- *   one opened parked status) and the CSS that applies it, kept in step;
+ * - rule 1: the width maths (each column at least 160 px beside the rail) and
+ *   folding: the rightmost pins fold into the rail until the rest fit, the
+ *   pins themselves unchanged; the `board:` variant is just the `lg` line;
  * - rule 2: the default pins and parked statuses, Do not call off the board;
- * - rule 3: opening and closing a parked status, one at a time;
+ * - rule 3: opening and closing a parked or folded status, one at a time, one
+ *   more pin folding while it is open;
  * - rule 5: per-person pins stored on the person's own row, reset to default;
  * - rule 6: counts from the leads that match the search and filters, a parked
  *   status with no leads still counted;
- * - the board's server HTML: pinned columns, the rail, the phone list kept.
+ * - the board's server HTML: the columns that fit, folded pins and parked
+ *   statuses in the rail, the phone list kept, no "too narrow" fallback.
  *
  * Server functions run for real against a seeded in-memory database, with
  * `requireUser()` reading the test session.
@@ -218,64 +226,245 @@ describe("per-person pins on the server (rule 5)", () => {
 
 // --- Rule 1: no sideways scroll -----------------------------------------------------------
 
+/** Each column's width on a board exactly `width` wide, with `columns` columns beside the rail (or with no rail). */
+const columnWidth = (width: number, columns: number, rail = true) =>
+  (width - (rail ? BOARD_RAIL_WIDTH + columns * BOARD_GAP : (columns - 1) * BOARD_GAP)) / columns;
+
+/** The narrowest board that shows `n` columns beside the rail at 160 px each: n × (160 + 8) + 184. */
+const fits = (n: number) => n * (BOARD_COLUMN_MIN + BOARD_GAP) + BOARD_RAIL_WIDTH;
+
+/** A small seeded random, so the property checks below are the same on every run. */
+function random(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 2 ** 32;
+  };
+}
+
 describe("the width maths (rule 1)", () => {
-  /** Each column's width on a board exactly `width` wide, with `columns` columns beside the rail. */
-  const columnWidth = (width: number, columns: number, rail = true) =>
-    (width - (rail ? BOARD_RAIL_WIDTH + columns * BOARD_GAP : (columns - 1) * BOARD_GAP)) / columns;
-
-  it("needs room for every pinned column at 160 px, the rail and one opened parked status", () => {
+  it("fits n columns beside the rail when the board is n × 168 + 184 px wide, never one under 160 px", () => {
     expect(BOARD_COLUMN_MIN).toBe(160);
-    // The seven defaults: 8 columns (7 + one opened) of 160, 8 gaps of 8 and the 184 px rail.
-    expect(boardMinWidth(7)).toBe(8 * 160 + 8 * 8 + 184);
-    expect(boardMinWidth(0)).toBe(160 + 8 + 184);
-    // Everything pinned: no rail, nothing to open.
-    expect(boardMinWidth(13)).toBe(13 * 160 + 12 * 8);
-  });
-
-  it("at the threshold no column is under 160 px, with or without a parked status open; just under, it's a phone", () => {
-    for (let pinned = 0; pinned < 13; pinned++) {
-      const min = boardMinWidth(pinned);
-      if (pinned > 0) expect(columnWidth(min, pinned)).toBeGreaterThanOrEqual(BOARD_COLUMN_MIN);
-      expect(columnWidth(min, pinned + 1)).toBeGreaterThanOrEqual(BOARD_COLUMN_MIN);
-      expect(columnWidth(min - 1, pinned + 1)).toBeLessThan(BOARD_COLUMN_MIN);
+    expect(BOARD_GAP).toBe(8);
+    expect(BOARD_RAIL_WIDTH).toBe(184);
+    for (let n = 0; n <= 13; n++) {
+      expect(boardColumnRoom(fits(n))).toBe(n);
+      expect(boardColumnRoom(fits(n) + 167)).toBe(n);
+      if (n > 0) {
+        expect(boardColumnRoom(fits(n) - 1)).toBe(n - 1);
+        expect(columnWidth(fits(n), n)).toBe(BOARD_COLUMN_MIN);
+        expect(columnWidth(fits(n) - 1, n)).toBeLessThan(BOARD_COLUMN_MIN);
+      }
     }
-    expect(columnWidth(boardMinWidth(13), 13, false)).toBe(BOARD_COLUMN_MIN);
+    expect(boardColumnRoom(0)).toBe(0);
+    expect(boardColumnRoom(-50)).toBe(0);
+    expect(boardColumnRoom(Number.NaN)).toBe(0);
+    expect(boardColumnRoom(Number.POSITIVE_INFINITY)).toBe(0);
+    // Every status with no rail: 13 at 160 px and 12 gaps.
+    expect(BOARD_FULL_WIDTH).toBe(13 * 160 + 12 * 8);
+    expect(columnWidth(BOARD_FULL_WIDTH, 13, false)).toBe(BOARD_COLUMN_MIN);
   });
 
-  it("is the same list of thresholds the CSS `board:` variant holds, one per number of pins, behind the lg breakpoint", () => {
+  it("re-renders only when a resize could change the split", () => {
+    expect(sameBoardFit(fits(7), fits(8) - 1)).toBe(true);
+    expect(sameBoardFit(fits(7) - 1, fits(7))).toBe(false);
+    expect(sameBoardFit(1000.4, 1000.9)).toBe(true);
+    // 2175 and 2176 both have room for 11 beside a rail, but only 2176 fits all 13 with no rail.
+    expect(boardColumnRoom(BOARD_FULL_WIDTH - 1)).toBe(boardColumnRoom(BOARD_FULL_WIDTH));
+    expect(sameBoardFit(BOARD_FULL_WIDTH - 1, BOARD_FULL_WIDTH)).toBe(false);
+  });
+
+  it("assumes a 1366 px laptop window before the board is measured: five of the seven defaults", () => {
+    expect(BOARD_ASSUMED_WIDTH).toBe(1366 - 240 - 48);
+    expect(fitBoard(BOARD_ASSUMED_WIDTH, DEFAULT_PINNED).columns).toEqual(DEFAULT_PINNED.slice(0, 5));
+  });
+
+  it("puts the `board:` layout on every window `lg` or wider, with no width thresholds left in the CSS", () => {
     const css = readFileSync(path.join(process.cwd(), "src", "app", "globals.css"), "utf8");
-    const variant = css.slice(css.indexOf("@custom-variant board"));
-    const block = variant.slice(0, variant.indexOf("\n}\n") + 2);
-    expect(block).toMatch(/@media \(width >= 64rem\)/);
-    const rules = [...block.matchAll(/@container pipeline \(min-width: (\d+)px\) \{ &:where\(\[data-board-min="(\d+)"\] \*\) \{ @slot; \} \}/g)];
-    for (const [, query, attribute] of rules) expect(query).toBe(attribute);
-    const inCss = rules.map((r) => Number(r[1])).sort((a, b) => a - b);
-    const expected = allBoardMinWidths().map((t) => t.minWidth).sort((a, b) => a - b);
-    expect(inCss).toEqual(expected);
-    expect(new Set(expected).size).toBe(14);
-    // Nothing else in the block can widen the variant.
-    expect((block.match(/@slot/g) ?? []).length).toBe(14);
+    expect(css).toMatch(/@custom-variant board \{\s*@media \(width >= 64rem\) \{\s*@slot;\s*\}\s*\}/);
+    expect(css).not.toMatch(/@container pipeline/);
+    expect(css).not.toMatch(/data-board-min/);
+  });
+});
+
+describe("folding pins into the rail (rule 1)", () => {
+  it("shows every pin as a column while they all fit, the rest of the board in the rail", () => {
+    const wide = fitBoard(fits(7), DEFAULT_PINNED);
+    expect(wide).toEqual({
+      columns: [...DEFAULT_PINNED],
+      folded: [],
+      parked: splitBoard(DEFAULT_PINNED).parked,
+      open: null,
+      rail: true,
+    });
+    expect(fitBoard(5000, DEFAULT_PINNED).columns).toEqual(DEFAULT_PINNED);
+  });
+
+  it("folds the rightmost pin one pixel under the exact fit, and brings it back at the exact fit, for every number of pins", () => {
+    for (let n = 1; n <= 12; n++) {
+      const pins = BOARD_STATUSES.slice(0, n);
+      const exact = fitBoard(fits(n), pins);
+      expect(exact.columns).toEqual(pins);
+      expect(exact.folded).toEqual([]);
+      expect(columnWidth(fits(n), exact.columns.length)).toBeGreaterThanOrEqual(BOARD_COLUMN_MIN);
+      const under = fitBoard(fits(n) - 1, pins);
+      expect(under.columns).toEqual(pins.slice(0, n - 1));
+      expect(under.folded).toEqual([pins[n - 1]]);
+      expect(under.rail).toBe(true);
+    }
+  });
+
+  it("folds the seven defaults at common laptop widths (board = window − 288 px), from the right", () => {
+    const at = (window: number) => fitBoard(window - 288, DEFAULT_PINNED);
+    expect(at(1366).columns).toEqual(["new", "no_answer", "voicemail", "callback_requested", "email_requested"]);
+    expect(at(1366).folded).toEqual(["interested", "meeting_booked"]);
+    expect(at(1440).columns).toHaveLength(5);
+    expect(at(1536).columns).toHaveLength(6);
+    expect(at(1536).folded).toEqual(["meeting_booked"]);
+    expect(at(1680).columns).toHaveLength(7);
+    expect(at(1024).columns).toEqual(["new", "no_answer", "voicemail"]);
+  });
+
+  it("with nothing pinned: no columns, nothing folded, all 13 in the rail", () => {
+    for (const width of [0, 400, fits(3), 3000]) {
+      const fit = fitBoard(width, []);
+      expect(fit.columns).toEqual([]);
+      expect(fit.folded).toEqual([]);
+      expect(fit.parked).toEqual(BOARD_STATUSES);
+      expect(fit.rail).toBe(true);
+    }
+  });
+
+  it("with all 13 pinned: no rail while they all fit; narrower, a rail with the rightmost folded", () => {
+    const all = [...BOARD_STATUSES];
+    expect(fitBoard(BOARD_FULL_WIDTH, all)).toEqual({ columns: all, folded: [], parked: [], open: null, rail: false });
+    const under = fitBoard(BOARD_FULL_WIDTH - 1, all);
+    expect(under.rail).toBe(true);
+    // A rail now takes 184 px, so 11 fit beside it and two fold.
+    expect(under.columns).toEqual(all.slice(0, 11));
+    expect(under.folded).toEqual(["closed_for_now", "not_interested"]);
+    expect(columnWidth(BOARD_FULL_WIDTH - 1, 11)).toBeGreaterThanOrEqual(BOARD_COLUMN_MIN);
+    expect(fitBoard(fits(4), all).columns).toEqual(all.slice(0, 4));
+  });
+
+  it("on a board too narrow for any column, folds every pin rather than squeezing one", () => {
+    const fit = fitBoard(fits(1) - 1, DEFAULT_PINNED);
+    expect(fit.columns).toEqual([]);
+    expect(fit.folded).toEqual(DEFAULT_PINNED);
+  });
+
+  it("always folds from the right, never changes the pins, and never puts a column under 160 px (any pins, any width)", () => {
+    const next = random(1202);
+    for (let round = 0; round < 2000; round++) {
+      const pins = BOARD_STATUSES.filter(() => next() < 0.55);
+      const frozen = [...pins];
+      const width = Math.floor(next() * 2600);
+      const parkedOrPinned = BOARD_STATUSES[Math.floor(next() * BOARD_STATUSES.length)];
+      const open = next() < 0.4 ? parkedOrPinned : null;
+      const fit = fitBoard(width, pins, open);
+      expect(pins).toEqual(frozen);
+      const pinned = splitBoard(pins).pinned;
+      // Columns and folded together are exactly the pins, in board order, each once; parked is the rest.
+      expect([...fit.columns, ...fit.folded].sort()).toEqual([...pinned].sort());
+      expect(fit.parked).toEqual(splitBoard(pins).parked);
+      // From the right: the columns are the leftmost pins (leaving out the open one).
+      const order = fit.open ? pinned.filter((s) => s !== fit.open) : pinned;
+      expect(fit.columns).toEqual(order.slice(0, fit.columns.length));
+      const shown = fit.columns.length + (fit.open ? 1 : 0);
+      if (shown > 0 && (fit.columns.length > 0 || width >= fits(1))) {
+        expect(columnWidth(width, shown, fit.rail)).toBeGreaterThanOrEqual(BOARD_COLUMN_MIN);
+      }
+      // Nothing folds while there was room for it.
+      if (fit.folded.length > (fit.open && pinned.includes(fit.open) ? 1 : 0)) {
+        expect(columnWidth(width, shown + 1, true)).toBeLessThan(BOARD_COLUMN_MIN);
+      }
+    }
   });
 });
 
 // --- Rule 3: opening a parked status ----------------------------------------------------------
 
 describe("opening a parked status (rule 3)", () => {
+  const rail = (pins: readonly LeadStatus[], width = 5000) => {
+    const fit = fitBoard(width, pins);
+    return [...fit.folded, ...fit.parked];
+  };
+
   it("opens a rail row, closes it on a second click, and keeps one open at a time", () => {
     let open: LeadStatus | null = null;
-    open = toggleOpenParked(open, "nurture", DEFAULT_PINNED);
+    open = toggleOpenParked(open, "nurture", rail(DEFAULT_PINNED));
     expect(open).toBe("nurture");
-    open = toggleOpenParked(open, "closed_for_now", DEFAULT_PINNED);
+    open = toggleOpenParked(open, "closed_for_now", rail(DEFAULT_PINNED));
     expect(open).toBe("closed_for_now");
-    open = toggleOpenParked(open, "closed_for_now", DEFAULT_PINNED);
+    open = toggleOpenParked(open, "closed_for_now", rail(DEFAULT_PINNED));
     expect(open).toBeNull();
   });
 
-  it("does nothing for a pinned status (it has no rail row) and closes one that gets pinned", () => {
-    expect(toggleOpenParked("nurture", "new", DEFAULT_PINNED)).toBe("nurture");
-    expect(openAfterPinsChange("nurture", setPinned(DEFAULT_PINNED, "nurture", true))).toBeNull();
-    expect(openAfterPinsChange("nurture", setPinned(DEFAULT_PINNED, "new", false))).toBe("nurture");
-    expect(openAfterPinsChange(null, DEFAULT_PINNED)).toBeNull();
+  it("does nothing for a status with no rail row; a folded pin has one and opens", () => {
+    expect(toggleOpenParked("nurture", "new", rail(DEFAULT_PINNED))).toBe("nurture");
+    expect(toggleOpenParked(null, "meeting_booked", rail(DEFAULT_PINNED))).toBeNull();
+    expect(toggleOpenParked(null, "meeting_booked", rail(DEFAULT_PINNED, 1078))).toBe("meeting_booked");
+  });
+
+  it("opens beside the pins while there's room for one more column", () => {
+    const fit = fitBoard(fits(8), DEFAULT_PINNED, "nurture");
+    expect(fit.columns).toEqual(DEFAULT_PINNED);
+    expect(fit.folded).toEqual([]);
+    expect(fit.open).toBe("nurture");
+    expect(columnWidth(fits(8), 8)).toBe(BOARD_COLUMN_MIN);
+  });
+
+  it("one pixel under, folds the rightmost pin while it's open, and brings it back when it closes", () => {
+    const open = fitBoard(fits(8) - 1, DEFAULT_PINNED, "nurture");
+    expect(open.columns).toEqual(DEFAULT_PINNED.slice(0, 6));
+    expect(open.folded).toEqual(["meeting_booked"]);
+    expect(open.open).toBe("nurture");
+    expect(columnWidth(fits(8) - 1, 7)).toBeGreaterThanOrEqual(BOARD_COLUMN_MIN);
+    const closed = fitBoard(fits(8) - 1, DEFAULT_PINNED, null);
+    expect(closed.columns).toEqual(DEFAULT_PINNED);
+    expect(closed.folded).toEqual([]);
+  });
+
+  it("at the 1366 px window: opening a parked status folds a third pin; opening a folded pin folds the one before it", () => {
+    const parked = fitBoard(1078, DEFAULT_PINNED, "nurture");
+    expect(parked.columns).toEqual(["new", "no_answer", "voicemail", "callback_requested"]);
+    expect(parked.folded).toEqual(["email_requested", "interested", "meeting_booked"]);
+    const folded = fitBoard(1078, DEFAULT_PINNED, "interested");
+    expect(folded.open).toBe("interested");
+    expect(folded.columns).toEqual(["new", "no_answer", "voicemail", "callback_requested"]);
+    // Interested keeps its rail row (open), Email requested folds while it is open.
+    expect(folded.folded).toEqual(["email_requested", "interested", "meeting_booked"]);
+  });
+
+  it("a pin that fits as a column again is shown in its place and is no longer open", () => {
+    expect(fitBoard(fits(7), DEFAULT_PINNED, "meeting_booked")).toMatchObject({ open: null, folded: [], columns: DEFAULT_PINNED });
+    expect(fitBoard(BOARD_FULL_WIDTH, [...BOARD_STATUSES], "nurture")).toMatchObject({ open: null, rail: false });
+    // Pinned while open: a column if it fits, still open (folded) if it doesn't.
+    expect(fitBoard(fits(8), setPinned(DEFAULT_PINNED, "nurture", true), "nurture").open).toBeNull();
+    expect(fitBoard(1078, setPinned(DEFAULT_PINNED, "nurture", true), "nurture").open).toBe("nurture");
+    // Unpinned while open: parked now, still open.
+    expect(fitBoard(1078, setPinned(DEFAULT_PINNED, "interested", false), "interested").open).toBe("interested");
+  });
+
+  it("ignores anything that isn't a board status, and still shows the open one on a board with no room", () => {
+    expect(fitBoard(fits(7), DEFAULT_PINNED, "do_not_call").open).toBeNull();
+    const tiny = fitBoard(fits(1) - 1, DEFAULT_PINNED, "nurture");
+    expect(tiny.columns).toEqual([]);
+    expect(tiny.open).toBe("nurture");
+    const one = fitBoard(fits(1), DEFAULT_PINNED, "nurture");
+    expect(one.columns).toEqual([]);
+    expect(one.folded).toEqual(DEFAULT_PINNED);
+  });
+});
+
+describe("the board-width cookie", () => {
+  it("reads a whole number of px and ignores anything else", () => {
+    expect(BOARD_WIDTH_COOKIE).toBe("board_w");
+    expect(parseBoardWidth("1078")).toBe(1078);
+    expect(parseBoardWidth("20000")).toBe(20000);
+    for (const bad of [undefined, null, "", "0", "-5", "1e3", "1078.5", " 1078", "abc", "20001", "123456"]) {
+      expect(parseBoardWidth(bad)).toBeNull();
+    }
   });
 });
 
@@ -350,15 +539,26 @@ function lead(overrides: Partial<LeadSummary>): LeadSummary {
   };
 }
 
-function renderBoard(pins: LeadStatus[], rows: LeadSummary[]) {
+/** The board's server HTML; `width` is the board width from the cookie (none: the assumed 1366 px window). */
+function renderBoard(pins: LeadStatus[], rows: LeadSummary[], width?: number) {
   return renderToString(
     <LeadStoreProvider store={new LeadStore()}>
       <BoardPinsProvider initialPins={pins}>
         <ColumnsMenu />
-        <PipelineBoard leads={rows} query={parseLeadQuery({})} today="2026-12-31" truncated={false} />
+        <PipelineBoard leads={rows} query={parseLeadQuery({})} today="2026-12-31" truncated={false} initialWidth={width} />
       </BoardPinsProvider>
     </LeadStoreProvider>,
   );
+}
+
+/** The rail's rows in order: status, whether it is a folded pin, and its accessible name. */
+function railRowsOf(html: string) {
+  return [...html.matchAll(/<button[^>]*data-rail-status="([a-z_]+)"[^>]*>/g)].map((m) => ({
+    status: m[1],
+    folded: /data-folded=""/.test(m[0]),
+    expanded: /aria-expanded="true"/.test(m[0]),
+    label: /aria-label="([^"]+)"/.exec(m[0])?.[1],
+  }));
 }
 
 /** Each section's status and class list, from the HTML. */
@@ -375,9 +575,10 @@ describe("the board's server HTML", () => {
     lead({ id: "c", status: "nurture", organizationName: "Greenfield Auto Body" }),
   ];
 
-  it("shows the default pins as columns, the rest in the rail with counts (0 too), and Do not call nowhere on the computer board", () => {
-    const html = renderBoard([...DEFAULT_PINNED], rows);
-    expect(html).toContain(`data-board-min="${boardMinWidth(7)}"`);
+  it("on a wide board shows the default pins as columns, the rest in the rail with counts (0 too), and Do not call nowhere", () => {
+    const html = renderBoard([...DEFAULT_PINNED], rows, fits(7));
+    expect(html).toContain('data-board-columns="7"');
+    expect(html).toContain('data-board-folded="0"');
     const byStatus = sections(html);
     // Every status keeps a section, so the phone's list is unchanged; the pinned ones come first (tab order = screen order).
     expect([...byStatus.keys()].sort()).toEqual([...LEAD_STATUSES].sort());
@@ -390,9 +591,10 @@ describe("the board's server HTML", () => {
     expect(byStatus.get("nurture")).toContain("hidden");
     expect(html).toContain('id="board-column"');
 
-    const railRows = [...html.matchAll(/data-rail-status="([a-z_]+)"[^>]*aria-expanded="false"[^>]*aria-label="([^"]+)"/g)];
-    expect(railRows.map((m) => m[1])).toEqual(splitBoard(DEFAULT_PINNED).parked);
-    expect(railRows.map((m) => m[2])).toEqual([
+    const rail = railRowsOf(html);
+    expect(rail.map((r) => r.status)).toEqual(splitBoard(DEFAULT_PINNED).parked);
+    expect(rail.every((r) => !r.folded && !r.expanded)).toBe(true);
+    expect(rail.map((r) => r.label)).toEqual([
       "Not connected, 0 leads",
       "Requested more info, 0 leads",
       "Missed meeting, 0 leads",
@@ -400,14 +602,43 @@ describe("the board's server HTML", () => {
       "Closed for now, 0 leads",
       "Not interested, 0 leads",
     ]);
+    expect(html).not.toContain("data-pin-mark");
     expect(html).not.toContain('data-rail-status="do_not_call"');
     expect(html).toMatch(/Columns: (<!-- -->)?7(<!-- -->)? pinned, (<!-- -->)?6(<!-- -->)? parked/);
   });
 
+  it("before measuring (the assumed 1366 px window) folds the two rightmost defaults into the top of the rail, marked, with no list fallback", () => {
+    const html = renderBoard([...DEFAULT_PINNED], rows);
+    expect(html).toContain('data-board-columns="5"');
+    expect(html).toContain('data-board-folded="2"');
+    const byStatus = sections(html);
+    expect([...byStatus.keys()].slice(0, 5)).toEqual(DEFAULT_PINNED.slice(0, 5));
+    for (const status of DEFAULT_PINNED.slice(0, 5)) expect(byStatus.get(status)).toContain("board:flex");
+    for (const status of ["interested", "meeting_booked"]) expect(byStatus.get(status)).toContain("board:hidden");
+    const rail = railRowsOf(html);
+    expect(rail.map((r) => r.status)).toEqual(["interested", "meeting_booked", ...splitBoard(DEFAULT_PINNED).parked]);
+    expect(rail.map((r) => r.folded)).toEqual([true, true, false, false, false, false, false, false]);
+    expect(rail[0].label).toBe("Interested, 0 leads, pinned, folded to fit the window");
+    expect(rail[2].label).toBe("Not connected, 0 leads");
+    expect(html).toContain("data-folded-note");
+    expect(html).toContain("Pinned, folded here to fit the window.");
+    // The Columns control still shows the person's own pins, not the folded view.
+    expect(html).toMatch(/Columns: (<!-- -->)?7(<!-- -->)? pinned, (<!-- -->)?6(<!-- -->)? parked/);
+    // The 1.2c fallback to the phone list on a computer is gone.
+    expect(html).not.toContain("too narrow to show");
+    expect(html).not.toContain("data-board-too-narrow");
+    expect(html).not.toContain("data-board-min");
+  });
+
+  it("starts from the width in the cookie: a 1536 px window folds only Meeting booked", () => {
+    const html = renderBoard([...DEFAULT_PINNED], rows, 1536 - 288);
+    expect(html).toContain('data-board-columns="6"');
+    expect(railRowsOf(html).filter((r) => r.folded).map((r) => r.status)).toEqual(["meeting_booked"]);
+  });
+
   it("follows a person's own pins: a pinned Nurture is a column, an unpinned Voicemail is in the rail", () => {
     const pins = setPinned(setPinned(DEFAULT_PINNED, "nurture", true), "voicemail", false);
-    const html = renderBoard(pins, rows);
-    expect(html).toContain(`data-board-min="${boardMinWidth(7)}"`);
+    const html = renderBoard(pins, rows, fits(7));
     const byStatus = sections(html);
     expect(byStatus.get("nurture")).toContain("board:flex");
     expect(byStatus.get("voicemail")).toContain("board:hidden");
@@ -416,15 +647,22 @@ describe("the board's server HTML", () => {
     expect(html).not.toContain('data-rail-status="nurture"');
   });
 
-  it("with everything pinned there is no rail, and with nothing pinned the board says how to get columns", () => {
-    const all = renderBoard([...BOARD_STATUSES], rows);
-    expect(all).toContain(`data-board-min="${boardMinWidth(13)}"`);
+  it("with everything pinned there is no rail while all fit, a rail of folded pins when not; with nothing pinned the board says how to get columns", () => {
+    const all = renderBoard([...BOARD_STATUSES], rows, BOARD_FULL_WIDTH);
+    expect(all).toContain('data-board-columns="13"');
     expect(all).not.toContain("data-rail-status");
     expect(all).not.toContain('aria-label="Parked statuses"');
+    const narrower = renderBoard([...BOARD_STATUSES], rows, BOARD_FULL_WIDTH - 1);
+    expect(narrower).toContain('aria-label="Parked statuses"');
+    expect(railRowsOf(narrower).map((r) => [r.status, r.folded])).toEqual([
+      ["closed_for_now", true],
+      ["not_interested", true],
+    ]);
     const none = renderBoard([], rows);
-    expect(none).toContain(`data-board-min="${boardMinWidth(0)}"`);
+    expect(none).toContain('data-board-columns="0"');
     expect(none).toContain("No statuses are pinned.");
-    expect([...none.matchAll(/data-rail-status="/g)]).toHaveLength(13);
+    expect(railRowsOf(none)).toHaveLength(13);
+    expect(railRowsOf(none).some((r) => r.folded)).toBe(false);
   });
 
   it("lays cards out to wrap in the board's columns, and keeps the phone's card as it was", () => {

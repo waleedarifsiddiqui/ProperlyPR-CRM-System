@@ -42,33 +42,16 @@
 }
 
 /*
- * Unit 1.2c (docs/done/board-layout.md rule 1): the pipeline board's computer
- * layout. `board:` utilities apply only where the board shows its columns:
- * a window at least `lg` wide AND a board (the `pipeline` container) wide
- * enough for the person's pinned columns at 160 px each, the Parked rail and
- * room for one parked status opened beside it. The board element carries
- * `data-board-min="<px>"` for its pins (`boardMinWidth` in
- * src/lib/board-layout.ts); anything narrower is treated as a phone and keeps
- * the phone's one-column list. One line per possible number of pins (0 to 12
- * with the rail, 13 without); tests/unit/board-layout.test.ts checks this list
- * against `boardMinWidth`.
+ * The pipeline board's computer layout (docs/done/board-layout.md rules 1 and
+ * 7): `board:` utilities apply where the board shows its columns and the
+ * Parked rail, which since unit 1.2d is every window `lg` (1024 px) or wider.
+ * Narrower is a phone and keeps the one-column list. How many pins fit as
+ * columns is worked out in the board itself (it measures its width; pins that
+ * don't fit fold into the rail), not here.
  */
 @custom-variant board {
   @media (width >= 64rem) {
-    @container pipeline (min-width: 352px) { &:where([data-board-min="352"] *) { @slot; } }
-    @container pipeline (min-width: 520px) { &:where([data-board-min="520"] *) { @slot; } }
-    @container pipeline (min-width: 688px) { &:where([data-board-min="688"] *) { @slot; } }
-    @container pipeline (min-width: 856px) { &:where([data-board-min="856"] *) { @slot; } }
-    @container pipeline (min-width: 1024px) { &:where([data-board-min="1024"] *) { @slot; } }
-    @container pipeline (min-width: 1192px) { &:where([data-board-min="1192"] *) { @slot; } }
-    @container pipeline (min-width: 1360px) { &:where([data-board-min="1360"] *) { @slot; } }
-    @container pipeline (min-width: 1528px) { &:where([data-board-min="1528"] *) { @slot; } }
-    @container pipeline (min-width: 1696px) { &:where([data-board-min="1696"] *) { @slot; } }
-    @container pipeline (min-width: 1864px) { &:where([data-board-min="1864"] *) { @slot; } }
-    @container pipeline (min-width: 2032px) { &:where([data-board-min="2032"] *) { @slot; } }
-    @container pipeline (min-width: 2200px) { &:where([data-board-min="2200"] *) { @slot; } }
-    @container pipeline (min-width: 2368px) { &:where([data-board-min="2368"] *) { @slot; } }
-    @container pipeline (min-width: 2176px) { &:where([data-board-min="2176"] *) { @slot; } }
+    @slot;
   }
 }
 

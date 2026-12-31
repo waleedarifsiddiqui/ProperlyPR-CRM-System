@@ -115,8 +115,8 @@ test.describe("done rule 1: status changes show on other screens without refresh
     const lead = await createLead(page, { name: uniqueName(testInfo, "Board live"), status: "new" });
     const board = `/organizations?view=board&q=${encodeURIComponent(lead.name)}`;
 
-    // Unit 1.2c: the seven default columns need a window about 1816 px wide; narrower is the phone's list.
-    const other = await browser.newContext(isMobile ? {} : { viewport: { width: 1920, height: 1000 } });
+    // The project's own window (a phone, or 1366 px where the board shows columns and folds the rest into the rail).
+    const other = await browser.newContext();
     try {
       const otherPage = await other.newPage();
       await signInAsAdmin(otherPage);
@@ -148,8 +148,6 @@ test.describe("done rule 1: status changes show on other screens without refresh
 test.describe("done rule 2: dragging a lead between columns saves it", () => {
   test("dragging a card to another column saves the status and its history", async ({ page, isMobile }, testInfo) => {
     test.skip(isMobile, "Phones move cards with Move to; the next test covers it.");
-    // Unit 1.2c: wide enough for the seven default columns (the 1366 px window gets the phone's list).
-    await page.setViewportSize({ width: 1920, height: 1000 });
     const lead = await createLead(page, { name: uniqueName(testInfo, "Drag"), status: "new" });
     const board = `/organizations?view=board&q=${encodeURIComponent(lead.name)}`;
     await page.goto(board);

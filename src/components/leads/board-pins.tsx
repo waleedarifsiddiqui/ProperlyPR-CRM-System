@@ -104,9 +104,9 @@ export function useBoardPins(): BoardPinsValue {
 /**
  * "Columns" in the board's filter bar: pin or unpin any status, or reset to
  * the defaults. Only on computer-sized windows (`lg` and up): on a phone the
- * board is one status at a time and pins don't apply (rule 7). It stays
- * available when the window is too narrow for the pins, so the person can
- * unpin some to get the columns back.
+ * board is one status at a time and pins don't apply (rule 7). It always
+ * shows the person's own pins, including any the board has folded into the
+ * rail for width (unit 1.2d): folding never changes them.
  */
 export function ColumnsMenu() {
   const { pins, setStatusPinned, resetPins } = useBoardPins();

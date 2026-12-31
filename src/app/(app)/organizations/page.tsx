@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { Suspense } from "react";
 import { BoardPinsProvider, ColumnsMenu } from "@/components/leads/board-pins";
@@ -8,6 +9,7 @@ import { SmartTable } from "@/components/leads/smart-table";
 import { ViewSwitch } from "@/components/leads/view-switch";
 import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
+import { BOARD_WIDTH_COOKIE, parseBoardWidth } from "@/lib/board-layout";
 import { parseLeadQuery } from "@/lib/lead-query";
 import { PIPELINE_ORDER } from "@/lib/statuses";
 import { easternDate } from "@/lib/time";
@@ -90,15 +92,23 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
   );
 
   if (view === "board") {
-    // Unit 1.2c: the person's own pins, read here so the first HTML already has their columns.
-    const [board, pins] = await Promise.all([listBoardLeads(query), getMyBoardPins()]);
+    // Unit 1.2c: the person's own pins, read here so the first HTML already has their columns. Unit 1.2d: the board's
+    // width on this browser's last load, so the first HTML folds the same pins the measured board will.
+    const [board, pins, cookieStore] = await Promise.all([listBoardLeads(query), getMyBoardPins(), cookies()]);
+    const boardWidth = parseBoardWidth(cookieStore.get(BOARD_WIDTH_COOKIE)?.value);
     return (
       // The whole width: the board's columns share whatever room there is (docs/done/board-layout.md rule 1).
       <PageBody wide="full">
         {header}
         <BoardPinsProvider initialPins={pins}>
           <BoardFilterBar query={query} workTabs={workTabs} team={team} batches={batches} trailing={<ColumnsMenu />} />
-          <PipelineBoard leads={board.rows} query={query} today={today} truncated={board.truncated} />
+          <PipelineBoard
+            leads={board.rows}
+            query={query}
+            today={today}
+            truncated={board.truncated}
+            initialWidth={boardWidth}
+          />
         </BoardPinsProvider>
       </PageBody>
     );
