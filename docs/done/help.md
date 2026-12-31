@@ -5,7 +5,7 @@ Drafted by the orchestrator on 2026-12-31. The user's words: "i want a guide bui
 ## Rules
 
 1. **Where.** A "Help" entry in the CRM's navigation, on computer and phone. The pages are markdown files in the repo (`docs/guide/`), rendered by the app, so the guide ships with the version it describes.
-2. **For whom.** Two sections: *For reps* and *For admins*. Reps see only the rep section; admins see both. Nothing in the guide reveals data, only how the app works.
+2. **For whom.** Two sections: *For reps* and *For admins*. The user, 2026-12-31: "reps only see their sections and admins see both". Nothing in the guide reveals data, only how the app works.
 3. **Shape.** Written task by task, not screen by screen: "Log what happened on a call", "Handle an Email requested step", "Book a meeting", "Import a campaign", "Change the follow-up templates", and so on. Each page: what it's for, the steps, what happens automatically afterwards, and what to do when something goes wrong. Plain English, for someone who has never used a CRM. The user's standard: "very intuitive"; the reference page below is the level to match.
 4. **Links.** Where a page refers to a screen, it links to that screen in the app. The guide has a search box.
 5. **Coverage at launch.** Every feature built by then has its page; the follow-up system, calls and JustCall, email and AI drafts, the board, import, Review and Settings in particular.
