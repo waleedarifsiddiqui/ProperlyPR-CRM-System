@@ -27,6 +27,7 @@ type EmailLead = Pick<LeadSummary, "id" | "organizationName" | "personName" | "w
 export function EmailButton({
   lead,
   step,
+  label,
   className = "",
 }: {
   lead: EmailLead;
@@ -36,6 +37,8 @@ export function EmailButton({
    * panel filled in from the step's template; sending marks the step done.
    */
   step?: { taskId: string; title: string } | null;
+  /** Unit 3.7b: "Email from AI draft" when the step's email has been drafted from the call (the Follow-up panel knows). */
+  label?: string;
   className?: string;
 }) {
   const composer = useEmailComposer();
@@ -62,7 +65,7 @@ export function EmailButton({
       className={`inline-flex min-h-10 items-center gap-2 rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash ${className}`}
     >
       <EnvelopeIcon />
-      {step ? "Email from template" : "Email"}
+      {label ?? (step ? "Email from template" : "Email")}
     </button>
   );
 }

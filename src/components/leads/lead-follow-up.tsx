@@ -174,19 +174,42 @@ function StepItem({
         <>
           <PktDueTime instant={step.dueAt} zone={zone} className="mt-1 text-[0.9375rem]" pktClassName={overdue ? "font-semibold text-stop" : ""} />
           <p className="mt-0.5 text-sm text-copy">For {step.ownerName ?? "nobody (account removed)"}</p>
+          {step.aiDraft && !blocked ? <AiDraftLine draft={step.aiDraft} /> : null}
           {step.canManage ? (
             blocked ? (
               <p className="mt-2 text-sm font-semibold text-stop">{blocked}</p>
             ) : (
               <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden" data-follow-up-actions>
                 {step.action !== "email" ? <CallButton lead={lead} /> : null}
-                {step.templateKey && step.taskId ? <EmailButton lead={lead} step={{ taskId: step.taskId, title }} /> : null}
+                {step.templateKey && step.taskId ? (
+                  <EmailButton
+                    lead={lead}
+                    step={{ taskId: step.taskId, title }}
+                    label={step.aiDraft?.state === "ready" ? "Email from AI draft" : undefined}
+                  />
+                ) : null}
               </div>
             )
           ) : null}
         </>
       ) : null}
     </li>
+  );
+}
+
+/**
+ * Unit 3.7b (done rule follow-up.md 9, "the step says so"): on Email
+ * requested's first email, whether the email is drafted from the call's
+ * transcript (a ready draft gets the "AI draft" chip) or starts from the
+ * template, and why.
+ */
+function AiDraftLine({ draft }: { draft: NonNullable<FollowUpStepView["aiDraft"]> }) {
+  const ready = draft.state === "ready";
+  return (
+    <p className="mt-1 max-w-prose text-sm leading-snug wrap-break-word text-copy" data-follow-up-ai-draft={draft.state}>
+      {ready ? <span className="mr-1.5 rounded-chip border border-ruling bg-pad px-1.5 py-px text-xs font-semibold text-carbon">AI draft</span> : null}
+      {draft.note}
+    </p>
   );
 }
 

@@ -46,6 +46,15 @@ export const E2E_GOOGLE_CLIENT_SECRET = "e2e-google-client-secret";
 export const E2E_GOOGLE_API_BASE_URL = "http://localhost:3100/api/test/google";
 
 /**
+ * The AI email draft (unit 3.7b) on the e2e server: a stand-in for
+ * ANTHROPIC_API_KEY (not a key: the fake only checks it is sent), and the
+ * Claude API replaced by the fake at /api/test/anthropic (never the real
+ * api.anthropic.com, whatever the developer's .env holds).
+ */
+export const E2E_ANTHROPIC_API_KEY = "e2e-anthropic-stand-in-not-a-key";
+export const E2E_ANTHROPIC_API_BASE_URL = "http://localhost:3100/api/test/anthropic";
+
+/**
  * A properlypr.com address that is not an initial admin, so it signs up as a
  * pending rep. Unique per test project and run so parallel tests don't share it.
  */

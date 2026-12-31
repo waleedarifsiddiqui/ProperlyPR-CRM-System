@@ -1493,6 +1493,75 @@ export const emailTemplates = pgTable(
   ],
 );
 
+// --- AI email drafts (unit 3.7b; docs/architecture.md, "AI email draft (unit 3.7b)") ---
+
+/**
+ * `drafting`: a run has claimed the call and is asking Claude; `ready`: the
+ * draft is there; `failed`: no usable draft (`failure` says why; `retryable`
+ * ones are tried again a few times while the step is open).
+ */
+export const AI_DRAFT_STATUSES = ["drafting", "ready", "failed"] as const;
+export type AiDraftStatus = (typeof AI_DRAFT_STATUSES)[number];
+
+/**
+ * The follow-up email the CRM drafted with the Claude API from a JustCall
+ * call's transcript (done rule `docs/done/follow-up.md` 9), kept on the lead.
+ * One row per call: the unique `call_id` is what makes a transcript drafted at
+ * most once, whichever instance or run gets there first (the row is claimed
+ * before Claude is asked).
+ *
+ * - `leadId`: the lead it is for (cascade: only `npm run db:wipe` erases leads).
+ * - `callId`: the call whose transcript it came from; `transcriptAt` the
+ *   `calls.ai_report_at` of the transcript used and `transcriptLines` its
+ *   length, so it says which transcript it came from even if JustCall later
+ *   sends another report for the call.
+ * - `taskId`: the "Send email" step (Email requested's first email) it is for;
+ *   set null if that task is deleted.
+ * - `signedAsId`: whose name and phone the draft is signed with.
+ * - `subject`/`body` (ready only), `model`, `stopReason` (Claude's), `failure`
+ *   (in words, never the transcript), `retryable`, `attempts`, `claimToken` and
+ *   `claimedAt` (the run asking now; a stale claim may be retaken), `draftedAt`.
+ */
+export const aiEmailDrafts = pgTable(
+  "ai_email_drafts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    callId: uuid("call_id")
+      .notNull()
+      .references((): AnyPgColumn => calls.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id").references((): AnyPgColumn => tasks.id, { onDelete: "set null" }),
+    transcriptAt: timestamp("transcript_at", { withTimezone: true }),
+    transcriptLines: integer("transcript_lines").notNull().default(0),
+    status: text("status").$type<AiDraftStatus>().notNull().default("drafting"),
+    signedAsId: uuid("signed_as_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    subject: text("subject"),
+    body: text("body"),
+    model: text("model"),
+    stopReason: text("stop_reason"),
+    failure: text("failure"),
+    retryable: boolean("retryable").notNull().default(false),
+    attempts: integer("attempts").notNull().default(1),
+    claimToken: uuid("claim_token"),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }),
+    draftedAt: timestamp("drafted_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("ai_email_drafts_call").on(table.callId),
+    index("ai_email_drafts_task_idx").on(table.taskId),
+    index("ai_email_drafts_lead_idx").on(table.leadId),
+    check("ai_email_drafts_status_known", sql`${table.status} IN ('drafting', 'ready', 'failed')`),
+    check(
+      "ai_email_drafts_ready_text",
+      sql`${table.status} <> 'ready' OR (${table.subject} IS NOT NULL AND ${table.body} IS NOT NULL AND length(btrim(${table.subject})) BETWEEN 1 AND 200 AND length(btrim(${table.body})) BETWEEN 1 AND 20000)`,
+    ),
+    check("ai_email_drafts_attempts", sql`${table.attempts} >= 1`),
+  ],
+);
+
 // --- Notifications (unit 3.2a; docs/architecture.md, "Notifications (unit 3.2a)") ---
 
 /**

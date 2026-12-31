@@ -15,6 +15,7 @@ import {
   checkDraft,
   GMAIL_CONNECT_RESULTS,
   GMAIL_RESULT_COOKIE,
+  keptStepText,
   NOT_CONNECTED_MESSAGE,
   readConnectResult,
   SUBJECT_MAX,
@@ -191,6 +192,8 @@ interface SavedDraft {
   target: ComposeTarget;
   subject: string;
   body: string;
+  /** Unit 3.7b: whether a step's text was its AI draft or its template when the panel left for Google. */
+  stepText?: Compose["stepText"];
   savedAt: number;
 }
 
@@ -209,7 +212,12 @@ function takeDraft(): SavedDraft | null {
     if (!raw) return null;
     const draft = JSON.parse(raw) as SavedDraft;
     if (!draft?.target || (!draft.target.leadId && !draft.target.dock) || Date.now() - draft.savedAt > DRAFT_TTL_MS) return null;
-    return { ...draft, subject: String(draft.subject ?? ""), body: String(draft.body ?? "") };
+    return {
+      ...draft,
+      subject: String(draft.subject ?? ""),
+      body: String(draft.body ?? ""),
+      stepText: keptStepText(draft.stepText, "ai_draft"),
+    };
   } catch {
     return null;
   }
@@ -237,6 +245,14 @@ interface Compose {
   body: string;
   /** Unit 3.7a-2: from a follow-up step, mark the step done when the email is sent (ticked by default). */
   completeStep: boolean;
+  /**
+   * Unit 3.7b: from Email requested's first step with an AI draft, which text
+   * the panel holds: the draft (it opens with it) or the template the rep
+   * went back to. `confirmSwitch`: switching would replace their edits, so it
+   * asks first.
+   */
+  stepText: "ai_draft" | "template";
+  confirmSwitch: boolean;
   phase: Phase;
   /** A note from the trip to Google ("hunza.k@properlypr.com is connected…"), good or bad. */
   notice: { text: string; tone: "good" | "bad" } | null;
@@ -300,15 +316,18 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
             body: step.body,
             initialSubject: step.subject,
             initialBody: step.body,
+            // Unit 3.7b: an AI draft from the call opens first; the template is a button away.
+            stepText: step.source,
           };
         }
-        return { ...current, info: result.data, phase: { kind: "ready" } };
+        // A kept draft says which text it was (the AI draft only while the step still has one).
+        return { ...current, info: result.data, phase: { kind: "ready" }, stepText: keptStepText(current.stepText, step?.source) };
       });
     });
   }, []);
 
   const begin = useCallback(
-    (target: ComposeTarget, draft?: { subject: string; body: string }, notice: Compose["notice"] = null) => {
+    (target: ComposeTarget, draft?: { subject: string; body: string; stepText?: Compose["stepText"] }, notice: Compose["notice"] = null) => {
       const initialSubject = target.reply?.subject ?? target.gmailReply?.subject ?? "";
       setCompose((current) => ({
         target,
@@ -320,6 +339,8 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
         subject: draft?.subject ?? initialSubject,
         body: draft?.body ?? "",
         completeStep: true,
+        stepText: draft?.stepText ?? "template",
+        confirmSwitch: false,
         phase: { kind: "loading" },
         notice,
         minimised: false,
@@ -417,7 +438,7 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
   const connect = useCallback(() => {
     const current = composeRef.current;
     if (!current) return;
-    saveDraft({ target: current.target, subject: current.subject, body: current.body, savedAt: Date.now() });
+    saveDraft({ target: current.target, subject: current.subject, body: current.body, stepText: current.stepText, savedAt: Date.now() });
     update({ phase: { kind: "connecting" }, notice: null });
     const here = `${window.location.pathname}${window.location.search}`;
     // A full page load: the route answers with a redirect to Google, which the client router can't follow.
@@ -660,7 +681,8 @@ function statusLine(compose: Compose): { text: string; tone: "plain" | "good" | 
  * them; they go as the text is edited), and "Mark this step done when the
  * email is sent" (ticked). Opened for a step that can't be used, the line
  * says why. Opened without a step on a lead whose open step is an email,
- * an offer to use that step's template (only while nothing has been typed).
+ * an offer to use that step's template, or its AI draft when one is ready
+ * (unit 3.7b), only while nothing has been typed.
  */
 function StepStrip({
   compose,
@@ -679,23 +701,97 @@ function StepStrip({
   const checkboxId = useId();
   if (!info || !target.leadId) return null;
   if (target.step && info.step) {
+    const step = info.step;
     const left = unfilledPlaceholders(compose.subject, compose.body);
+    // Unit 3.7b (done rule follow-up.md 9): Email requested's first email may open with the AI draft from
+    // the call's transcript; the rep can go back to the template (and to the draft again).
+    const draft = step.ai?.state === "ready" ? step.ai : null;
+    const onDraft = Boolean(draft) && compose.stepText === "ai_draft";
+    const missing = draft && !onDraft ? (step.template?.missing ?? []) : step.missing;
+    const edited = compose.subject !== compose.initialSubject || compose.body !== compose.initialBody;
+    const switchTo = (to: "ai_draft" | "template") => {
+      const text = to === "template" ? step.template : draft;
+      if (!text) return;
+      onChange({
+        subject: text.subject,
+        body: text.body,
+        initialSubject: text.subject,
+        initialBody: text.body,
+        stepText: to,
+        confirmSwitch: false,
+        // A placeholder refusal was about the text being replaced.
+        ...(compose.phase.kind === "error" && compose.phase.refusal === "error" ? { phase: { kind: "ready" } as const } : {}),
+      });
+    };
+    const askOrSwitch = (to: "ai_draft" | "template") => (edited ? onChange({ confirmSwitch: true }) : switchTo(to));
+    const other = onDraft ? "template" : "ai_draft";
     return (
-      <div className="border-b border-ruling bg-pad px-3 py-2 text-sm" data-email-step={info.step.taskId}>
+      <div className="border-b border-ruling bg-pad px-3 py-2 text-sm" data-email-step={step.taskId} data-email-step-source={onDraft ? "ai_draft" : "template"}>
         <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
           <span className="rounded-chip border border-ruling bg-sheet px-2 py-0.5 text-xs font-semibold">Follow-up step</span>
           <span className="min-w-0 font-semibold wrap-break-word" data-email-step-title>
-            {info.step.title}
+            {step.title}
           </span>
         </p>
-        <p className="mt-1 text-copy">
-          Filled in from the template &ldquo;{info.step.templateName}&rdquo;. Edit anything before you send; nothing goes until you press Send.
-        </p>
+        {onDraft && draft ? (
+          <p className="mt-1 wrap-break-word text-carbon" data-email-ai-draft="ready">
+            <span className="mr-1.5 rounded-chip border border-ruling bg-sheet px-1.5 py-px text-xs font-semibold">AI draft</span>
+            {draft.note} Edit it, or use the template instead; nothing goes until you press Send.
+          </p>
+        ) : (
+          <>
+            <p className="mt-1 text-copy">
+              Filled in from the template &ldquo;{step.templateName}&rdquo;. Edit anything before you send; nothing goes until you press Send.
+            </p>
+            {step.ai && step.ai.state !== "ready" ? (
+              <p className="mt-1 wrap-break-word text-copy" data-email-ai-draft={step.ai.state}>
+                {step.ai.note}
+              </p>
+            ) : null}
+          </>
+        )}
+        {draft && !busy ? (
+          compose.confirmSwitch ? (
+            <div
+              role="group"
+              aria-label={other === "template" ? "Replace your edits with the template?" : "Replace your edits with the AI draft?"}
+              className="mt-2 flex flex-wrap items-center gap-2"
+              data-email-switch-confirm
+            >
+              <span className="min-w-0 font-semibold wrap-break-word">
+                {other === "template" ? "Replace your edits with the template?" : "Replace your edits with the AI draft?"}
+              </span>
+              <button
+                type="button"
+                onClick={() => onChange({ confirmSwitch: false })}
+                className="min-h-9 rounded-chip px-3 font-semibold hover:bg-wash"
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
+                onClick={() => switchTo(other)}
+                className="min-h-9 rounded-chip bg-carbon px-3 font-semibold text-sheet hover:opacity-90"
+              >
+                Replace
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => askOrSwitch(other)}
+              className="mt-2 min-h-9 rounded-chip border border-ruling bg-sheet px-3 font-semibold hover:border-copy"
+              data-email-switch={other}
+            >
+              {other === "template" ? "Use the template instead" : "Use the AI draft again"}
+            </button>
+          )
+        ) : null}
         {left.length ? (
           <ul className="mt-1 space-y-0.5 font-semibold text-stop" data-email-placeholders aria-label="Placeholders to replace">
             {left.map((name) => (
               <li key={name} className="wrap-break-word">
-                Replace {PLACEHOLDERS[name].token}: {info.step!.missing.includes(name) ? PLACEHOLDERS[name].missing : "it's still in the text"}.
+                Replace {PLACEHOLDERS[name].token}: {missing.includes(name) ? PLACEHOLDERS[name].missing : "it's still in the text"}.
               </li>
             ))}
           </ul>
@@ -731,10 +827,10 @@ function StepStrip({
         </span>
         <button
           type="button"
-          onClick={() => onUseStep(offer)}
+          onClick={() => onUseStep({ taskId: offer.taskId, title: offer.title })}
           className="min-h-9 rounded-chip border border-ruling bg-sheet px-3 font-semibold hover:border-copy"
         >
-          Use its template
+          {offer.aiDraft ? "Use its AI draft" : "Use its template"}
         </button>
       </div>
     );

@@ -306,7 +306,7 @@ describe("the compose panel opened from a step (rule 7)", () => {
 
   it("opened without a step, offers the lead's open email step; a call step or a gone step fills nothing and says why", async () => {
     const { step, lead } = await emailRequestedLead();
-    expect((await getEmailComposeInfo(lead.id)).stepOffer).toEqual({ taskId: step.id, title: step.title });
+    expect((await getEmailComposeInfo(lead.id)).stepOffer).toEqual({ taskId: step.id, title: step.title, aiDraft: false });
 
     await completeTask(step.id);
     const [call] = await openSteps(lead.id);

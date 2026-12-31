@@ -1,4 +1,5 @@
 import { SHARED_SENDER_EMAIL } from "@/lib/shared-sender";
+import { AI_DRAFT_INTERVAL_MS, AI_DRAFT_JOB, AI_DRAFT_LEASE_MS, runAiDrafts } from "./ai-draft";
 import { every, type JobDefinition } from "./jobs";
 import { MAILBOX_POLL_JOB, pollSharedMailbox } from "./mailbox-poll";
 
@@ -25,6 +26,17 @@ export const SCHEDULED_JOBS: readonly JobDefinition[] = [
       const result = await pollSharedMailbox({ db });
       return { ...result };
     },
+  },
+  {
+    // Unit 3.7b (done rule follow-up.md 9): the AI email draft from the call's transcript, made here rather
+    // than in the JustCall webhook or when the compose panel opens (src/server/ai-draft.ts says why).
+    name: AI_DRAFT_JOB,
+    label: "Draft follow-up emails from call transcripts",
+    description:
+      "About every 30 seconds, drafts the email for each open Email requested step whose call's JustCall transcript has arrived, with the Claude API. The rep checks and sends it; nothing is sent automatically.",
+    next: every(AI_DRAFT_INTERVAL_MS),
+    leaseMs: AI_DRAFT_LEASE_MS,
+    run: async ({ db }) => runAiDrafts({ db }),
   },
 ];
 

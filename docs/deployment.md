@@ -31,6 +31,8 @@ JustCall (unit 2.1, see "JustCall webhook"): `JUSTCALL_WEBHOOK_SECRET` (the Just
 
 Instantly (unit 2.7, see "Instantly webhook"): `INSTANTLY_API_KEY` (an Instantly API v2 key with the scopes `webhooks:all`, `leads:all`, from unit 2.8 `campaigns:read` and from unit 2.9 `emails:read` and `emails:create`, or `all:all`; without it Settings → Instantly says it isn't set up). The key on staging was checked on 2026-12-20 with a read-only `GET /api/v2/campaigns`: it returns 200, so `campaigns:read` is included (the key was created with campaigns:read, leads:all, emails:read, emails:create, webhooks:all, webhook_events:read, accounts:read, account_campaign_mappings:read and lead-labels:read). Production needs the same variable set by hand; until then Settings → Instantly says it isn't set up. `INSTANTLY_API_BASE_URL` is for the end-to-end tests only and is ignored by a production build; never set it on Railway. `AUTH_URL` must be set: it is where Instantly is told to post.
 
+Claude API (unit 3.7b, see "AI email draft from the call (unit 3.7b)"): `ANTHROPIC_API_KEY` (an Anthropic API key; set by the user on Railway, per environment; without it no draft is made and Email requested's first email starts from its template, saying AI drafting isn't set up). `ANTHROPIC_API_BASE_URL` is for the end-to-end tests only and is ignored by a production build; never set it on Railway. `ANTHROPIC_BASE_URL` is ignored: the CRM always talks to `https://api.anthropic.com`.
+
 Optional: `LIVE_TRANSPORT=inprocess` turns off live updates across instances (see "Live updates across instances"); leave it unset.
 
 `AUTH_URL` must be the public URL of that environment (production and staging differ). Without it, Auth.js builds its OAuth callback from the host Railway's proxy presents to the container (`localhost:8080`) and Google sign-in bounces to a dead address. When the custom domain goes live, change production's `AUTH_URL` to `https://crm.properlypr.com`.
@@ -478,6 +480,27 @@ The lead record and the slide-over get a **Follow-up** section showing the runni
 5. The same **Email from template** button is on the step in Today's **Your tasks**, in the bell and in the record's Tasks, each row marked **Follow-up**. A plain **Email** on that lead offers "Use its template".
 6. As an admin, **Settings → Follow-up email templates**: open one, change the subject, **Save template**; the next email opened from that step uses it. Type `{frist_name}`: it is refused and named. **Put back the default** restores the shipped text. A rep's Settings has no templates card.
 7. Set the lead to **Interested**: the section says "No follow-up running …" and "Last follow-up: Email requested, stopped …".
+
+### AI email draft from the call (unit 3.7b)
+
+When a call ends with **Email requested** and JustCall's transcript of that call has arrived, the CRM asks the Claude API for the email, from the transcript and the lead's details, and the step's compose panel opens with that draft instead of the template. The rep edits it, or switches back to the template, and presses Send; nothing is sent automatically. The transcript, the call's date, the organization's name, the contact's first name and the rep's name and phone go to Anthropic only, for the draft. How it works: `docs/architecture.md`, "AI email draft (unit 3.7b)".
+
+**1. Variable (the user sets it).** `ANTHROPIC_API_KEY` on `crm-app`, per environment (Anthropic Console → API keys), with `railway variables --set` or the Railway dashboard, never in the repo or `.env` committed anywhere. Until it is set, the job's summary on Settings → **Scheduled jobs** says "Off: AI drafting isn't set up on this server (ANTHROPIC_API_KEY isn't set)." and the step says the email starts from the template. Nothing else to configure; the model is `claude-opus-5-5`.
+
+**2. Migration.** `drizzle/0031_ai_email_drafts.sql`: one new table, `ai_email_drafts` (foreign keys to `leads` and `calls` `ON DELETE CASCADE`, to `tasks` and `users` `ON DELETE SET NULL`; a unique index on `call_id`; check constraints on status, a ready draft's text and attempts). Nothing existing is changed: safe in Railway's pre-deploy step. Rolling back the app leaves the table unused.
+
+**3. In the background.** A new scheduled job, "Draft follow-up emails from call transcripts" (`ai_draft.make`), runs about every 30 seconds on the in-app timer (unit 5.4) and is listed with its last run on Settings → Scheduled jobs (admins), with **Run now**. A draft is usually ready a minute or so after both the outcome and the transcript are in (JustCall sends the transcript with its AI report, often a few minutes after the call).
+
+**4. Check it on staging** (release flow above; it needs a real call with JustCall's AI report):
+
+1. As an admin, Settings → **Scheduled jobs**: "Draft follow-up emails from call transcripts" is listed. Without the key its summary says it's off.
+2. As a rep, call a test lead you own through JustCall, talk for a minute (ask for "the case studies by Friday"), and set the disposition "ProperlyPR Sales: Email Requested". On the lead, the Follow-up section's step "Send the email within 15 min" says JustCall hasn't sent the transcript yet.
+3. When JustCall's AI report arrives (the call's transcript shows on the lead's Calls panel), within a minute the step shows the **AI draft** chip, "Drafted from the call on … ET: check every word before sending.", and its button reads **Email from AI draft** (no reload needed).
+4. Press it: the subject and message are Claude's draft, mentioning what was said, signed with your name (and phone, if saved under Settings → Your details). **Use the template instead** puts the template back; **Use the AI draft again** returns. After editing, switching asks first.
+5. Edit a word and **Send**: the toast ends "Step done: Email requested: Send the email within 15 min."; the email arrives from ProperlyPR <hunza.k@properlypr.com> as edited.
+6. Log **Email requested** in the CRM on a lead with no JustCall call: the step says no call was found and the email starts from the template.
+
+**What the lines mean.** "couldn't draft … (Anthropic refused the API key (ANTHROPIC_API_KEY))": the key is wrong or revoked; set a new one. "… it will try again in a few minutes": Anthropic was busy or slow; up to three tries. "(Claude declined to write it)" or "(the answer was cut off …)": not tried again for that call; send from the template.
 
 ## Known limits
 

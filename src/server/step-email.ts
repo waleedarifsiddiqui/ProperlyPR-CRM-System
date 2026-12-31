@@ -5,6 +5,7 @@ import { fillTemplate, FOLLOW_UP_TEMPLATE_INFO, templateValues, type FollowUpTem
 import type { StepComposeInfo } from "@/lib/email";
 import { isUuid } from "@/lib/lead-query";
 import { leadZone } from "@/lib/lead-zone";
+import { AI_DRAFT_TEMPLATE_KEY, loadStepAiDraft } from "./ai-draft";
 import type { CurrentUser } from "./auth";
 import { loadRepDetails, loadTemplate } from "./email-templates";
 import { displayName } from "./lead-summary";
@@ -21,11 +22,12 @@ import { canManageTask, taskStepInfo } from "./tasks";
  *   used: a task on this lead, open, a follow-up step whose step sends an
  *   email (it has a template), and the person may act on it (its owner or an
  *   admin, as for completing it). Otherwise why not, in words.
- * - `stepEmailBody`: **the body for this step**. Today it is the step's
- *   template with the placeholders filled. This is the seam for unit 3.7b
- *   (done rule 9): when the call's transcript has given an AI draft, 3.7b
- *   returns that draft here instead (with `source: "ai_draft"`), and the
- *   compose panel and the send path don't change.
+ * - `stepEmailBody`: **the body for this step**: the step's template with
+ *   the placeholders filled, or, since unit 3.7b (done rule 9), for Email
+ *   requested's first email the AI draft from the call's transcript when
+ *   there is one (`source: "ai_draft"`, src/server/ai-draft.ts). The send
+ *   path doesn't change: a draft is sent as the rep edited it, through the
+ *   same checks.
  * - `openEmailStepOffer`: a compose opened without a step (the record's
  *   Email, the dock) on a lead whose open step is an email the person may
  *   send, so the panel can offer that step's template.
@@ -74,8 +76,35 @@ export async function readEmailStep(
  * The body for this step (see the module comment: unit 3.7b's seam). Fills
  * the template from the lead (contact's first name, organization, agreed
  * time in the lead's zone) and the person writing (name, saved phone).
+ *
+ * Unit 3.7b (done rule follow-up.md 9): for Email requested's first email
+ * (`taskId` given, key `follow_up.email_requested.first`), the AI draft from
+ * the call's transcript when there is one (`source: "ai_draft"`, with the
+ * filled template beside it so the rep can go back to it), and otherwise the
+ * template with `ai` saying why (no transcript, no call, drafting, failed,
+ * not set up). Every other step is exactly as before.
  */
 export async function stepEmailBody(
+  reader: Reader,
+  input: { leadId: string; key: FollowUpTemplateKey; user: Pick<CurrentUser, "id" | "name" | "email">; taskId?: string },
+): Promise<Pick<StepComposeInfo, "source" | "subject" | "body" | "missing" | "templateName" | "template" | "ai">> {
+  const fromTemplate = await templateBody(reader, input);
+  if (input.key !== AI_DRAFT_TEMPLATE_KEY || !input.taskId) return fromTemplate;
+  const ai = await loadStepAiDraft(reader, { taskId: input.taskId, leadId: input.leadId });
+  if (ai.state !== "ready") return { ...fromTemplate, ai };
+  return {
+    source: "ai_draft",
+    templateName: fromTemplate.templateName,
+    subject: ai.subject,
+    body: ai.body,
+    // Nothing the CRM failed to fill: a {placeholder} in a draft is "still in the text", and Send refuses it too.
+    missing: [],
+    template: { subject: fromTemplate.subject, body: fromTemplate.body, missing: fromTemplate.missing },
+    ai,
+  };
+}
+
+async function templateBody(
   reader: Reader,
   input: { leadId: string; key: FollowUpTemplateKey; user: Pick<CurrentUser, "id" | "name" | "email"> },
 ): Promise<Pick<StepComposeInfo, "source" | "subject" | "body" | "missing" | "templateName">> {
@@ -112,7 +141,7 @@ export async function openEmailStepOffer(
   reader: Reader,
   user: Pick<CurrentUser, "id" | "role">,
   leadId: string,
-): Promise<{ taskId: string; title: string } | null> {
+): Promise<{ taskId: string; title: string; aiDraft: boolean } | null> {
   const rows = await reader
     .select({ task: tasks, kind: leadTracks.kind, variant: leadTracks.variant })
     .from(tasks)
@@ -122,7 +151,12 @@ export async function openEmailStepOffer(
     .limit(5);
   for (const row of rows) {
     const step = taskStepInfo(row.task, row.kind, row.variant);
-    if (step?.templateKey && canManageTask(user, row.task.ownerId)) return { taskId: row.task.id, title: row.task.title };
+    if (!step?.templateKey || !canManageTask(user, row.task.ownerId)) continue;
+    // Unit 3.7b: say so when opening the step will bring its AI draft rather than the template.
+    // The same lookup as the compose panel's (it also finds a draft still tied to an earlier step from the same call).
+    const aiDraft =
+      step.templateKey === AI_DRAFT_TEMPLATE_KEY && (await loadStepAiDraft(reader, { taskId: row.task.id, leadId })).state === "ready";
+    return { taskId: row.task.id, title: row.task.title, aiDraft };
   }
   return null;
 }

@@ -399,6 +399,57 @@ describe("migrations on a fresh PGlite database", () => {
     }
   });
 
+  it("0031 (unit 3.7b) applies on a database with a lead, a call and a step: one AI draft per call, kept with the lead", async () => {
+    const journal = JSON.parse(readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const tags = journal.entries.map((e) => e.tag);
+    expect(tags).toContain("0031_ai_email_drafts");
+    const run = async (client: PGlite, tag: string) => {
+      const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
+      for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
+    };
+    const client = new PGlite();
+    const USER = "00000000-0000-4000-8000-0000000000c6";
+    const ORG = "00000000-0000-4000-8000-0000000000d6";
+    const LEAD = "00000000-0000-4000-8000-0000000000e6";
+    const CALL = "00000000-0000-4000-8000-0000000000f6";
+    const CALL2 = "00000000-0000-4000-8000-0000000000f7";
+    const TASK = "00000000-0000-4000-8000-0000000000a6";
+    try {
+      for (const tag of tags.slice(0, tags.indexOf("0031_ai_email_drafts"))) await run(client, tag);
+      await client.exec(`
+        insert into users (id, email, role, status) values ('${USER}', 'rep31@properlypr.com', 'rep', 'approved');
+        insert into organizations (id, name) values ('${ORG}', 'Org 31');
+        insert into leads (id, organization_id, status) values ('${LEAD}', '${ORG}', 'email_requested');
+        insert into calls (id, source, justcall_call_id, lead_id, match_status) values ('${CALL}', 'justcall', '31', '${LEAD}', 'matched');
+        insert into calls (id, source, justcall_call_id, lead_id, match_status) values ('${CALL2}', 'justcall', '32', '${LEAD}', 'matched');
+        insert into tasks (id, lead_id, organization_id, owner_id, type, title, due_at) values ('${TASK}', '${LEAD}', '${ORG}', '${USER}', 'send_info', 'Email requested: Send the email within 15 min', now());
+      `);
+      await run(client, "0031_ai_email_drafts");
+      // Nothing is drafted by the migration; the lead, call and task are kept as they were.
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from ai_email_drafts`)).rows[0].n).toBe(0);
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from tasks`)).rows[0].n).toBe(1);
+      await client.exec(
+        `insert into ai_email_drafts (lead_id, call_id, task_id, status, subject, body, signed_as_id) values ('${LEAD}', '${CALL}', '${TASK}', 'ready', 'Hello', 'Hi there', '${USER}')`,
+      );
+      // One draft per call; a ready draft needs a subject and a body; only the known states.
+      await expect(client.exec(`insert into ai_email_drafts (lead_id, call_id) values ('${LEAD}', '${CALL}')`)).rejects.toThrow();
+      await expect(client.exec(`insert into ai_email_drafts (lead_id, call_id, status) values ('${LEAD}', '${CALL2}', 'ready')`)).rejects.toThrow();
+      await expect(client.exec(`insert into ai_email_drafts (lead_id, call_id, status, subject, body) values ('${LEAD}', '${CALL2}', 'ready', ' ', 'x')`)).rejects.toThrow();
+      await expect(client.exec(`insert into ai_email_drafts (lead_id, call_id, status) values ('${LEAD}', '${CALL2}', 'sent')`)).rejects.toThrow();
+      // Deleting the step or the person keeps the draft; erasing the lead (db:wipe) removes it.
+      await client.exec(`delete from tasks where id = '${TASK}'`);
+      await client.exec(`delete from users where id = '${USER}'`);
+      const kept = await client.query<{ task_id: string | null; signed_as_id: string | null }>(`select task_id, signed_as_id from ai_email_drafts`);
+      expect(kept.rows).toEqual([{ task_id: null, signed_as_id: null }]);
+      await client.exec(`delete from leads where id = '${LEAD}'`);
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from ai_email_drafts`)).rows[0].n).toBe(0);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("rejects a role or status outside the allowed values", async () => {
     await expect(
       db().execute(sql`insert into users (email, role) values ('x1@properlypr.com', 'owner')`),

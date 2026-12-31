@@ -1,3 +1,4 @@
+import type { StepAiDraft } from "./ai-draft";
 import type { PlaceholderName } from "./email-templates";
 import { SHARED_SENDER_EMAIL, SHARED_SENDER_NOT_CONNECTED, SHARED_SENDER_WHO_CONNECTS } from "./shared-sender";
 
@@ -68,9 +69,10 @@ export interface ComposeInfo {
   /**
    * Unit 3.7a-2: opened without a step (the record's Email, the dock) on a
    * lead whose open follow-up step is an email this person may send: the
-   * panel offers that step's template.
+   * panel offers that step's template, or (unit 3.7b, `aiDraft`) its AI
+   * draft when one is ready.
    */
-  stepOffer?: { taskId: string; title: string } | null;
+  stepOffer?: { taskId: string; title: string; aiDraft: boolean } | null;
 }
 
 /** Unit 3.7a-2: a compose opened from a follow-up step. */
@@ -79,16 +81,40 @@ export interface StepComposeInfo {
   /** The step's task title, "Email requested: Send the email within 15 min". */
   title: string;
   /**
-   * Where the draft came from. "template": the step's template (Settings).
-   * Unit 3.7b adds an AI draft from the call's transcript here.
+   * Where the text the panel starts with came from. "template": the step's
+   * template (Settings). "ai_draft" (unit 3.7b, done rule follow-up.md 9):
+   * the email the CRM drafted from the call's JustCall transcript, for
+   * Email requested's first email only.
    */
-  source: "template";
+  source: "template" | "ai_draft";
   /** The template's name on Settings ("The email they asked for"). */
   templateName: string;
   subject: string;
   body: string;
   /** Placeholders the CRM had no value for, left in the text for the rep to replace. */
   missing: PlaceholderName[];
+  /**
+   * Unit 3.7b: with an AI draft, the step's template filled in as usual, so
+   * the rep can discard the draft and start from the template instead.
+   */
+  template?: { subject: string; body: string; missing: PlaceholderName[] } | null;
+  /**
+   * Unit 3.7b: on Email requested's first email, the AI draft (when `ready`)
+   * or why the email starts from the template (no transcript yet, no call,
+   * drafting, failed, AI drafting not set up), in words. Absent on every
+   * other step.
+   */
+  ai?: StepAiDraft | null;
+}
+
+/**
+ * Unit 3.7b: which text a step's compose panel holds when it comes back from
+ * the trip to Google with the person's kept draft (`kept`, as saved in the
+ * tab; anything else reads as the template): the AI draft only while the
+ * step still has one, so the strip names it and offers the other text.
+ */
+export function keptStepText(kept: unknown, source: StepComposeInfo["source"] | undefined): StepComposeInfo["source"] {
+  return kept === "ai_draft" && source === "ai_draft" ? "ai_draft" : "template";
 }
 
 /** Why a send didn't happen, for the compose panel. */

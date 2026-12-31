@@ -1,3 +1,4 @@
+import type { StepAiDraft } from "./ai-draft";
 import type { FollowUpTemplateKey } from "./email-templates";
 import type { StepAction, TrackKind, TrackStatus } from "./follow-up";
 import type { LeadStatus } from "./status-values";
@@ -33,6 +34,13 @@ export interface FollowUpStepView {
   canManage: boolean;
   /** The email template the step's compose opens with (email and call-and-email steps). */
   templateKey: FollowUpTemplateKey | null;
+  /**
+   * Unit 3.7b (done rule follow-up.md 9): on the open "Send the email" step of
+   * Email requested, whether the email is drafted from the call's transcript
+   * or starts from the template, and why ("the step says so"). Only the state
+   * and the sentence: the draft itself is only in the compose panel.
+   */
+  aiDraft?: { state: StepAiDraft["state"]; note: string } | null;
 }
 
 export interface FollowUpTrackSummary {

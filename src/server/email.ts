@@ -166,14 +166,15 @@ export async function getEmailComposeInfo(leadId: string, replyTo?: unknown, ste
     } else throw error;
   }
   // Unit 3.7a-2 (done rule follow-up.md 7): opened from a follow-up step, the draft starts from the
-  // body for that step (its template today, `stepEmailBody`); opened without one, the lead's open
-  // email step is offered. A reply is never a step's email.
+  // body for that step (`stepEmailBody`: its template, or since 3.7b the AI draft from the call's
+  // transcript on Email requested's first email); opened without one, the lead's open email step is
+  // offered. A reply is never a step's email. A lead that may not be emailed gets neither.
   let stepFields: Pick<ComposeInfo, "step" | "stepNotice" | "stepOffer"> = {};
   if (!reply && !blocked) {
     if (stepTaskId != null) {
       const step = await readEmailStep(db, user, leadId, stepTaskId);
       stepFields = step.ok
-        ? { step: { taskId: step.task.id, title: step.title, ...(await stepEmailBody(db, { leadId, key: step.key, user })) } }
+        ? { step: { taskId: step.task.id, title: step.title, ...(await stepEmailBody(db, { leadId, key: step.key, user, taskId: step.task.id })) } }
         : { step: null, stepNotice: step.reason };
     } else {
       stepFields = { stepOffer: await openEmailStepOffer(db, user, leadId) };

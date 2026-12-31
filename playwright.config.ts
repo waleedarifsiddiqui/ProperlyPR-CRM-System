@@ -1,6 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 import {
   E2E_ADMIN_EMAIL,
+  E2E_ANTHROPIC_API_BASE_URL,
+  E2E_ANTHROPIC_API_KEY,
   E2E_GOOGLE_API_BASE_URL,
   E2E_GOOGLE_CLIENT_ID,
   E2E_GOOGLE_CLIENT_SECRET,
@@ -126,6 +128,12 @@ export default defineConfig({
       // Scheduled jobs (unit 5.4): no timer in the e2e server, so a test
       // decides when the inbox is read (POST /api/test/jobs, or Run now).
       DISABLE_SCHEDULED_JOBS: "1",
+      // The AI email draft (unit 3.7b): a stand-in key, and the Claude API
+      // replaced by the fake at /api/test/anthropic (src/server/ai-draft.ts
+      // honours the base URL only where the test routes are on). These win
+      // over the developer's .env, so the e2e run never reaches Anthropic.
+      ANTHROPIC_API_KEY: E2E_ANTHROPIC_API_KEY,
+      ANTHROPIC_API_BASE_URL: E2E_ANTHROPIC_API_BASE_URL,
     },
   },
 });
