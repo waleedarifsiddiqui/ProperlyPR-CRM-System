@@ -22,10 +22,13 @@ type ReplyLead = Pick<LeadSummary, "id" | "organizationName" | "outreachBlock" |
   canEdit?: boolean;
 };
 
+/** The received email being answered: its id, who wrote it and its subject. */
+type ReplyEmail = { id: string; fromName: string | null; fromEmail: string; subject: string };
+
 /** For `LeadTimeline`'s `entryAction`: Reply under an `email_received` row. */
 export function replyToEmailAction(lead: ReplyLead, entry: TimelineEntry): React.ReactNode {
   if (entry.kind !== "email_received" || !entry.email) return null;
-  return <ReplyToEmailButton lead={lead} entry={entry} />;
+  return <ReplyButton lead={lead} email={entry.email} />;
 }
 
 function blockedReason(lead: ReplyLead): string | null {
@@ -36,10 +39,14 @@ function blockedReason(lead: ReplyLead): string | null {
   return null;
 }
 
-function ReplyToEmailButton({ lead, entry }: { lead: ReplyLead; entry: TimelineEntry }) {
+/**
+ * Reply to one received email (the timeline's row, and since unit 5.1 the
+ * Sales inbox's open email): the same compose panel and the same server
+ * checks wherever it is pressed.
+ */
+export function ReplyButton({ lead, email }: { lead: ReplyLead; email: ReplyEmail }) {
   const composer = useEmailComposer();
   const ref = useRef<HTMLButtonElement>(null);
-  const email = entry.email!;
   if (!composer || lead.canEdit === false) return null;
   const blocked = blockedReason(lead);
   if (blocked) {

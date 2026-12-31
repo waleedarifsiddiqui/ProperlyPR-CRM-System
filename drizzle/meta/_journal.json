@@ -253,6 +253,13 @@
       "when": 1798711814772,
       "tag": "0035_notifications_part2",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798719767253,
+      "tag": "0036_sales_inbox",
+      "breakpoints": true
     }
   ]
 }

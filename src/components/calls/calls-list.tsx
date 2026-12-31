@@ -355,15 +355,20 @@ function EmptyState({ filtered, onClear }: { filtered: boolean; onClear: () => v
   );
 }
 
-/** The Date chip: calls from one Eastern date to another (either end may be open). */
-function DateFilter({
+/**
+ * The Date chip: calls from one Eastern date to another (either end may be
+ * open). Unit 5.1's Sales inbox uses it too, for Pakistan dates (`hint`).
+ */
+export function DateFilter({
   from,
   to,
   onChange,
+  hint = "Calls on these days, US Eastern time.",
 }: {
   from: string | null;
   to: string | null;
   onChange: (from: string | null, to: string | null) => void;
+  hint?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [draftFrom, setDraftFrom] = useState(from ?? "");
@@ -434,7 +439,7 @@ function DateFilter({
           }}
           className="fixed inset-x-3 bottom-3 z-[41] animate-rise rounded-panel border border-ruling bg-sheet p-3 shadow-[0_16px_40px_rgb(18_21_49/0.25)] sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-0 sm:mt-1 sm:w-72"
         >
-          <p className="text-sm text-copy">Calls on these days, US Eastern time.</p>
+          <p className="text-sm text-copy">{hint}</p>
           <div className="mt-2 grid grid-cols-2 gap-2">
             <label className="min-w-0 text-sm">
               From

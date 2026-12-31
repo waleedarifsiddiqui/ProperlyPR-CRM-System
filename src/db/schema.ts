@@ -11,6 +11,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -1789,6 +1790,35 @@ export const notificationSettings = pgTable(
   ],
 );
 
+/**
+ * Unit 5.1 (migration 0036; done rule inbox-templates.md 1 and 2): who has
+ * read which received email in the Sales inbox. Read/unread is per person:
+ * one row per person and email once that person has opened it (or no row:
+ * unread for them; `createdAt` is when they read it). "Mark unread" deletes
+ * the row. Deleting the person or the email deletes their marks. Nothing else
+ * is stored about the inbox: whether an email was answered is worked out from
+ * `lead_emails` each time (a reply sent in the same Gmail thread after the
+ * email arrived), so it can't drift.
+ */
+export const receivedEmailReads = pgTable(
+  "received_email_reads",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    receivedEmailId: uuid("received_email_id")
+      .notNull()
+      .references((): AnyPgColumn => receivedEmails.id, { onDelete: "cascade" }),
+    ...timestamps,
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.receivedEmailId] }),
+    // Deleting an email (its lead erased by `npm run db:wipe`) finds its marks by this.
+    index("received_email_reads_email_idx").on(table.receivedEmailId),
+  ],
+);
+
+export type ReceivedEmailRead = typeof receivedEmailReads.$inferSelect;
 export type Notification = typeof notifications.$inferSelect;
 export type ReceivedEmail = typeof receivedEmails.$inferSelect;
 export type ScheduledJob = typeof scheduledJobs.$inferSelect;

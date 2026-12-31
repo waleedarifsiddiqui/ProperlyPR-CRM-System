@@ -679,6 +679,53 @@ describe("migrations on a fresh PGlite database", () => {
     }
   });
 
+  it("0036 (unit 5.1) applies on a database with received emails: nobody has read anything yet, one mark per person and email, gone with either", async () => {
+    const journal = JSON.parse(readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const tags = journal.entries.map((e) => e.tag);
+    expect(tags).toContain("0036_sales_inbox");
+    const run = async (client: PGlite, tag: string) => {
+      const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
+      for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
+    };
+    const client = new PGlite();
+    const ORG = "00000000-0000-4000-8000-0000000000d6";
+    const LEAD = "00000000-0000-4000-8000-0000000000e6";
+    const MAIL = "00000000-0000-4000-8000-0000000000f6";
+    const OTHER = "00000000-0000-4000-8000-0000000000f7";
+    const REP = "00000000-0000-4000-8000-0000000000a6";
+    const ADMIN = "00000000-0000-4000-8000-0000000000a7";
+    try {
+      for (const tag of tags.slice(0, tags.indexOf("0036_sales_inbox"))) await run(client, tag);
+      await client.exec(`
+        insert into users (id, email, role, status) values ('${REP}', 'rep36@properlypr.com', 'rep', 'approved'), ('${ADMIN}', 'admin36@properlypr.com', 'admin', 'approved');
+        insert into organizations (id, name) values ('${ORG}', 'Org 36');
+        insert into leads (id, organization_id, assigned_rep_id) values ('${LEAD}', '${ORG}', '${REP}');
+        insert into received_emails (id, gmail_message_id, gmail_thread_id, lead_id, from_email, received_at) values
+          ('${MAIL}', 'gm-36', 'th-36', '${LEAD}', 'maria@example.org', now()),
+          ('${OTHER}', 'gm-37', 'th-37', null, 'stranger@example.net', now());
+      `);
+      await run(client, "0036_sales_inbox");
+      // Nothing is marked read by the migration; the emails are untouched.
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from received_email_reads`)).rows).toEqual([{ n: 0 }]);
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from received_emails`)).rows).toEqual([{ n: 2 }]);
+      // One mark per person and email; per person.
+      await client.exec(`insert into received_email_reads (user_id, received_email_id) values ('${REP}', '${MAIL}'), ('${ADMIN}', '${MAIL}')`);
+      await expect(client.exec(`insert into received_email_reads (user_id, received_email_id) values ('${REP}', '${MAIL}')`)).rejects.toThrow();
+      await expect(
+        client.exec(`insert into received_email_reads (user_id, received_email_id) values ('${REP}', '00000000-0000-4000-8000-0000000000ff')`),
+      ).rejects.toThrow();
+      // Deleting the person deletes their marks only; deleting the email deletes the rest.
+      await client.exec(`delete from users where id = '${REP}'`);
+      expect((await client.query<{ user_id: string }>(`select user_id from received_email_reads`)).rows).toEqual([{ user_id: ADMIN }]);
+      await client.exec(`delete from received_emails where id = '${MAIL}'`);
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from received_email_reads`)).rows).toEqual([{ n: 0 }]);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("rejects a role or status outside the allowed values", async () => {
     await expect(
       db().execute(sql`insert into users (email, role) values ('x1@properlypr.com', 'owner')`),

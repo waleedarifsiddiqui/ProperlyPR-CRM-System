@@ -554,6 +554,22 @@ Four new jobs on the in-app timer (Settings → Scheduled jobs): at US Eastern m
 4. Digest: with the rep's step from 2 overdue, as an admin press **Run now** on the digest job: your bell lists "<rep> has 1 overdue follow-up"; tapping it opens Today with "<rep>'s tasks". Run now again the same day: "Today's digest has gone already." Set **Daily digest** to a time a few minutes ahead on another day and see it arrive by itself.
 5. **On production after the release:** Settings → Scheduled jobs shows the four jobs' first runs (the past-due and clean-up jobs run at start-up once, then at midnight ET); the past-due job's first run should say "No lead went past its due date." (the migration marked the backlog).
 
+### Sales inbox (unit 5.1)
+
+The sidebar's **Sales inbox** is now a page: every reply that unit 5.4 put on a lead, newest first, unread in bold per person, with search and filters, the open email with its thread, Reply, Open the lead and Mark unread; its **Emails due** tab lists the follow-up emails due today or overdue, each opening its template. The sidebar's **Emails due** opens that tab. Admins see every lead's emails; reps their own and unassigned leads'. Mail on no lead stays on Review. How it works: `docs/architecture.md`, "Sales inbox (unit 5.1)". No new variable, no new job; it reads what 5.4's inbox poll stores, so it needs 5.4 working (hunza.k@properlypr.com connected with read permission).
+
+**1. Migration.** `drizzle/0036_sales_inbox.sql`: one new table, `received_email_reads` (who has read which received email; primary key person and email, both deleted with the person or the email), and an index. Additive; no existing row changes and nothing is marked read, so every reply already in the CRM starts unread for everyone (open question 120). Safe in Railway's pre-deploy step. Applied on PGlite only (unit tests and e2e); it runs with the release's other migrations on real Postgres.
+
+**2. Check it on localhost, then staging** (5.4's poll on: the timer running, hunza.k connected with reading on):
+
+1. As a rep, open **Sales inbox** and leave it open. From a mailbox you can read, write to hunza.k@properlypr.com from the address of one of the rep's test leads. Within about a minute the email appears at the top without a reload: tinted, sender in bold, the subject, the first line, the organization and the rep's name. The tab's number goes up.
+2. Open it: the whole text, "Not answered yet", the thread on this lead, and the row turns read. Sign in as another person who can see the lead (an admin) and see it still unread for them. Back as the rep, press **Mark unread**: back to the list, unread again.
+3. Open it and press **Reply**: the compose panel has To and "Re: …"; send. In the reading mailbox the reply is in the same conversation; in the CRM the email shows "Answered <time> PKT", the thread shows "Sent by <rep> from the CRM", and the row has "Answered". Press **Unanswered**: it goes. Search for the sender's address and for a word of the subject.
+4. **Open the lead** opens the slide-over. On a do-not-email test lead's email the open email says "No Reply: this lead is do not email."
+5. As another rep, the first rep's lead's email isn't listed. Write from an address no lead has: it is on Review for admins and in nobody's inbox.
+6. **Emails due:** on a test lead of the rep, log **Email requested** with a note; the tab lists "Email requested: Send the email within 15 min"; **Email from template** opens it filled in; send it and the step leaves the list. As an admin the tab lists everyone's, with "For <rep>" and a Rep filter.
+7. On your phone: the list, an open email (with "Back to the inbox") and Emails due fit the screen with no sideways scrolling.
+
 ## Known limits
 
 - Click-to-call (unit 2.6) opens JustCall; it can't tell whether the rep then dialled. "Call started by …" on the timeline means the CRM allowed the call and opened JustCall; the call itself appears on the Calls panel when JustCall's webhook reports it. The phone deep link (`justcall://app/call?number=`) comes from JustCall's team on a public forum, not JustCall's developer docs, and wasn't tried on a real phone.

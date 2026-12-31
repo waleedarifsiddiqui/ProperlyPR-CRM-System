@@ -84,8 +84,12 @@ const BULK_LIMIT = 200;
 
 export { displayName } from "./lead-summary";
 
-/** Not deleted, and visible to this user. */
-function visibleTo(user: CurrentUser): SQL {
+/**
+ * Not deleted, and visible to this user. Exported for unit 5.1's Sales inbox
+ * (src/server/sales-inbox.ts), whose emails are listed by their lead's
+ * visibility; the query must join `leads` and `organizations`.
+ */
+export function visibleTo(user: Pick<CurrentUser, "id" | "role">): SQL {
   const conditions: (SQL | undefined)[] = [isNull(leads.deletedAt), isNull(organizations.deletedAt)];
   if (user.role !== "admin") {
     conditions.push(or(isNull(leads.assignedRepId), eq(leads.assignedRepId, user.id)));

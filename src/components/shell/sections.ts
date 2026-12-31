@@ -147,9 +147,18 @@ export function getSection(slug: SectionSlug): Section {
   return section;
 }
 
-/** Sections built so far (phase 1, plus Calls from unit 2.3); the rest are placeholders. */
+/**
+ * Sections built so far (phase 1, plus Calls from unit 2.3, and the Sales
+ * inbox with its Emails due tab from unit 5.1); the rest are placeholders.
+ */
 export function isBuilt(section: Section): boolean {
-  return section.phase === 1 || section.slug === "today" || section.slug === "calls";
+  return (
+    section.phase === 1 ||
+    section.slug === "today" ||
+    section.slug === "calls" ||
+    section.slug === "sales-inbox" ||
+    section.slug === "emails-due"
+  );
 }
 
 /** Whether a pathname is inside a section, e.g. /organizations/123 is in Organizations. */
