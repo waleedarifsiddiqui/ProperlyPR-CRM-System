@@ -226,3 +226,9 @@ Orchestrator's reading: rules 1 and 3 of `docs/done/board-layout.md` amended wit
 Shown the five default follow-up templates from 3.7a-2, the user said: "ideally i want the ai to compose the email after looking for the chat". Asked which emails the AI should compose (all five; only email 1 as rule 9 says; emails 1 and 2), the user chose "All five emails".
 
 Orchestrator's reading: rule 9 (3.7b, email 1 from the call transcript) stands; a new rule 9a in `docs/done/follow-up.md` extends the same drafting to the second Email requested email and the Nurture 30/60/90 emails, using the lead's transcripts, sent emails and replies, with templates as the fallback when there is no transcript. Built as unit 3.7b-2 straight after 3.7b, before 1.2d, because the user called AI drafting a priority. The 3.7b worker was not interrupted; its scope stays rule 9.
+
+## Files storage: Railway Storage Bucket, not Cloudflare R2 (user, 2026-12-31)
+
+Asked for the R2 setup steps, then "give me a rundown why cloudfare is a good choice? or why not do railway since we already have the accoubt". Shown the comparison (R2: separate failure domain and bill, longer durability record, per-bucket tokens; Railway: one account and bill, same price, private-only, young and built on Tigris, access suspended if the plan's credit runs out), the user said: **"go with railway for now"**.
+
+Orchestrator's reading: rule 1 of `docs/done/files.md` now names a Railway Storage Bucket in the CRM's own project; rule 7 follows. The variable names are generic S3 ones (`S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, optional `S3_REGION`) — the orchestrator's choice, so "for now" can become R2 or anything S3-compatible later without a code change. The earlier offer of a cheaper provider comparison stands if the user wants it revisited.
