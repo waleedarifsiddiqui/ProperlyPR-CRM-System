@@ -14,6 +14,7 @@ import {
 } from "@/lib/task-summary";
 import { isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
 import { FollowUpChip, OverdueChip, TASK_SECONDARY_BUTTON, TaskOutreach, useTaskActions } from "@/components/leads/lead-tasks";
+import { RescheduleTask } from "@/components/leads/reschedule-task";
 import { PktDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
@@ -312,6 +313,8 @@ function TodayTaskRow({
               Complete
             </button>
           </div>
+          {/* Unit 3.21 (reschedule-step.md 1): on a lead the person can still open (not in Trash, not another rep's). */}
+          {lead.canOpen && !lead.inTrash ? <RescheduleTask task={task} zone={zone} disabled={!hydrated} buttonClassName="mt-2" /> : null}
         </div>
       ) : null}
     </li>
