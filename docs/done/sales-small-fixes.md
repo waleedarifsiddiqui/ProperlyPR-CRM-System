@@ -14,3 +14,7 @@ Written by the orchestrator on 2027-01-01 from the salesperson walkthrough (`doc
 
 ## Out of scope
 Rule 7 of the walkthrough (Email requested with no email: anything beyond asking for the address); the calendar-connect return (moot after unit 3.19).
+
+## Governed by the second walkthrough (2027-01-01)
+
+The user: "pick the new R numbered rules over the old ones". **R05** governs rule 2 and extends it: each blocked Emails-due row shows the promise type, blocker, owner, original due time and next valid action; after the address is added, Compose email (request) or Prepare invite (meeting) resumes with the original clock; a published address is offered pre-filled and used only once the rep confirms it; the contact stop and the meeting time are rechecked before dispatch; the timer keeps running while blocked; only a confirmed matching action counts as sent; the Email requested and Meeting booked forms ask for the email at logging. See `docs/done/second-walkthrough-runs.md`.

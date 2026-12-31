@@ -9,3 +9,7 @@ Written by the orchestrator on 2027-01-01 from the salesperson walkthrough (`doc
 3. The toast's Undo after "Mark do not call" uses the same path, so Undo also clears the flag (today it puts the status back but leaves the flag set).
 4. The Do Not Call page lists the clearance with who and why, as admin clearances are listed. The 2.3c do-not-call phone-number blocks follow the flag.
 5. `all-features.md` rules apply.
+
+## Governed by the second walkthrough (2027-01-01)
+
+The user: "pick the new R numbered rules over the old ones". **Withdrawn.** R06 says "a status edit must never clear a stop" and "verify a rep cannot lift a stop through a normal edit"; the existing release path (an admin clears do not call with a reason) stays the only one, and R06-D checks that it records actor, reason and time. Unit 3.28 is not built. See `docs/done/second-walkthrough-runs.md`.

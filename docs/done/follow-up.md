@@ -28,3 +28,7 @@ Drafted by the orchestrator on 2026-12-30 (in chat) from the user's diagram and 
 - 3.7b: rule 9 (AI draft from the transcript), "a priority" per the user.
 - 3.7c: rule 10 (track 2: meeting booked, missed meeting).
 - 3.7e: rules 1a and 1b (a status change without a note starts the track; the dropdown opens the note box).
+
+## Governed by the second walkthrough (2027-01-01)
+
+The user: "pick the new R numbered rules over the old ones". Rule 1a stands (every status change by a person logs the outcome). Rule 1b (the dropdown opens the note box) is replaced by **R08**: one row of outcome buttons, one click saves, note optional in the same control, Callback asks for a time, Meeting booked for date, time and email, Email requested for the email, the rest under "More"; Requested more info removed. Unit 3.7e's server half stays; its control is rebuilt in Run 4. See `docs/done/second-walkthrough-runs.md`.
