@@ -166,6 +166,10 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 169. **"Open full record" link removed from the panel (Run 4, R10):** full record reachable by direct link only. Confirm.
 170. **Sales Dialer campaign rows have no Previous/Next sequence (Run 4, R10):** two tables on one page. OK? *(Numbering note: 3.23's questions, briefed "from 170", are filed from 171.)*
 
+190. **No permanent delete exists (3.22):** rule 1 says "any permanent delete from Trash" needs typed DELETE; the CRM only soft-deletes (decisions.md: "soft delete only"), so none was built. Want a permanent delete? It is a new feature.
+191. **One lead to Trash is two taps today (3.22):** Move to Trash, a short confirm, then the toast with Undo. Rule 1 says it "stays one tap with Undo"; kept as is. Want a literal single tap?
+192. **"Queue removals for existing blocked leads" (3.22):** takes many leads out of JustCall, Instantly and Sales Dialer at once but deletes no CRM data; it is a compliance safeguard, so it did not get the typed box. Should it?
+
 ## C. Real-world checks (staging or production)
 
 146. Sales Dialer page on production (2.18): open `/sales-dialer` as an admin and as a rep. Compare each campaign's "in it now" with JustCall's own contact count. A difference is expected for contacts added or deleted by hand in JustCall that the CRM never recorded (known-limits.md).
