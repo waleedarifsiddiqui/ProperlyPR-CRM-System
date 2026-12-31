@@ -1,3 +1,4 @@
+import { NEW_DIALER_CAMPAIGN_NAME_MAX } from "@/lib/sales-dialer";
 import { areTestRoutesEnabled } from "./test-routes";
 
 /**
@@ -7,7 +8,8 @@ import { areTestRoutesEnabled } from "./test-routes";
  * have a number, add a number to one, take one contact out of one
  * (developer.justcall.io/reference/sales_dialer_campaign_list_v21,
  * …/sales_dialer_add_contact_to_campaign_v21,
- * …/sales_dialer_remove_contact_from_campaign_v21).
+ * …/sales_dialer_remove_contact_from_campaign_v21). Since unit 3.24 also
+ * create one (…/sales_dialer_create_campaign_v21).
  *
  * - Notes (unit 2.4c): JustCall adds every note an update sends to the
  *   contact's list (seen on the live API, 2026-12-20: three presses left three
@@ -209,7 +211,27 @@ export interface JustCallClient {
    * `more` is false on the last page.
    */
   listDialerCampaignContacts(campaignId: string, page: number): Promise<DialerContactPage>;
+  /**
+   * Unit 3.24: creates a Sales Dialer campaign
+   * (`POST /v2.1/sales_dialer/campaigns` `{ name, country_code: "US" }`,
+   * developer.justcall.io/reference/sales_dialer_create_campaign_v21; the
+   * type is left to JustCall's default, Autodial, which the app calls Power
+   * Dialer) and returns it as the list reads campaigns. Not sent again after
+   * a timeout, a network failure or a 5xx (it may still have been created,
+   * and the error says so); a 429 is waited for and sent again, as for every
+   * request, because JustCall refused it without creating anything.
+   */
+  createDialerCampaign(name: string): Promise<DialerCampaign>;
 }
+
+/**
+ * Unit 3.24: the `country_code` a new campaign is created with (required by
+ * JustCall: "the default country code for numbers that have none", ISO 3166-1
+ * alpha-2). Every number the CRM sends already starts with +1.
+ */
+export const DIALER_CAMPAIGN_COUNTRY = "US";
+/** Unit 3.24: the longest campaign name the CRM sends (JustCall documents no limit). */
+export const DIALER_CAMPAIGN_NAME_MAX = NEW_DIALER_CAMPAIGN_NAME_MAX;
 
 /** Unit 2.17: a contact in a Sales Dialer campaign, as much of it as the import uses. */
 export interface DialerCampaignContact {
@@ -615,6 +637,32 @@ export function createJustCallClient(options: JustCallClientOptions): JustCallCl
       if (more && typeof json?.next_page_link === "string") more = json.next_page_link.trim() !== "";
       else if (more && total !== null) more = (page + 1) * DIALER_CONTACTS_PER_PAGE < total;
       return { contacts: dialerContactsIn(list), more, totalCount: total };
+    },
+
+    async createDialerCampaign(name) {
+      const clean = name.replace(/\s+/g, " ").trim();
+      if (!clean || clean.length > DIALER_CAMPAIGN_NAME_MAX) {
+        throw new JustCallApiError("rejected", "The CRM didn't ask JustCall: the campaign name isn't valid.");
+      }
+      const { status, json, text } = await request("POST", "/v2.1/sales_dialer/campaigns", {
+        body: { name: clean, country_code: DIALER_CAMPAIGN_COUNTRY },
+      });
+      if (status < 200 || status >= 300) throw rejected(status, json, text);
+      if (json && json.status === "failed") throw rejected(status, json, text);
+      // `data` is the new campaign (one object, or a list of one), in the list's shape.
+      const data = Array.isArray(json?.data) ? json.data[0] : json?.data;
+      const [created] = dialerCampaignsIn(data && typeof data === "object" ? [data] : []);
+      if (!created) {
+        throw new JustCallApiError(
+          "rejected",
+          "JustCall answered without the new campaign's id, so the CRM can't add leads to it. Check JustCall's Sales Dialer before trying again: the campaign may have been created.",
+          status,
+        );
+      }
+      // A campaign answer without a name gets the name sent, not "Campaign <id>".
+      const answered = (data as Json).name;
+      const named = typeof answered === "string" && answered.trim() ? created.name : clean;
+      return { ...created, name: named };
     },
   };
 }

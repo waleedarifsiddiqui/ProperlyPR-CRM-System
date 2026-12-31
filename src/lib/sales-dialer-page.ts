@@ -42,8 +42,8 @@ export interface DialerCampaignSummary {
   inNow: number;
   /** Leads the CRM took out (no open row left), by the reason of their latest removal. */
   removed: DialerRemovedCounts;
-  /** When a lead was last added (ISO). */
-  lastAddedAt: string;
+  /** When a lead was last added (ISO); null for a campaign the CRM created that has no lead yet (unit 3.24). */
+  lastAddedAt: string | null;
 }
 
 /** The newest call on a lead (from `calls`, newest by start time). */

@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { calls, leadDialerCampaigns, leads, organizations, users } from "@/db/schema";
+import { calls, dialerCampaignsCreated, leadDialerCampaigns, leads, organizations, users } from "@/db/schema";
 import {
   callOutcome,
   DIALER_PAGE_LEAD_LIMIT,
@@ -33,6 +33,11 @@ import { displayName } from "./lead-summary";
  *   are counted (that is how "removed: moved to Trash" exists) but can't be
  *   opened from the page. A rep sees the newest call on their lead in Trash
  *   only if they made or took it (the Calls page's rule).
+ * - **Created here (unit 3.24).** A campaign the CRM created in JustCall
+ *   ("New campaign", `dialer_campaigns_created`) is listed from the moment it
+ *   was created, even with no lead in it yet (or none that could be added):
+ *   to admins, and to the person who created it. Once leads are in it, it is
+ *   counted like any other.
  * - **Read only (rules 2 and 3).** Nothing here asks JustCall anything or
  *   writes anything; the page reads the CRM's own records.
  *
@@ -90,16 +95,39 @@ export async function loadDialerCampaigns(db: Database, user: Viewer): Promise<D
     .groupBy(perLead.campaignId)
     .orderBy(desc(lastAdded), perLead.campaignId);
 
-  return {
-    forAdmin: user.role === "admin",
-    campaigns: rows.map((r) => ({
-      id: r.id,
-      name: r.name,
-      inNow: r.inNow,
-      removed: { doNotCall: r.doNotCall, paused: r.paused, trashed: r.trashed, other: r.other },
-      lastAddedAt: (r.lastAddedAt as Date).toISOString(),
-    })),
-  };
+  const withLeads: (DialerCampaignSummary & { sortAt: number })[] = rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    inNow: r.inNow,
+    removed: { doNotCall: r.doNotCall, paused: r.paused, trashed: r.trashed, other: r.other },
+    lastAddedAt: (r.lastAddedAt as Date).toISOString(),
+    sortAt: (r.lastAddedAt as Date).getTime(),
+  }));
+  // Unit 3.24: campaigns the CRM created that this person may see and that hold none of their leads yet.
+  const listed = new Set(withLeads.map((c) => c.id));
+  const empty = (await createdCampaigns(db, user))
+    .filter((c) => !listed.has(c.campaignId))
+    .map((c) => ({ id: c.campaignId, name: c.name, inNow: 0, removed: emptyCounts(), lastAddedAt: null, sortAt: c.createdAt.getTime() }));
+  const campaigns: DialerCampaignSummary[] = [...withLeads, ...empty]
+    .sort((a, b) => b.sortAt - a.sortAt || a.id.localeCompare(b.id))
+    .map((c) => ({ id: c.id, name: c.name, inNow: c.inNow, removed: c.removed, lastAddedAt: c.lastAddedAt }));
+
+  return { forAdmin: user.role === "admin", campaigns };
+}
+
+/**
+ * Unit 3.24: the campaigns the CRM created in JustCall that this person sees
+ * even before a lead of theirs is in one: every one for an admin, their own
+ * for a rep.
+ */
+async function createdCampaigns(db: Database, user: Viewer, campaignId?: string) {
+  const conditions: SQL[] = [];
+  if (user.role !== "admin") conditions.push(eq(dialerCampaignsCreated.createdById, user.id));
+  if (campaignId) conditions.push(eq(dialerCampaignsCreated.campaignId, campaignId));
+  return db
+    .select({ campaignId: dialerCampaignsCreated.campaignId, name: dialerCampaignsCreated.name, createdAt: dialerCampaignsCreated.createdAt })
+    .from(dialerCampaignsCreated)
+    .where(conditions.length ? and(...conditions) : undefined);
 }
 
 /** The Sales Dialer page's list: the campaigns this person may see (rule 1). */
@@ -192,7 +220,8 @@ async function lastCalls(db: Database, user: Viewer, shown: DialerCampaignLead[]
 /**
  * One campaign with its leads (rule 1), or null when this person may see no
  * lead in it (an admin: the CRM has no row for it; a rep: none of their own
- * leads is in it), so its name isn't shown either.
+ * leads is in it), so its name isn't shown either. Unit 3.24: a campaign the
+ * CRM created is shown, empty, to admins and to the person who created it.
  */
 export async function loadDialerCampaign(db: Database, user: Viewer, campaignId: string): Promise<DialerCampaignDetail | null> {
   const rows: CampaignRow[] = await db
@@ -217,7 +246,17 @@ export async function loadDialerCampaign(db: Database, user: Viewer, campaignId:
     .innerJoin(organizations, eq(organizations.id, leads.organizationId))
     .leftJoin(users, eq(users.id, leadDialerCampaigns.addedById))
     .where(and(eq(leadDialerCampaigns.campaignId, campaignId), inScope(user)));
-  if (!rows.length) return null;
+  if (!rows.length) {
+    // Unit 3.24: a campaign the CRM created, with no lead of this person's in it yet.
+    const [created] = await createdCampaigns(db, user, campaignId);
+    if (!created) return null;
+    return {
+      campaign: { id: campaignId, name: created.name, inNow: 0, removed: emptyCounts(), lastAddedAt: null },
+      inNow: [],
+      removed: [],
+      limit: DIALER_PAGE_LEAD_LIMIT,
+    };
+  }
 
   const byLead = new Map<string, CampaignRow[]>();
   for (const row of rows) byLead.set(row.leadId, [...(byLead.get(row.leadId) ?? []), row]);

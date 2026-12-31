@@ -89,7 +89,7 @@ export function DialerCampaignListView({ list }: { list: DialerCampaignList }) {
               </td>
               <td className={`${cell} max-md:col-span-2 max-md:text-sm max-md:text-copy md:whitespace-nowrap`} data-cell="last-added">
                 <span className="md:hidden">Last added </span>
-                {formatEasternMoment(c.lastAddedAt)}
+                {c.lastAddedAt ? formatEasternMoment(c.lastAddedAt) : "No lead added yet"}
               </td>
             </tr>
           ))}
@@ -124,7 +124,7 @@ export function DialerCampaignView({ detail }: { detail: DialerCampaignDetail })
         <dt className="text-copy">Removed</dt>
         <dd data-count="removed">{removedSummary(campaign.removed)}</dd>
         <dt className="text-copy">Last added</dt>
-        <dd>{formatEasternMoment(campaign.lastAddedAt)}</dd>
+        <dd>{campaign.lastAddedAt ? formatEasternMoment(campaign.lastAddedAt) : "No lead added yet"}</dd>
       </dl>
 
       <section aria-labelledby="dialer-in-now" className="mt-6">
@@ -133,7 +133,9 @@ export function DialerCampaignView({ detail }: { detail: DialerCampaignDetail })
         </h2>
         {inNow.length === 0 ? (
           <p className="mt-2 rounded-panel border border-dashed border-ruling bg-sheet px-4 py-6 text-sm text-copy">
-            No lead is in this campaign now. Leads come back here when someone adds them again with Add to Sales Dialer.
+            {campaign.lastAddedAt
+              ? "No lead is in this campaign now. Leads come back here when someone adds them again with Add to Sales Dialer."
+              : "No lead is in this campaign yet. It was created from the CRM; leads show here once someone adds them with Add to Sales Dialer."}
           </p>
         ) : (
           <>

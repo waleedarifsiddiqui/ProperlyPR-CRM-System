@@ -121,13 +121,13 @@ export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 
 /**
- * Unit 3.31 (migration 0042; done rules docs/done/user-emails.md): a person's
+ * Unit 3.31 (migration 0043; done rules docs/done/user-emails.md): a person's
  * extra sign-in emails. `users.email` stays the primary address (shown in the
  * UI); each row here is one more @properlypr.com Google account that signs in
  * as the same user. An admin adds and removes them on Settings → Users.
  *
  * An address belongs to one person across the whole CRM: `email` is unique
- * here, and two triggers from migration 0042 refuse an extra email that is
+ * here, and two triggers from migration 0043 refuse an extra email that is
  * some user's primary address and a user whose primary address is someone's
  * extra email (Postgres error 23505, like a unique index). Look a person up
  * by any of their addresses with `findUserByAnyEmail` (src/server/users.ts).
@@ -978,6 +978,30 @@ export const leadDialerCampaigns = pgTable(
     uniqueIndex("lead_dialer_campaigns_open_unique")
       .on(table.leadId, table.campaignId, table.phone)
       .where(sql`${table.removedAt} is null`),
+  ],
+);
+
+/**
+ * Unit 3.24 (migration 0042): the Sales Dialer campaigns the CRM created in
+ * JustCall ("New campaign" in Add to Sales Dialer). Written as soon as
+ * JustCall has created one, before any lead is added, so the Sales Dialer
+ * page lists it at once and keeps it when no lead could be added. Never
+ * deleted from the UI.
+ */
+export const dialerCampaignsCreated = pgTable(
+  "dialer_campaigns_created",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** JustCall's campaign id (a number there), as text. */
+    campaignId: text("campaign_id").notNull(),
+    /** The name it was created with. */
+    name: text("name").notNull(),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("dialer_campaigns_created_campaign_unique").on(table.campaignId),
+    index("dialer_campaigns_created_by_idx").on(table.createdById),
   ],
 );
 

@@ -21,7 +21,7 @@ import { describeInstantlyAdd, type InstantlyAddResult } from "@/lib/instantly-c
 import { FilterBar, useQueryNavigation } from "./filter-bar";
 import { CampaignPicker, InstantlyAddPanel, useInstantlyAdd } from "./instantly-campaign";
 import { JustCallExportPanel, JustCallMark, useJustCallExport } from "./justcall-export";
-import { DialerAddPanel, DialerCampaignPicker, useDialerAdd } from "./sales-dialer";
+import { DialerAddPanel, DialerCampaignPicker, useDialerAdd, useDialerCreate } from "./sales-dialer";
 import { describeDialerAdd, type DialerAddResult } from "@/lib/sales-dialer";
 import { SavedViews } from "./saved-views";
 import { DoNotCallMark, StatusTag } from "./status";
@@ -488,6 +488,7 @@ function BulkBar({
   const exportLeads = useJustCallExport();
   const addToCampaign = useInstantlyAdd();
   const addToDialer = useDialerAdd();
+  const createDialerCampaign = useDialerCreate();
   const [picking, setPicking] = useState(false);
   const [pickingDialer, setPickingDialer] = useState(false);
   const [dialing, setDialing] = useState(false);
@@ -573,6 +574,20 @@ function BulkBar({
     if (!result.ok) return;
     onDialer(result.data);
     toast({ message: describeDialerAdd(result.data), tone: result.data.skipped ? "error" : "done" });
+    onDone();
+  };
+
+  // Unit 3.24: "New campaign" in the same picker: JustCall creates it, then the same add and result panel.
+  const applyNewDialer = async (name: string) => {
+    setBusy(true);
+    setDialing(true);
+    const result = await createDialerCampaign(ids, name);
+    setBusy(false);
+    setDialing(false);
+    if (!result.ok) return;
+    onDialer(result.data);
+    const created = result.data.creation?.created ? `Created “${result.data.creation.name}” in JustCall. ` : "";
+    toast({ message: `${created}${describeDialerAdd(result.data)}`, tone: result.data.skipped || !created ? "error" : "done" });
     onDone();
   };
 
@@ -707,7 +722,9 @@ function BulkBar({
           This can take a minute for many leads: JustCall limits how fast they can be added.
         </p>
       ) : null}
-      {pickingDialer ? <DialerCampaignPicker what={count} onPick={applyDialer} onClose={() => setPickingDialer(false)} /> : null}
+      {pickingDialer ? (
+        <DialerCampaignPicker what={count} onPick={applyDialer} onCreate={applyNewDialer} onClose={() => setPickingDialer(false)} />
+      ) : null}
       {canTrash ? (
         confirmTrash && leads.length > 1 ? (
           <TypedDeleteConfirm
