@@ -187,6 +187,12 @@ export interface TodayTasks {
   truncated: boolean;
   /** The viewer is an admin, so "Everyone's tasks" is offered. */
   canSeeEveryone: boolean;
+  /**
+   * Unit 3.2b (done rule notifications.md 9(b)): everyone's tasks filtered to
+   * one person (`?tasks=everyone&owner=<id>`, admins only; the admin digest
+   * opens it); null when not filtered.
+   */
+  owner?: { id: string; name: string } | null;
 }
 
 /** At most this many open tasks load on Today. */

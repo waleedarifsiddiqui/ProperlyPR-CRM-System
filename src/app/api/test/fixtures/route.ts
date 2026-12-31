@@ -14,7 +14,7 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * Creates one organization with one lead, so that each test works on a lead
  * of its own and parallel tests don't disturb each other.
  *
- * Body: { name, status?, dueToday?, agreedTodayAt?: "HH:MM", repEmail?, phone? (null: none), email? (null: none), publishedEmail?, ein?, deleted?,
+ * Body: { name, status?, dueToday?, dueDate? (YYYY-MM-DD; unit 3.2b), agreedTodayAt?: "HH:MM", repEmail?, phone? (null: none), email? (null: none), publishedEmail?, ein?, deleted?,
  *         address? (the mailing address; null: none; unit 3.0),
  *         doNotCall?, doNotEmail?, emailAllowed?: "yes" | "no" | "unknown", review?: { reason, details? },
  *         justcallContactId?, instantlyCampaign?: { id, name },
@@ -80,7 +80,9 @@ export async function POST(request: Request) {
       status,
       doNotCall: status === "do_not_call" || body.doNotCall === true,
       nextStep: "First call",
-      dueDate: body.dueToday === false ? null : today,
+      // Unit 3.2b: `dueDate` (YYYY-MM-DD) for a lead past its due date.
+      dueDate:
+        typeof body.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.dueDate) ? body.dueDate : body.dueToday === false ? null : today,
       agreedTime,
       assignedRepId: repId,
       deletedAt: leadDeletedAt,

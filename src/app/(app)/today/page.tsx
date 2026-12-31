@@ -31,11 +31,14 @@ async function TodayContent({ searchParams }: { searchParams: SearchParams }) {
   const user = await requireUser();
   const admin = user.role === "admin";
   // Unit 3.1b: admins can list everyone's open tasks (?tasks=everyone); getTodayTasks checks the role again.
-  const everyone = (await searchParams).tasks === "everyone";
+  // Unit 3.2b: filtered to one person (&owner=<id>), where the admin digest opens.
+  const params = await searchParams;
+  const everyone = params.tasks === "everyone";
+  const owner = typeof params.owner === "string" ? params.owner : null;
   const [data, pending, tasks] = await Promise.all([
     getToday(),
     admin ? getPendingUserCount() : null,
-    getTodayTasks({ everyone }),
+    getTodayTasks({ everyone, owner }),
   ]);
   return <TodayView data={data} scope={admin ? "team" : "mine"} pendingApprovals={pending} tasks={tasks} viewerId={user.id} />;
 }

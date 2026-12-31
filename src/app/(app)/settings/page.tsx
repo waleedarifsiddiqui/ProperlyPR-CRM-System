@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { FollowUpTemplatesCard } from "@/components/settings/follow-up-templates";
 import { FollowUpTimesCard } from "@/components/settings/follow-up-times";
 import { SharedMailboxCard } from "@/components/settings/gmail-connection";
+import { NotificationDigestCard } from "@/components/settings/notification-digest";
 import { PendingCount } from "@/components/settings/pending-count";
 import { ScheduledJobsCard } from "@/components/settings/scheduled-jobs";
 import { YourDetailsCard } from "@/components/settings/your-details";
@@ -16,6 +17,7 @@ import { getFollowUpTimes } from "@/server/follow-up";
 import { getSharedMailbox } from "@/server/gmail-connect";
 import { listScheduledJobs } from "@/server/job-admin";
 import { canAssignReps } from "@/server/lead-access";
+import { getDigestMinutes } from "@/server/notification-settings";
 import { getPendingUserCount } from "@/server/user-admin";
 
 const section = getSection("settings");
@@ -39,13 +41,14 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [pending, mailbox, jobs, followUpTimes, templates, details] = await Promise.all([
+  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes] = await Promise.all([
     admin ? getPendingUserCount() : Promise.resolve(null),
     getSharedMailbox(),
     admin ? listScheduledJobs() : Promise.resolve(null),
     admin ? getFollowUpTimes() : Promise.resolve(null),
     admin ? listFollowUpTemplates() : Promise.resolve(null),
     getMyDetails(),
+    admin ? getDigestMinutes() : Promise.resolve(null),
   ]);
 
   return (
@@ -147,6 +150,9 @@ async function SettingsIndex() {
 
       {/* Unit 3.7a-1: the times of day follow-up steps are due at (admins). */}
       {followUpTimes ? <FollowUpTimesCard initial={followUpTimes} /> : null}
+
+      {/* Unit 3.2b: when the admin digest of overdue follow-ups goes (admins). */}
+      {digestMinutes !== null ? <NotificationDigestCard initial={digestMinutes} /> : null}
 
       {/* Unit 3.7a-2: what {rep_name} and {rep_phone} become in follow-up emails (everyone, own row). */}
       <YourDetailsCard initial={details} />

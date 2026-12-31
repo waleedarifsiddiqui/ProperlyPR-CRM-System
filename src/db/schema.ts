@@ -1397,12 +1397,26 @@ export const tasks = pgTable(
      */
     trackId: uuid("track_id").references((): AnyPgColumn => leadTracks.id, { onDelete: "set null" }),
     trackStep: integer("track_step"),
+    /**
+     * Unit 3.2b (migration 0035; done rule notifications.md 9(a)): when the
+     * step-due job told the step's owner it was due ("Follow-up due: …").
+     * Set once and never cleared, so a step is announced at most once, even
+     * after its notification is read and deleted 30 days later, or its due
+     * time is moved. Migration 0035 set it on the steps already due when it
+     * ran, so the backlog wasn't announced on the first run. Null on tasks
+     * people add (the job looks at follow-up steps only).
+     */
+    dueNotifiedAt: timestamp("due_notified_at", { withTimezone: true }),
     ...timestamps,
   },
   (table) => [
     index("tasks_owner_status_due_idx").on(table.ownerId, table.status, table.dueAt),
     index("tasks_lead_idx").on(table.leadId),
     index("tasks_track_idx").on(table.trackId),
+    // Unit 3.2b: the step-due job's question ("open steps due by now, not announced yet") is one small index range.
+    index("tasks_step_due_idx")
+      .on(table.dueAt)
+      .where(sql`${table.status} = 'open' AND ${table.trackId} IS NOT NULL AND ${table.dueNotifiedAt} IS NULL`),
     check("tasks_type_known", sql`${table.type} IN ('call_back', 'send_info', 'follow_up', 'custom')`),
     check("tasks_status_known", sql`${table.status} IN ('open', 'done', 'cancelled')`),
     check("tasks_title_present", sql`length(btrim(${table.title})) > 0`),
@@ -1631,12 +1645,26 @@ export const aiEmailDrafts = pgTable(
 // --- Notifications (unit 3.2a; docs/architecture.md, "Notifications (unit 3.2a)") ---
 
 /**
- * What a notification is about (done rules `docs/done/notifications.md` 1).
- * `lead_overdue` is allowed by the table now and written by unit 3.2b (the
- * Eastern-rollover past-due notice); nothing writes it yet.
+ * What a notification is about (done rules `docs/done/notifications.md` 1
+ * and 9). Unit 3.2b writes `lead_overdue` (rule 1(c), the Eastern-rollover
+ * past-due notice) and adds `step_due` (rule 9(a)) and `overdue_digest`
+ * (rule 9(b)).
  */
-export const NOTIFICATION_KINDS = ["lead_assigned", "review_item", "lead_overdue", "email_reply"] as const;
+export const NOTIFICATION_KINDS = ["lead_assigned", "review_item", "lead_overdue", "email_reply", "step_due", "overdue_digest"] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
+
+/**
+ * Unit 3.2b: what a time-based notification says, kept with it so it reads
+ * the same later: `dueDate`, the lead's due date that passed (`lead_overdue`);
+ * `stepName`, the follow-up step ("Day 3 call, new time of day", `step_due`);
+ * `count`, the rep's overdue follow-up steps when the digest was made
+ * (`overdue_digest`).
+ */
+export interface NotificationDetails {
+  dueDate?: string;
+  stepName?: string;
+  count?: number;
+}
 
 /**
  * One notification for one person, shown in the bell (done rules
@@ -1659,12 +1687,18 @@ export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
  *   integration ("JustCall", "Instantly", "CRM (automatic)"); both null when
  *   unknown.
  * - `readAt`: when the person opened it (or marked it read); null is unread.
+ * - Unit 3.2b (migration 0035): `taskId`, the follow-up step a `step_due` is
+ *   about (set null if the task is deleted; `details.stepName` still names
+ *   it); `subjectUserId`, the rep an `overdue_digest` is about (removing the
+ *   rep removes it); `forDay`, the US Eastern day a digest is for;
+ *   `details` (`NotificationDetails`).
  *
  * Indexes: the person's list and unread count (`user_id, read_at,
- * created_at`), unit 3.2b's 30-day cleanup of read rows (`read_at`), and at
- * most one `lead_overdue` row per lead (a partial unique index; unit 3.2b
- * inserts with ON CONFLICT DO NOTHING, see docs/architecture.md for why the
- * once-per-lead mark must also outlive the 30-day cleanup).
+ * created_at`), unit 3.2b's 30-day cleanup of read rows (`read_at`), at
+ * most one `lead_overdue` row per lead (a partial unique index; the
+ * once-per-lead mark that outlives the 30-day cleanup is
+ * `lead_overdue_notices`), and at most one `overdue_digest` per admin, rep
+ * and day.
  */
 export const notifications = pgTable(
   "notifications",
@@ -1679,14 +1713,79 @@ export const notifications = pgTable(
     actorId: uuid("actor_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     actorLabel: text("actor_label"),
     readAt: timestamp("read_at", { withTimezone: true }),
+    taskId: uuid("task_id").references((): AnyPgColumn => tasks.id, { onDelete: "set null" }),
+    subjectUserId: uuid("subject_user_id").references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    forDay: date("for_day", { mode: "string" }),
+    details: jsonb("details").$type<NotificationDetails>(),
     ...timestamps,
   },
   (table) => [
     index("notifications_user_unread_idx").on(table.userId, table.readAt, table.createdAt),
     index("notifications_read_at_idx").on(table.readAt),
     uniqueIndex("notifications_lead_overdue_once").on(table.leadId).where(sql`${table.kind} = 'lead_overdue'`),
+    // Unit 3.2b: one digest line per admin, rep and Eastern day (rule 9(b)).
+    uniqueIndex("notifications_overdue_digest_once")
+      .on(table.userId, table.subjectUserId, table.forDay)
+      .where(sql`${table.kind} = 'overdue_digest'`),
     // Unit 5.4 adds `email_reply`: an email from the lead arrived ("<name> replied"; `actorLabel` is the sender).
-    check("notifications_kind_known", sql`${table.kind} IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply')`),
+    // Unit 3.2b adds `step_due` and `overdue_digest`.
+    check(
+      "notifications_kind_known",
+      sql`${table.kind} IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply', 'step_due', 'overdue_digest')`,
+    ),
+    check(
+      "notifications_digest_fields",
+      sql`${table.kind} <> 'overdue_digest' OR (${table.subjectUserId} IS NOT NULL AND ${table.forDay} IS NOT NULL)`,
+    ),
+  ],
+);
+
+/**
+ * Unit 3.2b (migration 0035; done rules notifications.md 1(c) and 7): the
+ * leads the past-due job has handled, one row per lead, ever. The rule is
+ * "once per lead, full stop": a lead whose due date passes, is moved and
+ * passes again is not announced again. The notification itself can't be the
+ * mark, because the 30-day cleanup deletes it once read, and the leads table
+ * isn't written by a job outside the lead write path.
+ *
+ * - `leadId`: the lead (cascade: only `npm run db:wipe` erases leads).
+ * - `dueDate`: the due date that had passed when it was handled.
+ * - `userId`: the rep who was told; null when nobody was (an unassigned lead,
+ *   or one already past its date when migration 0035 ran: those were marked
+ *   without a notification, so going live didn't announce the backlog).
+ */
+export const leadOverdueNotices = pgTable("lead_overdue_notices", {
+  leadId: uuid("lead_id")
+    .primaryKey()
+    .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+  dueDate: date("due_date", { mode: "string" }).notNull(),
+  userId: uuid("user_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+  ...timestamps,
+});
+
+/**
+ * Unit 3.2b (migration 0035; done rule notifications.md 9(b)): the admin
+ * digest's settings. One row (`id` = 'default'); with no row the CRM uses the
+ * default, 9:00 AM ET.
+ *
+ * - `digestMinutes`: the time of day, US Eastern, minutes after midnight,
+ *   that the day's digest of overdue follow-ups goes to admins (Settings).
+ * - `lastDigestDay`: the Eastern day whose digest has gone. The digest job
+ *   claims a day by moving this forward with one conditional UPDATE, so a
+ *   day's digest goes once, whichever run gets there first.
+ */
+export const notificationSettings = pgTable(
+  "notification_settings",
+  {
+    id: text("id").primaryKey(),
+    digestMinutes: integer("digest_minutes").notNull().default(540),
+    lastDigestDay: date("last_digest_day", { mode: "string" }),
+    updatedById: uuid("updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    check("notification_settings_one", sql`${table.id} = 'default'`),
+    check("notification_settings_digest_minutes", sql`${table.digestMinutes} BETWEEN 0 AND 1439`),
   ],
 );
 

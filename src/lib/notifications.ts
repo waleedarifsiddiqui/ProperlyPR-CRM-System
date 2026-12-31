@@ -2,6 +2,7 @@ import type { ReviewReason } from "./import-types";
 import { replyNotificationTitle } from "./mailbox";
 import { formatPhone } from "./phone";
 import { formatPkt } from "./tasks";
+import { formatShortDate } from "./time";
 
 /**
  * Notifications in the bell (unit 3.2a; done rules `docs/done/notifications.md`).
@@ -9,16 +10,34 @@ import { formatPkt } from "./tasks";
  * builds the rows, the bell (src/components/shell/notification-bell.tsx)
  * words them with these, and the unit tests check the wording.
  *
- * Two kinds so far (rule 1 (a) and (b)); unit 3.2b adds `lead_overdue`:
- * - `lead_assigned`: a lead was given to the person by someone else;
+ * The kinds:
+ * - `lead_assigned`: a lead was given to the person by someone else (rule 1(a));
  * - `review_item`: a Review item was added on a lead of theirs, or (rule 8,
  *   user decision 2026-12-24) a JustCall call they made or took matched no
  *   lead or several. That one has no lead (`leadId` null, `call` set) and
- *   opens the Review page for the call instead.
+ *   opens the Review page for the call instead (rule 1(b));
+ * - `email_reply` (unit 5.4): an email from one of their leads arrived;
+ * - unit 3.2b, written by the scheduled jobs (src/server/notification-jobs.ts):
+ *   `lead_overdue`, a lead of theirs went past its due date at the Eastern
+ *   rollover, once per lead (rule 1(c)); `step_due`, a follow-up step of
+ *   theirs reached its due time (rule 9(a)); `overdue_digest`, for admins,
+ *   once a day per rep with overdue follow-up steps (rule 9(b)). The digest
+ *   has no lead (`digest` set) and opens Today filtered to that rep.
  */
 
-/** Unit 5.4 adds `email_reply`: an email from one of their leads arrived ("<name> replied"). */
-export type LeadNotificationKind = "lead_assigned" | "review_item" | "email_reply";
+export type LeadNotificationKind = "lead_assigned" | "review_item" | "email_reply" | "lead_overdue" | "step_due" | "overdue_digest";
+
+/** Unit 3.2b: an admin's digest line about one rep (rule 9(b)). */
+export interface DigestNotice {
+  /** The rep's name, or "you" when the admin owns the steps themselves (`you`). */
+  repName: string;
+  /** Their overdue follow-up steps when the digest was made. */
+  count: number;
+  /** The admin is the rep (their own overdue steps). */
+  you: boolean;
+  /** Today, filtered to the rep (`todayForRepHref`). */
+  href: string;
+}
 
 /**
  * Why a notification doesn't open its lead (rule 2: it still shows, and says
@@ -35,7 +54,7 @@ export interface LeadNotification {
   at: string;
   /** The person opened it, or marked it read. */
   read: boolean;
-  /** The lead it is about; null for a call that matched no single lead (see `call`). */
+  /** The lead it is about; null for a call that matched no single lead (see `call`) and for an admin's digest line (see `digest`). */
   leadId: string | null;
   /** The organization's name; null when there is no lead. */
   leadName: string | null;
@@ -49,6 +68,12 @@ export interface LeadNotification {
   actorName: string | null;
   /** The Review item's reason (`review_item` only; null if the item is gone). */
   reviewReason: ReviewReason | null;
+  /** Unit 3.2b, `lead_overdue`: the due date that passed (YYYY-MM-DD). */
+  dueDate?: string | null;
+  /** Unit 3.2b, `step_due`: the follow-up step ("Day 3 call, new time of day"). */
+  stepName?: string | null;
+  /** Unit 3.2b, `overdue_digest`: the rep it is about; it opens Today filtered to them instead of a lead. */
+  digest?: DigestNotice | null;
 }
 
 /** The person's notifications for the bell. */
@@ -81,24 +106,68 @@ export const REVIEW_REASON_NOTICE: Record<ReviewReason, string> = {
   email_set_aside: "Email the CRM couldn't store",
 };
 
-/** What happened, in a few words: "Lead assigned to you", "Review item: Email bounced", "Jane Doe replied". */
-export function notificationTitle(n: Pick<LeadNotification, "kind" | "reviewReason"> & { actorName?: string | null }): string {
+/** "1 overdue follow-up", "7 overdue follow-ups". */
+export function overdueFollowUpsText(count: number): string {
+  return `${count} overdue follow-up${count === 1 ? "" : "s"}`;
+}
+
+/**
+ * Unit 3.2b: where an admin's digest line opens. Today, the admin's view of
+ * everyone's tasks filtered to the rep (`?tasks=everyone&owner=<id>`); their
+ * own tasks ("Mine") when the steps are the admin's own.
+ */
+export function todayForRepHref(repId: string, you: boolean): string {
+  return you ? "/today" : `/today?tasks=everyone&owner=${encodeURIComponent(repId)}`;
+}
+
+type TitleFields = Pick<LeadNotification, "kind" | "reviewReason"> &
+  Partial<Pick<LeadNotification, "actorName" | "stepName" | "digest">>;
+
+/**
+ * What happened, in a few words: "Lead assigned to you", "Review item: Email
+ * bounced", "Jane Doe replied"; unit 3.2b: "Past its due date", "Follow-up
+ * due: Day 3 call, new time of day", "Ali has 7 overdue follow-ups".
+ */
+export function notificationTitle(n: TitleFields): string {
   if (n.kind === "lead_assigned") return "Lead assigned to you";
   // Unit 5.4 (email-replies.md rule 4): the sender's name (or address).
   if (n.kind === "email_reply") return replyNotificationTitle(n.actorName ?? null);
+  // Unit 3.2b (rule 1(c)): the lead is in the Overdue filter now; the row's second line names it.
+  if (n.kind === "lead_overdue") return "Past its due date";
+  // Unit 3.2b (rule 9(a)): the step by name; the second line names the lead.
+  if (n.kind === "step_due") return `Follow-up due: ${n.stepName?.trim() || "a follow-up step"}`;
+  // Unit 3.2b (rule 9(b)).
+  if (n.kind === "overdue_digest") {
+    const d = n.digest;
+    if (!d) return "Overdue follow-ups";
+    return d.you ? `You have ${overdueFollowUpsText(d.count)}` : `${d.repName} has ${overdueFollowUpsText(d.count)}`;
+  }
   return n.reviewReason ? `Review item: ${REVIEW_REASON_NOTICE[n.reviewReason]}` : "New Review item";
 }
 
-/** Who did it and when, in Pakistan time (rule 2): "By Waleed · Dec 24, 2026, 3:05 PM PKT". */
-export function notificationByline(n: Pick<LeadNotification, "actorName" | "at"> & { kind?: LeadNotificationKind }): string {
+/**
+ * Who did it and when, in Pakistan time (rule 2): "By Waleed · Dec 24, 2026,
+ * 3:05 PM PKT". The CRM's own (unit 3.2b) say what they are instead of who:
+ * "Was due Dec 30 · …", "Daily digest · …"; a step-due row, just when.
+ */
+export function notificationByline(
+  n: Pick<LeadNotification, "actorName" | "at"> & { kind?: LeadNotificationKind; dueDate?: string | null },
+): string {
   const when = formatPkt(n.at);
   // A reply names its sender in the title already: "Jane Doe replied", then when.
   if (n.kind === "email_reply") return `Email · ${when}`;
+  if (n.kind === "lead_overdue") return n.dueDate ? `Was due ${formatShortDate(n.dueDate)} · ${when}` : when;
+  if (n.kind === "overdue_digest") return `Daily digest · ${when}`;
+  if (n.kind === "step_due") return when;
   return n.actorName ? `By ${n.actorName} · ${when}` : when;
 }
 
-/** The row's second line: the organization, or the call ("Your call to (415) 555-0100"). */
-export function notificationSubject(n: Pick<LeadNotification, "leadName" | "call">): string {
+/**
+ * The row's second line: the organization, the call ("Your call to (415)
+ * 555-0100"), or (unit 3.2b) where a digest line opens ("Ali's tasks on Today").
+ */
+export function notificationSubject(n: Pick<LeadNotification, "leadName" | "call"> & { digest?: DigestNotice | null }): string {
+  if (n.digest) return n.digest.you ? "Your tasks on Today" : `${n.digest.repName}'s tasks on Today`;
   return n.leadName ?? n.call?.label ?? "";
 }
 

@@ -606,6 +606,79 @@ describe("migrations on a fresh PGlite database", () => {
     }
   });
 
+  it("0035 (unit 3.2b) applies on a database with overdue leads and due steps: the backlog is marked, nothing announced, the new kinds allowed", async () => {
+    const journal = JSON.parse(readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const tags = journal.entries.map((e) => e.tag);
+    expect(tags).toContain("0035_notifications_part2");
+    const run = async (client: PGlite, tag: string) => {
+      const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
+      for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
+    };
+    const client = new PGlite();
+    const ORG = "00000000-0000-4000-8000-0000000000da";
+    const PAST = "00000000-0000-4000-8000-0000000000ea";
+    const FUTURE = "00000000-0000-4000-8000-0000000000eb";
+    const NO_DATE = "00000000-0000-4000-8000-0000000000ec";
+    const TRACK = "00000000-0000-4000-8000-0000000000ba";
+    const DUE = "00000000-0000-4000-8000-0000000000fa";
+    const LATER = "00000000-0000-4000-8000-0000000000fb";
+    const PLAIN = "00000000-0000-4000-8000-0000000000fc";
+    const REP = "00000000-0000-4000-8000-0000000000aa";
+    try {
+      for (const tag of tags.slice(0, tags.indexOf("0035_notifications_part2"))) await run(client, tag);
+      await client.exec(`
+        insert into users (id, email, role, status) values ('${REP}', 'rep35@properlypr.com', 'rep', 'approved');
+        insert into organizations (id, name) values ('${ORG}', 'Org 35');
+        insert into leads (id, organization_id, due_date, assigned_rep_id) values
+          ('${PAST}', '${ORG}', (now() at time zone 'America/New_York')::date - 3, '${REP}'),
+          ('${FUTURE}', '${ORG}', (now() at time zone 'America/New_York')::date + 3, '${REP}'),
+          ('${NO_DATE}', '${ORG}', null, '${REP}');
+        insert into lead_tracks (id, lead_id, kind, day_one) values ('${TRACK}', '${PAST}', 'no_answer', '2026-12-30');
+        insert into tasks (id, lead_id, organization_id, owner_id, type, title, due_at, track_id, track_step) values
+          ('${DUE}', '${PAST}', '${ORG}', '${REP}', 'call_back', 'No answer: Day 3 call', now() - interval '2 days', '${TRACK}', 0),
+          ('${LATER}', '${PAST}', '${ORG}', '${REP}', 'call_back', 'No answer: Day 6 call', now() + interval '2 days', '${TRACK}', 1);
+        insert into tasks (id, lead_id, organization_id, owner_id, type, title, due_at) values
+          ('${PLAIN}', '${PAST}', '${ORG}', '${REP}', 'custom', 'Own task', now() - interval '2 days');
+        insert into notifications (user_id, kind, lead_id) values ('${REP}', 'lead_assigned', '${PAST}');
+      `);
+      // Before 0035 a step_due notification can't be stored.
+      await expect(client.exec(`insert into notifications (user_id, kind, lead_id) values ('${REP}', 'step_due', '${PAST}')`)).rejects.toThrow();
+      await run(client, "0035_notifications_part2");
+      // The lead already past its date is marked with nobody told; the others aren't marked.
+      expect((await client.query<{ lead_id: string; user_id: string | null }>(`select lead_id, user_id from lead_overdue_notices`)).rows).toEqual([
+        { lead_id: PAST, user_id: null },
+      ]);
+      // The step already due is marked as announced; the later step and the person's own task aren't.
+      const marked = (await client.query<{ id: string; marked: boolean }>(`select id, due_notified_at is not null as marked from tasks order by id`)).rows;
+      expect(marked).toEqual([
+        { id: DUE, marked: true },
+        { id: LATER, marked: false },
+        { id: PLAIN, marked: false },
+      ]);
+      // Nothing was announced: the one notification is the one that was there.
+      expect((await client.query<{ kind: string }>(`select kind from notifications`)).rows).toEqual([{ kind: "lead_assigned" }]);
+      // The new kinds and columns; a digest needs its rep and day, and is once per admin, rep and day.
+      await client.exec(`insert into notifications (user_id, kind, lead_id, task_id, details) values ('${REP}', 'step_due', '${PAST}', '${DUE}', '{"stepName":"Day 3 call"}')`);
+      await expect(client.exec(`insert into notifications (user_id, kind) values ('${REP}', 'overdue_digest')`)).rejects.toThrow();
+      await client.exec(`insert into notifications (user_id, kind, subject_user_id, for_day, details) values ('${REP}', 'overdue_digest', '${REP}', '2027-01-04', '{"count":3}')`);
+      await expect(
+        client.exec(`insert into notifications (user_id, kind, subject_user_id, for_day) values ('${REP}', 'overdue_digest', '${REP}', '2027-01-04')`),
+      ).rejects.toThrow();
+      await expect(client.exec(`insert into notifications (user_id, kind) values ('${REP}', 'mention')`)).rejects.toThrow();
+      // Deleting the step keeps its notification (no task); the settings row takes one id and a real time of day.
+      await client.exec(`delete from tasks where id = '${DUE}'`);
+      expect((await client.query<{ task_id: string | null }>(`select task_id from notifications where kind = 'step_due'`)).rows).toEqual([{ task_id: null }]);
+      await client.exec(`insert into notification_settings (id) values ('default')`);
+      expect((await client.query<{ digest_minutes: number }>(`select digest_minutes from notification_settings`)).rows).toEqual([{ digest_minutes: 540 }]);
+      await expect(client.exec(`insert into notification_settings (id) values ('other')`)).rejects.toThrow();
+      await expect(client.exec(`update notification_settings set digest_minutes = 1440`)).rejects.toThrow();
+    } finally {
+      await client.close();
+    }
+  });
+
   it("rejects a role or status outside the allowed values", async () => {
     await expect(
       db().execute(sql`insert into users (email, role) values ('x1@properlypr.com', 'owner')`),

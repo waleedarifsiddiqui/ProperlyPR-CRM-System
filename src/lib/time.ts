@@ -125,6 +125,11 @@ export function startOfEasternDay(instant: Date = new Date()): Date {
   return easternInstant(easternDate(instant));
 }
 
+/** Unit 3.2b: the next Eastern midnight after `instant` (the start of the next Eastern day; handles daylight saving). */
+export function nextEasternMidnight(instant: Date): Date {
+  return easternInstant(addDays(easternDate(instant), 1));
+}
+
 /** Adds whole days to a YYYY-MM-DD date. */
 export function addDays(date: string, days: number): string {
   const [y, m, d] = date.split("-").map(Number);

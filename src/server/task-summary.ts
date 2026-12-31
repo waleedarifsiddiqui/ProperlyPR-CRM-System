@@ -221,11 +221,24 @@ export async function markTasksSeen(taskIds: unknown): Promise<NotificationSumma
  * Tasks on leads in Trash are included and marked (rule 4: shown, no call or
  * email). A task's owner sees their task on a lead since given to another
  * rep (they may still complete it, 3.1a), without a link to the lead.
+ *
+ * Unit 3.2b (done rule notifications.md 9(b)): an admin's everyone view can
+ * be filtered to one person (`owner`, a user id; the admin digest opens it).
+ * Ignored for reps, and for an id that isn't a user.
  */
-export async function getTodayTasks({ everyone = false, now = new Date() }: { everyone?: boolean; now?: Date } = {}): Promise<TodayTasks> {
+export async function getTodayTasks({
+  everyone = false,
+  owner = null,
+  now = new Date(),
+}: { everyone?: boolean; owner?: unknown; now?: Date } = {}): Promise<TodayTasks> {
   const user = await requireUser();
   const db = await getDb();
   const scope = everyone && user.role === "admin" ? "everyone" : "mine";
+  let ownerFilter: { id: string; name: string } | null = null;
+  if (scope === "everyone" && typeof owner === "string" && isUuid(owner)) {
+    const [found] = await db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(eq(users.id, owner)).limit(1);
+    if (found) ownerFilter = { id: found.id, name: displayName({ name: found.name, email: found.email }) ?? found.email };
+  }
   const rows = await db
     .select({
       ...taskColumns,
@@ -254,7 +267,13 @@ export async function getTodayTasks({ everyone = false, now = new Date() }: { ev
     .leftJoin(completers, eq(tasks.completedById, completers.id))
     // Unit 3.7a-2: the step's track, for its name and email template.
     .leftJoin(leadTracks, eq(tasks.trackId, leadTracks.id))
-    .where(and(eq(tasks.status, "open"), notClosedForNow, scope === "mine" ? eq(tasks.ownerId, user.id) : undefined))
+    .where(
+      and(
+        eq(tasks.status, "open"),
+        notClosedForNow,
+        scope === "mine" ? eq(tasks.ownerId, user.id) : ownerFilter ? eq(tasks.ownerId, ownerFilter.id) : undefined,
+      ),
+    )
     .orderBy(asc(tasks.dueAt), asc(tasks.createdAt), asc(tasks.id))
     .limit(TODAY_TASK_LIMIT + 1);
 
@@ -290,5 +309,6 @@ export async function getTodayTasks({ everyone = false, now = new Date() }: { ev
     tasks: list,
     truncated: rows.length > TODAY_TASK_LIMIT,
     canSeeEveryone: user.role === "admin",
+    owner: ownerFilter,
   };
 }

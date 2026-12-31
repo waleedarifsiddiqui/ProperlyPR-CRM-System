@@ -10,8 +10,8 @@ import { formatPkt } from "@/lib/tasks";
  * Settings → "Scheduled jobs" (unit 5.4; admins only, the page decides and
  * the action checks again): what the CRM's in-app timer runs, each job's
  * last run (when, how it started, what it did) and its last error, and
- * "Run now". Unit 3.2b's jobs show here too once they are in the registry
- * (src/server/job-list.ts).
+ * "Run now". Every job in the registry (src/server/job-list.ts) shows here,
+ * unit 3.2b's four notification jobs included.
  */
 export function ScheduledJobsCard({ jobs }: { jobs: JobView[] }) {
   return (

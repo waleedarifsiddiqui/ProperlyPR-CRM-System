@@ -1,9 +1,11 @@
 "use server";
 
+import { refresh } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import type { ActionResult } from "@/lib/lead-types";
 import type { NotificationSummary } from "@/lib/task-summary";
 import { isExpectedError } from "@/server/errors";
+import { saveDigestTime } from "@/server/notification-settings";
 import { markAllNotificationsRead, markNotificationRead } from "@/server/notifications";
 import { getNotificationSummary } from "@/server/task-summary";
 
@@ -36,4 +38,23 @@ export async function markNotificationReadAction(notificationId: string): Promis
 /** "Mark all read": every unread notification of the person's own. */
 export async function markAllNotificationsReadAction(): Promise<ActionResult<NotificationSummary>> {
   return run(() => markAllNotificationsRead(), "Couldn't mark your notifications as read. Check your connection.");
+}
+
+/**
+ * Unit 3.2b (done rule notifications.md 9(b)): Settings → "Daily digest", the
+ * time of day (US Eastern) the admin digest of overdue follow-ups goes.
+ * `saveDigestTime` runs `requireAdmin()` itself, so a rep calling this is
+ * refused. Returns the minutes saved.
+ */
+export async function saveDigestTimeAction(input: { time: string }): Promise<ActionResult<number>> {
+  try {
+    const data = await saveDigestTime(input);
+    refresh();
+    return { ok: true, data };
+  } catch (error) {
+    unstable_rethrow(error);
+    if (isExpectedError(error)) return { ok: false, error: error.message };
+    console.error("Saving the digest time failed", error);
+    return { ok: false, error: "The time wasn't saved. Check your connection and try again." };
+  }
 }

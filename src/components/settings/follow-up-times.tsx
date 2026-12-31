@@ -93,7 +93,8 @@ export function FollowUpTimesCard({ initial }: { initial: FollowUpTimes }) {
   );
 }
 
-function TimeField({
+/** An Eastern time of day with what it is in Karachi today (unit 3.2b's Daily digest card uses it too). */
+export function TimeField({
   id,
   label,
   value,

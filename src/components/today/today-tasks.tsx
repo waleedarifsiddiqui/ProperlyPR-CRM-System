@@ -72,8 +72,9 @@ export function TodayTasksSection({ data, viewerId }: { data: TodayTasks; viewer
     <section aria-labelledby="today-tasks-title" className="mt-6 rounded-panel bg-sheet p-4 sm:p-5" data-today-tasks={data.scope}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
-          <h2 id="today-tasks-title" className="text-lg font-bold">
-            {everyone ? "Everyone's tasks" : "Your tasks"}
+          <h2 id="today-tasks-title" className="text-lg font-bold wrap-break-word" data-today-tasks-owner={data.owner?.id}>
+            {/* Unit 3.2b: filtered to one person (the admin digest opens this). */}
+            {data.owner ? `${data.owner.name}'s tasks` : everyone ? "Everyone's tasks" : "Your tasks"}
           </h2>
           <p className="text-sm text-copy" data-today-tasks-summary>
             {visible.length === 0
@@ -81,7 +82,7 @@ export function TodayTasksSection({ data, viewerId }: { data: TodayTasks; viewer
               : `${summary.join(", ")}. Due times in Pakistan time (PKT), with the lead's time under each.`}
           </p>
         </div>
-        {data.canSeeEveryone ? <ScopeSwitch everyone={everyone} hydrated={hydrated} /> : null}
+        {data.canSeeEveryone ? <ScopeSwitch everyone={everyone} filtered={Boolean(data.owner)} hydrated={hydrated} /> : null}
       </div>
 
       {visible.length === 0 ? (
@@ -135,8 +136,13 @@ export function TodayTasksSection({ data, viewerId }: { data: TodayTasks; viewer
   );
 }
 
-/** "Mine" and "Everyone's tasks" for admins: links, so the choice is in the URL (`?tasks=everyone`). */
-function ScopeSwitch({ everyone, hydrated }: { everyone: boolean; hydrated: boolean }) {
+/**
+ * "Mine" and "Everyone's tasks" for admins: links, so the choice is in the URL (`?tasks=everyone`).
+ * Unit 3.2b: filtered to one person (`filtered`), neither is the current one; "Everyone's tasks" clears the filter.
+ */
+function ScopeSwitch({ everyone, filtered, hydrated }: { everyone: boolean; filtered: boolean; hydrated: boolean }) {
+  const mine = !everyone;
+  const all = everyone && !filtered;
   const base = `inline-flex min-h-10 items-center rounded-chip px-3 text-sm font-semibold ${hydrated ? "" : "opacity-60"}`;
   // Unavailable (aria-disabled, no tab stop) until hydrated; see TodayTasksSection.
   const waiting = hydrated ? {} : { "aria-disabled": true, tabIndex: -1 };
@@ -145,18 +151,18 @@ function ScopeSwitch({ everyone, hydrated }: { everyone: boolean; hydrated: bool
       <Link
         href="/today"
         scroll={false}
-        aria-current={everyone ? undefined : "page"}
+        aria-current={mine ? "page" : undefined}
         {...waiting}
-        className={`${base} ${everyone ? "hover:bg-wash" : "bg-carbon text-sheet"}`}
+        className={`${base} ${mine ? "bg-carbon text-sheet" : "hover:bg-wash"}`}
       >
         Mine
       </Link>
       <Link
         href="/today?tasks=everyone"
         scroll={false}
-        aria-current={everyone ? "page" : undefined}
+        aria-current={all ? "page" : undefined}
         {...waiting}
-        className={`${base} ${everyone ? "bg-carbon text-sheet" : "hover:bg-wash"}`}
+        className={`${base} ${all ? "bg-carbon text-sheet" : "hover:bg-wash"}`}
       >
         Everyone&apos;s tasks
       </Link>

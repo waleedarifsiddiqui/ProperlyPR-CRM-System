@@ -84,7 +84,8 @@ export function NotificationBell({ className = "" }: { className?: string }) {
       else toast({ message: error, tone: "error" });
     });
   };
-  // A lead opens in the slide-over; a call with no lead is a link to its Review item (rule 8), which navigates by itself.
+  // A lead opens in the slide-over; a call with no lead is a link to its Review item (rule 8), and an admin's
+  // digest line (unit 3.2b) a link to Today filtered to the rep; links navigate by themselves.
   const openNotification = (notification: LeadNotification) => {
     if (!notification.read) markRead(notification.id);
     close();
@@ -305,12 +306,18 @@ function NotificationList({
               data-notification={n.id}
               data-notification-kind={n.kind}
               data-notification-call={n.call ? "true" : undefined}
+              data-notification-digest={n.digest ? "true" : undefined}
               data-read={n.read ? "true" : "false"}
               className={tone}
             >
               {n.call ? (
                 // Rule 8: a call with no lead opens the Review page for the call.
                 <Link href={n.call.reviewHref} onClick={() => onOpen(n)} aria-label={`${label} Open it on Review.`} className={rowClass}>
+                  {body}
+                </Link>
+              ) : n.digest ? (
+                // Unit 3.2b (rule 9(b)): an admin's digest line opens Today filtered to the rep.
+                <Link href={n.digest.href} onClick={() => onOpen(n)} aria-label={`${label} Open it on Today.`} className={rowClass}>
                   {body}
                 </Link>
               ) : n.canOpen ? (

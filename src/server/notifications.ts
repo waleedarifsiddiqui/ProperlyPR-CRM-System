@@ -1,13 +1,14 @@
-import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
-import { leads, notifications, organizations, reviewItems, users } from "@/db/schema";
+import { leadOverdueNotices, leads, notifications, organizations, reviewItems, tasks, users } from "@/db/schema";
 import type { ReviewReason } from "@/lib/import-types";
 import { isUuid } from "@/lib/lead-query";
 import {
   callNotificationLabel,
   NOTIFICATION_ROW_LIMIT,
   reviewItemHref,
+  todayForRepHref,
   type LeadNotification,
   type LeadNotifications,
 } from "@/lib/notifications";
@@ -36,6 +37,11 @@ import type { Tx } from "./leads";
  * - `notifyUnmatchedCallInTx`: a JustCall call matched no lead or several
  *   (rule 1(b) as rewritten, rule 8); the rep who made or took it is told,
  *   with no lead on the notification (it opens the call on Review).
+ * - Unit 3.2b, from the scheduled jobs (src/server/notification-jobs.ts):
+ *   `notifyLeadsOverdueInTx` (rule 1(c), once per lead via
+ *   `lead_overdue_notices`), `notifyStepsDueInTx` (rule 9(a), once per step
+ *   via `tasks.due_notified_at`), `notifyOverdueDigestInTx` (rule 9(b), once
+ *   per admin, rep and day) and `deleteOldReadNotifications` (rule 5).
  * All return the ids of the people they notified; the caller publishes
  * `notification.changed` for them after its commit
  * (`publishNotificationsChanged`, or `publishAppliedChange` for
@@ -187,6 +193,150 @@ export async function notifyEmailReplyInTx(tx: Tx, input: { leadId: string; send
   return [lead.repId];
 }
 
+// --- Unit 3.2b: the time-based notifications (written by src/server/notification-jobs.ts) ---
+
+/** A lead past its due date, and who it belongs to now. */
+export interface OverdueLead {
+  leadId: string;
+  repId: string | null;
+  dueDate: string;
+}
+
+/**
+ * Rule 1(c) and rule 7 ("once per lead", full stop): each lead is handled
+ * once, ever. Its `lead_overdue_notices` row is inserted first (ON CONFLICT
+ * DO NOTHING), and only a lead whose row this call inserted notifies its rep
+ * ("Past its due date", opening the lead). So two runs at once, a run
+ * repeated after a crash, or a due date moved and missed again never notify
+ * twice; and the mark outlives the notification, which the 30-day cleanup
+ * deletes once read. A lead with no rep is marked with nobody told. Returns
+ * who was notified.
+ */
+export async function notifyLeadsOverdueInTx(tx: Tx, items: OverdueLead[]): Promise<string[]> {
+  const notified: string[] = [];
+  for (const part of chunks(items)) {
+    const marked = await tx
+      .insert(leadOverdueNotices)
+      .values(part.map((i) => ({ leadId: i.leadId, dueDate: i.dueDate, userId: i.repId })))
+      .onConflictDoNothing({ target: leadOverdueNotices.leadId })
+      .returning({ leadId: leadOverdueNotices.leadId, userId: leadOverdueNotices.userId, dueDate: leadOverdueNotices.dueDate });
+    const values = marked.flatMap((m) =>
+      m.userId
+        ? [{ userId: m.userId, kind: "lead_overdue" as const, leadId: m.leadId, actorLabel: null, details: { dueDate: m.dueDate } }]
+        : [],
+    );
+    if (values.length) await tx.insert(notifications).values(values).onConflictDoNothing();
+    notified.push(...values.map((v) => v.userId));
+  }
+  return [...new Set(notified)];
+}
+
+/** A follow-up step that has reached its due time, with its name ("Day 3 call, new time of day"). */
+export interface DueStep {
+  taskId: string;
+  stepName: string;
+}
+
+/**
+ * Rule 9(a): each step is announced once. The step is claimed with one
+ * conditional UPDATE (`due_notified_at` still null, still open, still due by
+ * `now`), so only the
+ * run that set it notifies; its owner then (read back from the same UPDATE)
+ * gets "Follow-up due: <step>", opening the lead. A step whose owner account
+ * is gone (null) is marked with nobody told. Returns who was notified and
+ * how many steps were announced.
+ */
+export async function notifyStepsDueInTx(tx: Tx, steps: DueStep[], now: Date): Promise<{ notified: string[]; announced: number }> {
+  const names = new Map(steps.map((s) => [s.taskId, s.stepName]));
+  const notified: string[] = [];
+  let announced = 0;
+  for (const part of chunks(steps)) {
+    const claimed = await tx
+      .update(tasks)
+      .set({ dueNotifiedAt: now })
+      // Re-checked here, under the row lock: still open, not announced, and still due (not moved later meanwhile).
+      .where(
+        and(
+          inArray(tasks.id, part.map((s) => s.taskId)),
+          isNull(tasks.dueNotifiedAt),
+          eq(tasks.status, "open"),
+          lte(tasks.dueAt, now),
+        ),
+      )
+      .returning({ id: tasks.id, ownerId: tasks.ownerId, leadId: tasks.leadId });
+    const values = claimed.flatMap((c) =>
+      c.ownerId
+        ? [
+            {
+              userId: c.ownerId,
+              kind: "step_due" as const,
+              leadId: c.leadId,
+              taskId: c.id,
+              details: { stepName: (names.get(c.id) ?? "").slice(0, 200) },
+            },
+          ]
+        : [],
+    );
+    if (values.length) await tx.insert(notifications).values(values);
+    announced += values.length;
+    notified.push(...values.map((v) => v.userId));
+  }
+  return { notified: [...new Set(notified)], announced };
+}
+
+/** One digest line: an admin told how many overdue follow-up steps a rep has. */
+export interface DigestLine {
+  adminId: string;
+  repId: string;
+  count: number;
+  /** The Eastern day the digest is for (YYYY-MM-DD). */
+  day: string;
+}
+
+/**
+ * Rule 9(b): one notification per admin, rep and day ("Ali has 7 overdue
+ * follow-ups", opening Today filtered to Ali). The unique index on (admin,
+ * rep, day) makes a repeat insert do nothing. Returns the admins notified and
+ * how many lines were written.
+ */
+export async function notifyOverdueDigestInTx(tx: Tx, lines: DigestLine[]): Promise<{ notified: string[]; written: number }> {
+  const notified: string[] = [];
+  for (const part of chunks(lines)) {
+    const rows = await tx
+      .insert(notifications)
+      .values(
+        part.map((l) => ({
+          userId: l.adminId,
+          kind: "overdue_digest" as const,
+          subjectUserId: l.repId,
+          forDay: l.day,
+          details: { count: l.count },
+        })),
+      )
+      .onConflictDoNothing()
+      .returning({ userId: notifications.userId });
+    notified.push(...rows.map((r) => r.userId));
+  }
+  return { notified: [...new Set(notified)], written: notified.length };
+}
+
+/** Rule 5: read notifications are kept this long, then deleted; unread ones are kept. */
+export const READ_NOTIFICATION_DAYS = 30;
+
+/**
+ * Rule 5's retention: deletes every read notification made more than 30 days
+ * before `now`; unread ones stay however old. Returns how many went and whose
+ * they were (so their open bells recount).
+ */
+export async function deleteOldReadNotifications(db: Database, now: Date): Promise<{ deleted: number; userIds: string[] }> {
+  const cutoff = new Date(now.getTime() - READ_NOTIFICATION_DAYS * 86_400_000);
+  const rows = await db
+    .delete(notifications)
+    .where(and(isNotNull(notifications.readAt), lt(notifications.createdAt, cutoff)))
+    .returning({ userId: notifications.userId });
+  return { deleted: rows.length, userIds: [...new Set(rows.map((r) => r.userId))] };
+}
+
 /**
  * Inserts Review items and notifies the reps of their leads (rule 1(b)):
  * the one way the server adds a Review item on a lead, so none is missed.
@@ -209,6 +359,8 @@ export async function insertReviewItemsInTx(
 // --- Reading ---------------------------------------------------------------------------
 
 const actors = alias(users, "notification_actors");
+/** Unit 3.2b: the rep an admin's digest line is about. */
+const subjects = alias(users, "notification_subjects");
 
 /** The Review items of a call with no single lead (as `CALL_REVIEW_REASONS` in call-review.ts, which imports this module's callers). */
 const CALL_ITEM_REASONS = ["unmatched_call", "multi_match_call"] as const satisfies readonly ReviewReason[];
@@ -241,6 +393,11 @@ export async function loadLeadNotifications(reader: Reader, viewer: Viewer): Pro
       reviewItemId: reviewItems.id,
       reviewReason: reviewItems.reason,
       reviewDetails: reviewItems.details,
+      // Unit 3.2b: what a time-based one says, and the rep a digest line is about.
+      details: notifications.details,
+      subjectId: subjects.id,
+      subjectName: subjects.name,
+      subjectEmail: subjects.email,
       unread: sql<number>`count(*) filter (where ${notifications.readAt} is null) over ()`.mapWith(Number),
     })
     .from(notifications)
@@ -248,13 +405,20 @@ export async function loadLeadNotifications(reader: Reader, viewer: Viewer): Pro
     .leftJoin(organizations, eq(leads.organizationId, organizations.id))
     .leftJoin(actors, eq(notifications.actorId, actors.id))
     .leftJoin(reviewItems, eq(notifications.reviewItemId, reviewItems.id))
+    .leftJoin(subjects, eq(notifications.subjectUserId, subjects.id))
     .where(
       and(
         eq(notifications.userId, viewer.id),
-        // 3.2b adds lead_overdue to the screen with its wording; 5.4 added email_reply.
-        inArray(notifications.kind, ["lead_assigned", "review_item", "email_reply"]),
-        // About a lead, or (rule 8) a call that matched no single lead, whose Review item it opens.
-        or(isNotNull(leads.id), and(isNull(notifications.leadId), inArray(reviewItems.reason, [...CALL_ITEM_REASONS]))),
+        // 5.4 added email_reply; 3.2b lead_overdue, step_due and overdue_digest.
+        inArray(notifications.kind, ["lead_assigned", "review_item", "email_reply", "lead_overdue", "step_due", "overdue_digest"]),
+        or(
+          // About a lead,
+          isNotNull(leads.id),
+          // or (rule 8) a call that matched no single lead, whose Review item it opens,
+          and(isNull(notifications.leadId), inArray(reviewItems.reason, [...CALL_ITEM_REASONS])),
+          // or (3.2b, rule 9(b)) an admin's digest line about a rep, which opens Today filtered to them.
+          and(eq(notifications.kind, "overdue_digest"), isNotNull(subjects.id)),
+        ),
       ),
     )
     .orderBy(desc(notifications.createdAt), desc(notifications.id))
@@ -268,7 +432,28 @@ export async function loadLeadNotifications(reader: Reader, viewer: Viewer): Pro
       read: r.readAt !== null,
       actorName: r.actorEmail ? displayName({ name: r.actorName, email: r.actorEmail }) : (r.actorLabel ?? null),
       reviewReason: (r.reviewReason as ReviewReason | null) ?? null,
+      dueDate: r.details?.dueDate ?? null,
+      stepName: r.details?.stepName ?? null,
+      digest: null,
     };
+    if (r.kind === "overdue_digest" && r.subjectId && r.subjectEmail) {
+      // Unit 3.2b: no lead; it opens Today filtered to the rep (their own tasks when it is the admin's own steps).
+      const you = r.subjectId === viewer.id;
+      return {
+        ...base,
+        leadId: null,
+        leadName: null,
+        call: null,
+        canOpen: true,
+        blocked: null,
+        digest: {
+          repName: displayName({ name: r.subjectName, email: r.subjectEmail }) ?? r.subjectEmail,
+          count: r.details?.count ?? 0,
+          you,
+          href: todayForRepHref(r.subjectId, you),
+        },
+      };
+    }
     if (!r.leadId) {
       // A call with no lead: it opens Review, where its agent (this person) and admins sort it out.
       const details = r.reviewDetails ?? {};

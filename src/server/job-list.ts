@@ -1,20 +1,30 @@
 import { SHARED_SENDER_EMAIL } from "@/lib/shared-sender";
+import { nextEasternMidnight } from "@/lib/time";
 import { AI_DRAFT_INTERVAL_MS, AI_DRAFT_JOB, AI_DRAFT_LEASE_MS } from "./ai-draft";
 import { runAllAiDrafts } from "./ai-draft-follow-up";
 import { every, type JobDefinition } from "./jobs";
 import { MAILBOX_POLL_JOB, pollSharedMailbox } from "./mailbox-poll";
+import { runLeadOverdueJob, runNotificationCleanupJob, runOverdueDigestJob, runStepDueJob } from "./notification-jobs";
 
 /**
- * The in-app timer's registry (unit 5.4; src/server/jobs.ts). Unit 3.2b adds
- * its jobs here: the past-due notification at the US Eastern midnight
- * (`next`: the next Eastern midnight after `from`) and the 30-day deletion of
- * read notifications (daily). Each needs a stable `name` (its
- * `scheduled_jobs` row), a schedule, a lease longer than a run can take, and
- * a `run` that is safe to repeat.
+ * The in-app timer's registry (unit 5.4; src/server/jobs.ts). Each job needs
+ * a stable `name` (its `scheduled_jobs` row), a schedule, a lease longer than
+ * a run can take, and a `run` that is safe to repeat. Unit 3.2b added the
+ * four notification jobs (src/server/notification-jobs.ts).
  */
 
 /** The inbox is checked at most this long after the last check started, so a reply is on the lead within a minute (rule 2). */
 export const MAILBOX_POLL_INTERVAL_MS = 50_000;
+
+/** Unit 3.2b: the jobs' names (their `scheduled_jobs` rows). */
+export const LEAD_OVERDUE_JOB = "notifications.lead_overdue";
+export const STEP_DUE_JOB = "notifications.step_due";
+export const OVERDUE_DIGEST_JOB = "notifications.overdue_digest";
+export const NOTIFICATION_CLEANUP_JOB = "notifications.cleanup";
+/** A step's notification arrives at most this long after its due time (plus the timer's 10 s tick). */
+export const STEP_DUE_INTERVAL_MS = 30_000;
+/** The digest job looks every minute whether the day's digest is due. */
+export const OVERDUE_DIGEST_INTERVAL_MS = 60_000;
 
 export const SCHEDULED_JOBS: readonly JobDefinition[] = [
   {
@@ -38,6 +48,41 @@ export const SCHEDULED_JOBS: readonly JobDefinition[] = [
     next: every(AI_DRAFT_INTERVAL_MS),
     leaseMs: AI_DRAFT_LEASE_MS,
     run: async ({ db }) => runAllAiDrafts({ db }),
+  },
+  // Unit 3.2b (done rules notifications.md 1(c), 5, 7 and 9).
+  {
+    name: LEAD_OVERDUE_JOB,
+    label: "Tell reps about leads past their due date",
+    description:
+      "At midnight US Eastern, tells each rep about their leads that went past their due date (the Overdue filter), once per lead, ever. After a restart it catches up on the midnights it missed.",
+    next: nextEasternMidnight,
+    leaseMs: 10 * 60_000,
+    run: async ({ db, now }) => runLeadOverdueJob({ db, now }),
+  },
+  {
+    name: STEP_DUE_JOB,
+    label: "Tell reps when a follow-up step is due",
+    description: "About every 30 seconds, tells the owner of each follow-up step that has reached its due time, once per step.",
+    next: every(STEP_DUE_INTERVAL_MS),
+    leaseMs: 5 * 60_000,
+    run: async ({ db, now }) => runStepDueJob({ db, now }),
+  },
+  {
+    name: OVERDUE_DIGEST_JOB,
+    label: "Send admins the daily digest of overdue follow-ups",
+    description:
+      "Once a day, at the time set under Daily digest, tells each admin how many overdue follow-ups each person has (nobody with none). Run now sends today's digest at once if it hasn't gone yet.",
+    next: every(OVERDUE_DIGEST_INTERVAL_MS),
+    leaseMs: 5 * 60_000,
+    run: async ({ db, now, trigger }) => runOverdueDigestJob({ db, now, trigger }),
+  },
+  {
+    name: NOTIFICATION_CLEANUP_JOB,
+    label: "Delete read notifications after 30 days",
+    description: "At midnight US Eastern, deletes notifications that were read and are more than 30 days old. Unread ones are kept.",
+    next: nextEasternMidnight,
+    leaseMs: 10 * 60_000,
+    run: async ({ db, now }) => runNotificationCleanupJob({ db, now }),
   },
 ];
 
