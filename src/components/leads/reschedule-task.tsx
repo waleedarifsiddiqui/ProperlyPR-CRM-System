@@ -14,7 +14,7 @@ import { useToast } from "@/components/workspace/toasts";
  * and Follow-up panels, Today's task rows and the bell's rows. "Reschedule"
  * opens a day and a time, both US Eastern whatever the device's zone (done
  * rule eastern-times.md 2; the boxes say ET), with what that is for the lead
- * and for the viewer under them; one tap on "Save new time" moves it
+ * under them; one tap on "Save new time" moves it
  * (`rescheduleTaskAction`, which checks everything again). A follow-up step's
  * later steps follow it (rule 2); the toast says so.
  *

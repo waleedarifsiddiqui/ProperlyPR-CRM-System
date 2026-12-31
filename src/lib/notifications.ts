@@ -1,7 +1,7 @@
 import type { ReviewReason } from "./import-types";
 import { replyNotificationTitle } from "./mailbox";
 import { formatPhone } from "./phone";
-import { formatPkt } from "./tasks";
+import { formatEastern } from "./tasks";
 import { formatShortDate } from "./time";
 
 /**
@@ -146,14 +146,14 @@ export function notificationTitle(n: TitleFields): string {
 }
 
 /**
- * Who did it and when, in Pakistan time (rule 2): "By Waleed · Dec 24, 2026,
- * 3:05 PM PKT". The CRM's own (unit 3.2b) say what they are instead of who:
+ * Who did it and when, in US Eastern time (rule 2; unit 3.15): "By Waleed ·
+ * Dec 24, 2026, 3:05 PM ET". The CRM's own (unit 3.2b) say what they are instead of who:
  * "Was due Dec 30 · …", "Daily digest · …"; a step-due row, just when.
  */
 export function notificationByline(
   n: Pick<LeadNotification, "actorName" | "at"> & { kind?: LeadNotificationKind; dueDate?: string | null },
 ): string {
-  const when = formatPkt(n.at);
+  const when = formatEastern(n.at);
   // A reply names its sender in the title already: "Jane Doe replied", then when.
   if (n.kind === "email_reply") return `Email · ${when}`;
   if (n.kind === "lead_overdue") return n.dueDate ? `Was due ${formatShortDate(n.dueDate)} · ${when}` : when;

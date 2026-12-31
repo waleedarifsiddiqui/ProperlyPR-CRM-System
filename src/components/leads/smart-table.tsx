@@ -51,7 +51,7 @@ interface Props {
    * The working columns (Interested leads, unit 1.6): next step, due date and
    * agreed time each get a column, shown on phone cards too, and the
    * agreed time can be sorted. The work tab column gives way to them. The
-   * agreed time shows in the lead's zone, with the viewer's under it (unit 3.0).
+   * agreed time shows in US Eastern, with the lead's time under it (unit 3.15).
    */
   workColumns?: boolean;
   /**
@@ -405,7 +405,7 @@ function LeadRow({
               <span className="text-copy">No due date</span>
             )}
           </td>
-          {/* The lead's time stays on one line; the viewer's line under it may wrap, so the column stays narrow (unit 3.0). */}
+          {/* The Eastern time stays on one line; the lead's line under it may wrap, so the column stays narrow (unit 3.15). */}
           <td className={`${cell} max-md:text-right max-md:text-sm md:min-w-36`} data-cell="agreed">
             {lead.agreedTime ? (
               <TwoZoneTime
@@ -424,7 +424,7 @@ function LeadRow({
       ) : (
         <>
           <td className={`${cell} max-lg:hidden`}>{lead.workTab ?? <span className="text-copy">None</span>}</td>
-          {/* The agreed time's second line (the viewer's, unit 3.0) may wrap; the rest stays on one line. */}
+          {/* The agreed time's second line (the lead's time, unit 3.15) may wrap; the rest stays on one line. */}
           <td className={`${cell} max-md:text-sm md:min-w-28`} data-cell="next">
             {agreedToday ? (
               <TwoZoneTime instant={lead.agreedTime!} zone={zone} variant="cell" leadClassName="font-semibold" />

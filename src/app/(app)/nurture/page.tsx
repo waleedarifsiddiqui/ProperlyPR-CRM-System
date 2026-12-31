@@ -17,8 +17,8 @@ export const metadata: Metadata = {
 
 function description(admin: boolean): string {
   return admin
-    ? "Every lead in Nurture, soonest check-in first, with its last contact and how many check-ins are done. Open a lead to do its check-in or change its status. Times are Pakistan time (PKT)."
-    : "Your leads and unassigned leads in Nurture, soonest check-in first, with their last contact and how many check-ins are done. Open a lead to do its check-in or change its status. Times are Pakistan time (PKT).";
+    ? "Every lead in Nurture, soonest check-in first, with its last contact and how many check-ins are done. Open a lead to do its check-in or change its status. Times are US Eastern (ET)."
+    : "Your leads and unassigned leads in Nurture, soonest check-in first, with their last contact and how many check-ins are done. Open a lead to do its check-in or change its status. Times are US Eastern (ET).";
 }
 
 /**

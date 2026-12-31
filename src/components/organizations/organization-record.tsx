@@ -308,7 +308,7 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
           <h2 id="contact-title" className="text-sm font-semibold text-copy">
             Contact
           </h2>
-          {/* Unit 3.0: the lead's local time beside the viewer's, before the number. */}
+          {/* Unit 3.15: the lead's local time beside US Eastern, before the number. */}
           <LeadClocks lead={lead} className="mt-2" />
           <dl className="mt-2 divide-y divide-ruling border-y border-ruling">
             <Row term="Phone">

@@ -5,7 +5,7 @@ import { saveCompanyPhoneAction } from "@/app/actions/email-templates";
 import { useToast } from "@/components/workspace/toasts";
 import { parseCompanyPhone, SIGN_OFF_NAME } from "@/lib/email-templates";
 import { formatPhone } from "@/lib/phone";
-import { formatPkt } from "@/lib/tasks";
+import { formatEastern } from "@/lib/tasks";
 
 export interface CompanyPhoneInitial {
   phone: string | null;
@@ -99,7 +99,7 @@ export function CompanyPhoneCard({ initial }: { initial: CompanyPhoneInitial }) 
             />
             <p id={`${id}-hint`} className="mt-1 text-xs text-copy">
               A US number with its area code. Leave it empty and save to sign emails {SIGN_OFF_NAME} alone.
-              {saved.updatedAt ? ` Last changed${saved.updatedByName ? ` by ${saved.updatedByName}` : ""}, ${formatPkt(saved.updatedAt)}.` : ""}
+              {saved.updatedAt ? ` Last changed${saved.updatedByName ? ` by ${saved.updatedByName}` : ""}, ${formatEastern(saved.updatedAt)}.` : ""}
             </p>
             {problem ? (
               <p role="alert" className="mt-1 text-sm font-semibold text-stop">
