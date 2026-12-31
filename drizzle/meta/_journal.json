@@ -239,6 +239,13 @@
       "when": 1798702823791,
       "tag": "0033_meeting_tracks",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798707697507,
+      "tag": "0034_campaign_import",
+      "breakpoints": true
     }
   ]
 }

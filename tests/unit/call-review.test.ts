@@ -224,6 +224,8 @@ describe("calls on Review: what they show and to whom", () => {
       expect(seen?.call).toEqual({
         callId: call.id,
         phone: number,
+        // Unit 2.17: JustCall's name for the other party (`contact_name`).
+        contactName: "Pat Doe",
         direction: "incoming",
         agent: "Sehar",
         agentIsUser: true,

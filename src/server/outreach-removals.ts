@@ -484,6 +484,11 @@ interface OpenDialerRow {
  * the same number, not blocked, is in the same campaign through the CRM, the
  * number is left there (as 2.12 keeps a shared JustCall contact) and only
  * this lead's row is closed. Retries, failure and Review are the runner's.
+ * Unit 2.17: also the campaigns in the row's `request` (a blocked lead's
+ * number the campaign import found in a campaign the CRM never recorded it
+ * in), by the contact id from the campaign's list or the number; they have no
+ * row to close, and the timeline row says the same "Removed from Sales Dialer
+ * campaign …".
  */
 async function removeFromSalesDialer(db: Database, row: Row, deps: RunnerDeps, now: () => Date): Promise<Written[]> {
   const open: OpenDialerRow[] = await db
@@ -496,14 +501,27 @@ async function removeFromSalesDialer(db: Database, row: Row, deps: RunnerDeps, n
     })
     .from(leadDialerCampaigns)
     .where(and(eq(leadDialerCampaigns.leadId, row.leadId), isNull(leadDialerCampaigns.removedAt)));
-  if (!open.length) {
+  // Unit 2.17: campaigns the CRM never recorded the lead in (the campaign import found a blocked
+  // lead's number there), carried on the row itself. They have no row to close.
+  const requested: OpenDialerRow[] = (row.request?.campaigns ?? [])
+    .filter((c) => typeof c?.campaignId === "string" && /^\d{1,15}$/.test(c.campaignId) && /^\+1\d{10}$/.test(c.phone ?? ""))
+    .filter((c) => !open.some((o) => o.campaignId === c.campaignId && o.phone === c.phone))
+    .map((c, i) => ({
+      id: `request:${i}`,
+      campaignId: c.campaignId,
+      campaignName: typeof c.campaignName === "string" && c.campaignName ? c.campaignName : `Campaign ${c.campaignId}`,
+      phone: c.phone,
+      dialerContactId: typeof c.dialerContactId === "string" && /^\d+$/.test(c.dialerContactId) ? c.dialerContactId : null,
+    }));
+  const all = [...open, ...requested];
+  if (!all.length) {
     await finish(db, row.id, { status: "done", result: { removed: false, campaigns: [] } }, now());
     await resolveReviewItems(db, row);
     return [];
   }
 
   const keptFor = new Map<string, string[]>();
-  for (const r of open) {
+  for (const r of all) {
     const others = await db
       .select(leadStateColumns)
       .from(leadDialerCampaigns)
@@ -523,7 +541,7 @@ async function removeFromSalesDialer(db: Database, row: Row, deps: RunnerDeps, n
     if (stillCalled.length) keptFor.set(r.id, [...new Set(stillCalled.map((o) => o.organizationName))]);
   }
 
-  const toRemove = open.filter((r) => !keptFor.has(r.id));
+  const toRemove = all.filter((r) => !keptFor.has(r.id));
   const alreadyGone: string[] = [];
   if (toRemove.length) {
     const client = deps.justcall === undefined ? justCallClientFromEnv() : deps.justcall;
@@ -540,21 +558,23 @@ async function removeFromSalesDialer(db: Database, row: Row, deps: RunnerDeps, n
 
   return db.transaction(async (tx) => {
     const at = now();
-    await tx
-      .update(leadDialerCampaigns)
-      .set({ removedAt: at, removedReason: row.reason, updatedAt: at })
-      .where(
-        and(
-          inArray(
-            leadDialerCampaigns.id,
-            open.map((r) => r.id),
+    if (open.length) {
+      await tx
+        .update(leadDialerCampaigns)
+        .set({ removedAt: at, removedReason: row.reason, updatedAt: at })
+        .where(
+          and(
+            inArray(
+              leadDialerCampaigns.id,
+              open.map((r) => r.id),
+            ),
+            isNull(leadDialerCampaigns.removedAt),
           ),
-          isNull(leadDialerCampaigns.removedAt),
-        ),
-      );
+        );
+    }
     // One line per campaign and outcome (a lead added again after a phone edit has two rows in one campaign).
     const lines = new Set(
-      open.map((r) => {
+      all.map((r) => {
         const kept = keptFor.get(r.id);
         return kept ? dialerKeptNote(r.campaignName, row.reason, kept) : dialerRemovedNote(r.campaignName, row.reason);
       }),
@@ -568,7 +588,7 @@ async function removeFromSalesDialer(db: Database, row: Row, deps: RunnerDeps, n
         status: "done",
         result: {
           removed: true,
-          campaigns: [...new Set(open.map((r) => r.campaignName))],
+          campaigns: [...new Set(all.map((r) => r.campaignName))],
           ...(alreadyGone.length ? { alreadyGone } : {}),
           ...(kept.length ? { kept: true, keptFor: kept } : {}),
         },

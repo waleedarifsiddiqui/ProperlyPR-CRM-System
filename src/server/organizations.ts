@@ -643,7 +643,14 @@ export interface NewOrganizationInput {
  * applies), and its Review item is resolved; if someone sorted the call out
  * meanwhile, nothing is created.
  */
-export async function createOrganization(input: NewOrganizationInput): Promise<CreateOrganizationResult> {
+export async function createOrganization(
+  input: NewOrganizationInput,
+  /**
+   * Server-side callers only (never the form's input): unit 2.17's "Create
+   * lead from this call" words the first timeline row itself.
+   */
+  internal: { addedNote?: string } = {},
+): Promise<CreateOrganizationResult> {
   const user = await requireUser();
   const db = await getDb();
   if (!input || typeof input !== "object") throw new InvalidInputError("Fill in the organization's name first.");
@@ -718,7 +725,7 @@ export async function createOrganization(input: NewOrganizationInput): Promise<C
         toStatus: "new",
         source: "manual",
         changedById: user.id,
-        note: `Added by ${displayName(user)}.`,
+        note: internal.addedNote ?? `Added by ${displayName(user)}.`,
         // Rows written in one transaction share its start time (`now()`); with
         // a call attached in this transaction, "Added by" must still come first
         // on the timeline, so it is dated just before.

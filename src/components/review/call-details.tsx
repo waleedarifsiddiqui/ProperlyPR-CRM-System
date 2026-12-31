@@ -16,6 +16,11 @@ export function CallDetails({ call }: { call: CallReviewView }) {
       <Fact label="Number" field="phone">
         {call.phone ? callNumberLabel(call.phone) : "Not known"}
       </Fact>
+      {call.contactName ? (
+        <Fact label="Name in JustCall" field="contact">
+          {call.contactName}
+        </Fact>
+      ) : null}
       <Fact label="Direction" field="direction">
         {callDirectionLabel(call.direction)}
       </Fact>

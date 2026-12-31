@@ -7,7 +7,7 @@ import { isUuid } from "@/lib/lead-query";
 import type { LeadSummary } from "@/lib/lead-types";
 import { formatEasternMoment } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
-import { ConflictError, ForbiddenError, NotFoundError } from "./errors";
+import { ConflictError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { agentLabel, applyCallToLead, type AppliedCallChange, type CallLeadWork } from "./justcall";
 import { canViewLead } from "./lead-access";
 import { displayName } from "./lead-summary";
@@ -93,6 +93,32 @@ function candidateIdsOf(details: Record<string, unknown> | null): string[] {
 
 // --- Reading -----------------------------------------------------------------
 
+/** Event types whose `data` is the whole call (the completed events first: they name the other party). */
+const CALL_EVENT_ORDER = ["call.completed", "sd.call_completed", "call.updated", "sd.call_updated"];
+
+/**
+ * Unit 2.17: the name JustCall had for the other party of a call
+ * (`contact_name` in the call object the webhook stored in `rawPayload`), one
+ * line of at most 200 characters, or null when it sent none. A name that is
+ * only the number (JustCall's answer for an unknown caller) counts as none.
+ */
+export function callContactName(call: Pick<Call, "rawPayload">): string | null {
+  const payload = (call.rawPayload ?? {}) as Record<string, unknown>;
+  const keys = [...CALL_EVENT_ORDER, ...Object.keys(payload).filter((k) => !CALL_EVENT_ORDER.includes(k))];
+  for (const key of keys) {
+    const data = payload[key];
+    if (!data || typeof data !== "object") continue;
+    const d = data as Record<string, unknown>;
+    const contact = d.contact && typeof d.contact === "object" ? (d.contact as Record<string, unknown>).name : null;
+    for (const value of [d.contact_name, contact]) {
+      if (typeof value !== "string") continue;
+      const name = value.replace(/\s+/g, " ").trim().slice(0, 200).trim();
+      if (name && !/^[+\d\s().-]+$/.test(name)) return name;
+    }
+  }
+  return null;
+}
+
 /**
  * The calls behind call Review items, as this person may see them. Callers
  * have already chosen the items the person may see (src/server/review.ts);
@@ -174,6 +200,7 @@ export async function loadCallViews(
     views.set(item.id, {
       callId: call.id,
       phone: call.contactPhone ?? call.contactNumberRaw,
+      contactName: callContactName(call),
       direction: call.direction === "incoming" || call.direction === "outgoing" ? call.direction : null,
       agent: agentIsUser ? displayName({ name: row.agentName, email: row.agentEmail! }) : (call.agentEmail ?? call.agentName),
       agentIsUser,
@@ -328,8 +355,14 @@ async function resolveItem(tx: Tx, user: CurrentUser, itemId: string): Promise<v
  * To change what attaching does (say, only note the call and leave the
  * status), change this function only.
  */
-export async function applyAttachedCall(tx: Tx, person: CurrentUser, call: Call): Promise<CallLeadWork> {
-  const name = displayName(person) ?? "someone";
+export async function applyAttachedCall(
+  tx: Tx,
+  person: CurrentUser,
+  call: Call,
+  /** Unit 2.17: who attached it, in words, when the CRM did it on someone's behalf. Default: the person's name. */
+  attachedByLabel?: string,
+): Promise<CallLeadWork> {
+  const name = attachedByLabel ?? displayName(person) ?? "someone";
   const work = await applyCallToLead(tx, person, call, { newlyMatched: true, attachedBy: name });
   // A claim alone (unit 2.11) doesn't say the call was attached, so it still gets its note.
   if (work.applied.length === (work.claimed ? 1 : 0)) {
@@ -472,4 +505,155 @@ export async function markCallWrongNumber(itemId: string): Promise<{ itemId: str
     await resolveItem(tx, user, item.id);
   });
   return { itemId };
+}
+
+// --- Unit 2.17: "Create lead from this call" and the backlog ----------------------
+
+/**
+ * Before "Create lead from this call" (src/server/lead-from-call.ts) creates
+ * anything: the item by its id, with the same checks as every action and no
+ * locks (the person, not sorted out yet), and only an `unmatched_call` item
+ * (a call matching several organizations is attached to one of them).
+ * `createOrganization` checks again under the locks when it attaches.
+ */
+export async function readUnmatchedCallItem(db: Database, user: CurrentUser, itemId: string): Promise<{ itemId: string; call: Call }> {
+  if (typeof itemId !== "string" || !isUuid(itemId)) throw new NotFoundError(GONE);
+  const { item, call } = await readCallItem(db, user, { itemId }, { lock: false });
+  if (item.reason !== "unmatched_call") {
+    throw new InvalidInputError("This call matches several organizations: attach it to one of them instead.");
+  }
+  return { itemId: item.id, call };
+}
+
+/** How many Review items one sweep attaches at most (the next import or new lead goes on). */
+export const AUTO_ATTACH_LIMIT = 2_000;
+
+/** Why the CRM attached a call by itself, stored on the resolved item as `details.resolvedVia`. */
+export type AutoAttachVia = "campaign_import" | "lead_from_call";
+
+export interface AutoAttachResult {
+  /** Calls attached to their lead (and their Review items resolved). */
+  attached: number;
+  /** More were waiting than one sweep takes. */
+  more: boolean;
+}
+
+/** Leads outside Trash with the call's number: exactly one is a match (the webhook's rule). */
+const singleLeadMatch = sql`(select count(*) from ${leads} l join ${organizations} o on o.id = l.organization_id
+  where l.phone = ${calls.contactPhone} and l.deleted_at is null and o.deleted_at is null) = 1`;
+
+/**
+ * Done rule campaign-import.md 2: open "matched no lead" Review items whose
+ * call's number now matches exactly one lead (outside Trash, the webhook's
+ * matching rule) are attached to that lead and resolved, as "Attach to lead"
+ * does (`applyAttachedCall`: the call's disposition applies, the call lands on
+ * the timeline, a lead with no rep is claimed for the call's agent rep, a
+ * do-not-call lead gets its `dnc_call` item). Run after a campaign import (an
+ * admin; every number) and after "Create lead from this call" (`phones`: that
+ * number only).
+ *
+ * Who: the person whose action caused it is the author of the timeline rows
+ * and `resolvedById`; the rows say how ("attached by the import of Sales
+ * Dialer campaign “X” by Waleed"), and the item's `details` get `resolvedVia`
+ * and `resolvedNote`. No call-agent check: the call goes to the only lead
+ * with its number, as the webhook would have sent it had the lead existed;
+ * `applyLeadChangeInTx` still checks the person may edit that lead (a rep's
+ * new lead is their own).
+ *
+ * Oldest call first, each in its own transaction (item, then call, then the
+ * lead: the order of every call action), checked again under the locks; one
+ * that fails is left on Review and the rest go on. Calls that still match no
+ * lead, or several, stay on Review (rule 5).
+ */
+export async function attachCallsMatchingLeads(
+  db: Database,
+  person: CurrentUser,
+  {
+    via,
+    attachedBy,
+    after,
+    phones,
+    limit = AUTO_ATTACH_LIMIT,
+  }: {
+    via: AutoAttachVia;
+    /** The timeline's "attached by …" ("the import of Sales Dialer campaign “X” by Waleed"). */
+    attachedBy: string;
+    /** The resolved item's "… after <this>." */
+    after: string;
+    phones?: string[];
+    limit?: number;
+  },
+): Promise<AutoAttachResult> {
+  if (phones && !phones.length) return { attached: 0, more: false };
+  const candidates = await db
+    .select({ itemId: reviewItems.id, callId: calls.id })
+    .from(reviewItems)
+    .innerJoin(calls, sql`${calls.id}::text = ${reviewItems.details} ->> 'callId'`)
+    .where(
+      and(
+        eq(reviewItems.reason, "unmatched_call"),
+        isNull(reviewItems.resolvedAt),
+        isNull(reviewItems.leadId),
+        eq(calls.matchStatus, "unmatched"),
+        isNull(calls.resolution),
+        isNull(calls.leadId),
+        phones ? inArray(calls.contactPhone, phones) : sql`${calls.contactPhone} is not null`,
+        singleLeadMatch,
+      ),
+    )
+    .orderBy(sql`${calls.startedAt} asc nulls first`, calls.createdAt)
+    .limit(limit + 1);
+
+  let attached = 0;
+  for (const candidate of candidates.slice(0, limit)) {
+    try {
+      const done = await db.transaction(async (tx) => {
+        const [item] = await tx
+          .select({ id: reviewItems.id, details: reviewItems.details, resolvedAt: reviewItems.resolvedAt })
+          .from(reviewItems)
+          .where(eq(reviewItems.id, candidate.itemId))
+          .for("update")
+          .limit(1);
+        if (!item || item.resolvedAt) return null;
+        const [call] = await tx.select().from(calls).where(eq(calls.id, candidate.callId)).for("update").limit(1);
+        if (!call || call.matchStatus !== "unmatched" || call.resolution || call.leadId || !call.contactPhone) return null;
+        const matches = await tx
+          .select({ id: leads.id, organizationName: organizations.name })
+          .from(leads)
+          .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+          .where(and(eq(leads.phone, call.contactPhone), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
+          .limit(2);
+        if (matches.length !== 1) return null;
+        const [target] = matches;
+        const work = await applyAttachedCall(tx, person, { ...call, leadId: target.id, matchStatus: "matched", resolution: "attached" }, attachedBy);
+        await tx
+          .update(calls)
+          .set({ leadId: target.id, matchStatus: "matched", resolution: "attached", ...work.set, updatedAt: new Date() })
+          .where(eq(calls.id, call.id));
+        const at = new Date();
+        await tx
+          .update(reviewItems)
+          .set({
+            resolvedAt: at,
+            resolvedById: person.id,
+            details: {
+              ...(item.details ?? {}),
+              resolvedVia: via,
+              resolvedLeadId: target.id,
+              resolvedNote: `Attached by the CRM to “${target.organizationName}”, the only organization with this number, after ${after}.`,
+            },
+            updatedAt: at,
+          })
+          .where(eq(reviewItems.id, item.id));
+        return work.applied;
+      });
+      if (!done) continue;
+      attached++;
+      await publishAll(db, person, done);
+    } catch (error) {
+      // Left on Review for a person; the others go on.
+      console.error(`Review: a call couldn't be attached to its lead automatically (${via}).`, error instanceof Error ? error.message : error);
+    }
+  }
+  return { attached, more: candidates.length > limit };
 }

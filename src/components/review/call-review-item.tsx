@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useId, useState } from "react";
-import { attachCallAction, wrongNumberCallAction } from "@/app/actions/review";
+import { attachCallAction, createLeadFromCallAction, wrongNumberCallAction } from "@/app/actions/review";
 import { callReviewTitle } from "@/lib/call-review";
 import type { CallCandidateView, CallReviewView, ReviewItemView } from "@/lib/import-types";
 import type { ActionResult, LeadSummary } from "@/lib/lead-types";
@@ -38,6 +38,11 @@ const primary = "min-h-10 rounded-chip bg-carbon px-3 text-sm font-semibold text
  *   match would.
  * - Add organization from this call: the Add organization form with the
  *   phone filled in; saving attaches the call to the new lead.
+ * - Create lead from this call (unit 2.17, `unmatched_call` only): in one
+ *   press, a New lead named after JustCall's contact name (else the number),
+ *   assigned to the rep who made the call, with the call attached
+ *   (src/server/lead-from-call.ts). Shown to whoever may sort the item out:
+ *   admins and the calling rep.
  * - Wrong number: no organization changes.
  * - Mark resolved, as for any item.
  */
@@ -71,6 +76,21 @@ export function CallReviewItem({
     );
 
   const wrongNumber = () => run(item, () => wrongNumberCallAction(item.id), () => "Marked the call a wrong number.");
+
+  // Unit 2.17: one click makes a New lead from the call's number and JustCall's name for the contact.
+  const canCreateLead = reason === "unmatched_call" && item.canResolve && /^\d{10}$/.test(call.phone ?? "");
+  const createLead = () =>
+    run(
+      item,
+      () => createLeadFromCallAction(item.id),
+      (data) => {
+        if (data.lead) local.apply(data.lead);
+        const others = data.alsoAttached
+          ? ` ${data.alsoAttached === 1 ? "1 other call" : `${data.alsoAttached} other calls`} to the number went to it too.`
+          : "";
+        return `Created ${data.organizationName} from the call.${others}`;
+      },
+    );
 
   const hidden = call.candidates.filter((c) => !c.visible).length;
   const visible = call.candidates.filter((c) => c.visible);
@@ -133,6 +153,11 @@ export function CallReviewItem({
           >
             {reason === "unmatched_call" ? "Attach to lead" : "Another organization"}
           </button>
+          {canCreateLead ? (
+            <button type="button" className={button} disabled={busy} onClick={createLead} data-create-lead-from-call>
+              Create lead from this call
+            </button>
+          ) : null}
           <Link href={`/organizations/new?fromCall=${call.callId}`} className={`${button} inline-flex items-center`}>
             Add organization from this call
           </Link>

@@ -104,6 +104,22 @@ async function activeCampaigns(client: JustCallClient, now: () => number, { fres
   return pending;
 }
 
+/**
+ * The active campaign with this id from JustCall's (cached) list, or null.
+ * Not in the cached list: perhaps created a moment ago, so the list is read
+ * again once. Throws `JustCallApiError` when JustCall can't be read. Unit 2.17
+ * (the campaign import) uses it too.
+ */
+export async function findActiveDialerCampaign(
+  client: JustCallClient,
+  campaignId: string,
+  now: () => number = Date.now,
+): Promise<DialerCampaign | null> {
+  const cached = (await activeCampaigns(client, now)).find((c) => c.id === campaignId);
+  if (cached) return cached;
+  return (await activeCampaigns(client, now, { fresh: true })).find((c) => c.id === campaignId) ?? null;
+}
+
 function messageOf(error: unknown): string {
   return error instanceof JustCallApiError ? dialerWords(error.message) : "JustCall couldn't be reached.";
 }
@@ -223,9 +239,7 @@ export async function addLeadsToDialerCampaign(
   let campaign: DialerCampaign | null = null;
   let stopped: string | null = null;
   try {
-    campaign = (await activeCampaigns(client, now)).find((c) => c.id === campaignId) ?? null;
-    // Not in the cached list: perhaps created a moment ago. Read it again once.
-    if (!campaign) campaign = (await activeCampaigns(client, now, { fresh: true })).find((c) => c.id === campaignId) ?? null;
+    campaign = await findActiveDialerCampaign(client, campaignId, now);
   } catch (error) {
     stopped = messageOf(error);
   }

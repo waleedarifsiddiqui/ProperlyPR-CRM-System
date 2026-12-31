@@ -201,7 +201,46 @@ export interface JustCallClient {
    * True when JustCall removed it, false when it wasn't there.
    */
   removeFromDialerCampaign(input: { campaignId: string; contactId: string | null; phone: string }): Promise<boolean>;
+  /**
+   * Unit 2.17: one page of a Sales Dialer campaign's contacts
+   * (`GET /v2.1/sales_dialer/campaigns/contacts?campaign_id=&per_page=50&page=N&order=asc`,
+   * developer.justcall.io/reference/sales_dialer_campaign_contacts_list_v21;
+   * pages from 0, oldest first so pages stay put while contacts are added).
+   * `more` is false on the last page.
+   */
+  listDialerCampaignContacts(campaignId: string, page: number): Promise<DialerContactPage>;
 }
+
+/** Unit 2.17: a contact in a Sales Dialer campaign, as much of it as the import uses. */
+export interface DialerCampaignContact {
+  /** Sales Dialer's id for the contact (a number there), as text; null when JustCall gave none. */
+  id: string | null;
+  /** The contact's name (Sales Dialer has one name field). */
+  name: string | null;
+  /**
+   * The company, when JustCall gives one: a `company` field, or a custom
+   * field labelled Company / Organization (JustCall's reference lists no
+   * company field for campaign contacts, so it is read defensively).
+   */
+  company: string | null;
+  /** The number as JustCall sent it ("+1…"). */
+  phone: string | null;
+  email: string | null;
+  /** Sales Dialer's status: "Active", "Invalid" or "DNCA" (on its do-not-call list). */
+  status: string | null;
+}
+
+/** Unit 2.17: one page of a campaign's contacts. */
+export interface DialerContactPage {
+  contacts: DialerCampaignContact[];
+  /** False on the last page. */
+  more: boolean;
+  /** JustCall's `total_count`, when it sends one. */
+  totalCount: number | null;
+}
+
+/** Unit 2.17: contacts read per page of a campaign's contact list. */
+export const DIALER_CONTACTS_PER_PAGE = 50;
 
 /** Unit 2.16: a Sales Dialer campaign, as much of it as the CRM uses. */
 export interface DialerCampaign {
@@ -557,7 +596,62 @@ export function createJustCallClient(options: JustCallClientOptions): JustCallCl
       if (json && json.status === "failed") throw rejected(status, json, text);
       return true;
     },
+
+    async listDialerCampaignContacts(campaignId, page) {
+      const campaign = Number(campaignId);
+      if (!Number.isSafeInteger(campaign) || campaign <= 0 || !Number.isSafeInteger(page) || page < 0) {
+        throw new JustCallApiError("rejected", "The CRM didn't ask JustCall: the campaign isn't valid.");
+      }
+      const { status, json, text } = await request("GET", "/v2.1/sales_dialer/campaigns/contacts", {
+        query: { campaign_id: String(campaign), per_page: String(DIALER_CONTACTS_PER_PAGE), page: String(page), order: "asc" },
+      });
+      if (status < 200 || status >= 300) throw rejected(status, json, text);
+      if (json && json.status === "failed") throw rejected(status, json, text);
+      const list = Array.isArray(json?.data) ? json.data : [];
+      const total = typeof json?.total_count === "number" && Number.isFinite(json.total_count) ? json.total_count : null;
+      // A short page is the last. A full one: JustCall's `next_page_link` says whether another follows
+      // ("" on the last page); without that field, `total_count`, else read on (an empty page ends it).
+      let more = list.length >= DIALER_CONTACTS_PER_PAGE;
+      if (more && typeof json?.next_page_link === "string") more = json.next_page_link.trim() !== "";
+      else if (more && total !== null) more = (page + 1) * DIALER_CONTACTS_PER_PAGE < total;
+      return { contacts: dialerContactsIn(list), more, totalCount: total };
+    },
   };
+}
+
+/** A custom field's label that names the contact's company. */
+const COMPANY_LABEL = /^(company|company name|organi[sz]ation|organi[sz]ation name|business|business name|account|account name)$/i;
+
+/**
+ * Unit 2.17: campaign contacts as the import reads them. The confirmed shape
+ * (read-only on the live account, 2026-12-30) is `{ id, name, phone_number
+ * "+1…", email, status, progress_status, added_to_campaign_at, … }`;
+ * JustCall's reference adds `custom_fields[{ key, label, type, value }]` and
+ * no company field, so the company is a `company` (or `company_name`) field
+ * if one is ever sent, else a custom field labelled like a company.
+ */
+function dialerContactsIn(list: unknown[]): DialerCampaignContact[] {
+  const out: DialerCampaignContact[] = [];
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const c = item as Json;
+    const id = typeof c.id === "number" || (typeof c.id === "string" && /^\d+$/.test(c.id.trim())) ? String(c.id).trim() : null;
+    let company = str(c.company) ?? str(c.company_name) ?? str(c.organization);
+    if (!company && Array.isArray(c.custom_fields)) {
+      for (const field of c.custom_fields) {
+        if (!field || typeof field !== "object") continue;
+        const f = field as Json;
+        if (typeof f.label === "string" && COMPANY_LABEL.test(f.label.trim()) && str(f.value)) {
+          company = str(f.value);
+          break;
+        }
+      }
+    }
+    const phone = str(c.phone_number) ?? str(c.contact_number) ?? (typeof c.phone_number === "number" ? String(c.phone_number) : null);
+    out.push({ id, name: str(c.name), company, phone, email: str(c.email), status: str(c.status) });
+  }
+  return out;
 }
 
 /**

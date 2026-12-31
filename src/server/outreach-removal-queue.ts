@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import { after } from "next/server";
 import type { Database } from "@/db/client";
-import { leadCampaigns, leadDialerCampaigns, leads, outreachRemovals } from "@/db/schema";
+import { leadCampaigns, leadDialerCampaigns, leads, outreachRemovals, type DialerRemovalRequest } from "@/db/schema";
 import type { OutreachRemovals, OutreachRemovalView, RemovalReason, RemovalTarget } from "@/lib/outreach-removals";
 import type { Tx } from "./leads";
 
@@ -73,6 +73,60 @@ export async function queueOutreachRemovalsInTx(
   if (!rows.length) return 0;
   const added = await tx.insert(outreachRemovals).values(rows).onConflictDoNothing().returning({ id: outreachRemovals.id });
   return added.length;
+}
+
+/** Whether two requests name the same campaign and number. */
+const sameRequest = (a: DialerRemovalRequest, b: DialerRemovalRequest) => a.campaignId === b.campaignId && a.phone === b.phone;
+
+/**
+ * Unit 2.17 (done rule campaign-import.md 4): asks the runner to take a
+ * blocked lead's number out of a Sales Dialer campaign the CRM never recorded
+ * it in (the campaign import found a do-not-call or paused lead's number in a
+ * campaign loaded in JustCall directly). A `sales_dialer` row carrying the
+ * campaign in `request`, in the caller's transaction; the lead gets no
+ * `lead_dialer_campaigns` row. If the lead already has a queued Sales Dialer
+ * removal, the campaign is added to its request; if one is running right
+ * now, nothing is queued (`"running"`: the next import asks again, since the
+ * number is still in the campaign). Kick the runner after the commit.
+ */
+export async function queueDialerRemovalRequestInTx(
+  tx: Reader,
+  leadId: string,
+  reason: RemovalReason,
+  campaign: DialerRemovalRequest,
+  requestedById: string | null,
+): Promise<"queued" | "merged" | "running"> {
+  const [active] = await tx
+    .select({ id: outreachRemovals.id, status: outreachRemovals.status, request: outreachRemovals.request })
+    .from(outreachRemovals)
+    .where(
+      and(
+        eq(outreachRemovals.leadId, leadId),
+        eq(outreachRemovals.target, "sales_dialer"),
+        inArray(outreachRemovals.status, ["queued", "running"]),
+      ),
+    )
+    .for("update")
+    .limit(1);
+  if (active?.status === "running") return "running";
+  if (active) {
+    const campaigns = active.request?.campaigns ?? [];
+    if (!campaigns.some((c) => sameRequest(c, campaign))) {
+      await tx
+        .update(outreachRemovals)
+        .set({ request: { campaigns: [...campaigns, campaign] }, updatedAt: new Date() })
+        .where(eq(outreachRemovals.id, active.id));
+    }
+    return "merged";
+  }
+  await tx.insert(outreachRemovals).values({
+    leadId,
+    target: "sales_dialer",
+    reason,
+    requestedById,
+    request: { campaigns: [campaign] },
+  });
+  return "queued";
 }
 
 function viewOf(row: typeof outreachRemovals.$inferSelect): OutreachRemovalView | null {

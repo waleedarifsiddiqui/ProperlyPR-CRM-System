@@ -6,6 +6,7 @@ import type { ActionResult } from "@/lib/lead-types";
 import { attachCallToLead, markCallWrongNumber, type AttachCallResult } from "@/server/call-review";
 import { attachEmailToLead, type AttachEmailResult } from "@/server/email-replies";
 import { ConflictError, isExpectedError, NotFoundError } from "@/server/errors";
+import { createLeadFromCall, type LeadFromCallResult } from "@/server/lead-from-call";
 import { resolveReviewItem } from "@/server/review";
 
 /**
@@ -40,6 +41,15 @@ export async function attachCallAction(itemId: string, leadId: string): Promise<
 
 export async function wrongNumberCallAction(itemId: string): Promise<ActionResult<{ itemId: string }>> {
   return run("Marking a call as a wrong number", () => markCallWrongNumber(itemId));
+}
+
+/**
+ * "Create lead from this call" (unit 2.17). `createLeadFromCall`
+ * (src/server/lead-from-call.ts) checks the person is an admin or the rep who
+ * made or took the call, on the server.
+ */
+export async function createLeadFromCallAction(itemId: string): Promise<ActionResult<LeadFromCallResult>> {
+  return run("Creating a lead from a call", () => createLeadFromCall(itemId));
 }
 
 /**

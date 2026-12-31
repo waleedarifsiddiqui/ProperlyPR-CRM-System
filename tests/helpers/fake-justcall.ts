@@ -60,6 +60,10 @@ export interface FakeDialerContact {
   name: string;
   phone_number: string;
   email: string;
+  /** Unit 2.17: a "Company" custom field, when given (JustCall's reference has no company field). */
+  company?: string;
+  /** Unit 2.17: Sales Dialer's status ("Active" when not given; "DNCA" is its do-not-call list). */
+  status?: string;
 }
 
 export function createFakeJustCall({ key, secret }: { key: string; secret: string }) {
@@ -132,6 +136,37 @@ export function createFakeJustCall({ key, secret }: { key: string; secret: strin
         current_page: page,
         per_page: perPage,
         next_page_link: more ? `https://api.justcall.io/v2.1/sales_dialer/campaigns?page=${page + 1}` : "",
+        prev_page_link: "",
+        data,
+      });
+    }
+    // Unit 2.17: a campaign's contacts, in the shape of JustCall's reference
+    // (sales_dialer_campaign_contacts_list_v21) and the live read of 2026-12-30.
+    if (url.pathname === "/v2.1/sales_dialer/campaigns/contacts" && method === "GET") {
+      const campaign = dialerCampaigns.find((c) => c.id === Number(url.searchParams.get("campaign_id")));
+      if (!campaign) return json(404, { status: "failed", message: "Campaign not found" });
+      const page = Number(url.searchParams.get("page") ?? "0") || 0;
+      const perPage = Math.min(100, Number(url.searchParams.get("per_page") ?? "10") || 10);
+      const ordered = campaign.contactIds.map((id) => dialerContacts.find((c) => c.id === id)!).filter(Boolean);
+      if (url.searchParams.get("order") !== "asc") ordered.reverse();
+      const data = ordered.slice(page * perPage, (page + 1) * perPage).map((c) => ({
+        id: c.id,
+        name: c.name,
+        email: c.email,
+        phone_number: c.phone_number,
+        status: c.status ?? "Active",
+        progress_status: "Undialed",
+        added_to_campaign_at: "2026-12-30 10:00:00",
+        custom_fields: c.company ? [{ key: 1, label: "Company", type: "text", value: c.company }] : [],
+      }));
+      const more = (page + 1) * perPage < ordered.length;
+      return json(200, {
+        status: "success",
+        count: data.length,
+        total_count: ordered.length,
+        current_page: page,
+        per_page: perPage,
+        next_page_link: more ? `https://api.justcall.io/v2.1/sales_dialer/campaigns/contacts?page=${page + 1}` : "",
         prev_page_link: "",
         data,
       });
@@ -269,6 +304,28 @@ export function createFakeJustCall({ key, secret }: { key: string; secret: strin
         contact = { id: nextId++, name: "By hand", phone_number: `+1${digits(phone)}`, email: "" };
         dialerContacts.push(contact);
       }
+      const campaign = dialerCampaigns.find((c) => c.id === campaignId)!;
+      if (!campaign.contactIds.includes(contact.id)) campaign.contactIds.push(contact.id);
+      return contact;
+    },
+    /**
+     * Unit 2.17: a contact loaded into a campaign in JustCall directly, with
+     * its name, email, company (a custom field) and status. A number Sales
+     * Dialer has already is the same contact (one per number), updated.
+     */
+    addDialerContact(
+      campaignId: number,
+      values: { phone: string; name?: string; email?: string; company?: string; status?: string },
+    ): FakeDialerContact {
+      let contact = dialerContacts.find((c) => digits(c.phone_number) === digits(values.phone));
+      if (!contact) {
+        contact = { id: nextId++, name: "", phone_number: values.phone.startsWith("+") ? values.phone : `+1${digits(values.phone)}`, email: "" };
+        dialerContacts.push(contact);
+      }
+      if (values.name !== undefined) contact.name = values.name;
+      if (values.email !== undefined) contact.email = values.email;
+      if (values.company !== undefined) contact.company = values.company;
+      if (values.status !== undefined) contact.status = values.status;
       const campaign = dialerCampaigns.find((c) => c.id === campaignId)!;
       if (!campaign.contactIds.includes(contact.id)) campaign.contactIds.push(contact.id);
       return contact;

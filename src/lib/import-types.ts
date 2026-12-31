@@ -276,6 +276,8 @@ export interface CallReviewView {
   callId: string;
   /** Ten digits when it is a US number, otherwise the number as JustCall sent it; null when unknown. */
   phone: string | null;
+  /** Unit 2.17: the name JustCall had for the other party (`contact_name`), or null. */
+  contactName: string | null;
   direction: "incoming" | "outgoing" | null;
   /** The CRM user who made or took it, or JustCall's agent email (or name) when no user matched. */
   agent: string | null;

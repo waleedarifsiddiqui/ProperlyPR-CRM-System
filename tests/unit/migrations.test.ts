@@ -569,6 +569,43 @@ describe("migrations on a fresh PGlite database", () => {
     }
   });
 
+  it("0034 (unit 2.17) applies on a database with queued and done removals: kept as they were, a request can be stored", async () => {
+    const journal = JSON.parse(readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const tags = journal.entries.map((e) => e.tag);
+    expect(tags).toContain("0034_campaign_import");
+    const run = async (client: PGlite, tag: string) => {
+      const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
+      for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
+    };
+    const client = new PGlite();
+    const ORG = "00000000-0000-4000-8000-0000000000d9";
+    const LEAD = "00000000-0000-4000-8000-0000000000e9";
+    try {
+      for (const tag of tags.slice(0, tags.indexOf("0034_campaign_import"))) await run(client, tag);
+      await client.exec(`
+        insert into organizations (id, name) values ('${ORG}', 'Org 34');
+        insert into leads (id, organization_id, phone, do_not_call, status) values ('${LEAD}', '${ORG}', '6095550134', true, 'do_not_call');
+        insert into outreach_removals (lead_id, target, reason, status) values ('${LEAD}', 'justcall', 'do_not_call', 'done');
+        insert into outreach_removals (lead_id, target, reason) values ('${LEAD}', 'sales_dialer', 'do_not_call');
+      `);
+      await run(client, "0034_campaign_import");
+      expect((await client.query<{ target: string; request: unknown }>(`select target, request from outreach_removals order by target`)).rows).toEqual([
+        { target: "justcall", request: null },
+        { target: "sales_dialer", request: null },
+      ]);
+      await client.exec(`
+        update outreach_removals set request = '{"campaigns":[{"campaignId":"3458521","campaignName":"Spring","phone":"+16095550134","dialerContactId":"88"}]}'
+        where target = 'sales_dialer';
+      `);
+      const [row] = (await client.query<{ request: { campaigns: { campaignId: string }[] } }>(`select request from outreach_removals where target = 'sales_dialer'`)).rows;
+      expect(row.request.campaigns[0].campaignId).toBe("3458521");
+    } finally {
+      await client.close();
+    }
+  });
+
   it("rejects a role or status outside the allowed values", async () => {
     await expect(
       db().execute(sql`insert into users (email, role) values ('x1@properlypr.com', 'owner')`),

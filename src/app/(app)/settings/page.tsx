@@ -98,6 +98,19 @@ async function SettingsIndex() {
         </Link>
       ) : null}
 
+      {/* Unit 2.17: import a Sales Dialer campaign's contacts as leads (admins). */}
+      {admin ? (
+        <Link
+          href="/settings/justcall"
+          className="group flex min-w-0 flex-col gap-1 rounded-panel border border-ruling bg-sheet px-5 py-4 hover:border-copy"
+        >
+          <span className="text-lg font-bold group-hover:underline group-hover:underline-offset-2">JustCall</span>
+          <span className="text-[0.9375rem] leading-relaxed text-copy">
+            Import a Sales Dialer campaign&apos;s contacts as leads, so calls from it reach their lead instead of Review.
+          </span>
+        </Link>
+      ) : null}
+
       {admin ? (
         <Link
           href="/settings/outreach-removals"

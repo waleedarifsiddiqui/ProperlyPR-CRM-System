@@ -515,6 +515,31 @@ Meeting booked (with the meeting time) and Missed meeting, logged with a note or
 3. On another lead, **Change status with a note** → **Missed meeting**: five steps, "Call after 5 min" due. Log **No answer** with a note: "Email new times after 15 min" is due; its **Email from template** opens the "Missed meeting: new times" template. Then log **Callback requested** with a time: the Missed meeting follow-up is replaced by Callback requested.
 4. As an admin, **Settings → Follow-up email templates** lists ten templates, the five new ones last. The morning-of link email has `{meeting_link}`; a rep's Send waits until the link is pasted in its place.
 
+### Campaign contacts into the CRM (unit 2.17)
+
+**Settings → JustCall** (admins only) imports the contacts of one active Sales Dialer campaign as leads: each number the CRM doesn't have becomes a New lead (organization = the contact's company, else its name), assigned to the campaign's JustCall agent when that agent's email is a CRM user; a number already here is only recorded as in the campaign; a do-not-call number makes no lead and is taken out of the campaign. Calls waiting on Review for numbers that now have one lead are attached to it. On Review, an unmatched call also offers **Create lead from this call** to admins and the rep who made it.
+
+**Nothing to configure.** It uses `JUSTCALL_API_KEY` / `JUSTCALL_API_SECRET` as they are.
+
+**1. Migration.** `drizzle/0034_campaign_import.sql`: one nullable `jsonb` column, `outreach_removals.request`. Existing rows stay null; nothing is rewritten. Applied on PGlite only (unit tests and e2e); it runs with the release's other migrations on real Postgres.
+
+**2. Check it on staging** (staging's key is the team's real JustCall account; the contact list endpoint has never been called live from the CRM, so these checks are the first real test):
+
+1. In JustCall, make a test Sales Dialer campaign assigned to your agent (your CRM sign-in email) and load three contacts into it directly in JustCall (not from the CRM): one with a number the CRM doesn't have, with a company if JustCall's form or a custom field offers one; one with the number of an existing test lead; and one with the number of a test lead marked do not call.
+2. Before importing, call the first number from JustCall: the call is on Review as "matched no organization".
+3. As an admin, **Settings → JustCall**, pick the campaign, **Import contacts**. The panel should say "Created 1 lead, 1 already here, skipped 1."; open each list. Check:
+   - the new lead's organization name: the company if JustCall sent one, else the contact's name. If it is the contact's name although you gave a company, JustCall's list doesn't carry the company where the CRM looks (a `company` field or a custom field labelled Company); note which field it is in and tell the developers;
+   - the new lead is New, assigned to you, with "Imported from Sales Dialer campaign “…” by <you>." on its timeline, and the call from step 2 on its Calls; the Review item is gone;
+   - the existing lead's timeline has "Found in Sales Dialer campaign “…”" and nothing else changed;
+   - within a minute, the do-not-call number is no longer in the campaign in JustCall, and that lead's timeline says "Removed from Sales Dialer campaign “…”: marked do not call."
+4. Press **Import contacts** again: "Created 0 leads, 2 already here, skipped 1." and nothing new on the timelines.
+5. Remove a contact from the campaign in JustCall and import again: if it still shows in "Already here", JustCall lists removed contacts too (harmless; tell the developers so the docs can say so).
+6. Call a number no lead has from JustCall as a rep; on Review, as that rep, press **Create lead from this call**: a New lead named after the JustCall contact (or the number), assigned to you, with the call on it. Another rep doesn't see the item.
+
+**3. On production after the release:** as an admin, open **Settings → JustCall**: the campaign list loads. Import a small real campaign first and check a few of the new leads as in step 3 before importing large ones. A campaign of a few thousand contacts may need **Continue the import** once or twice (each run stops after about two minutes).
+
+**What the errors mean.** "JustCall export is not set up on this server": the keys are missing on `crm-app`. "That Sales Dialer campaign isn't active in JustCall any more": it was completed in JustCall. A stop part-way ("JustCall's hourly API limit …" or a JustCall error) keeps what was imported; press **Continue the import** later.
+
 ## Known limits
 
 - Click-to-call (unit 2.6) opens JustCall; it can't tell whether the rep then dialled. "Call started by …" on the timeline means the CRM allowed the call and opened JustCall; the call itself appears on the Calls panel when JustCall's webhook reports it. The phone deep link (`justcall://app/call?number=`) comes from JustCall's team on a public forum, not JustCall's developer docs, and wasn't tried on a real phone.

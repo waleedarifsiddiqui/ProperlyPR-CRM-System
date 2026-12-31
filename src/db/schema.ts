@@ -910,6 +910,16 @@ export const leadDialerCampaigns = pgTable(
   ],
 );
 
+/** Unit 2.17: one Sales Dialer campaign to take a number out of (`outreach_removals.request`). */
+export interface DialerRemovalRequest {
+  campaignId: string;
+  campaignName: string;
+  /** `+1` and ten digits. */
+  phone: string;
+  /** The Sales Dialer contact's id from the campaign's contact list, when JustCall gave one. */
+  dialerContactId: string | null;
+}
+
 /**
  * Unit 2.12: taking a lead out of JustCall or out of its Instantly campaigns
  * because it became do not call, paused, trashed (and, for Instantly, do not
@@ -947,6 +957,13 @@ export const outreachRemovals = pgTable(
     lastError: text("last_error"),
     /** What was done: the JustCall contact deleted, the campaigns left, the replies read first. */
     result: jsonb("result").$type<Record<string, unknown>>(),
+    /**
+     * Unit 2.17 (migration `0034`), `sales_dialer` only: Sales Dialer campaigns to take the lead's number
+     * out of that the CRM never recorded it in (no `lead_dialer_campaigns` row), because the campaign
+     * import found a do-not-call or paused lead's number in a campaign loaded in JustCall directly.
+     * Null for every other removal. The runner takes these out as well as the open rows.
+     */
+    request: jsonb("request").$type<{ campaigns: DialerRemovalRequest[] }>(),
     /** The admin who asked for it (Retry, or "Queue removals for existing blocked leads"); null when automatic. */
     requestedById: uuid("requested_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     finishedAt: timestamp("finished_at", { withTimezone: true }),

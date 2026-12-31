@@ -1,0 +1,1 @@
+ALTER TABLE "outreach_removals" ADD COLUMN "request" jsonb;
