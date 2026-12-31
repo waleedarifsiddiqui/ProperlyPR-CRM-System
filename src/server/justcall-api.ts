@@ -216,8 +216,10 @@ export interface JustCallClient {
    * (`POST /v2.1/sales_dialer/campaigns` `{ name, country_code: "US" }`,
    * developer.justcall.io/reference/sales_dialer_create_campaign_v21; the
    * type is left to JustCall's default, Autodial, which the app calls Power
-   * Dialer) and returns it as the list reads campaigns. Never sent twice: a
-   * timeout or a 5xx may still have created it, and the error says so.
+   * Dialer) and returns it as the list reads campaigns. Not sent again after
+   * a timeout, a network failure or a 5xx (it may still have been created,
+   * and the error says so); a 429 is waited for and sent again, as for every
+   * request, because JustCall refused it without creating anything.
    */
   createDialerCampaign(name: string): Promise<DialerCampaign>;
 }

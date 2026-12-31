@@ -832,8 +832,8 @@ createDialerCampaignAction(leadIds, name) → createDialerCampaignAndAdd
    sortSelection: not visible · Trash · outreachBlocks (do not call / paused) · no phone          (reads only)
    nothing left to send → no campaign created; result lists every lead skipped, `stopped` says why
    GET /v2.1/sales_dialer/campaigns?status=active (fresh, not the 60 s cache) → an active campaign with the same name (any case)?
-       yes → nothing created ("Pick it from the list, or choose another name"); can't read → nothing created
-   POST /v2.1/sales_dialer/campaigns { name, country_code: "US" }   (never sent twice)
+       yes → nothing created ("Add to that campaign instead, or choose another name"); can't read → nothing created
+   POST /v2.1/sales_dialer/campaigns { name, country_code: "US" }   (not resent after a timeout, network failure or 5xx; a 429 is retried like every request)
        fails → nothing created; JustCall's message in `stopped` (+ "it may have been created anyway" after a timeout, network failure or 5xx)
    resetDialerCampaignCache() (the picker lists it next time)
    INSERT dialer_campaigns_created (own commit, before any lead) — fails → logged, said in the result, the adds still run
