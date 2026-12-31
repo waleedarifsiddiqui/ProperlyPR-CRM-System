@@ -3,7 +3,7 @@ import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "@/db/client";
 import { calendarConnections, leads, meetings, organizations, users } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
-import { formatMeetingInZone, meetingZone, type LeadMeetingsView, type MeetingOutcome, type MeetingView } from "@/lib/meetings";
+import { meetingWhenText, type LeadMeetingsView, type MeetingOutcome, type MeetingView } from "@/lib/meetings";
 import type { LeadStatus } from "@/lib/status-values";
 import type { CurrentUser } from "./auth";
 import { currentGoogleClient } from "./google-api";
@@ -154,8 +154,8 @@ export function bookBlockFor(
   if (lead.emailAllowed === "no") return "This lead's “Email allowed” is No. The invite is an email from Google Calendar, so the CRM won't send one.";
   if (!lead.workingEmail?.trim()) return "Add the lead's working email first: the invite goes there.";
   if (upcoming) {
-    const { zone, known } = meetingZone(lead);
-    return `This lead already has a meeting on ${formatMeetingInZone(upcoming.startsAt, zone, known ? undefined : "ET")}. Reschedule or cancel it instead.`;
+    // US Eastern first, then the lead's own time (unit 3.15, eastern-times.md 1).
+    return `This lead already has a meeting on ${meetingWhenText(upcoming.startsAt, lead)}. Reschedule or cancel it instead.`;
   }
   return null;
 }

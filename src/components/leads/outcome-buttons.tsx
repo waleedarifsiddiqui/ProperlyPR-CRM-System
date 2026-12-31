@@ -229,7 +229,7 @@ export function OutcomeButtons({
           <p className="text-sm font-semibold">{open === "meeting_booked" ? "When is the meeting? (ET)" : "When should we call back? (ET)"}</p>
           <div className="flex flex-wrap gap-2">
             <label className="min-w-0 flex-1 basis-36 text-sm">
-              <span className="block text-copy">Date</span>
+              <span className="block text-copy">Date (ET)</span>
               <input
                 type="date"
                 value={date}

@@ -39,9 +39,10 @@ export function useLeadZone(lead: ZoneSource): LeadZone | null {
  * The lead's half of a time, after the Eastern one: "1:30 PM CT for the
  * lead" (with its date when `withDate`, or when it is another day than in
  * Eastern), "same time for the lead" when the lead is on Eastern time, or
- * "lead's time unknown" with no known zone (nothing is guessed).
+ * "lead's time unknown" with no known zone (nothing is guessed). Exported
+ * for rows that lay out their own Eastern time (Today's sections).
  */
-function leadHalfText(instant: string, zone: LeadZone | null, withDate: boolean): string {
+export function leadHalfText(instant: string, zone: LeadZone | null, withDate: boolean): string {
   if (!zone) return "lead's time unknown";
   const time = formatTimeIn(instant, zone.zone);
   const otherDay = dateIn(instant, zone.zone) !== dateIn(instant, EASTERN);
