@@ -238,3 +238,9 @@ Orchestrator's reading: rule 1 of `docs/done/files.md` now names a Railway Stora
 The user: **"we will be replacing trillio"** (Twilio). Asked what Twilio does for them today (rep texts only or automated texts; a shared inbound number; anything beyond SMS; 10DLC status) — not yet answered. Then "can u send sms on justcall?" → yes, via JustCall's SMS API, built by unit 3.8; offered to move 3.8 to right after 3.2b; the user: **"sure"**.
 
 Orchestrator's reading: build order is now 1.2d → 3.7c → 2.17 → 3.2b → **3.8** → 3.3 → 3.4 → 3.5 → 3.6 → 3.9 → 3.10 → 3.11. `docs/done/sms.md` is unchanged (rule 6 "nothing automatic" and rule 7 "no shared number" stand until the user answers the Twilio questions). The user was told US A2P 10DLC registration of the JustCall numbers is theirs to start now so texting delivers when 3.8 ships.
+
+## SMS unit 3.8 on hold (user, 2026-12-31)
+
+After the JustCall-vs-Twilio SMS cost comparison (JustCall: 500–1,000 segments per user included, then $0.025 a segment; Twilio about $0.012–0.013 a segment; the break-even near 4,000–5,000 texts a month), the user: **"hold on the sms texting unit til i have confirmed how many thousand sms we send"**.
+
+Orchestrator's reading: 3.8 is not briefed until the user lifts the hold; the rest of the queue runs on without it (3.7c → 2.17 → 3.2b → 3.3 → 3.4 → 3.5 → 3.6 → 3.9 → 3.10 → 3.11). 3.9 (inbound calls) does not depend on 3.8. The monthly SMS volume decides the provider (JustCall below roughly 4,000 a month; above that, Twilio or Telnyx by API, which would change rules 1, 2 and 7 of `docs/done/sms.md`) — the rules file is unchanged until then.
