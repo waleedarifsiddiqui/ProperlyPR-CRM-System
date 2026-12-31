@@ -1,9 +1,11 @@
 import { redirect } from "next/navigation";
 
 /**
- * "Emails due" in the sidebar (unit 5.1): done rule inbox-templates.md 3 puts
- * Emails due on the Sales inbox page, as its second tab, so this entry opens
- * that tab instead of a page of its own.
+ * `/emails-due`: done rule inbox-templates.md 3 puts Emails due on the Sales
+ * inbox page, as its second tab, so this address opens that tab instead of a
+ * page of its own (unit 5.1). The sidebar no longer links here (unit 5.1b,
+ * docs/done/emails-due-sidebar.md); the redirect stays so saved links, and
+ * "Emails due" in a person's recent Ctrl+K items, still work.
  *
  * `instant = false`: this page only redirects, so there is nothing to render
  * instantly. Without it, dev-only instant-navigation validation reports the

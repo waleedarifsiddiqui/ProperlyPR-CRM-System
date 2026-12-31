@@ -17,9 +17,9 @@ import { fakeGoogleState, SHARED_EMAIL } from "./helpers/shared-mailbox";
  *   Gmail thread and the email turns "Answered" with the reply in the thread;
  *   the Unanswered filter and the search; Open the lead opens the slide-over.
  * - An admin: every lead's email, the rep filter; an email that matched no
- *   lead stays on Review and never in the inbox; the sidebar's Emails due
- *   opens the inbox's Emails due tab, with a rep's overdue email step "For"
- *   them.
+ *   lead stays on Review and never in the inbox; the old /emails-due address
+ *   (no longer in the sidebar, unit 5.1b) opens the inbox's Emails due tab,
+ *   with a rep's overdue email step "For" them.
  * - Emails due for a rep: their step opens the compose panel with its
  *   template; sending it completes the step and it leaves the list.
  * - No sideways scrolling at any step, and at 320 px on the phone.
@@ -258,10 +258,16 @@ test("an admin sees every lead's email and filters by rep; mail on no lead stays
   await page.goto("/review?reason=email_unmatched");
   await expect(page.locator("li[data-email-item]", { hasText: stranger })).toBeVisible();
 
-  // The sidebar's Emails due opens the inbox's Emails due tab; the rep's overdue step is there, for them.
+  // /emails-due (saved links; the sidebar entry is gone, unit 5.1b) opens the inbox's Emails due tab; the rep's overdue step is there, for them.
   await page.goto("/emails-due");
   await expect(page).toHaveURL(/\/sales-inbox\?tab=due$/);
   await expect(page.getByRole("navigation", { name: "Sales inbox" }).getByRole("link", { name: /Emails due/ })).toHaveAttribute("aria-current", "page");
+  if (!isMobile) {
+    // The sidebar (always shown on a desktop) marks Sales inbox and has no Emails due (shell.spec.ts checks the phone's drawer).
+    const sidebar = page.getByRole("navigation", { name: "Sections" });
+    await expect(sidebar.getByRole("link", { name: "Sales inbox" })).toHaveAttribute("aria-current", "page");
+    await expect(sidebar.getByRole("link", { name: /Emails due/ })).toHaveCount(0);
+  }
   const step = page.locator("li[data-due-step]", { hasText: lead.name });
   await expect(step).toBeVisible();
   await expect(step).toHaveAttribute("data-due-channel", "email");

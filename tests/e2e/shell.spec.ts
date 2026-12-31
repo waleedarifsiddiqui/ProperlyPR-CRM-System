@@ -61,7 +61,6 @@ test("the navigation lists every section in order", async ({ page, isMobile }) =
     "Calls",
     "Sales Analytics",
     "Sales Dialer",
-    "Emails due",
     "Sales inbox",
     "Meetings",
     "Nurture",
@@ -73,6 +72,27 @@ test("the navigation lists every section in order", async ({ page, isMobile }) =
   ].map((label) => new RegExp(`${label}$`)));
 });
 
+// docs/done/emails-due-sidebar.md 1 (unit 5.1b): no Emails due in the
+// navigation; its tab on the Sales inbox page is the way in, and /emails-due
+// still goes there for saved links.
+test("Emails due is not in the navigation; /emails-due opens the Sales inbox's Emails due tab with Sales inbox marked", async ({
+  page,
+  isMobile,
+}) => {
+  await page.goto("/emails-due");
+  await expect(page).toHaveURL(/\/sales-inbox\?tab=due$/);
+  await expect(page.getByRole("navigation", { name: "Sales inbox" }).getByRole("link", { name: /Emails due/ })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  const nav = await openNavigation(page, isMobile);
+  await expect(nav.getByRole("link", { name: /Emails due/ })).toHaveCount(0);
+  await expect(nav.locator('a[href="/emails-due"]')).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: "Sales inbox" })).toHaveAttribute("aria-current", "page");
+  await expect(nav.locator('a[aria-current="page"]')).toHaveCount(1);
+  await expectNoHorizontalOverflow(page);
+});
+
 test("every section page fits the screen without sideways scrolling", async ({ page }) => {
   const slugs = [
     "today",
@@ -82,7 +102,6 @@ test("every section page fits the screen without sideways scrolling", async ({ p
     "calls",
     "sales-analytics",
     "sales-dialer",
-    "emails-due",
     "sales-inbox",
     "meetings",
     "nurture",

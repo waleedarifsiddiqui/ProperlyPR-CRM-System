@@ -1,5 +1,8 @@
 /**
- * The sidebar sections, in the order of docs/decisions.md ("Sections").
+ * The sidebar sections, in the order of docs/decisions.md ("Sections"), less
+ * "Emails due": the user took it out of the sidebar (unit 5.1b, decisions.md
+ * "Sidebar: 'Emails due' link removed") because the Sales inbox's Emails due
+ * tab is the way in; `/emails-due` still redirects to that tab.
  * `group` splits the list into runs of related sections (shown with space
  * between them, without labels). `phase` is the roadmap phase that builds the
  * section (docs/roadmap.md); null means "Later".
@@ -23,7 +26,6 @@ const GROUP_OF: Record<string, SectionGroup> = {
   calls: "outreach",
   "sales-analytics": "outreach",
   "sales-dialer": "outreach",
-  "emails-due": "outreach",
   "sales-inbox": "outreach",
   meetings: "outreach",
   nurture: "outreach",
@@ -76,12 +78,6 @@ const list = [
     label: "Sales Dialer",
     description: "Work through a list of leads and call them one after another.",
     phase: null,
-  },
-  {
-    slug: "emails-due",
-    label: "Emails due",
-    description: "Leads that asked for an email and have not been sent one yet.",
-    phase: 4,
   },
   {
     slug: "sales-inbox",
@@ -156,8 +152,7 @@ export function isBuilt(section: Section): boolean {
     section.phase === 1 ||
     section.slug === "today" ||
     section.slug === "calls" ||
-    section.slug === "sales-inbox" ||
-    section.slug === "emails-due"
+    section.slug === "sales-inbox"
   );
 }
 
