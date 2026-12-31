@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { BoardPinsProvider, ColumnsMenu } from "@/components/leads/board-pins";
 import { BoardFilterBar } from "@/components/leads/filter-bar";
 import { PipelineBoard } from "@/components/leads/pipeline-board";
 import { SmartTable } from "@/components/leads/smart-table";
@@ -11,6 +12,7 @@ import { parseLeadQuery } from "@/lib/lead-query";
 import { PIPELINE_ORDER } from "@/lib/statuses";
 import { easternDate } from "@/lib/time";
 import { requireUser } from "@/server/auth";
+import { getMyBoardPins } from "@/server/board-pins";
 import { listImportBatches } from "@/server/imports";
 import { canAssignReps } from "@/server/lead-access";
 import { listBoardLeads, listLeads, listWorkTabs } from "@/server/leads";
@@ -28,11 +30,15 @@ const DESCRIPTION =
 
 export default function OrganizationsPage({ searchParams }: PageProps<"/organizations">) {
   return (
-    <PageBody wide>
-      <Suspense fallback={<OrganizationsSkeleton />}>
-        <OrganizationsContent searchParams={searchParams} />
-      </Suspense>
-    </PageBody>
+    <Suspense
+      fallback={
+        <PageBody wide>
+          <OrganizationsSkeleton />
+        </PageBody>
+      }
+    >
+      <OrganizationsContent searchParams={searchParams} />
+    </Suspense>
   );
 }
 
@@ -84,19 +90,23 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
   );
 
   if (view === "board") {
-    const board = await listBoardLeads(query);
+    // Unit 1.2c: the person's own pins, read here so the first HTML already has their columns.
+    const [board, pins] = await Promise.all([listBoardLeads(query), getMyBoardPins()]);
     return (
-      <>
+      // The whole width: the board's columns share whatever room there is (docs/done/board-layout.md rule 1).
+      <PageBody wide="full">
         {header}
-        <BoardFilterBar query={query} workTabs={workTabs} team={team} batches={batches} />
-        <PipelineBoard leads={board.rows} query={query} today={today} truncated={board.truncated} />
-      </>
+        <BoardPinsProvider initialPins={pins}>
+          <BoardFilterBar query={query} workTabs={workTabs} team={team} batches={batches} trailing={<ColumnsMenu />} />
+          <PipelineBoard leads={board.rows} query={query} today={today} truncated={board.truncated} />
+        </BoardPinsProvider>
+      </PageBody>
     );
   }
 
   const page = await listLeads(query);
   return (
-    <>
+    <PageBody wide>
       {header}
       <SmartTable
         page={page}
@@ -111,7 +121,7 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
         batches={batches}
         canBulkTrash={user.role === "admin"}
       />
-    </>
+    </PageBody>
   );
 }
 

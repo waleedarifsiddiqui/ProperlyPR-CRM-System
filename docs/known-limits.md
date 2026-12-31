@@ -122,6 +122,11 @@ Same-instant races (two people acting on the same number within the same second)
 | Rows written in one transaction share a timestamp, so a call's do-not-call note and its disposition row can show in either order. | 2.2 |
 | The Interested table overflows sideways on desktop when a rep's display name is one long unbroken string (same fragility as the organization-name and Rep-column cases). | 2.10 |
 | At 640–1023 px with the dialer and the email both open, the compose panel covers the dialer; minimise the email. | 2.10, 2.14 |
+| Board columns (1.2c): the seven default pins need a window about 1816 px wide (a 1528 px board beside the 15rem sidebar: 160 px per column, the rail and room for one opened parked status). On 1366–1680 px laptops the board shows the phone's one-status list with a line saying the window is too narrow, until the person unpins some in Columns (1366 px fits 4 pinned, 1536 px 5, 1680 px 6). Follows rule 1's 160 px minimum; see open question 68. | 1.2c |
+| Board (1.2c): the open parked status isn't remembered (it stays open through a search or filter change, but a reload or a new visit starts with every parked status closed); pins changed on one device show on another open board only after its next load. | 1.2c |
+| Board (1.2c): because room is kept for an opened parked status, 12 pins need a 2368 px board but all 13 need only 2176 px (no rail, nothing to open); on a board between the two, pinning the last status brings the columns back. | 1.2c |
+| Board (1.2c): counts in the column heads and the rail count the board's leads, which are capped at 500 as before; past the cap they count only the first 500 (the board says so). | 1.2c |
+| Board (1.2c): the rail's 184 px width and the 160 px minimum are CSS px; a browser set to a larger default font keeps those widths, so long names wrap onto more lines rather than widening anything. | 1.2c |
 
 ## Not verified against the real service
 

@@ -49,6 +49,12 @@ export const userStatus = pgEnum("user_status", [
   "disabled",
 ]);
 
+/**
+ * Call-outcome statuses (see "Organizations and leads" below). Defined before
+ * `users` because a person's board pins are a list of them (unit 1.2c).
+ */
+export const leadStatus = pgEnum("lead_status", LEAD_STATUSES);
+
 export const users = pgTable(
   "users",
   {
@@ -84,10 +90,22 @@ export const users = pgTable(
      * `{rep_phone}` with it (done rule follow-up.md 7). Null until saved.
      */
     phone: text("phone"),
+    /**
+     * Unit 1.2c (migration 0030): the statuses this person pins as full
+     * columns on the pipeline board (docs/done/board-layout.md rule 5); the
+     * rest are parked in the rail. Null: the defaults (`DEFAULT_PINNED` in
+     * src/lib/board-layout.ts), which "Reset to default" goes back to.
+     */
+    boardPinnedStatuses: leadStatus("board_pinned_statuses").array(),
     ...timestamps,
   },
   (table) => [
     check("users_phone_digits", sql`${table.phone} IS NULL OR ${table.phone} ~ '^[0-9]{10}$'`),
+    // Do not call is never on the board (board-layout.md rule 2), so it can't be pinned.
+    check(
+      "users_board_pins_no_dnc",
+      sql`${table.boardPinnedStatuses} IS NULL OR NOT ('do_not_call' = ANY(${table.boardPinnedStatuses}))`,
+    ),
     // Defence in depth for done rule 1: even if application code had a bug,
     // the database refuses a user whose email is not lowercase @properlypr.com.
     check(
@@ -148,7 +166,6 @@ export type UserEvent = typeof userEvents.$inferSelect;
  */
 export { LEAD_STATUSES, type LeadStatus };
 
-export const leadStatus = pgEnum("lead_status", LEAD_STATUSES);
 export const emailAllowed = pgEnum("email_allowed", ["yes", "no", "unknown"]);
 /**
  * Where a timeline entry came from. `n8n` (unit 2.5, migration `0014`): an N8N

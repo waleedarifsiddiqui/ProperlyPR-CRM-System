@@ -1,0 +1,2 @@
+ALTER TABLE "users" ADD COLUMN "board_pinned_statuses" "lead_status"[];--> statement-breakpoint
+ALTER TABLE "users" ADD CONSTRAINT "users_board_pins_no_dnc" CHECK ("users"."board_pinned_statuses" IS NULL OR NOT ('do_not_call' = ANY("users"."board_pinned_statuses")));

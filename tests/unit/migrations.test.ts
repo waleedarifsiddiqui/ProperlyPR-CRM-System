@@ -29,6 +29,7 @@ describe("migrations on a fresh PGlite database", () => {
     expect(result.rows.map((r) => r.column_name)).toEqual([
       "approved_at",
       "approved_by",
+      "board_pinned_statuses",
       "can_assign_reps",
       "created_at",
       "disabled_reason",
@@ -359,6 +360,40 @@ describe("migrations on a fresh PGlite database", () => {
       await client.exec(`update email_templates set updated_by_id = '${USER}' where key = 'follow_up.nurture.30'`);
       await client.exec(`delete from users where id = '${USER}'`);
       expect((await client.query<{ n: number }>(`select count(*)::int as n from email_templates`)).rows[0].n).toBe(5);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("0030 (unit 1.2c) applies on a database with users: board pins start as the defaults (null), Do not call can't be pinned", async () => {
+    const journal = JSON.parse(readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const tags = journal.entries.map((e) => e.tag);
+    expect(tags).toContain("0030_board_pins");
+    const run = async (client: PGlite, tag: string) => {
+      const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
+      for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
+    };
+    const client = new PGlite();
+    const USER = "00000000-0000-4000-8000-0000000000c5";
+    try {
+      for (const tag of tags.slice(0, tags.indexOf("0030_board_pins"))) await run(client, tag);
+      await client.exec(
+        `insert into users (id, email, role, status, phone) values ('${USER}', 'rep30@properlypr.com', 'rep', 'approved', '4155550100')`,
+      );
+      await run(client, "0030_board_pins");
+      // The person is kept as they were, on the default pins.
+      const before = await client.query<{ board_pinned_statuses: string | null; phone: string }>(
+        `select board_pinned_statuses, phone from users where id = '${USER}'`,
+      );
+      expect(before.rows[0]).toEqual({ board_pinned_statuses: null, phone: "4155550100" });
+      // Any board statuses, none at all, or back to null; never Do not call or a value that isn't a status.
+      await client.exec(`update users set board_pinned_statuses = '{new,nurture}' where id = '${USER}'`);
+      await client.exec(`update users set board_pinned_statuses = '{}' where id = '${USER}'`);
+      await client.exec(`update users set board_pinned_statuses = null where id = '${USER}'`);
+      await expect(client.exec(`update users set board_pinned_statuses = '{new,do_not_call}' where id = '${USER}'`)).rejects.toThrow();
+      await expect(client.exec(`update users set board_pinned_statuses = '{new,won}' where id = '${USER}'`)).rejects.toThrow();
     } finally {
       await client.close();
     }

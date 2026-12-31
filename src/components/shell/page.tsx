@@ -26,10 +26,13 @@ export function PageHeader({
 }
 
 /** Width and padding for page content. */
-export function PageBody({ children, wide = false }: { children: React.ReactNode; wide?: boolean }) {
-  return (
-    <div className={`mx-auto w-full px-4 py-5 sm:px-6 sm:py-7 ${wide ? "max-w-[100rem]" : "max-w-6xl"}`}>{children}</div>
-  );
+/**
+ * `wide`: up to 100rem, for tables. `"full"`: the whole width (the pipeline
+ * board, whose columns share whatever room there is; unit 1.2c).
+ */
+export function PageBody({ children, wide = false }: { children: React.ReactNode; wide?: boolean | "full" }) {
+  const max = wide === "full" ? "max-w-none" : wide ? "max-w-[100rem]" : "max-w-6xl";
+  return <div className={`mx-auto w-full px-4 py-5 sm:px-6 sm:py-7 ${max}`}>{children}</div>;
 }
 
 /** Loading state for a whole page: the shape of a header and a list. */

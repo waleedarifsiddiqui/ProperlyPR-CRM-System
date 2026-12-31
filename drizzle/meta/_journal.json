@@ -211,6 +211,13 @@
       "when": 1798674486018,
       "tag": "0029_follow_up_templates",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798681549963,
+      "tag": "0030_board_pins",
+      "breakpoints": true
     }
   ]
 }

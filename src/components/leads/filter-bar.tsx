@@ -44,6 +44,7 @@ export function FilterBar({
   statusOptions,
   showStatus = true,
   batches,
+  trailing,
 }: {
   query: LeadQuery;
   onChange: (next: LeadQuery) => void;
@@ -53,6 +54,8 @@ export function FilterBar({
   showStatus?: boolean;
   /** CSV imports to filter by (every import for admins, their own for a rep; leave out to hide the chip). */
   batches?: ImportBatchOption[];
+  /** A control at the end of the bar, right-aligned where there is room (the board's Columns, unit 1.2c). */
+  trailing?: React.ReactNode;
 }) {
   const set = (patch: Partial<LeadQuery>) => onChange({ ...query, ...patch, page: 1 });
   const repName = (id: string) => (id === "unassigned" ? "Unassigned" : team.find((t) => t.id === id)?.name ?? "Someone");
@@ -120,6 +123,8 @@ export function FilterBar({
           </button>
         ) : null}
       </div>
+      {/* Computer-sized windows only, so the phone's bar (and its spacing) is unchanged. */}
+      {trailing ? <div className="hidden lg:ml-auto lg:block">{trailing}</div> : null}
     </div>
   );
 }
@@ -130,11 +135,14 @@ export function BoardFilterBar({
   workTabs,
   team,
   batches,
+  trailing,
 }: {
   query: LeadQuery;
   workTabs: string[];
   team: TeamMember[];
   batches?: ImportBatchOption[];
+  /** The Columns control (unit 1.2c). */
+  trailing?: React.ReactNode;
 }) {
   const { go, isPending } = useQueryNavigation("/organizations", { view: "board" });
   return (
@@ -147,6 +155,7 @@ export function BoardFilterBar({
         statusOptions={[]}
         showStatus={false}
         batches={batches}
+        trailing={trailing}
       />
     </div>
   );
