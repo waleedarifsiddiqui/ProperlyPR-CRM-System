@@ -46,7 +46,7 @@ export interface FollowUpStepView {
 export interface FollowUpTrackSummary {
   id: string;
   kind: TrackKind;
-  /** "No answer", "Callback requested", "Email requested", "Nurture". */
+  /** "No answer", "Callback requested", "Email requested", "Nurture", "Meeting booked", "Missed meeting". */
   label: string;
   /** Nurture after Not interested: "every 90 days". */
   variantNote: string | null;
@@ -55,6 +55,11 @@ export interface FollowUpTrackSummary {
   /** ISO instant the track was started. */
   startedAt: string;
   startedByName: string | null;
+  /**
+   * Unit 3.7c: on the Meeting booked track, the meeting time (the lead's
+   * agreed time, ISO), or null when none is saved; null on every other track.
+   */
+  meetingAt: string | null;
 }
 
 export type FollowUpView =

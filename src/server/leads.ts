@@ -1125,8 +1125,8 @@ async function changeStatusAs(
   // Unit 3.7a-1 (done rule follow-up.md 1): a status change with a note logs
   // the call's outcome, so the follow-up engine sets the lead's next step.
   const outcome: OutcomeLog | undefined = note ? { at: new Date(), byUserId: user.id } : undefined;
-  // Callback requested carries the agreed time (rule 8).
-  const withTime = toStatus === "callback_requested" && agreedTime ? { agreedTime } : {};
+  // Callback requested carries the agreed time (rule 8); unit 3.7c: Meeting booked carries the meeting time.
+  const withTime = carriesAgreedTime(toStatus) && agreedTime ? { agreedTime } : {};
   const result = await writeLeadChange(
     db,
     user,
@@ -1164,21 +1164,29 @@ async function changeStatusAs(
   return { lead: result.lead, followUpChanged: Boolean(result.followUpChanged) };
 }
 
+/** The statuses a time is sent with: Callback requested (unit 3.7a-1) and Meeting booked, the meeting's time (unit 3.7c). */
+function carriesAgreedTime(status: LeadStatus): boolean {
+  return status === "callback_requested" || status === "meeting_booked";
+}
+
 /**
  * Unit 3.7a-1 (done rule follow-up.md 8): the agreed time sent with Callback
  * requested, US Eastern wall-clock "YYYY-MM-DDTHH:mm" (as the Agreed time
- * field takes it), saved as the lead's agreed time. Optional (the record's
- * form requires it); ignored for any other status.
+ * field takes it), saved as the lead's agreed time. Unit 3.7c (rule 10): the
+ * meeting time sent with Meeting booked, the same way. Optional (the
+ * record's form requires it); ignored for any other status.
  */
 function parseCallbackTime(toStatus: LeadStatus, value: unknown): Date | undefined {
-  if (toStatus !== "callback_requested") return undefined;
+  if (!carriesAgreedTime(toStatus)) return undefined;
   const text = typeof value === "string" ? value.trim() : "";
   // The record's form asks for it; the board's Move to and JustCall have none to give, so the
-  // callback's first step is then due now and its note says to agree a time (src/lib/follow-up.ts).
+  // callback's first step (or the meeting's later steps) is then due now and its note says to
+  // agree or set a time (src/lib/follow-up.ts).
   if (!text) return undefined;
   const parsed = parseLeadWorkEdit({ agreedTime: text });
   if (!parsed.ok || !parsed.changes.agreedTime) {
-    throw new InvalidInputError("The agreed time must be a date and a time in Eastern time, like 2026-12-22 14:30.");
+    const what = toStatus === "meeting_booked" ? "meeting time" : "agreed time";
+    throw new InvalidInputError(`The ${what} must be a date and a time in Eastern time, like 2026-12-22 14:30.`);
   }
   return parsed.changes.agreedTime;
 }
@@ -1200,7 +1208,9 @@ function parseCallbackTime(toStatus: LeadStatus, value: unknown): Date | undefin
  * Email requested, Not interested, Nurture) may be logged again with the
  * status it already has. Callback requested takes `agreedTime` (Eastern),
  * saved as the lead's agreed time; without one (the board's Move to) the
- * callback's first step is due now.
+ * callback's first step is due now. Unit 3.7c: Meeting booked and Missed
+ * meeting may be logged again too, and Meeting booked takes `agreedTime` as
+ * the meeting time (a new one reschedules the Meeting booked follow-up).
  */
 export async function changeLeadStatus(
   leadId: string,

@@ -1401,14 +1401,17 @@ export const tasks = pgTable(
  * are code (src/lib/follow-up.ts), not rows.
  *
  * - `kind`: `no_answer` (No answer / Voicemail), `callback` (Callback
- *   requested), `email` (Email requested) or `nurture`; `variant`
+ *   requested), `email` (Email requested), `nurture`, and (unit 3.7c,
+ *   migration 0033) track 2's `meeting` (Meeting booked) and
+ *   `missed_meeting` (Missed meeting); `variant`
  *   `after_not_interested` for a nurture started by Not interested (first
  *   check-in after 90 days, then every 90 days), else null.
  * - `status`: `active` (at most one per lead, a partial unique index),
  *   `finished` (its last step was done; the lead moved to Nurture or Closed
- *   for now), `stopped` (a yes, do not call, Trash, Closed for now, Missed
- *   meeting, or its open step deleted) or `replaced` (another outcome started
- *   another track). `endedAt` and `endReason` (in words) say when and why.
+ *   for now, or, after Meeting booked, stayed where it was), `stopped` (a
+ *   yes, do not call, Trash, Closed for now, Meeting booked or Missed meeting
+ *   set without an outcome, or its open step deleted) or `replaced` (another
+ *   outcome started another track). `endedAt` and `endReason` (in words) say when and why.
  * - `dayOne`: the US Eastern calendar day that is Day 1 (rule 2). Every
  *   calendar day counts, Sundays too.
  * - `stepIndex`: the step that is open now (0 = the first).
@@ -1418,7 +1421,7 @@ export const tasks = pgTable(
  * - `startedById`: who logged the outcome that started it (null for JustCall
  *   without a known agent).
  */
-export const LEAD_TRACK_KINDS = ["no_answer", "callback", "email", "nurture"] as const;
+export const LEAD_TRACK_KINDS = ["no_answer", "callback", "email", "nurture", "meeting", "missed_meeting"] as const;
 export const LEAD_TRACK_STATUSES = ["active", "finished", "stopped", "replaced"] as const;
 
 export const leadTracks = pgTable(
@@ -1442,7 +1445,7 @@ export const leadTracks = pgTable(
   (table) => [
     uniqueIndex("lead_tracks_one_active").on(table.leadId).where(sql`${table.status} = 'active'`),
     index("lead_tracks_lead_idx").on(table.leadId, table.createdAt),
-    check("lead_tracks_kind_known", sql`${table.kind} IN ('no_answer', 'callback', 'email', 'nurture')`),
+    check("lead_tracks_kind_known", sql`${table.kind} IN ('no_answer', 'callback', 'email', 'nurture', 'meeting', 'missed_meeting')`),
     check("lead_tracks_status_known", sql`${table.status} IN ('active', 'finished', 'stopped', 'replaced')`),
     check("lead_tracks_variant_known", sql`${table.variant} IS NULL OR ${table.variant} = 'after_not_interested'`),
     check("lead_tracks_step_index", sql`${table.stepIndex} >= 0`),

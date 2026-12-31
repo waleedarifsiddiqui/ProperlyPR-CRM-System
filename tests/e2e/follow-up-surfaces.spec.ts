@@ -261,7 +261,8 @@ test("Settings: an admin edits a follow-up template beside its placeholders and 
   await signInAsAdmin(page);
   await page.goto("/settings");
   const card = page.locator("[data-follow-up-templates]");
-  await expect(card.locator("[data-template]")).toHaveCount(5);
+  // Unit 3.7c added track 2's five to the first five.
+  await expect(card.locator("[data-template]")).toHaveCount(10);
   const template = card.locator(`[data-template="${key}"]`);
   await template.locator("summary").click();
   const form = template.getByRole("form");

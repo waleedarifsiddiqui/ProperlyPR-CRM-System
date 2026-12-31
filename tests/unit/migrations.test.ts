@@ -510,6 +510,65 @@ describe("migrations on a fresh PGlite database", () => {
     }
   });
 
+  it("0033 (unit 3.7c) applies on a database with a running track and an edited template: both kept, track 2's kinds and templates added", async () => {
+    const journal = JSON.parse(readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const tags = journal.entries.map((e) => e.tag);
+    expect(tags).toContain("0033_meeting_tracks");
+    const run = async (client: PGlite, tag: string) => {
+      const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
+      for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
+    };
+    const client = new PGlite();
+    const ORG = "00000000-0000-4000-8000-0000000000d8";
+    const LEAD = "00000000-0000-4000-8000-0000000000e8";
+    const TRACK = "00000000-0000-4000-8000-0000000000b8";
+    try {
+      for (const tag of tags.slice(0, tags.indexOf("0033_meeting_tracks"))) await run(client, tag);
+      // Before 0033 a Meeting booked track can't be stored.
+      await client.exec(`
+        insert into organizations (id, name) values ('${ORG}', 'Org 33');
+        insert into leads (id, organization_id, status) values ('${LEAD}', '${ORG}', 'no_answer');
+        insert into lead_tracks (id, lead_id, kind, day_one) values ('${TRACK}', '${LEAD}', 'no_answer', '2026-12-30');
+        insert into email_templates (key, subject, body) values ('follow_up.meeting.invite', 'Edited by hand', 'Kept as it is');
+      `);
+      await expect(client.exec(`insert into lead_tracks (lead_id, kind, day_one, status) values ('${LEAD}', 'meeting', '2026-12-30', 'stopped')`)).rejects.toThrow();
+      await run(client, "0033_meeting_tracks");
+      // The running track is kept; track 2's kinds are allowed, nothing else.
+      expect((await client.query<{ kind: string; status: string }>(`select kind, status from lead_tracks where id = '${TRACK}'`)).rows).toEqual([
+        { kind: "no_answer", status: "active" },
+      ]);
+      await client.exec(`insert into lead_tracks (lead_id, kind, day_one, status) values ('${LEAD}', 'meeting', '2026-12-30', 'stopped')`);
+      await client.exec(`insert into lead_tracks (lead_id, kind, day_one, status) values ('${LEAD}', 'missed_meeting', '2026-12-30', 'finished')`);
+      await expect(client.exec(`insert into lead_tracks (lead_id, kind, day_one, status) values ('${LEAD}', 'proposal', '2026-12-30', 'stopped')`)).rejects.toThrow();
+      // Ten templates now; one that was already there is left as it was.
+      const keys = (await client.query<{ key: string }>(`select key from email_templates order by key`)).rows.map((r) => r.key);
+      expect(keys).toEqual([
+        "follow_up.email_requested.again",
+        "follow_up.email_requested.first",
+        "follow_up.meeting.confirm",
+        "follow_up.meeting.invite",
+        "follow_up.meeting.link",
+        "follow_up.missed_meeting.day3",
+        "follow_up.missed_meeting.new_times",
+        "follow_up.nurture.30",
+        "follow_up.nurture.60",
+        "follow_up.nurture.90",
+      ]);
+      expect((await client.query<{ subject: string }>(`select subject from email_templates where key = 'follow_up.meeting.invite'`)).rows[0].subject).toBe(
+        "Edited by hand",
+      );
+      // AI drafts still only take rule 9a's five keys (0032's check): a track 2 key can't be stored as a draft.
+      await client.exec(`insert into ai_email_drafts (lead_id, template_key, generation) values ('${LEAD}', 'follow_up.nurture.30', 1)`);
+      await expect(
+        client.exec(`insert into ai_email_drafts (lead_id, template_key, generation) values ('${LEAD}', 'follow_up.meeting.invite', 1)`),
+      ).rejects.toThrow();
+    } finally {
+      await client.close();
+    }
+  });
+
   it("rejects a role or status outside the allowed values", async () => {
     await expect(
       db().execute(sql`insert into users (email, role) values ('x1@properlypr.com', 'owner')`),

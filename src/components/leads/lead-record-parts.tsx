@@ -51,6 +51,11 @@ function taskRowLead(lead: TaskRowLead) {
   return { mailingAddress: lead.mailingAddress ?? null, phone: lead.phone ?? null, canAddTask: lead.canAddTask };
 }
 
+/** The statuses logged with a time: Callback requested (unit 3.7a-1) and Meeting booked, the meeting's (unit 3.7c). */
+function asksForAgreedTime(status: LeadStatus | ""): boolean {
+  return status === "callback_requested" || status === "meeting_booked";
+}
+
 /**
  * The status select. Changes save at once (with a toast and Undo); the select
  * shows the new status while saving and rolls back if the change is refused.
@@ -104,8 +109,9 @@ export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onCha
           disabled={!lead.canEdit || panel !== "none"}
           onChange={(event) => {
             const to = event.target.value as LeadStatus;
-            if (to === "callback_requested") {
-              // Callback requested carries the agreed time (done rule follow-up.md 8): ask for it with the note.
+            if (asksForAgreedTime(to)) {
+              // Callback requested carries the agreed time (done rule follow-up.md 8), Meeting booked the
+              // meeting time (unit 3.7c, rule 10): ask for it with the note.
               setPreset(to);
               setPanel("note");
               return;
@@ -193,10 +199,12 @@ function StatusWithNoteForm({
   // Unit 3.1a: "Also add a task", saved with the change in one request.
   const [task, setTask] = useState<TaskFormValues | null>(null);
   const [taskField, setTaskField] = useState<TaskField | null>(null);
-  // Unit 3.7a-1: Callback requested carries the agreed time (Eastern, like the work fields' Agreed time).
+  // Unit 3.7a-1: Callback requested carries the agreed time (Eastern, like the work fields' Agreed time);
+  // unit 3.7c: Meeting booked carries the meeting time the same way.
   const [agreed, setAgreed] = useState("");
   const zone = useLeadZone({ mailingAddress: lead.mailingAddress ?? null, phone: lead.phone ?? null });
-  const asksForTime = to === "callback_requested";
+  const asksForTime = asksForAgreedTime(to);
+  const isMeeting = to === "meeting_booked";
   // An outcome that matters to the follow-up may be logged again with the status it has ("No answer (again)").
   const choices = PIPELINE_ORDER.filter((s) => s !== current || REPEATABLE_OUTCOMES.has(s));
   const hint = to ? followUpHint(to) : null;
@@ -208,7 +216,7 @@ function StatusWithNoteForm({
       return;
     }
     if (asksForTime && !agreed.trim()) {
-      setProblem("Enter the time you agreed to call back (US Eastern).");
+      setProblem(isMeeting ? "Enter the meeting time (US Eastern)." : "Enter the time you agreed to call back (US Eastern).");
       return;
     }
     if (to === current && !note.trim()) {
@@ -264,7 +272,7 @@ function StatusWithNoteForm({
       {asksForTime ? (
         <div>
           <label htmlFor={`${id}-agreed`} className="text-sm font-semibold">
-            Agreed time (ET)
+            {isMeeting ? "Meeting time (ET)" : "Agreed time (ET)"}
           </label>
           <input
             id={`${id}-agreed`}
@@ -276,7 +284,9 @@ function StatusWithNoteForm({
             className="mt-1 block min-h-11 w-full min-w-0 rounded-chip border border-ruling bg-sheet px-3 text-base"
           />
           <p id={`${id}-agreed-hint`} className="mt-1 text-xs text-copy">
-            When they asked us to call back. Enter it in US Eastern time (ET), wherever you are.
+            {isMeeting
+              ? "When the meeting is; it's saved as the lead's agreed time. Enter it in US Eastern time (ET), wherever you are."
+              : "When they asked us to call back. Enter it in US Eastern time (ET), wherever you are."}
           </p>
           <AgreedPreview id={`${id}-agreed-preview`} value={agreed} zone={zone} />
         </div>

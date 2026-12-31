@@ -47,7 +47,8 @@ async function run<T>(work: () => Promise<T>): Promise<ActionResult<T>> {
 
 /**
  * `task`: unit 3.1a's "Also add a task", saved in the same transaction (or nothing is).
- * `agreedTime`: unit 3.7a-1, the time agreed with Callback requested (Eastern "YYYY-MM-DDTHH:mm").
+ * `agreedTime`: unit 3.7a-1, the time agreed with Callback requested (Eastern "YYYY-MM-DDTHH:mm");
+ * unit 3.7c, the meeting time with Meeting booked.
  * Returns the lead and whether the follow-up changed (unit 3.7a-1: then the toast offers no Undo).
  */
 export async function changeStatusAction(

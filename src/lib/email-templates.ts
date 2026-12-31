@@ -16,7 +16,8 @@ import { EASTERN, formatTimeIn } from "./time";
  * key with no row (a database wiped by hand) falls back to them.
  *
  * Placeholders are `{first_name}`, `{organization}`, `{rep_name}`,
- * `{rep_phone}` and `{agreed_time}`. The compose panel fills them from the
+ * `{rep_phone}`, `{agreed_time}` and (unit 3.7c) `{meeting_link}`, which
+ * the CRM never fills: the rep pastes the link. The compose panel fills them from the
  * lead and the person writing; a value the CRM doesn't have is left in the
  * text as it is (`{rep_phone}`), named above the message, and the step's
  * Send waits until it is replaced. Nothing is guessed.
@@ -28,6 +29,12 @@ export const FOLLOW_UP_TEMPLATE_KEYS = [
   "follow_up.nurture.30",
   "follow_up.nurture.60",
   "follow_up.nurture.90",
+  // Unit 3.7c (done rule follow-up.md 10): track 2's emails. Templates only: no AI draft (rule 9a names five emails).
+  "follow_up.meeting.invite",
+  "follow_up.meeting.confirm",
+  "follow_up.meeting.link",
+  "follow_up.missed_meeting.new_times",
+  "follow_up.missed_meeting.day3",
 ] as const;
 export type FollowUpTemplateKey = (typeof FOLLOW_UP_TEMPLATE_KEYS)[number];
 
@@ -63,11 +70,32 @@ export const FOLLOW_UP_TEMPLATE_INFO: Record<FollowUpTemplateKey, { name: string
     usedFor:
       "Nurture follow-up: “Call and email, every 90 days”, and after Not interested: “First check-in after 90 days” and every 90 days after.",
   },
+  "follow_up.meeting.invite": {
+    name: "Meeting booked: the email with the invite",
+    usedFor: "Meeting booked follow-up: “Invite and email within 15 min”. The rep sends the calendar invite from their own calendar.",
+  },
+  "follow_up.meeting.confirm": {
+    name: "Meeting booked: confirm, the day before",
+    usedFor: "Meeting booked follow-up: “Email to confirm, the day before”.",
+  },
+  "follow_up.meeting.link": {
+    name: "Meeting booked: the link, the morning of",
+    usedFor: "Meeting booked follow-up: “Call, then email the link, the morning of”.",
+  },
+  "follow_up.missed_meeting.new_times": {
+    name: "Missed meeting: new times",
+    usedFor: "Missed meeting follow-up: “Email new times after 15 min”.",
+  },
+  "follow_up.missed_meeting.day3": {
+    name: "Missed meeting: Day 3 email",
+    usedFor: "Missed meeting follow-up: “Day 3 email”.",
+  },
 };
 
 /**
- * The templates as they ship (migration 0029 inserts exactly these;
- * tests/unit/follow-up-surfaces.test.ts checks the two agree). Plain text, as
+ * The templates as they ship (migration 0029 inserts exactly the first five,
+ * migration 0033 track 2's five; tests/unit/follow-up-surfaces.test.ts and
+ * follow-up-meeting.test.ts check they agree). Plain text, as
  * the compose panel sends it.
  */
 export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateText> = {
@@ -143,11 +171,88 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
       "ProperlyPR",
     ].join("\n"),
   },
+  // Unit 3.7c: migration 0033 inserts these five.
+  "follow_up.meeting.invite": {
+    subject: "Our meeting: {agreed_time}",
+    body: [
+      "Hi {first_name},",
+      "",
+      "Thank you for your time today. As agreed, we'll meet on {agreed_time}. I've sent you a calendar invite with the details.",
+      "",
+      "In the meeting we'll talk about what {organization} wants to achieve and how we can help get your story in front of the right press.",
+      "",
+      "If the time stops working for you, just reply and we'll find another. You can also call me on {rep_phone}.",
+      "",
+      "Best,",
+      "{rep_name}",
+      "ProperlyPR",
+    ].join("\n"),
+  },
+  "follow_up.meeting.confirm": {
+    subject: "Confirming our meeting: {agreed_time}",
+    body: [
+      "Hi {first_name},",
+      "",
+      "A quick note to confirm our meeting on {agreed_time}. The calendar invite has the details.",
+      "",
+      "If anything has changed, reply here or call me on {rep_phone} and we'll find a new time.",
+      "",
+      "Looking forward to it,",
+      "{rep_name}",
+      "ProperlyPR",
+    ].join("\n"),
+  },
+  "follow_up.meeting.link": {
+    subject: "The link for our meeting today",
+    body: [
+      "Hi {first_name},",
+      "",
+      "Looking forward to our meeting today, {agreed_time}. Here is the link to join:",
+      "",
+      "{meeting_link}",
+      "",
+      "If you need to reach me before then, call me on {rep_phone}.",
+      "",
+      "Best,",
+      "{rep_name}",
+      "ProperlyPR",
+    ].join("\n"),
+  },
+  "follow_up.missed_meeting.new_times": {
+    subject: "Finding a new time for our meeting",
+    body: [
+      "Hi {first_name},",
+      "",
+      "Sorry we missed each other for our meeting. I know things come up.",
+      "",
+      "I'd still like to talk about getting {organization} in front of the right press. Could you reply with a day and time that work for you this week or next? I'll send a new invite.",
+      "",
+      "You can also call me on {rep_phone}.",
+      "",
+      "Best,",
+      "{rep_name}",
+      "ProperlyPR",
+    ].join("\n"),
+  },
+  "follow_up.missed_meeting.day3": {
+    subject: "Following up on our meeting",
+    body: [
+      "Hi {first_name},",
+      "",
+      "I wanted to follow up on the meeting we missed. If a conversation about press coverage for {organization} is still of interest, I'd be glad to find a time that suits you; just reply with what works, or call me on {rep_phone}.",
+      "",
+      "If now isn't the right time, that's fine too. Let me know and I'll check back later.",
+      "",
+      "Best,",
+      "{rep_name}",
+      "ProperlyPR",
+    ].join("\n"),
+  },
 };
 
 // --- Placeholders -------------------------------------------------------------------
 
-export const PLACEHOLDER_NAMES = ["first_name", "organization", "rep_name", "rep_phone", "agreed_time"] as const;
+export const PLACEHOLDER_NAMES = ["first_name", "organization", "rep_name", "rep_phone", "agreed_time", "meeting_link"] as const;
 export type PlaceholderName = (typeof PLACEHOLDER_NAMES)[number];
 
 /** What each placeholder becomes, for the list beside Settings' editor and the compose panel's warning. */
@@ -179,8 +284,16 @@ export const PLACEHOLDERS: Record<PlaceholderName, { token: string; label: strin
   agreed_time: {
     token: "{agreed_time}",
     label: "Agreed time",
-    source: "The lead's agreed time, in the lead's own time zone (Eastern when it isn't known).",
+    source: "The lead's agreed time (the call-back or meeting time), in the lead's own time zone (Eastern when it isn't known).",
     missing: "the lead has no agreed time",
+  },
+  // Unit 3.7c: the CRM never has the meeting's link (the rep's calendar makes it), so this always
+  // stays in the text and the step's Send waits until the rep pastes the link in its place.
+  meeting_link: {
+    token: "{meeting_link}",
+    label: "Meeting link",
+    source: "Never filled in by the CRM: the rep pastes the link from their calendar invite, and Send waits until they do.",
+    missing: "the CRM doesn't have the meeting's link: paste it from your calendar invite",
   },
 };
 
@@ -264,6 +377,7 @@ export function templateValues(input: {
     rep_name: input.repName?.trim() || null,
     rep_phone: input.repPhone ? formatPhone(input.repPhone) : null,
     agreed_time: input.agreedTime ? formatAgreedForEmail(input.agreedTime, input.zone) : null,
+    meeting_link: null,
   };
 }
 

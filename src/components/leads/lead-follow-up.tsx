@@ -6,7 +6,7 @@ import type { LeadZone } from "@/lib/lead-zone";
 import { formatPkt, isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
 import { formatLongDate } from "@/lib/time";
 import { EmailButton } from "@/components/email/email-button";
-import { PktDueTime, useLeadZone } from "@/components/time/two-zone";
+import { PktDueTime, TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
 import { CallButton } from "./click-to-call";
 import { OverdueChip, type TaskLead } from "./lead-tasks";
@@ -24,7 +24,9 @@ import { StatusLamp, StatusTag } from "./status";
  *   and, for an email step, "Email from template" for its owner and admins),
  *   the ones to come (their day), and how the track ends, down to the status
  *   the lead moves to. Nurture never ends, so it shows the open check-in and
- *   the next one, and counts the earlier ones.
+ *   the next one, and counts the earlier ones. Unit 3.7c: the Meeting booked
+ *   track shows the meeting time (the lead's agreed time, in the lead's time
+ *   and the viewer's), or says plainly that none is saved.
  * - No track running: "No follow-up running; log an outcome to start one",
  *   and how the last track ended, if there was one (`lead_tracks`).
  *
@@ -37,6 +39,8 @@ type FollowUpLead = TaskLead & { followUp: FollowUpView; canEdit?: boolean };
 export function LeadFollowUp({ lead, heading }: { lead: FollowUpLead; heading: React.ReactNode }) {
   const view = lead.followUp;
   const zone = useLeadZone(lead);
+  // Unit 3.7c: says when the Meeting booked track's meeting time has passed (null until the browser's clock is read).
+  const now = useNow();
 
   if (view.state !== "active") {
     return (
@@ -72,6 +76,7 @@ export function LeadFollowUp({ lead, heading }: { lead: FollowUpLead; heading: R
   }
 
   const { track } = view;
+  const meetingPassed = track.meetingAt !== null && now !== null && Date.parse(track.meetingAt) <= now;
   return (
     <div data-lead-follow-up="active" data-track-kind={track.kind}>
       <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1">
@@ -80,8 +85,28 @@ export function LeadFollowUp({ lead, heading }: { lead: FollowUpLead; heading: R
           {track.label}
         </span>
       </div>
+      {track.kind === "meeting" ? (
+        // Unit 3.7c: the Meeting booked track goes by the meeting time (the lead's agreed time), not by days.
+        <p
+          className="mt-1 text-[0.9375rem] leading-snug"
+          data-follow-up-meeting={track.meetingAt ? (meetingPassed ? "passed" : "set") : "none"}
+        >
+          {track.meetingAt ? (
+            <>
+              <span className="font-semibold">Meeting: </span>
+              <TwoZoneTime instant={track.meetingAt} zone={zone} withDate />
+              {meetingPassed ? (
+                <span className="font-semibold text-stop"> This time has passed: log how the meeting went.</span>
+              ) : null}
+            </>
+          ) : (
+            <span className="font-semibold text-stop">No meeting time saved: set the lead&apos;s Agreed time (ET) to the meeting time.</span>
+          )}
+        </p>
+      ) : null}
       <p className="text-sm text-copy">
-        Day 1 is {formatLongDate(track.dayOne)} (US Eastern){track.startedByName ? `, started by ${track.startedByName}` : ""}.
+        {track.kind === "meeting" ? "Booked" : "Day 1 is"} {formatLongDate(track.dayOne)} (US Eastern)
+        {track.startedByName ? `, started by ${track.startedByName}` : ""}.
         {track.variantNote ? ` ${track.variantNote}` : ""}
         {view.earlierCheckIns ? ` ${view.earlierCheckIns} ${view.earlierCheckIns === 1 ? "check-in" : "check-ins"} done so far.` : ""}
       </p>

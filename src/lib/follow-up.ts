@@ -1,6 +1,6 @@
 import type { FollowUpTemplateKey } from "./email-templates";
 import type { LeadStatus } from "./status-values";
-import { addDays, easternDate, easternInstant, easternParts, formatLongDate, formatShortDate } from "./time";
+import { addDays, easternDate, easternInstant, easternParts, formatEasternMoment, formatLongDate, formatShortDate } from "./time";
 
 /**
  * The follow-up system's rules (unit 3.7a-1; done rules
@@ -25,6 +25,18 @@ import { addDays, easternDate, easternInstant, easternParts, formatLongDate, for
  * Nurture (rule 4): call and email after 30 days, after 60 days, then every 90
  * days, until they say yes or ask us to stop.
  *
+ * Track 2 (unit 3.7c, rule 10):
+ *  - Meeting booked (the meeting time is the lead's agreed time): invite and
+ *    email within 15 min (the rep makes the calendar invite by hand; the CRM
+ *    sends no invites) → email to confirm, the day before the meeting → call,
+ *    then email the link, the morning of → the meeting itself, held by Hunza.
+ *    The track ends with its last step; the CRM moves the lead nowhere (how
+ *    the meeting went is the rep's to log). A step whose time has already
+ *    passed (a meeting less than a day away) is due at once, never skipped.
+ *  - Missed meeting: call after 5 min → email new times after 15 min → call
+ *    the next day → Day 3 email → Day 7 final call → Nurture. A lead that
+ *    answers (any outcome with a track of its own) leaves it for that track.
+ *
  * Days (rule 2): Day 1 is the US Eastern calendar day the track starts; every
  * calendar day counts, Sundays included (user, 2026-12-30). A step is due at
  * the first default time of day admins set on Settings; a "new time of day"
@@ -32,7 +44,7 @@ import { addDays, easternDate, easternInstant, easternParts, formatLongDate, for
  * before it.
  */
 
-export const TRACK_KINDS = ["no_answer", "callback", "email", "nurture"] as const;
+export const TRACK_KINDS = ["no_answer", "callback", "email", "nurture", "meeting", "missed_meeting"] as const;
 export type TrackKind = (typeof TRACK_KINDS)[number];
 /** A nurture started by Not interested: first check-in after 90 days, then every 90 days. */
 export type TrackVariant = "after_not_interested" | null;
@@ -48,6 +60,8 @@ export const TRACK_LABELS: Record<TrackKind, string> = {
   callback: "Callback requested",
   email: "Email requested",
   nurture: "Nurture",
+  meeting: "Meeting booked",
+  missed_meeting: "Missed meeting",
 };
 
 // --- Outcomes -------------------------------------------------------------------
@@ -57,13 +71,23 @@ export const TRACK_LABELS: Record<TrackKind, string> = {
  *  - `missed`: nobody answered (No answer, Voicemail);
  *  - `callback`, `email`: their tracks;
  *  - `nurture` (the rep logged Nurture: bad timing) and `not_interested`;
+ *  - `meeting`, `missed_meeting` (unit 3.7c): track 2. Meeting booked is a
+ *    yes, so it ends whatever track was running, and starts its own;
  *  - `stop`: "a yes stops everything else", or they asked us to stop, or the
- *    lead is closed (Meeting booked, Interested, Do not call, Closed for now,
- *    Missed meeting: its own track is unit 3.7c's);
+ *    lead is closed (Interested, Do not call, Closed for now);
  *  - `neutral`: no track starts and the current one carries on (New, Not
  *    connected, which a wrong number lands on, Requested more info).
  */
-export type OutcomeClass = "missed" | "callback" | "email" | "nurture" | "not_interested" | "stop" | "neutral";
+export type OutcomeClass =
+  | "missed"
+  | "callback"
+  | "email"
+  | "nurture"
+  | "not_interested"
+  | "meeting"
+  | "missed_meeting"
+  | "stop"
+  | "neutral";
 
 export function outcomeClass(status: LeadStatus): OutcomeClass {
   switch (status) {
@@ -78,11 +102,13 @@ export function outcomeClass(status: LeadStatus): OutcomeClass {
       return "nurture";
     case "not_interested":
       return "not_interested";
-    case "interested":
     case "meeting_booked":
+      return "meeting";
+    case "missed_meeting":
+      return "missed_meeting";
+    case "interested":
     case "do_not_call":
     case "closed_for_now":
-    case "missed_meeting":
       return "stop";
     default:
       return "neutral";
@@ -93,7 +119,10 @@ export function outcomeClass(status: LeadStatus): OutcomeClass {
  * A status that stops the lead's track whatever path sets it (rule 3): a
  * status change by hand with or without a note, the board, a bulk change,
  * JustCall or Instantly. Do not call and Trash stop it too (the engine checks
- * the flag and `deletedAt`).
+ * the flag and `deletedAt`). Unit 3.7c: Meeting booked and Missed meeting
+ * logged as an outcome (with a note, or a JustCall disposition) end the
+ * running track by starting their own instead; set without one (the board's
+ * Move to with no note, a bulk change, Instantly) they only stop it.
  */
 export const TRACK_STOP_STATUSES: ReadonlySet<LeadStatus> = new Set([
   "interested",
@@ -111,6 +140,9 @@ export const REPEATABLE_OUTCOMES: ReadonlySet<LeadStatus> = new Set([
   "email_requested",
   "not_interested",
   "nurture",
+  // Unit 3.7c: Meeting booked again with a new time reschedules; Missed meeting again (the CRM and JustCall).
+  "meeting_booked",
+  "missed_meeting",
 ]);
 
 // --- Steps ----------------------------------------------------------------------
@@ -124,7 +156,15 @@ export type StepTiming =
   /** As soon as it is set ("right after"). */
   | { at: "now" }
   /** On Day `day` (Day 1 = the track's first day), at a default time of day. */
-  | { at: "day"; day: number; slot: "default" | "new" };
+  | { at: "day"; day: number; slot: "default" | "new" }
+  /** Unit 3.7c: this many minutes after the track started (Missed meeting's "After 5 min", "After 15 min"). */
+  | { at: "after_start"; minutes: number }
+  /**
+   * Unit 3.7c: by the meeting (the lead's agreed time): `before`, the day
+   * before it at the first default time of day; `morning`, the meeting's own
+   * day at that time, but no later than an hour before the meeting.
+   */
+  | { at: "meeting"; when: "before" | "morning" };
 
 export type StepAction = "call" | "email" | "call_email";
 
@@ -158,7 +198,11 @@ interface StepBase {
   timing: StepTiming;
   name: string;
   note: string;
+  /** Unit 3.7c: the template of a track 2 step that sends an email (track 1's are chosen in `stepTemplateKey`). */
+  template?: FollowUpTemplateKey;
 }
+
+const SEND_HINT = "Use Email from template: it opens the email filled in from this step's template, to edit and send. Sending it from there completes this step; nothing is sent automatically.";
 
 const TRACK_STEPS: Record<Exclude<TrackKind, "nurture">, readonly StepBase[]> = {
   no_answer: [
@@ -221,7 +265,71 @@ const TRACK_STEPS: Record<Exclude<TrackKind, "nurture">, readonly StepBase[]> = 
       note: `Final call. If it doesn't connect, the lead moves to Nurture. ${LOG_HINT}`,
     },
   ],
+  // Unit 3.7c (rule 10): "Within 15 min: Invite and email" → "Day before: Email to confirm" →
+  // "Morning of: Call, then email the link" → the meeting (Hunza).
+  meeting: [
+    {
+      action: "email",
+      timing: { at: "soon", minutes: 15 },
+      name: "Invite and email within 15 min",
+      note: `They booked a meeting. Create the meeting in your calendar and send them the invite yourself (the CRM doesn't send invites), then email them. ${SEND_HINT}`,
+      template: "follow_up.meeting.invite",
+    },
+    {
+      action: "email",
+      timing: { at: "meeting", when: "before" },
+      name: "Email to confirm, the day before",
+      note: `The meeting is tomorrow. Email them to confirm it. ${SEND_HINT}`,
+      template: "follow_up.meeting.confirm",
+    },
+    {
+      action: "call_email",
+      timing: { at: "meeting", when: "morning" },
+      name: "Call, then email the link, the morning of",
+      note: "The meeting is today. Call to remind them, then email the meeting link (Email from template fills in the email; paste the link from your calendar invite). Sending it from there completes this step, or complete it by hand. Nothing is sent automatically.",
+      template: "follow_up.meeting.link",
+    },
+  ],
+  // Unit 3.7c (rule 10): "After 5 min: Call" → "After 15 min: Email new times" → "Next day: Call" →
+  // "Day 3: Email" → "Day 7: Final call" → Nurture.
+  missed_meeting: [
+    {
+      action: "call",
+      timing: { at: "after_start", minutes: 5 },
+      name: "Call after 5 min",
+      note: `They missed the meeting. Call them. If they answer, log what they said and the follow-up that fits takes over. ${LOG_HINT}`,
+    },
+    {
+      action: "email",
+      timing: { at: "after_start", minutes: 15 },
+      name: "Email new times after 15 min",
+      note: `Email them to find a new time for the meeting. ${SEND_HINT}`,
+      template: "follow_up.missed_meeting.new_times",
+    },
+    {
+      action: "call",
+      timing: { at: "day", day: 2, slot: "default" },
+      name: "Call the next day",
+      note: `Call to find a new time for the meeting. ${LOG_HINT}`,
+    },
+    {
+      action: "email",
+      timing: { at: "day", day: 3, slot: "default" },
+      name: "Day 3 email",
+      note: `Email them once more about a new time. ${SEND_HINT}`,
+      template: "follow_up.missed_meeting.day3",
+    },
+    {
+      action: "call",
+      timing: { at: "day", day: 7, slot: "default" },
+      name: "Day 7 final call",
+      note: `Final call. If it doesn't connect, the lead moves to Nurture. ${LOG_HINT}`,
+    },
+  ],
 };
+
+/** Unit 3.7c: the morning-of step is due no later than this long before the meeting. */
+export const MEETING_MORNING_LEAD_MINUTES = 60;
 
 /**
  * The day (Day 1 = the first) of a nurture step: after 30 days, after 60
@@ -265,6 +373,8 @@ const TASK_TYPE_FOR: Record<StepAction, StepTaskType> = { call: "call_back", ema
  */
 export function stepTemplateKey(kind: TrackKind, variant: TrackVariant, index: number, action: StepAction): FollowUpTemplateKey | null {
   if (action === "call") return null;
+  // Unit 3.7c: track 2's emails name their template on the step.
+  if (kind === "meeting" || kind === "missed_meeting") return TRACK_STEPS[kind][index]?.template ?? null;
   if (kind === "email") return index === 0 ? "follow_up.email_requested.first" : "follow_up.email_requested.again";
   if (kind === "nurture") {
     const day = nurtureDay(variant, index);
@@ -281,7 +391,10 @@ export function trackStep(kind: TrackKind, variant: TrackVariant, index: number)
   return {
     kind,
     index,
-    ...base,
+    action: base.action,
+    timing: base.timing,
+    name: base.name,
+    note: base.note,
     title: `${TRACK_LABELS[kind]}: ${base.name}`,
     taskType: TASK_TYPE_FOR[base.action],
     templateKey: stepTemplateKey(kind, variant, index, base.action),
@@ -296,29 +409,45 @@ export function trackLength(kind: TrackKind): number | null {
 /**
  * Unit 3.7a-2 (done rule 5): when a step is due, in words, for the record's
  * Follow-up panel ("Day 6, Jan 5"; "Right after, if the call before it isn't
- * answered"). `dayOne` is the track's Day 1 (US Eastern).
+ * answered"). `dayOne` is the track's Day 1 (US Eastern). Unit 3.7c:
+ * `meetingAt`, the meeting time (the lead's agreed time) for the Meeting
+ * booked steps.
  */
-export function stepWhenText(step: Pick<TrackStep, "timing">, dayOne: string): string {
+export function stepWhenText(step: Pick<TrackStep, "timing">, dayOne: string, { meetingAt = null }: { meetingAt?: Date | string | null } = {}): string {
   const { timing } = step;
   if (timing.at === "agreed") return "At the time agreed with them";
   if (timing.at === "soon") return `Within ${timing.minutes} minutes`;
   if (timing.at === "now") return "Right after the call before it, if that call isn't answered";
+  if (timing.at === "after_start") return `${timing.minutes} minutes after it was logged`;
+  if (timing.at === "meeting") {
+    const words = timing.when === "before" ? "The day before the meeting" : "The morning of the meeting";
+    if (!meetingAt) return `${words} (no meeting time saved yet)`;
+    const day = easternDate(new Date(meetingAt));
+    return `${words}, ${formatShortDate(timing.when === "before" ? addDays(day, -1) : day)}`;
+  }
   return `Day ${timing.day}, ${formatShortDate(addDays(dayOne, timing.day - 1))}${timing.slot === "new" ? ", at a new time of day" : ""}`;
 }
 
 /** Unit 3.7a-2 (done rule 5): how the track ends, for the Follow-up panel. */
 export function trackEndText(kind: TrackKind): string {
   if (kind === "no_answer") return "If the last call isn't answered either, the lead moves to Closed for now.";
-  if (kind === "callback" || kind === "email") {
-    return "If the last call doesn't connect, the lead moves to Nurture: call and email after 30 days, after 60 days, then every 90 days.";
+  if (kind === "callback" || kind === "email" || kind === "missed_meeting") {
+    return `If the ${kind === "missed_meeting" ? "final" : "last"} call doesn't connect, the lead moves to Nurture: call and email after 30 days, after 60 days, then every 90 days.`;
+  }
+  if (kind === "meeting") {
+    return "The meeting itself, held by Hunza. Afterwards, log how it went (Interested, Missed meeting or another outcome): the CRM doesn't move the lead by itself.";
   }
   return "Then every 90 days, until they say yes or ask us to stop.";
 }
 
-/** Where the lead goes when the track's last step is done (rule 3); null for nurture, which goes on. */
+/**
+ * Where the lead goes when the track's last step is done (rule 3); null for
+ * nurture, which goes on, and for Meeting booked (unit 3.7c), after which
+ * the rep logs how the meeting went.
+ */
 export function trackEndStatus(kind: TrackKind): LeadStatus | null {
   if (kind === "no_answer") return "closed_for_now";
-  if (kind === "callback" || kind === "email") return "nurture";
+  if (kind === "callback" || kind === "email" || kind === "missed_meeting") return "nurture";
   return null;
 }
 
@@ -335,6 +464,10 @@ export function trackForOutcome(status: LeadStatus): { kind: TrackKind; variant:
       return { kind: "nurture", variant: null };
     case "not_interested":
       return { kind: "nurture", variant: "after_not_interested" };
+    case "meeting":
+      return { kind: "meeting", variant: null };
+    case "missed_meeting":
+      return { kind: "missed_meeting", variant: null };
     default:
       return null;
   }
@@ -383,27 +516,50 @@ export interface DueContext {
   times: FollowUpTimes;
   /** The latest call on the track (for "new time of day"). */
   lastAttemptAt: Date | null;
-  /** The lead's agreed time (for the callback's first step). */
+  /** The lead's agreed time (for the callback's first step; unit 3.7c: the meeting time). */
   agreedTime: Date | null;
   /** When the step is being set. */
   now: Date;
+  /** Unit 3.7c: when the track started (for "After 15 min"); `now` when not given. */
+  startedAt?: Date | null;
+}
+
+/** Unit 3.7c: the lead's agreed time as the meeting's, when it is still ahead; else null. */
+export function meetingAhead(ctx: Pick<DueContext, "agreedTime" | "now">): Date | null {
+  return ctx.agreedTime && ctx.agreedTime.getTime() > ctx.now.getTime() ? ctx.agreedTime : null;
 }
 
 /**
  * When a step is due. A day step whose time has already passed (a step set
  * late, after the day it belonged to) is due now rather than in the past; an
- * agreed time that is missing or past is due now too.
+ * agreed time that is missing or past is due now too. Unit 3.7c: the same
+ * for track 2, so a meeting less than a day away has its day-before (and
+ * perhaps its morning-of) step due at once rather than skipped; with no
+ * meeting time ahead, the meeting's steps are due now and their note says so.
  */
 export function stepDueAt(step: Pick<TrackStep, "timing">, ctx: DueContext): Date {
   const { timing } = step;
+  const notPast = (due: Date) => (due.getTime() < ctx.now.getTime() ? ctx.now : due);
   if (timing.at === "agreed") {
     return ctx.agreedTime && ctx.agreedTime.getTime() > ctx.now.getTime() ? ctx.agreedTime : ctx.now;
   }
   if (timing.at === "soon") return new Date(ctx.now.getTime() + timing.minutes * 60_000);
   if (timing.at === "now") return ctx.now;
+  if (timing.at === "after_start") return notPast(new Date((ctx.startedAt ?? ctx.now).getTime() + timing.minutes * 60_000));
+  const first = ctx.times.firstSlotMinutes;
+  if (timing.at === "meeting") {
+    const meeting = meetingAhead(ctx);
+    if (!meeting) return ctx.now;
+    const meetingDay = easternDate(meeting);
+    const day = timing.when === "before" ? addDays(meetingDay, -1) : meetingDay;
+    let due = easternInstant(day, Math.floor(first / 60), first % 60);
+    // An early meeting: the morning call still comes before it.
+    const latest = meeting.getTime() - MEETING_MORNING_LEAD_MINUTES * 60_000;
+    if (timing.when === "morning" && due.getTime() > latest) due = new Date(latest);
+    return notPast(due);
+  }
   const minutes = slotMinutes(ctx.times, timing.slot, ctx.lastAttemptAt);
-  const due = easternInstant(addDays(ctx.dayOne, timing.day - 1), Math.floor(minutes / 60), minutes % 60);
-  return due.getTime() < ctx.now.getTime() ? ctx.now : due;
+  return notPast(easternInstant(addDays(ctx.dayOne, timing.day - 1), Math.floor(minutes / 60), minutes % 60));
 }
 
 /**
@@ -441,7 +597,16 @@ export type TrackDecision =
 
 /**
  * What an outcome logged at `at` does to the lead's track (rules 1 and 3):
- *  - a yes, do not call, Closed for now or Missed meeting stops it;
+ *  - a yes (Interested), do not call or Closed for now stops it;
+ *  - unit 3.7c: Meeting booked starts its track, replacing the active one
+ *    (it is a yes, so whatever ran ends); on the Meeting booked track, it
+ *    keeps it unless it brings a new meeting time (rescheduled: the track
+ *    starts again). Missed meeting starts its track, replacing the active one
+ *    (the Meeting booked track included); logged again while its first step
+ *    is open (the CRM and JustCall), it keeps it. A lead that answers during
+ *    the Missed meeting track returns to an active track: Callback requested,
+ *    Email requested, Meeting booked, Not interested, Nurture start theirs
+ *    and Interested stops it, as below;
  *  - Callback requested and Email requested start their tracks, replacing the
  *    active one (the same kind starts again: a new agreed time, a new email).
  *    The same outcome logged twice for one call (in the CRM and as the JustCall
@@ -451,7 +616,9 @@ export type TrackDecision =
  *  - a missed call (No answer, Voicemail) is the open step's outcome when the
  *    step is a call and its day has come: the next step follows. Before the
  *    step's day (a second try on Day 1) it changes nothing. With no track, it
- *    starts the No answer track;
+ *    starts the No answer track. Unit 3.7c: on the Meeting booked track it
+ *    changes nothing (the meeting stands; its steps are done by sending
+ *    their emails or completing them);
  *  - Not interested and Nurture start the nurture track, or, on it, count as
  *    the open check-in when its day has come. Not interested on the 30/60-day
  *    cadence moves the lead to the 90-day one (a new nurture track);
@@ -469,8 +636,18 @@ export function decideOutcome(
   if (cls === "neutral") return { type: "none" };
   if (cls === "stop") return state ? { type: "stop" } : { type: "none" };
   const stepDayHasCome = !state?.stepDueAt || easternDate(at) >= easternDate(state.stepDueAt);
+  if (cls === "meeting") {
+    if (state?.kind === "meeting" && !newAgreedTime) return { type: "keep" };
+    return { type: "start", kind: "meeting", variant: null };
+  }
+  if (cls === "missed_meeting") {
+    if (state?.kind === "missed_meeting" && state.stepIndex === 0) return { type: "keep" };
+    return { type: "start", kind: "missed_meeting", variant: null };
+  }
   if (cls === "missed") {
     if (!state) return { type: "start", kind: "no_answer", variant: null };
+    // Unit 3.7c: an unanswered call doesn't move the Meeting booked track on; the meeting stands.
+    if (state.kind === "meeting") return { type: "keep" };
     const step = trackStep(state.kind, state.variant, state.stepIndex);
     // An email step is done by sending the email, not by a call.
     if (step?.action === "email") return { type: "keep" };
@@ -577,6 +754,10 @@ export function followUpHint(status: LeadStatus): string | null {
       return "With a note, this moves the lead to Nurture, with a first check-in after 90 days.";
     case "nurture":
       return "With a note, this starts Nurture: call and email after 30 days, after 60 days, then every 90 days.";
+    case "meeting":
+      return "With a note, this starts the Meeting booked follow-up: the invite and an email within 15 minutes, an email the day before, then a call and the link the morning of. Without a note it only stops the current follow-up.";
+    case "missed_meeting":
+      return "With a note, this starts the Missed meeting follow-up: a call after 5 minutes, an email with new times after 15, a call the next day, a Day 3 email and a Day 7 final call, then Nurture. Without a note it only stops the current follow-up.";
     case "stop":
       return "This stops the lead's follow-up and cancels its open step.";
     default:
@@ -586,15 +767,24 @@ export function followUpHint(status: LeadStatus): string | null {
 
 // --- Timeline -------------------------------------------------------------------
 
-/** The task's note for a step: what to do, plus a line when the callback has no agreed time to go by. */
+/**
+ * The task's note for a step: what to do, plus a line when the callback has
+ * no agreed time to go by, or (unit 3.7c) the meeting has no time ahead.
+ */
 export function stepNote(step: TrackStep, ctx: Pick<DueContext, "agreedTime" | "now">): string {
   if (step.timing.at === "agreed" && !(ctx.agreedTime && ctx.agreedTime.getTime() > ctx.now.getTime())) {
     return `${step.note} No agreed time ahead was saved with this outcome, so it's due now: agree a time with them and edit this step's due time, or set the lead's agreed time.`;
   }
+  if (step.kind === "meeting" && !meetingAhead(ctx)) {
+    return `${step.note} No meeting time ahead is saved on the lead${step.timing.at === "meeting" ? ", so this step is due now" : ""}: set the lead's Agreed time (ET) to the meeting time, so the emails and the next steps use it.`;
+  }
   return step.note;
 }
 
-/** "No answer follow-up started. Day 1 is Dec 31, 2026." */
-export function trackStartedLine(kind: TrackKind, dayOne: string): string {
+/** "No answer follow-up started. Day 1 is Dec 31, 2026." Unit 3.7c: the Meeting booked track names the meeting time. */
+export function trackStartedLine(kind: TrackKind, dayOne: string, { meetingAt = null }: { meetingAt?: Date | null } = {}): string {
+  if (kind === "meeting") {
+    return `${TRACK_LABELS[kind]} follow-up started. ${meetingAt ? `The meeting is ${formatEasternMoment(meetingAt)}.` : "No meeting time is saved yet."}`;
+  }
   return `${TRACK_LABELS[kind]} follow-up started. Day 1 is ${formatLongDate(dayOne)}.`;
 }

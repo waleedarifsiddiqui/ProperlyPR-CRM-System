@@ -4,6 +4,7 @@ import { followUpSettings, leadStatusHistory, leadTracks, leads, tasks } from "@
 import {
   decideOutcome,
   DEFAULT_FOLLOW_UP_TIMES,
+  meetingAhead,
   missedCallAlreadyCounted,
   parseFollowUpTimes,
   stepDueAt,
@@ -12,6 +13,7 @@ import {
   TRACK_STOP_STATUSES,
   trackDayOne,
   trackEndStatus,
+  trackForOutcome,
   trackStartedLine,
   trackStep,
   type FollowUpTimes,
@@ -38,9 +40,10 @@ import type { Tx } from "./leads";
  *  - `followUpAfterChangeInTx`, from `applyLeadChangeInTx` (leads.ts), the one
  *    path every lead change takes: a logged outcome (a status change with a
  *    note, or a JustCall disposition; the caller passes `outcome`) starts,
- *    advances or replaces the track; a yes, do not call, Closed for now,
- *    Missed meeting or Trash, by any path, stops it; a new rep takes over the
- *    open step.
+ *    advances or replaces the track; a yes, do not call, Closed for now or
+ *    Trash, by any path, stops it; a new rep takes over the open step. Unit
+ *    3.7c: Meeting booked and Missed meeting logged as an outcome replace the
+ *    track with their own (track 2); set any other way they stop it.
  *  - `followUpStepCompletedInTx` and `followUpStepDeletedInTx`, from
  *    `completeTask` and `deleteTask` (tasks.ts): completing the open step by
  *    hand sets the next one (as if the call went unanswered; an email step is
@@ -51,7 +54,8 @@ import type { Tx } from "./leads";
  * the engine writes on the timeline is its own row by "CRM (automatic)"
  * (`track_started`, `track_step`, `track_ended`, `source` `crm`): it logs
  * nothing on the rep's behalf (rule 6). When a track ends it moves the lead
- * to Nurture or Closed for now itself, in that row (rule 3).
+ * to Nurture or Closed for now itself, in that row (rule 3); the Meeting
+ * booked track moves it nowhere (the rep logs how the meeting went).
  *
  * Nothing here runs on a timer: each step is created when the step before it
  * is logged, so the in-app scheduler (unit 5.4) isn't needed.
@@ -193,8 +197,11 @@ async function createStep(run: Run, lead: LeadRow, track: TrackRow): Promise<Tas
     dayOne: track.dayOne,
     times: run.times,
     lastAttemptAt: track.lastAttemptAt,
+    // Unit 3.7c: also the meeting time, read when each step is set (so a meeting moved by editing the agreed time is followed).
     agreedTime: lead.agreedTime,
     now: run.now,
+    // Unit 3.7c: Missed meeting's "After 15 min" counts from when the track started.
+    startedAt: track.createdAt,
   };
   const ownerId = lead.assignedRepId ?? run.fallbackOwnerId;
   const [task] = await run.tx
@@ -254,7 +261,7 @@ async function startTrack(run: Run, lead: LeadRow, kind: TrackKind, variant: Tra
     "track_started",
     from,
     [
-      trackStartedLine(kind, dayOne),
+      trackStartedLine(kind, dayOne, { meetingAt: meetingAhead({ agreedTime: lead.agreedTime, now: run.now }) }),
       `First step: ${describeTaskForTimeline(step)}.`,
       from !== lead.status ? `Moved to ${statusLabel(lead.status)}.` : null,
     ]
@@ -432,11 +439,18 @@ async function applyOutcome(run: Run, lead: LeadRow, before: LeadRow, outcome: O
   }
 }
 
-/** Why a change stops the track, or null (rule 3). */
-function stopReason(before: LeadRow, after: LeadRow): string | null {
+/**
+ * Why a change stops the track, or null (rule 3). Unit 3.7c: Meeting booked
+ * or Missed meeting logged as an outcome doesn't just stop it: the outcome
+ * starts that status's own track in its place (`applyOutcome`).
+ */
+function stopReason(before: LeadRow, after: LeadRow, outcomeLogged: boolean): string | null {
   if (!before.deletedAt && after.deletedAt) return "the lead was moved to Trash";
   if (!before.doNotCall && after.doNotCall) return "the lead is do not call";
-  if (after.status !== before.status && TRACK_STOP_STATUSES.has(after.status)) return `the lead is now ${statusLabel(after.status)}`;
+  if (after.status !== before.status && TRACK_STOP_STATUSES.has(after.status)) {
+    if (outcomeLogged && trackForOutcome(after.status)) return null;
+    return `the lead is now ${statusLabel(after.status)}`;
+  }
   return null;
 }
 
@@ -458,7 +472,7 @@ export async function followUpAfterChangeInTx(
 ): Promise<FollowUpResult | null> {
   const lead = await leadNow(tx, input.leadId);
   const before = input.before;
-  const stop = stopReason(before, lead);
+  const stop = stopReason(before, lead, Boolean(input.outcome));
   const repChanged = lead.assignedRepId !== before.assignedRepId && lead.assignedRepId !== null;
   if (!stop && !input.outcome && !repChanged) return null;
 

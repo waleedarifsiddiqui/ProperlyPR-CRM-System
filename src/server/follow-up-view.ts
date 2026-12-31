@@ -1,7 +1,7 @@
 import { alias } from "drizzle-orm/pg-core";
 import { asc, desc, eq, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
-import { leadTracks, tasks, users } from "@/db/schema";
+import { leadTracks, leads, tasks, users } from "@/db/schema";
 import {
   stepWhenText,
   TRACK_LABELS,
@@ -49,6 +49,11 @@ export async function loadLeadFollowUp(reader: Reader, viewer: Pick<CurrentUser,
   if (!row) return { state: "none" };
   const track = row.track;
   const variant = track.variant as TrackVariant;
+  // Unit 3.7c: the Meeting booked track goes by the meeting time, the lead's agreed time.
+  const meetingAt =
+    track.kind === "meeting"
+      ? ((await reader.select({ agreedTime: leads.agreedTime }).from(leads).where(eq(leads.id, leadId)).limit(1))[0]?.agreedTime ?? null)
+      : null;
   const summary: FollowUpTrackSummary = {
     id: track.id,
     kind: track.kind,
@@ -57,6 +62,7 @@ export async function loadLeadFollowUp(reader: Reader, viewer: Pick<CurrentUser,
     dayOne: track.dayOne,
     startedAt: track.createdAt.toISOString(),
     startedByName: row.starterEmail ? displayName({ name: row.starterName, email: row.starterEmail }) : null,
+    meetingAt: meetingAt?.toISOString() ?? null,
   };
 
   if (track.status !== "active") {
@@ -103,7 +109,7 @@ export async function loadLeadFollowUp(reader: Reader, viewer: Pick<CurrentUser,
       index,
       name: def.name,
       action: def.action,
-      when: stepWhenText(def, track.dayOne),
+      when: stepWhenText(def, track.dayOne, { meetingAt }),
       state,
       taskId: t && state !== "upcoming" ? t.id : null,
       dueAt: t && state !== "upcoming" ? t.dueAt.toISOString() : null,

@@ -502,6 +502,19 @@ When a call ends with **Email requested** and JustCall's transcript of that call
 
 **What the lines mean.** "couldn't draft … (Anthropic refused the API key (ANTHROPIC_API_KEY))": the key is wrong or revoked; set a new one. "… it will try again in a few minutes": Anthropic was busy or slow; up to three tries. "(Claude declined to write it)" or "(the answer was cut off …)": not tried again for that call; send from the template.
 
+### Follow-up track 2: Meeting booked and Missed meeting (unit 3.7c)
+
+Meeting booked (with the meeting time) and Missed meeting, logged with a note or as a JustCall disposition, now start their own follow-ups instead of only stopping the running one: Meeting booked → invite and email within 15 minutes → confirm the day before → call and email the link the morning of; Missed meeting → call after 5 minutes → email new times after 15 → call the next day → Day 3 email → Day 7 final call → Nurture. Five new email templates; no AI drafts for them; the CRM sends no calendar invites and no email by itself. How it works: `docs/architecture.md`, "Follow-up track 2 (unit 3.7c)". No new variable and nothing new in the background.
+
+**1. Migration.** `drizzle/0033_meeting_tracks.sql`: the `lead_tracks_kind_known` check is dropped and added again allowing `meeting` and `missed_meeting` as well (every existing row already satisfies it), and the five new templates are inserted into `email_templates` (`ON CONFLICT ("key") DO NOTHING`, so running it again changes nothing and never overwrites an admin's edit). No column changes: safe in Railway's pre-deploy step. Rolling back the app is safe until a Meeting booked or Missed meeting track has been started; after that, the old app would not know those rows' kind (roll forward instead).
+
+**2. Check it on localhost or staging** (release flow above):
+
+1. As a rep, on a lead of yours, choose **Meeting booked** in the Status field: "Change status with a note" opens with **Meeting time (ET)**. Enter a time a few days ahead and a note, then save. The Follow-up section shows "Meeting: …" and three steps: "Invite and email within 15 min" due next, then "The day before the meeting, <date>" and "The morning of the meeting, <date>"; "Then: The meeting itself, held by Hunza …".
+2. Press **Email from template**: the invite email is filled with the meeting time in the lead's zone (ET when unknown). Send it: "Email to confirm, the day before" is next.
+3. On another lead, **Change status with a note** → **Missed meeting**: five steps, "Call after 5 min" due. Log **No answer** with a note: "Email new times after 15 min" is due; its **Email from template** opens the "Missed meeting: new times" template. Then log **Callback requested** with a time: the Missed meeting follow-up is replaced by Callback requested.
+4. As an admin, **Settings → Follow-up email templates** lists ten templates, the five new ones last. The morning-of link email has `{meeting_link}`; a rep's Send waits until the link is pasted in its place.
+
 ## Known limits
 
 - Click-to-call (unit 2.6) opens JustCall; it can't tell whether the rep then dialled. "Call started by …" on the timeline means the CRM allowed the call and opened JustCall; the call itself appears on the Calls panel when JustCall's webhook reports it. The phone deep link (`justcall://app/call?number=`) comes from JustCall's team on a public forum, not JustCall's developer docs, and wasn't tried on a real phone.

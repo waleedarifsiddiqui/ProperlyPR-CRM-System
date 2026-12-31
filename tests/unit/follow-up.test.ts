@@ -73,9 +73,12 @@ describe("which outcome starts which track (rule 1)", () => {
     expect(outcomeClass("email_requested")).toBe("email");
     expect(outcomeClass("nurture")).toBe("nurture");
     expect(outcomeClass("not_interested")).toBe("not_interested");
-    for (const s of ["interested", "meeting_booked", "do_not_call", "closed_for_now", "missed_meeting"] as const) {
+    for (const s of ["interested", "do_not_call", "closed_for_now"] as const) {
       expect(outcomeClass(s)).toBe("stop");
     }
+    // Unit 3.7c: track 2 (follow-up-meeting.test.ts).
+    expect(outcomeClass("meeting_booked")).toBe("meeting");
+    expect(outcomeClass("missed_meeting")).toBe("missed_meeting");
     // Wrong number lands on Not connected: no track (rule 1); nor New or Requested more info.
     for (const s of ["new", "not_connected", "requested_more_info"] as const) expect(outcomeClass(s)).toBe("neutral");
     // Every status is classed.
@@ -218,9 +221,11 @@ describe("what an outcome does to the active track (rules 1 and 3)", () => {
   });
 
   it("a yes or a stop ends it; a different outcome replaces it; the same callback starts again", () => {
-    for (const s of ["interested", "meeting_booked", "do_not_call", "closed_for_now", "missed_meeting"] as const) {
+    for (const s of ["interested", "do_not_call", "closed_for_now"] as const) {
       expect(decideOutcome(onNoAnswer("2027-01-07T16:00:00Z"), s, at)).toEqual({ type: "stop" });
     }
+    // Unit 3.7c: Meeting booked and Missed meeting end it by starting their own track (follow-up-meeting.test.ts).
+    expect(decideOutcome(onNoAnswer("2027-01-07T16:00:00Z"), "meeting_booked", at)).toEqual({ type: "start", kind: "meeting", variant: null });
     expect(decideOutcome(onNoAnswer("2027-01-07T16:00:00Z"), "email_requested", at)).toEqual({ type: "start", kind: "email", variant: null });
     expect(decideOutcome({ kind: "callback", variant: null, stepIndex: 1, stepDueAt: at }, "callback_requested", at)).toEqual({
       type: "start",

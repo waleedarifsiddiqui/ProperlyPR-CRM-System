@@ -579,14 +579,22 @@ describe("Add organization from this call", () => {
     const leadId = result.lead.id;
     expect(await storedLead(leadId)).toMatchObject({ phone: number, status: "meeting_booked", assignedRepId: sehar.id });
     const history = await historyOf(leadId);
+    // Unit 3.7c: the disposition is the call's outcome, so the Meeting booked follow-up starts (no meeting time given).
     expect(history.map((r) => r.note)).toEqual([
+      expect.stringMatching(/^Meeting booked follow-up started\. No meeting time is saved yet\. First step: Meeting booked: Invite and email within 15 min/),
       "Assigned to Sehar by their call",
       "JustCall disposition 'Meeting booked' set by Sehar, attached by Sehar.\nCall notes: Thursday 2pm.",
       "Added by Sehar.",
     ]);
     expect(await storedCall(call.id)).toMatchObject({ leadId, matchStatus: "matched", resolution: "new_organization" });
     expect(await storedItem(item.id)).toMatchObject({ resolvedById: sehar.id });
-    expect(events.map((e) => (e as LeadChangeEvent).change.kind)).toEqual(["status_change", "status_change", "assignment"]);
+    // Unit 3.7c: plus the follow-up step's owner being told (a task event).
+    expect(events.filter((e) => e.type === "lead.changed").map((e) => (e as LeadChangeEvent).change.kind)).toEqual([
+      "status_change",
+      "status_change",
+      "assignment",
+    ]);
+    expect(events.some((e) => e.type === "task.changed")).toBe(true);
   });
 
   it("still warns about a possible duplicate first; adding anyway attaches", async () => {
