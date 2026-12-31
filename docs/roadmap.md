@@ -86,6 +86,8 @@ Order: 2.11, then 2.12, 2.13 and 2.14 (the dock, rules `docs/done/dock.md`), one
 
 ## Phase 4: Reporting
 
+Built after phase 5 (user, 2026-12-31: "build 5 before 4", after seeing the Sales inbox placeholder).
+
 | # | Unit | Status |
 | --- | --- | --- |
 | 4.1 | Deal value, expected close date and probability on the lead, so reporting and forecast have numbers to work with | todo; rules `docs/done/reporting.md` (user, 2026-12-31) |
@@ -96,6 +98,8 @@ Order: 2.11, then 2.12, 2.13 and 2.14 (the dock, rules `docs/done/dock.md`), one
 | 4.6 | AI call scoring and coaching (added 2026-12-31 from the gap check; user: "add 1 and 2 3 4"): from each JustCall transcript the CRM (Claude API, as 3.7b) writes a short summary, the objections heard, whether the script's qualifying questions were asked, and the talk/listen ratio; shown on the call to the rep and the admin, and per rep on Sales Analytics; never changes the lead. Rules to be written when briefed | todo (after 4.5) |
 
 ## Phase 5: Messaging
+
+Built before phase 4 (user, 2026-12-31: "build 5 before 4"). Order: 5.1 → 5.2 → 5.5 → 5.6, then 4.1–4.6.
 
 | # | Unit | Status |
 | --- | --- | --- |

@@ -267,3 +267,9 @@ Items that will need the user along the way, none of which stop the rest of the 
 The user: **"i want a guide built for the admins and the sales rep what is the best way to do it?"** Offered an in-app Help page rendered from markdown in the repo (recommended), an editable document, or both; the user: **"in app help page yes"**.
 
 Orchestrator's reading: a new unit 3.12 after 3.11 (end of phase 3, when the rep workflow is complete), with its own rules file `docs/done/help.md` to be written in the user's words once they answer the draft rules shown to them. Not briefed until then.
+
+## Phase 5 before phase 4 (user, 2026-12-31)
+
+Shown the Sales inbox placeholder ("Not built yet") and told it is unit 5.1, still queued after phase 3 and phase 4, the user: **"build 5 before 4"**.
+
+Orchestrator's reading: after phase 3 (3.2b, running → 3.3 → 3.4 → 3.5 → 3.6 → 3.9 → 3.10 → 3.11 → 3.12 Help) the queue is 5.1 Emails due and Sales inbox → 5.2 Email from the lead record (rep's own Gmail) → 5.5 Cadences → 5.6 Meetings, and only then 4.1–4.6 Reporting, then 6.1–6.4. 3.8 SMS stays on hold. The placeholder's "phase 4 … (Messaging)" wording is fixed by 5.1 when it replaces the page. 5.2 and 5.6 still need the Gmail and Calendar scopes on the Google consent screen and Hunza's reconnect of hunza.k@ before they work live; both can be built and tested against fakes first.
