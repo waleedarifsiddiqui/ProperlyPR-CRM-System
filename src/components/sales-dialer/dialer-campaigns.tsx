@@ -21,8 +21,9 @@ import { useWorkspace } from "@/components/workspace/workspace-provider";
  * one campaign's leads. Read only: nothing here adds, removes, calls or
  * changes anything (Add to Sales Dialer and removals stay on the record, the
  * slide-over, the bulk bar and Settings → JustCall). A lead row opens the
- * lead in the slide-over (`openLead`, full screen on a phone) and links to
- * the full record, as the other lists do. Numbers are plain text.
+ * lead in the slide-over (`openLead`, full screen on a phone), as the other
+ * lists do; since Run 4 (R10) rows no longer link to the full record.
+ * Numbers are plain text.
  *
  * A table on wider screens; on phones each row is a card, so nothing scrolls
  * sideways (all-features.md 3).
@@ -193,7 +194,7 @@ function LeadTable({ leads, removed, caption }: { leads: DialerCampaignLead[]; r
 function LeadRow({ lead, removed }: { lead: DialerCampaignLead; removed: boolean }) {
   const { openLead } = useWorkspace();
   return (
-    <tr data-dialer-lead={lead.leadId} className={rowClass}>
+    <tr data-dialer-lead={lead.leadId} data-lead-row={lead.leadId} className={rowClass}>
       <td className={`${cell} pl-3 max-md:col-span-2`} data-cell="organization">
         {lead.inTrash ? (
           <span className="font-semibold break-words">{lead.organizationName}</span>
@@ -215,16 +216,7 @@ function LeadRow({ lead, removed }: { lead: DialerCampaignLead; removed: boolean
           ) : null}
           {lead.inTrash ? <span className="ml-2 align-middle font-semibold">In Trash</span> : null}
         </p>
-        {lead.inTrash ? null : (
-          <Link
-            href={`/organizations/${lead.organizationId}`}
-            prefetch={false}
-            aria-label={`Full record of ${lead.organizationName}`}
-            className="mt-0.5 inline-flex min-h-8 items-center text-sm font-semibold text-copy underline underline-offset-2 hover:text-carbon"
-          >
-            Full record
-          </Link>
-        )}
+        {/* Run 4, R10: the row opens the lead in the slide-over only; no "Full record" link. */}
       </td>
       {/* Plain text: dialing happens in JustCall (done rule 2). */}
       <td className={`${cell} max-md:text-sm tabular-nums`} data-cell="phone">

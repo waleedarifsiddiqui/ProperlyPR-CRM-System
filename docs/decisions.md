@@ -345,3 +345,7 @@ The user: **"dont start run 0 since we have our own system"**. The second walkth
 ## Tests waived for the demo-fix batch (2027-01-01)
 
 The user, asked whether to build without tests to reach a 6 pm deadline, decided: **"no tests at all"**. *Orchestrator's application, open to correction:* from Run 4 on, workers write no new tests, update none and run none; the gate before review is lint, typecheck and build; each R check is reported as "built, not tested" with what the worker saw running the app by hand; the review gate still runs on the diff; existing tests a change breaks are left in place and listed as "tests now out of date" for a later repair unit; the orchestrator's own verification is lint, typecheck and build. Rule 4 of `docs/done/all-features.md` ("has tests") is suspended for this batch, not deleted; 3.7e, 3.23 and 3.24 were built with tests before this decision. The full suite is expected to go red as behaviour changes; restoring it is a unit to queue after the batch.
+
+## Hunza keeps both emails (2027-01-01)
+
+Asked which of the two Hunza Khan accounts (hunza@properlypr.com, hunza.k@properlypr.com) should stay, the user: **"give hunza both emails, so one user two emails"**. One CRM user can have several sign-in emails; the two rows are merged. Unit 3.31, rules `docs/done/user-emails.md`; the JustCall-email and shared-sender matching reading in that file is the orchestrator's, flagged for correction.

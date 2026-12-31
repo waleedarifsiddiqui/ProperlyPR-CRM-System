@@ -44,16 +44,35 @@ import { useWorkspace } from "@/components/workspace/workspace-provider";
  * Everyone's tasks, the organization, Call, Email, Complete, Show all) are
  * unavailable until then, as the shell's Search is.
  */
-export function TodayTasksSection({ data, viewerId }: { data: TodayTasks; viewerId: string }) {
+export function TodayTasksSection({
+  data,
+  viewerId,
+  shownAbove = null,
+}: {
+  data: TodayTasks;
+  viewerId: string;
+  /**
+   * Run 4, R09: the tasks Today's sections above already list (emails to
+   * send, follow-up calls, agreed times). Given, this section lists only the
+   * rest (later tasks and the ones that are neither a call nor an email),
+   * under "Later and other tasks", without its own Mine / Everyone switch
+   * (the page's header has it).
+   */
+  shownAbove?: ReadonlySet<string> | null;
+}) {
   const hydrated = useHydrated();
   const clock = useNow();
   const now = useMemo(() => new Date(clock ?? data.now), [clock, data.now]);
   const [showAll, setShowAll] = useState(false);
   const everyone = data.scope === "everyone";
   const actions = useTaskActions();
+  const rest = useMemo(
+    () => (shownAbove ? data.tasks.filter((t) => !shownAbove.has(t.task.id)) : data.tasks),
+    [data.tasks, shownAbove],
+  );
   // A completed task leaves the list at once; the action's refresh brings the
   // server's list in the same response, and a refusal puts the row back.
-  const [visible, removeTask] = useOptimistic(data.tasks, (list: TodayTask[], id: string) => list.filter((t) => t.task.id !== id));
+  const [visible, removeTask] = useOptimistic(rest, (list: TodayTask[], id: string) => list.filter((t) => t.task.id !== id));
   const all = useMemo(() => groupOpenTasks(visible, now), [visible, now]);
   const owners = useMemo(() => (everyone ? groupByOwner(visible, viewerId) : []), [everyone, visible, viewerId]);
 
@@ -75,7 +94,13 @@ export function TodayTasksSection({ data, viewerId }: { data: TodayTasks; viewer
         <div className="min-w-0">
           <h2 id="today-tasks-title" className="text-lg font-bold wrap-break-word" data-today-tasks-owner={data.owner?.id}>
             {/* Unit 3.2b: filtered to one person (the admin digest opens this). */}
-            {data.owner ? `${data.owner.name}'s tasks` : everyone ? "Everyone's tasks" : "Your tasks"}
+            {shownAbove
+              ? `Later and other tasks${data.owner ? `: ${data.owner.name}` : everyone ? ": everyone" : ""} (${visible.length})`
+              : data.owner
+                ? `${data.owner.name}'s tasks`
+                : everyone
+                  ? "Everyone's tasks"
+                  : "Your tasks"}
           </h2>
           <p className="text-sm text-copy" data-today-tasks-summary>
             {visible.length === 0
@@ -83,7 +108,7 @@ export function TodayTasksSection({ data, viewerId }: { data: TodayTasks; viewer
               : `${summary.join(", ")}. Due times in Pakistan time (PKT), with the lead's time under each.`}
           </p>
         </div>
-        {data.canSeeEveryone ? <ScopeSwitch everyone={everyone} filtered={Boolean(data.owner)} hydrated={hydrated} /> : null}
+        {data.canSeeEveryone && !shownAbove ? <ScopeSwitch everyone={everyone} filtered={Boolean(data.owner)} hydrated={hydrated} /> : null}
       </div>
 
       {visible.length === 0 ? (
@@ -299,7 +324,7 @@ function TodayTaskRow({
 const noSubscribe = () => () => {};
 
 /** False in the server HTML and until this component has hydrated; then true. */
-function useHydrated(): boolean {
+export function useHydrated(): boolean {
   return useSyncExternalStore(
     noSubscribe,
     () => true,

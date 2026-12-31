@@ -72,14 +72,42 @@ export const STATUS_META: Record<LeadStatus, StatusMeta> = {
   closed_for_now: { id: "closed_for_now", label: "Closed for now", group: "closed", colorVar: "--status-closed-for-now" },
 };
 
-/** Pipeline order: the order a lead usually travels, left to right. */
+/**
+ * Statuses nobody can choose any more (unit 3.18 with Run 4's R08, done rule
+ * requested-more-info.md): Requested more info. Migration 0040 moved every
+ * lead on it to Email requested; the enum value stays in the database for
+ * the timeline rows that name it (rule 3), so `STATUS_META` keeps its label.
+ * It is on no list, filter, board column or choice, and the server refuses it.
+ */
+export const RETIRED_STATUSES: ReadonlySet<LeadStatus> = new Set(["requested_more_info"]);
+
+/** Whether a person may choose this status (anything but a retired one). */
+export function isChoosableStatus(value: unknown): value is LeadStatus {
+  return isLeadStatus(value) && !RETIRED_STATUSES.has(value);
+}
+
+/**
+ * Run 4, R08 (done rule second-walkthrough-runs.md): the one row of outcome
+ * buttons on a lead, in this order. One click logs the outcome through the
+ * same server path as every status change (follow-up.md 1a).
+ */
+export const OUTCOME_BUTTONS: readonly LeadStatus[] = [
+  "no_answer",
+  "voicemail",
+  "email_requested",
+  "callback_requested",
+  "meeting_booked",
+  "not_interested",
+  "do_not_call",
+];
+
+/** Pipeline order: the order a lead usually travels, left to right. No retired status. */
 export const PIPELINE_ORDER: readonly LeadStatus[] = [
   "new",
   "no_answer",
   "voicemail",
   "not_connected",
   "interested",
-  "requested_more_info",
   "email_requested",
   "callback_requested",
   "meeting_booked",
@@ -90,7 +118,11 @@ export const PIPELINE_ORDER: readonly LeadStatus[] = [
   "do_not_call",
 ];
 
-export const ALL_STATUSES: readonly LeadStatus[] = LEAD_STATUSES;
+/** Every status that may be chosen (the retired one left out). */
+export const ALL_STATUSES: readonly LeadStatus[] = LEAD_STATUSES.filter((s) => !RETIRED_STATUSES.has(s));
+
+/** R08: the statuses under "More", beside the outcome buttons, in pipeline order. */
+export const MORE_STATUSES: readonly LeadStatus[] = PIPELINE_ORDER.filter((s) => !OUTCOME_BUTTONS.includes(s));
 
 /**
  * Statuses that need no more follow-up calls. Closed for now (unit 3.7a-1,
@@ -109,9 +141,9 @@ export const CLOSED_STATUSES: ReadonlySet<LeadStatus> = new Set(["not_interested
  */
 export const INTERESTED_STATUSES: readonly LeadStatus[] = [
   "interested",
-  "requested_more_info",
+  // Unit 3.18 / R08: Requested more info is retired (its leads are Email requested since migration 0040).
   "email_requested",
-  // Unit 3.7a-1: JustCall's "Callback Requested" used to land on Requested more info (listed here); it
+  // Unit 3.7a-1: JustCall's "Callback Requested" used to land on Requested more info; it
   // keeps its place on the list under its own status. A missed meeting was Meeting booked a moment ago.
   "callback_requested",
   "meeting_booked",
@@ -128,12 +160,14 @@ export function isLeadStatus(value: unknown): value is LeadStatus {
 
 /**
  * Reads a status from its label or id, case-insensitively ("Meeting booked",
- * "meeting_booked"). "No call-back" means Do not call. Returns null otherwise.
+ * "meeting_booked"). "No call-back" means Do not call. Unit 3.18: "Requested
+ * more info" (retired) reads as Email requested. Returns null otherwise.
  */
 export function parseStatus(value: string | null | undefined): LeadStatus | null {
   if (!value) return null;
   const key = value.trim().toLowerCase().replace(/[\s-]+/g, "_");
   if (key === "no_call_back" || key === "no_callback") return "do_not_call";
+  if (key === "requested_more_info") return "email_requested";
   if (isLeadStatus(key)) return key;
   for (const meta of Object.values(STATUS_META)) {
     if (meta.label.toLowerCase() === value.trim().toLowerCase()) return meta.id;

@@ -1,5 +1,5 @@
 {
-  "id": "f0f4cb17-16fa-4a15-82f3-d909aa46b529",
+  "id": "b99f361c-5e87-4811-a507-06f413c99521",
   "prevId": "781a9806-59d1-48a3-89a0-323463395939",
   "version": "7",
   "dialect": "postgresql",
@@ -2725,6 +2725,12 @@
           "notNull": true,
           "default": false
         },
+        "request_key": {
+          "name": "request_key",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2773,6 +2779,28 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "lead_status_history_request_key": {
+          "name": "lead_status_history_request_key",
+          "columns": [
+            {
+              "expression": "lead_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "request_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"lead_status_history\".\"request_key\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -2884,20 +2912,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "shift_days": {
-          "name": "shift_days",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "shift_minutes": {
-          "name": "shift_minutes",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
         },
         "created_at": {
           "name": "created_at",

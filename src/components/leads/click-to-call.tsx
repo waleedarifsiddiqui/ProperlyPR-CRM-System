@@ -8,6 +8,7 @@ import { isHandheld, JUSTCALL_DIALER_WINDOW } from "@/lib/click-to-call";
 import { callLine } from "@/lib/dialer";
 import type { LeadSummary } from "@/lib/lead-types";
 import { useLocalChanges } from "@/components/workspace/live";
+import { keepOpenBehind } from "@/components/workspace/modal";
 import { useToast } from "@/components/workspace/toasts";
 
 /**
@@ -24,8 +25,9 @@ import { useToast } from "@/components/workspace/toasts";
  * A tap asks the server first ("Starting call…"). If it agrees:
  *  - on a computer with the JustCall dock ready (unit 2.6b, signed in to
  *    JustCall in it), the number the server returned goes into the dock's
- *    dialer, which opens. Pressed in the slide-over, the slide-over closes,
- *    since a modal dialog would cover the dock and make it unusable;
+ *    dialer, which opens. Pressed in the slide-over, the slide-over stays
+ *    open behind the dock, no longer modal (Run 4, `keepOpenBehind`), since
+ *    a modal dialog would make the dock unusable;
  *  - on a computer without it (the dock still loading, not signed in, failed
  *    or turned off), JustCall's web dialer opens in a small window, as in
  *    unit 2.6. That window is opened (blank) during the click itself, so
@@ -158,13 +160,10 @@ export function CallButton({
       setStatus({ state: "calling", webDialerUrl, via, windowOpened });
       if (result.data.lead) local.apply(result.data.lead);
       onCalled?.();
-      // A modal slide-over would cover the dock and make it unusable: close it.
-      // (Closing goes back in history; a refresh racing with that would leave
-      // the router on the slide-over's address, so the page isn't refreshed
-      // then: the lead's new copy is already applied above.)
-      const slideOver = via === "dock" ? buttonRef.current?.closest("dialog") : null;
-      if (slideOver) slideOver.close();
-      else router.refresh();
+      // A modal slide-over would cover the dock and make it unusable. Run 4 (walkthrough friction 5): it
+      // no longer closes; it stays open behind the dock, no longer modal, so the rep keeps the lead in view.
+      if (via === "dock") keepOpenBehind(buttonRef.current);
+      router.refresh();
     });
   };
 

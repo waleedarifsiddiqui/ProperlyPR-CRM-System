@@ -41,16 +41,17 @@ import {
   type LeadWorkField,
 } from "@/lib/lead-work";
 import { REPEATABLE_OUTCOMES } from "@/lib/follow-up";
-import { CLOSED_STATUSES, isLeadStatus, PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
+import { CLOSED_STATUSES, isChoosableStatus, isLeadStatus, PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
+import { parseOrganizationEdit } from "@/lib/organization-record";
 import type { LeadStatus } from "@/lib/status-values";
 import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
-import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
+import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange, publishNotificationsChanged } from "./events";
 import { labelActor, notifyLeadsAssignedInTx, personActor, type NotificationActor } from "./notifications";
 import { displayName, loadLeadCampaigns, loadLeadDialerCampaigns, loadSummary, summaryColumns, summaryQuery, toSummary } from "./lead-summary";
 import { canAssignReps, canClaimLead, canEditLead, canEditLeadWork, canUnassignLead, isCallClaimant } from "./lead-access";
-import { hasOpenDncPhoneItem, pauseLeadsSharingPhone, type PausedLead } from "./outreach";
+import { hasOpenDncPhoneItem, pauseLeadsSharingPhone, unsubscribedAddresses, type PausedLead } from "./outreach";
 import { CRM_ACTOR_LABEL, type RemovalReason } from "@/lib/outreach-removals";
 import { kickOutreachRemovals, loadOutreachRemovals, queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import type { ParsedTask, TaskInput } from "@/lib/tasks";
@@ -391,7 +392,67 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
   };
 }
 
-/** Today in US Eastern: agreed times, calls due, overdue follow-ups and the team's changes. */
+/**
+ * Run 4, R09: "Changed today" for an admin's Everyone view on Today (a rep's
+ * Today is their own work only, so it no longer shows the team's changes).
+ * Admins only; a rep gets ForbiddenError.
+ */
+export async function getTodayChanges({ now = new Date() }: Clock = {}): Promise<Pick<TodayData, "today" | "changes">> {
+  const user = await requireUser();
+  if (user.role !== "admin") throw new ForbiddenError();
+  const db = await getDb();
+  const today = easternDate(now);
+  return { today, changes: await loadTodayChanges(db, user, easternInstant(today)) };
+}
+
+async function loadTodayChanges(db: Database, user: CurrentUser, dayStart: Date): Promise<ChangeEntry[]> {
+  const changes = await db
+    .select({
+      id: leadStatusHistory.id,
+      leadId: leadStatusHistory.leadId,
+      organizationName: organizations.name,
+      kind: leadStatusHistory.kind,
+      fromStatus: leadStatusHistory.fromStatus,
+      toStatus: leadStatusHistory.toStatus,
+      note: leadStatusHistory.note,
+      source: leadStatusHistory.source,
+      createdAt: leadStatusHistory.createdAt,
+      actorName: actors.name,
+      actorEmail: actors.email,
+      actorLabel: leadStatusHistory.actorLabel,
+    })
+    .from(leadStatusHistory)
+    .innerJoin(leads, eq(leadStatusHistory.leadId, leads.id))
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .leftJoin(actors, eq(leadStatusHistory.changedById, actors.id))
+    // Unit 2.7: Instantly's email events (sent, opened, ...) stay on each
+    // lead's timeline; here only its status changes show, so a campaign
+    // send doesn't push the team's own changes off the list.
+    .where(and(visibleTo(user), gte(leadStatusHistory.createdAt, dayStart), ne(leadStatusHistory.kind, "instantly_event")))
+    .orderBy(desc(leadStatusHistory.createdAt))
+    .limit(40);
+  return changes.map(
+    (c): ChangeEntry => ({
+      id: c.id,
+      leadId: c.leadId,
+      organizationName: c.organizationName,
+      kind: c.kind,
+      fromStatus: c.fromStatus,
+      toStatus: c.toStatus,
+      note: c.note,
+      actorName: c.actorEmail ? displayName({ name: c.actorName, email: c.actorEmail }) : c.actorLabel,
+      source: c.source,
+      at: c.createdAt.toISOString(),
+    }),
+  );
+}
+
+/**
+ * Today in US Eastern as it was before Run 4: agreed times, leads due by the
+ * imported due date, overdue by it, and the team's changes. No screen reads
+ * it since R09 (Today reads `todayWork`, src/server/today-work.ts, and never
+ * the imported due date); kept for its existing callers in the unit tests.
+ */
 export async function getToday({ now = new Date() }: Clock = {}): Promise<TodayData> {
   const user = await requireUser();
   const db = await getDb();
@@ -417,31 +478,7 @@ export async function getToday({ now = new Date() }: Clock = {}): Promise<TodayD
       .where(and(open, lt(leads.dueDate, today)))
       .orderBy(asc(leads.dueDate), asc(organizations.name))
       .limit(50),
-    db
-      .select({
-        id: leadStatusHistory.id,
-        leadId: leadStatusHistory.leadId,
-        organizationName: organizations.name,
-        kind: leadStatusHistory.kind,
-        fromStatus: leadStatusHistory.fromStatus,
-        toStatus: leadStatusHistory.toStatus,
-        note: leadStatusHistory.note,
-        source: leadStatusHistory.source,
-        createdAt: leadStatusHistory.createdAt,
-        actorName: actors.name,
-        actorEmail: actors.email,
-        actorLabel: leadStatusHistory.actorLabel,
-      })
-      .from(leadStatusHistory)
-      .innerJoin(leads, eq(leadStatusHistory.leadId, leads.id))
-      .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-      .leftJoin(actors, eq(leadStatusHistory.changedById, actors.id))
-      // Unit 2.7: Instantly's email events (sent, opened, ...) stay on each
-      // lead's timeline; here only its status changes show, so a campaign
-      // send doesn't push the team's own changes off the list.
-      .where(and(visibleTo(user), gte(leadStatusHistory.createdAt, dayStart), ne(leadStatusHistory.kind, "instantly_event")))
-      .orderBy(desc(leadStatusHistory.createdAt))
-      .limit(40),
+    loadTodayChanges(db, user, dayStart),
   ]);
 
   return {
@@ -449,20 +486,7 @@ export async function getToday({ now = new Date() }: Clock = {}): Promise<TodayD
     agreed: agreed.map((r) => toSummary(r)),
     dueToday: dueToday.map((r) => toSummary(r)),
     overdue: overdue.map((r) => toSummary(r)),
-    changes: changes.map(
-      (c): ChangeEntry => ({
-        id: c.id,
-        leadId: c.leadId,
-        organizationName: c.organizationName,
-        kind: c.kind,
-        fromStatus: c.fromStatus,
-        toStatus: c.toStatus,
-        note: c.note,
-        actorName: c.actorEmail ? displayName({ name: c.actorName, email: c.actorEmail }) : c.actorLabel,
-        source: c.source,
-        at: c.createdAt.toISOString(),
-      }),
-    ),
+    changes,
   };
 }
 
@@ -474,12 +498,19 @@ export interface WriteResult {
   previousAssignedRepId: string | null;
   /** Unit 3.7a-1 (`writeLeadChange` only): the follow-up engine changed a step or a track. */
   followUpChanged?: boolean;
+  /** Run 4, R08-C (`writeLeadChange` only): the same click was already saved, so nothing changed. */
+  duplicate?: boolean;
 }
 
-/** A status change as the status controls see it (unit 3.7a-1): the lead, and whether the follow-up changed. */
+/**
+ * A status change as the status controls see it (unit 3.7a-1): the lead, and
+ * whether the follow-up changed. Run 4, R08-C: `duplicate` when the same
+ * click had already been saved (nothing was written this time).
+ */
 export interface StatusChangeResult {
   lead: LeadSummary;
   followUpChanged: boolean;
+  duplicate?: boolean;
 }
 
 /** A transaction handle (what `db.transaction` passes to its callback). */
@@ -682,6 +713,8 @@ export interface AppliedLeadChange {
    * track. `publishAppliedChange` publishes `task.changed` for them.
    */
   followUp?: FollowUpResult;
+  /** Run 4, R08-C: the same click (`requestKey`) was already saved; nothing was changed. */
+  duplicate?: boolean;
 }
 
 /**
@@ -737,9 +770,18 @@ export async function applyLeadChangeInTx(
      * meeting) and hand its open step to a new rep.
      */
     outcome?: OutcomeLog;
+    /**
+     * Run 4, R08-C: the id the browser gave one click on an outcome button
+     * (`changeStatusAs`). Under the lead's row lock, a click already saved
+     * for this lead (a double click, a retried request) changes nothing:
+     * no row, no version, no follow-up (`duplicate: true`). The row this
+     * change writes carries it (`lead_status_history.request_key`).
+     */
+    requestKey?: string;
   } = {},
 ): Promise<AppliedLeadChange> {
   if (!isUuid(leadId)) throw new NotFoundError();
+  if (options.requestKey !== undefined && !isUuid(options.requestKey)) throw new InvalidInputError("That click couldn't be read. Try again.");
   const system = isSystemActor(user);
   if (options.clearDoNotCall && (system || user.role !== "admin")) {
     throw new ForbiddenError("Only admins can clear do not call.");
@@ -759,6 +801,16 @@ export async function applyLeadChangeInTx(
   // An integration acts for the rep who made the call; it has no session to check.
   if (!system && !options.doNotCallOnly && !canEditLead(user, lead.assignedRepId)) {
     throw new ForbiddenError("This lead is assigned to another rep. Only they or an admin can change it.");
+  }
+  if (options.requestKey) {
+    // R08-C: the lock above makes a second request with the same click wait for the first to commit;
+    // then it sees the first one's row here and does nothing.
+    const [seen] = await tx
+      .select({ id: leadStatusHistory.id })
+      .from(leadStatusHistory)
+      .where(and(eq(leadStatusHistory.leadId, leadId), eq(leadStatusHistory.requestKey, options.requestKey)))
+      .limit(1);
+    if (seen) return { previousAssignedRepId: lead.assignedRepId, row: null, duplicate: true };
   }
 
   const { set, history, organizationRep } = change(lead);
@@ -863,6 +915,8 @@ export async function applyLeadChangeInTx(
       marksDoNotCall: !lead.doNotCall && doNotCall,
       // Unit 3.7e: the status change that logged a call outcome (the Nurture page's "Outcome logged").
       logsOutcome: Boolean(options.outcome) && history.kind === "status_change",
+      // R08-C: the click that made this change, so the same click again changes nothing.
+      ...(options.requestKey ? { requestKey: options.requestKey } : {}),
     })
     .returning();
   // Unit 3.2a (done rule notifications.md 1(a)): a lead given to someone by
@@ -1040,11 +1094,15 @@ export async function writeLeadChange(
      * throws, nothing is saved.
      */
     inTx?: (tx: Tx) => Promise<void>;
+    /** Run 4, R08-C: the outcome button's click id (see `applyLeadChangeInTx`). */
+    requestKey?: string;
   } = {},
 ): Promise<WriteResult> {
   if (!isUuid(leadId)) throw new NotFoundError();
   const { outcome, task } = await db.transaction(async (tx) => {
     const outcome = await applyLeadChangeInTx(tx, user, leadId, apply, options);
+    // R08-C: a click already saved adds nothing else either (no task, no extra rows).
+    if (outcome.duplicate) return { outcome, task: null };
     const task = alsoTask ? await createTaskInTx(tx, user, leadId, alsoTask, { afterLeadChange: Boolean(outcome.row) }) : null;
     if (inTx) await inTx(tx);
     return { outcome, task };
@@ -1053,7 +1111,7 @@ export async function writeLeadChange(
   if (task) publishTaskChange(task.change);
   // Unit 3.7a-1: whether the follow-up engine changed anything (a step or a track), so the
   // status toast knows Undo couldn't put it back.
-  return { ...result, followUpChanged: Boolean(outcome.followUp) };
+  return { ...result, followUpChanged: Boolean(outcome.followUp), ...(outcome.duplicate ? { duplicate: true } : {}) };
 }
 
 /**
@@ -1188,9 +1246,29 @@ async function changeStatusAs(
     alsoTask,
     agreedTime,
     inTx,
-  }: { how: StatusChangeHow; alsoTask?: ParsedTask; agreedTime?: Date; inTx?: (tx: Tx) => Promise<void> },
+    requestKey,
+    email,
+  }: {
+    how: StatusChangeHow;
+    alsoTask?: ParsedTask;
+    agreedTime?: Date;
+    inTx?: (tx: Tx) => Promise<void>;
+    /** Run 4, R08-C: the outcome button's click id; the same click twice is saved once. */
+    requestKey?: string;
+    /**
+     * Run 4, R08: the address the outcome buttons ask for with Email requested
+     * and Meeting booked when the lead has no working email (already read
+     * with Edit's rules, `parseOutcomeEmail`). Saved as the working email in
+     * the same transaction, with its own "edit" row.
+     */
+    email?: string;
+  },
 ): Promise<StatusChangeResult> {
   if (!isLeadStatus(toStatus)) throw new InvalidInputError("Choose one of the listed statuses.");
+  // Unit 3.18 (done rule requested-more-info.md 1) and R08: Requested more info can't be chosen any more.
+  if (!isChoosableStatus(toStatus) && how !== "undo") {
+    throw new InvalidInputError(`${statusLabel(toStatus)} is no longer used. Choose Email requested instead.`);
+  }
   // Unit 3.7e (done rule follow-up.md 1a; was 3.7a-1's "with a note"): a
   // person's status change logs the outcome, note or not, so the follow-up
   // engine starts, advances, replaces or stops the lead's track. Integrations,
@@ -1198,23 +1276,60 @@ async function changeStatusAs(
   const outcome: OutcomeLog | undefined = how === "undo" ? undefined : { at: new Date(), byUserId: user.id };
   // Callback requested carries the agreed time (rule 8); unit 3.7c: Meeting booked carries the meeting time.
   const withTime = carriesAgreedTime(toStatus) && agreedTime ? { agreedTime } : {};
+  // R08: the address given with the outcome becomes the working email when the lead has none.
+  const givenEmail = email && carriesEmail(toStatus) ? email : undefined;
+  let emailSet: string | null = null;
+  const withEmail = (lead: typeof leads.$inferSelect): Partial<typeof leads.$inferInsert> => {
+    if (!givenEmail) return {};
+    const current = lead.workingEmail?.trim();
+    if (current) {
+      if (current.toLowerCase() === givenEmail.toLowerCase()) return {};
+      throw new InvalidInputError(`This lead already has a working email (${current}). Use Edit details to change it.`);
+    }
+    emailSet = givenEmail;
+    return { workingEmail: givenEmail };
+  };
+  const afterChange = async (tx: Tx) => {
+    if (emailSet) {
+      if ((await unsubscribedAddresses(tx, [emailSet])).size) {
+        throw new AddressUnsubscribedError(
+          `${emailSet} unsubscribed: a lead with this address is marked do not email, so the CRM won't make it the working email.`,
+        );
+      }
+      const [now] = await tx.select({ status: leads.status }).from(leads).where(eq(leads.id, leadId)).limit(1);
+      await tx.insert(leadStatusHistory).values({
+        leadId,
+        kind: "edit",
+        fromStatus: now?.status ?? toStatus,
+        toStatus: now?.status ?? toStatus,
+        changedById: user.id,
+        source: "manual",
+        note: `set the working email to ${emailSet} (given with ${statusLabel(toStatus)})`,
+      });
+    }
+    if (inTx) await inTx(tx);
+  };
   const result = await writeLeadChange(
     db,
     user,
     leadId,
     (lead) => {
+      const emailChange = withEmail(lead);
       if (lead.status === toStatus) {
         // Unit 3.7a-1: an outcome logged again ("No answer" on the Day 3
         // call): one row that says so, "Sehar logged No answer again". Unit
         // 3.7e (rule 1a): from "Change status with a note", note or not.
         if (REPEATABLE_OUTCOMES.has(toStatus) && (note || how === "log")) {
           return {
-            set: { ...withTime },
+            set: { ...withTime, ...emailChange },
             history: { kind: "status_change", fromStatus: lead.status, toStatus, note, source: "manual" },
           };
         }
         // Otherwise the status it already has: nothing to change. A note sent
         // with it is kept as a plain note, not a "moved it from X to X" entry.
+        // (No address is saved here, so none is reported as set: the outcome
+        // buttons' Email requested and Meeting booked are repeatable, above.)
+        emailSet = null;
         if (!note) return { set: {}, history: null };
         return {
           set: {},
@@ -1227,13 +1342,43 @@ async function changeStatusAs(
           // Sticky: once do-not-call, always do-not-call (docs/architecture.md).
           doNotCall: lead.doNotCall || toStatus === "do_not_call",
           ...withTime,
+          ...emailChange,
         },
         history: { kind: "status_change", fromStatus: lead.status, toStatus, note, source: "manual" },
       };
     },
-    { ...(alsoTask ? { alsoTask } : {}), ...(outcome ? { outcome } : {}), ...(inTx ? { inTx } : {}) },
+    {
+      ...(alsoTask ? { alsoTask } : {}),
+      ...(outcome ? { outcome } : {}),
+      inTx: afterChange,
+      ...(requestKey ? { requestKey } : {}),
+    },
   );
-  return { lead: result.lead, followUpChanged: Boolean(result.followUpChanged) };
+  return {
+    lead: result.lead,
+    followUpChanged: Boolean(result.followUpChanged),
+    ...(result.duplicate ? { duplicate: true } : {}),
+  };
+}
+
+/** R08: the outcomes the buttons ask an email address with (when the lead has no working email). */
+function carriesEmail(status: LeadStatus): boolean {
+  return status === "email_requested" || status === "meeting_booked";
+}
+
+/**
+ * R08: the address typed with Email requested or Meeting booked, read with
+ * Edit's rules (`parseOrganizationEdit`). Empty means none was given.
+ */
+function parseOutcomeEmail(toStatus: LeadStatus, value: unknown): string | undefined {
+  if (!carriesEmail(toStatus)) return undefined;
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) return undefined;
+  const parsed = parseOrganizationEdit({ workingEmail: text });
+  if (!parsed.ok || typeof parsed.lead.workingEmail !== "string") {
+    throw new InvalidInputError(`${text} isn't an email address. Check it and try again.`);
+  }
+  return parsed.lead.workingEmail;
 }
 
 /**
@@ -1317,15 +1462,30 @@ export async function changeLeadStatus(
   note?: string | null,
   task?: TaskInput | null,
   agreedTime?: string | null,
-  options?: { undo?: boolean } | null,
+  options?: StatusChangeOptions | null,
 ): Promise<LeadSummary> {
   return (await changeLeadStatusReporting(leadId, toStatus, note, task, agreedTime, options)).lead;
+}
+
+/**
+ * The extras of a person's status change:
+ *  - `undo`: the toast's Undo putting the status back (logs nothing).
+ *  - `requestKey` (Run 4, R08-C): the outcome button's click id, a UUID the
+ *    browser makes per click; the same id twice for one lead is saved once.
+ *  - `email` (R08): the address asked for with Email requested or Meeting
+ *    booked when the lead has no working email; it becomes the working email.
+ */
+export interface StatusChangeOptions {
+  undo?: boolean;
+  requestKey?: string | null;
+  email?: string | null;
 }
 
 /**
  * `changeLeadStatus` for the status controls (unit 3.7a-1): also says whether
  * the follow-up engine changed a step or a track, in which case the toast
  * offers no Undo (a plain status change back couldn't undo the follow-up).
+ * R08-C: `duplicate` when the same click (`requestKey`) was already saved.
  */
 export async function changeLeadStatusReporting(
   leadId: string,
@@ -1333,16 +1493,21 @@ export async function changeLeadStatusReporting(
   note?: string | null,
   task?: TaskInput | null,
   agreedTime?: string | null,
-  options?: { undo?: boolean } | null,
+  options?: StatusChangeOptions | null,
 ): Promise<StatusChangeResult> {
   const user = await requireUser();
   const db = await getDb();
   const alsoTask = task ? parseTaskOrThrow(task) : undefined;
   const cleaned = cleanNote(note);
+  const requestKey = options?.requestKey ?? undefined;
+  if (requestKey !== undefined && !isUuid(requestKey)) throw new InvalidInputError("That click couldn't be read. Try again.");
+  const email = parseOutcomeEmail(toStatus, options?.email);
   return changeStatusAs(db, user, leadId, toStatus, cleaned, {
     how: options?.undo === true ? "undo" : "log",
     alsoTask,
     agreedTime: parseCallbackTime(toStatus, agreedTime),
+    ...(requestKey ? { requestKey } : {}),
+    ...(email ? { email } : {}),
   });
 }
 

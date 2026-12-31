@@ -4,11 +4,17 @@ Read by cloud worker A (scheduled task "ProperlyPR CRM cloud worker (on demand)"
 
 ## Status
 
-Unit **3.23** is assigned: every email from "Hunza Khan <hunza.k@properlypr.com>", signed with his name. Base: `staging` at or after `e182886` (pull first; use the head you get). Branch `unit/3.23`. Open questions numbered from **170**.
+Re-run note (2027-01-01 03:35 PKT): the first run of this brief was BLOCKED because the rules file was not yet on `staging`; it is now (commit c6854fb and later). Build normally.
+
+Unit **3.23** is assigned: every email from "Hunza Khan <hunza.k@properlypr.com>", signed with his name. Base: `staging` at or after `8b80430` (pull first; use the head you get). Branch `unit/3.23`. Open questions numbered from **170**.
 
 ## Done rules
 
-`docs/done/sender-identity.md` (all rules) and `docs/done/all-features.md` (rule 6 on `docs/guide/` does not apply yet). It supersedes `docs/done/follow-up.md` 9b for the sender name and signature; 9b's "never the rep's name or phone" still stands. `docs/done/shared-sender.md` (unit 2.15) still applies: the address stays hunza.k@properlypr.com through the one shared Gmail grant.
+`docs/done/sender-identity.md` (all rules) and `docs/done/all-features.md` (rule 4 waived below) (rule 6 on `docs/guide/` does not apply yet). It supersedes `docs/done/follow-up.md` 9b for the sender name and signature; 9b's "never the rep's name or phone" still stands. `docs/done/shared-sender.md` (unit 2.15) still applies: the address stays hunza.k@properlypr.com through the one shared Gmail grant.
+
+## Tests: waived by the user (2027-01-01, "no tests at all")
+
+This overrides step 5 of your run instructions and rule 4 of `docs/done/all-features.md` (see `docs/decisions.md`, "Tests waived for the demo-fix batch"). Write no new tests, update none, run none: no Playwright, no `npm test`. Your gate before the review is `npm run lint`, the typecheck (`npx tsc --noEmit` or the project script) and `npm run build`, all passing. Prove each rule by reading the code path and, if you can, by running the app once by hand (describe what you saw); report each as "built, not tested". The review-gate review still happens on the diff; tell the reviewer tests were waived so it judges code and rules, not coverage. Existing tests your change breaks are left in place and listed in your report under "tests now out of date".
 
 ## Read first
 

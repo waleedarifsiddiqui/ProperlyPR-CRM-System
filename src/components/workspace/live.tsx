@@ -608,6 +608,29 @@ export function useTaskChanges(handler: TaskListener) {
 }
 
 /**
+ * Run 4 (today-sections.md 2): calls `handler` after any lead or task change
+ * this tab hears about, its own included. Does nothing outside the live
+ * provider (the sidebar's Today count asks the server again on each).
+ */
+export function useWorkChanges(handler: () => void) {
+  const value = useContext(LiveContext);
+  const store = value?.store ?? null;
+  const ref = useRef(handler);
+  useEffect(() => {
+    ref.current = handler;
+  });
+  useEffect(() => {
+    if (!store) return undefined;
+    const offLeads = store.onChange(() => ref.current());
+    const offTasks = store.onTaskChange(() => ref.current());
+    return () => {
+      offLeads();
+      offTasks();
+    };
+  }, [store]);
+}
+
+/**
  * Calls `handler` whenever the shared mailbox (hunza.k@properlypr.com, unit
  * 2.15) is connected, disconnected or forgotten, on any screen. Does nothing
  * outside the live provider.

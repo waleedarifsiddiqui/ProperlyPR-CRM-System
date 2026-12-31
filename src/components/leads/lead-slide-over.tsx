@@ -1,12 +1,15 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import type { ReviewItemView } from "@/lib/import-types";
 import type { LeadDetail } from "@/lib/lead-types";
-import { webLink } from "@/lib/organization-record";
+import { webLink, type OrganizationDetails } from "@/lib/organization-record";
+import { OrganizationEditForm } from "@/components/organizations/organization-edit-form";
+import { OrganizationReviewItems } from "@/components/review/review-list";
 import { formatPhone } from "@/lib/phone";
 import { LeadCallsLoader } from "@/components/calls/lead-calls-panel";
 import { LeadConversationLoader } from "@/components/leads/lead-conversation";
+import { LeadMeetings } from "@/components/meetings/lead-meetings";
 import { MoveToTrash } from "@/components/trash/move-to-trash";
 import { useFlashKey, useLeadChanges, useLeadHidden, useTaskChanges } from "@/components/workspace/live";
 import { callBackAction, LeadTasks, NewTaskButton } from "./lead-tasks";
@@ -34,10 +37,22 @@ import { OutreachBanner } from "./outreach-banner";
 import { PublishedEmailValue } from "./promote-email";
 
 /**
- * The lead record as a sheet over the current page: organization, contact,
- * work details, inline status change, notes and the timeline. It reloads
- * itself when the lead changes anywhere (live updates). "Open full record"
- * goes to the organization page (/organizations/[id]).
+ * The lead record as a sheet over the current page: everything the full
+ * record has (slide-over.md rule 1: status and outcomes, call, email, tasks,
+ * follow-up, meetings and Book a meeting, notes, timeline, do not call,
+ * Edit details, the organization's "Needs review" items, Trash), on a phone
+ * (the whole screen) and a desktop. It reloads itself when the lead changes
+ * anywhere (live updates).
+ *
+ * Run 4, R10 (done rule second-walkthrough-runs.md R10): a lead opened from a
+ * list opens here only (rows no longer link to the full record, and the panel
+ * has no "Open full record"; the full record URL still works for direct
+ * links). Previous and Next follow the list's current filter, search and sort
+ * without closing the panel (`place`, from the workspace's lead sequence).
+ * The organization, contact, phone, Call, Email and the outcome buttons (R08)
+ * are pinned to the top of the panel, so they are on screen without
+ * scrolling on every lead. Call and Email no longer close the panel: it stays
+ * open behind the dock (`keepOpenBehind`).
  *
  * Do-not-call leads get a hatched banner and no Call button or email link at
  * all (done rules 2 and 5): there is nothing here that could contact them. So
@@ -49,9 +64,12 @@ import { PublishedEmailValue } from "./promote-email";
  * mailto: link.
  */
 
+/** GET /api/leads/:id: the record, with its organization's open review items (Run 4, slide-over.md rule 1). */
+type PanelLead = LeadDetail & { reviewItems?: ReviewItemView[] };
+
 type Load =
   | { state: "loading" }
-  | { state: "ready"; lead: LeadDetail }
+  | { state: "ready"; lead: PanelLead }
   | { state: "missing"; message: string }
   | { state: "error" };
 
@@ -63,13 +81,29 @@ async function loadLead(leadId: string): Promise<Load> {
       return { state: "missing", message: body.error ?? "That lead no longer exists or isn't yours to see." };
     }
     if (!response.ok) return { state: "error" };
-    return { state: "ready", lead: (await response.json()) as LeadDetail };
+    return { state: "ready", lead: (await response.json()) as PanelLead };
   } catch {
     return { state: "error" };
   }
 }
 
-export function LeadSlideOver({ leadId, onClose }: { leadId: string; onClose: () => void }) {
+const NAV_BUTTON =
+  "inline-flex min-h-11 items-center gap-1 rounded-chip border border-ruling px-3 text-sm font-semibold hover:bg-wash disabled:opacity-40 disabled:hover:bg-transparent";
+
+export function LeadSlideOver({
+  leadId,
+  onClose,
+  place = null,
+  onPrevious = null,
+  onNext = null,
+}: {
+  leadId: string;
+  onClose: () => void;
+  /** R10: where this lead sits in the list on screen (0-based), or null when it isn't in one. */
+  place?: { index: number; total: number } | null;
+  onPrevious?: (() => void) | null;
+  onNext?: (() => void) | null;
+}) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [reload, setReload] = useState(0);
   // Reassigned away from this person while open: the load below runs again and
@@ -109,20 +143,41 @@ export function LeadSlideOver({ leadId, onClose }: { leadId: string; onClose: ()
     <Modal
       label={title}
       onClose={onClose}
+      keepOpen
       initialFocus="[data-autofocus]"
-      className="fixed inset-0 m-0 ml-auto h-dvh max-h-dvh w-full max-w-none animate-sheet-in overflow-hidden bg-sheet p-0 text-carbon sm:w-[30rem] sm:rounded-l-panel sm:shadow-[-12px_0_40px_rgb(18_21_49/0.25)]"
+      className="fixed inset-0 z-30 m-0 ml-auto h-dvh max-h-dvh w-full max-w-none animate-sheet-in overflow-hidden bg-sheet p-0 text-carbon sm:w-[30rem] sm:rounded-l-panel sm:shadow-[-12px_0_40px_rgb(18_21_49/0.25)]"
     >
       <div className="flex h-full flex-col">
-        <div className="flex items-center justify-between gap-3 border-b border-ruling px-4 py-2 sm:px-5">
-          <p className="text-sm text-copy">Lead</p>
-          <div className="flex items-center gap-2">
-            {load.state === "ready" ? (
-              <Link
-                href={`/organizations/${load.lead.organizationId}`}
-                className="inline-flex min-h-11 items-center rounded-chip px-2 text-sm font-semibold underline-offset-2 hover:underline"
-              >
-                Open full record
-              </Link>
+        <div className="flex items-center justify-between gap-2 border-b border-ruling px-3 py-2 sm:px-5">
+          <p className="min-w-0 text-sm text-copy" data-lead-place={place ? place.index + 1 : undefined}>
+            {place ? `Lead ${place.index + 1} of ${place.total}` : "Lead"}
+          </p>
+          <div className="flex shrink-0 items-center gap-2">
+            {place ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onPrevious ?? undefined}
+                  disabled={!onPrevious}
+                  aria-label="Previous lead"
+                  data-lead-previous
+                  className={NAV_BUTTON}
+                >
+                  <Chevron dir="left" />
+                  <span className="max-[380px]:sr-only">Previous</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onNext ?? undefined}
+                  disabled={!onNext}
+                  aria-label="Next lead"
+                  data-lead-next
+                  className={NAV_BUTTON}
+                >
+                  <span className="max-[380px]:sr-only">Next</span>
+                  <Chevron dir="right" />
+                </button>
+              </>
             ) : null}
             <button
               type="button"
@@ -134,7 +189,7 @@ export function LeadSlideOver({ leadId, onClose }: { leadId: string; onClose: ()
             </button>
           </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-slide-over-scroll>
           {load.state === "loading" ? <SlideOverSkeleton /> : null}
           {load.state === "missing" ? (
             <p className="px-5 py-8 text-base">{load.message}</p>
@@ -156,6 +211,8 @@ export function LeadSlideOver({ leadId, onClose }: { leadId: string; onClose: ()
           ) : null}
           {load.state === "ready" ? (
             <LeadRecord
+              // A new lead (Previous / Next) starts fresh: no edit form or task form carried over from the last one.
+              key={load.lead.id}
               lead={load.lead}
               onChanged={fetchLead}
               onTrashed={onClose}
@@ -167,12 +224,43 @@ export function LeadSlideOver({ leadId, onClose }: { leadId: string; onClose: ()
   );
 }
 
+/** The organization's fields as the edit form reads them; the lead record carries all of them. */
+function organizationOf(lead: LeadDetail): OrganizationDetails {
+  return {
+    id: lead.organizationId,
+    name: lead.organizationName,
+    industry: lead.industry,
+    ein: lead.ein,
+    website: lead.website,
+    domain: lead.domain,
+    mailingAddress: lead.mailingAddress,
+    focusArea: lead.focusArea,
+    mission: lead.mission,
+    reportedRevenueUsd: lead.reportedRevenueUsd,
+    taxPeriod: lead.taxPeriod,
+    researchNotes: lead.researchNotes,
+    researchSource: lead.researchSource,
+    assignedRepId: lead.assignedRepId,
+    assignedRepName: lead.assignedRepName,
+    // Not read by the form; the record doesn't carry the organization's creation time.
+    createdAt: "",
+  };
+}
+
+function Chevron({ dir }: { dir: "left" | "right" }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      {dir === "left" ? <path d="m10 3.5-4.5 4.5 4.5 4.5" /> : <path d="m6 3.5 4.5 4.5-4.5 4.5" />}
+    </svg>
+  );
+}
+
 function LeadRecord({
   lead,
   onChanged,
   onTrashed,
 }: {
-  lead: LeadDetail;
+  lead: PanelLead;
   onChanged: () => void;
   onTrashed: () => void;
 }) {
@@ -180,65 +268,96 @@ function LeadRecord({
   const websiteHref = lead.website ? webLink(lead.website) : null;
   // Unit 3.1a: the header's "New task" opens the form in the Tasks section.
   const [taskFormOpen, setTaskFormOpen] = useState(false);
+  // Run 4 (slide-over.md rule 1): the full record's "Edit details", here too.
+  const [editing, setEditing] = useState(false);
 
   return (
     <article aria-labelledby="lead-title" className="pb-10">
+      {/* R10: pinned to the top of the panel: who, the number with Call, Email, and the outcome buttons (R08). */}
       <header
         key={flashKey}
-        className={`flex flex-wrap items-start justify-between gap-3 px-4 pt-5 pb-4 sm:px-5 ${flashKey ? "animate-flash" : ""}`}
+        data-lead-pinned
+        className={`sticky top-0 z-10 max-h-[75dvh] overflow-y-auto border-b border-ruling bg-sheet px-4 pt-4 pb-3 sm:px-5 ${flashKey ? "animate-flash" : ""}`}
       >
-        <div className="min-w-0">
-          <h2 id="lead-title" className="text-xl leading-tight font-bold break-words">
-            {lead.organizationName}
-          </h2>
-          <p className="mt-1 text-base text-copy">
-            {lead.personName ? (
-              <>
-                {lead.personName}
-                {lead.contactRole ? `, ${titleCase(lead.contactRole)}` : ""}
-              </>
-            ) : (
-              "No contact name yet"
-            )}
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+          <div className="min-w-0">
+            <h2 id="lead-title" className="text-xl leading-tight font-bold wrap-break-word">
+              {lead.organizationName}
+            </h2>
+            <p className="mt-0.5 text-base text-copy">
+              {lead.personName ? (
+                <>
+                  {lead.personName}
+                  {lead.contactRole ? `, ${titleCase(lead.contactRole)}` : ""}
+                </>
+              ) : (
+                "No contact name yet"
+              )}
+            </p>
+          </div>
+          <NewTaskButton lead={lead} onClick={() => setTaskFormOpen(true)} />
         </div>
-        <NewTaskButton lead={lead} onClick={() => setTaskFormOpen(true)} />
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2" data-lead-reach>
+          {lead.phone ? (
+            <span className="text-lg font-semibold tracking-wide tabular-nums" data-contact="phone">
+              {formatPhone(lead.phone)}
+            </span>
+          ) : (
+            <span className="text-sm text-copy">No phone number</span>
+          )}
+          {/* Unit 2.6: Call through JustCall; none for do-not-call or paused leads (the server refuses them too). */}
+          {lead.phone ? <CallButton lead={lead} onCalled={onChanged} /> : null}
+          {/* Unit 2.10: the CRM's own compose panel; none for leads that may not be emailed. */}
+          {lead.workingEmail ? <EmailButton lead={lead} /> : <span className="text-sm text-copy">No working email</span>}
+        </div>
+        <OutreachBanner block={lead.outreachBlock} className="mt-3" />
+        <section aria-label="Status" className="mt-3">
+          <LeadStatusControl lead={lead} onChanged={onChanged} />
+        </section>
       </header>
 
-      <OutreachBanner block={lead.outreachBlock} className="mx-4 mb-4 sm:mx-5" />
+      {lead.reviewItems?.length ? (
+        <section aria-labelledby="panel-review-title" className="mt-5 px-4 sm:px-5" data-panel-review>
+          <h3 id="panel-review-title" className="text-sm font-semibold text-copy">
+            Needs review
+          </h3>
+          <OrganizationReviewItems key={lead.version} items={lead.reviewItems} />
+        </section>
+      ) : null}
 
-      <section aria-label="Status" className="mx-4 rounded-panel bg-pad p-4 sm:mx-5">
-        <LeadStatusControl lead={lead} onChanged={onChanged} />
-      </section>
+      {editing ? (
+        <section aria-label="Edit details" className="mt-5 px-4 sm:px-5" data-panel-edit>
+          <OrganizationEditForm
+            organization={organizationOf(lead)}
+            lead={lead}
+            onDone={() => {
+              setEditing(false);
+              onChanged();
+            }}
+          />
+        </section>
+      ) : null}
 
-      <section aria-label="Contact" className="mt-5 px-4 sm:px-5">
-        <h3 className="text-sm font-semibold text-copy">Contact</h3>
-        {/* Unit 3.0: the lead's local time beside the viewer's, before the number. */}
+      <section aria-label="Contact" className={`mt-5 px-4 sm:px-5 ${editing ? "hidden" : ""}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-copy">Contact</h3>
+          {/* The same rule as the full record (admins; reps on their own and unassigned leads); the server checks it too. */}
+          {lead.canEdit ? (
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              className="min-h-10 rounded-chip border border-ruling bg-sheet px-3 text-sm font-semibold hover:border-copy"
+              data-panel-edit-open
+            >
+              Edit details
+            </button>
+          ) : null}
+        </div>
+        {/* Unit 3.0: the lead's local time beside the viewer's. */}
         <LeadClocks lead={lead} className="mt-2" />
         <dl className="mt-2 divide-y divide-ruling border-y border-ruling">
-          <Row term="Phone">
-            {lead.phone ? (
-              <span className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-lg font-semibold tracking-wide" data-contact="phone">
-                  {formatPhone(lead.phone)}
-                </span>
-                {/* Unit 2.6: Call through JustCall; none for do-not-call or paused leads (the server refuses them too). */}
-                <CallButton lead={lead} onCalled={onChanged} />
-              </span>
-            ) : (
-              <span className="text-copy">No phone number</span>
-            )}
-          </Row>
           <Row term="Working email">
-            {lead.workingEmail ? (
-              <span className="flex flex-wrap items-center justify-between gap-2">
-                <span className="break-all">{lead.workingEmail}</span>
-                {/* Unit 2.10: the CRM's own compose panel (from the shared mailbox, unit 2.15); none for leads that may not be emailed. */}
-                <EmailButton lead={lead} />
-              </span>
-            ) : (
-              <span className="text-copy">None</span>
-            )}
+            {lead.workingEmail ? <span className="break-all">{lead.workingEmail}</span> : <span className="text-copy">None</span>}
           </Row>
           {lead.publishedEmailCandidate ? (
             // Unit 2.13: "Use as working email" when there is no working email and the person may edit the lead.
@@ -278,6 +397,11 @@ function LeadRecord({
       {/* Unit 3.7a-2: the lead's follow-up track (done rule follow-up.md 5), above its tasks. */}
       <section aria-label="Follow-up" className="mt-5 px-4 sm:px-5">
         <LeadFollowUp lead={lead} heading={<h3 className="text-sm font-semibold text-copy">Follow-up</h3>} />
+      </section>
+
+      {/* Unit 5.6, here too since Run 4 (slide-over.md rule 1): the lead's meetings and "Book a meeting". */}
+      <section aria-label="Meetings" className="mt-5 px-4 sm:px-5">
+        <LeadMeetings lead={lead} heading={<h3 className="text-sm font-semibold text-copy">Meetings</h3>} />
       </section>
 
       {/* Unit 3.1a: the lead's tasks, near Work. */}

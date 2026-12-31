@@ -4,9 +4,10 @@ import { ListSkeleton, PageBody } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { TodayView } from "@/components/today/today-view";
 import { requireUser } from "@/server/auth";
-import { getToday } from "@/server/leads";
+import { getTodayChanges } from "@/server/leads";
 import { getTodayMeetings } from "@/server/meetings";
 import { getTodayTasks } from "@/server/task-summary";
+import { todayWork } from "@/server/today-work";
 import { getPendingUserCount } from "@/server/user-admin";
 
 const section = getSection("today");
@@ -31,26 +32,29 @@ export default function TodayPage({ searchParams }: { searchParams: SearchParams
 async function TodayContent({ searchParams }: { searchParams: SearchParams }) {
   const user = await requireUser();
   const admin = user.role === "admin";
-  // Unit 3.1b: admins can list everyone's open tasks (?tasks=everyone); getTodayTasks checks the role again.
-  // Unit 3.2b: filtered to one person (&owner=<id>), where the admin digest opens.
+  // Run 4 R09: the person's own work (todayWork). Admins can switch to everyone's (?tasks=everyone, the
+  // same parameter as unit 3.1b's tasks switch), filtered to one person (&owner=<id>, unit 3.2b's digest
+  // link). For a rep both are ignored: a rep's Everyone view is unavailable (todayWork checks the role).
   const params = await searchParams;
-  const everyone = params.tasks === "everyone";
+  const everyone = admin && params.tasks === "everyone";
   const owner = typeof params.owner === "string" ? params.owner : null;
-  const [data, pending, tasks, meetings] = await Promise.all([
-    getToday(),
+  const [work, pending, tasks, meetings, changes] = await Promise.all([
+    todayWork({ everyone, ownerId: owner }),
     admin ? getPendingUserCount() : null,
     getTodayTasks({ everyone, owner }),
-    // Unit 5.6 (done rule meetings.md 4): "Your meetings" for the day.
+    // Unit 5.6: "Your meetings" for the day.
     getTodayMeetings(),
+    // "Changed today" left the rep's Today; an admin sees the team's in the Everyone view.
+    everyone ? getTodayChanges() : null,
   ]);
   return (
     <TodayView
-      data={data}
-      scope={admin ? "team" : "mine"}
+      work={work}
       pendingApprovals={pending}
       tasks={tasks}
       viewerId={user.id}
       meetings={meetings}
+      changes={changes}
     />
   );
 }
@@ -60,10 +64,7 @@ function TodaySkeleton() {
     <div aria-busy="true">
       <h1 className="text-2xl leading-tight font-bold sm:text-3xl">Today</h1>
       <span className="mt-3 block h-4 w-96 max-w-full rounded-chip bg-wash" />
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-        <ListSkeleton rows={8} />
-        <ListSkeleton rows={5} />
-      </div>
+      <ListSkeleton rows={8} />
       <p className="sr-only">Loading today</p>
     </div>
   );

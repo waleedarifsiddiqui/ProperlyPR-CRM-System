@@ -21,6 +21,8 @@ import type { TeamMember } from "@/lib/lead-types";
 import { formatEasternMoment, formatShortDate } from "@/lib/time";
 import { FilterMenu, SearchBox } from "@/components/leads/filter-bar";
 import { DoNotCallMark } from "@/components/leads/status";
+import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
+import { useWorkspace } from "@/components/workspace/workspace-provider";
 
 /**
  * The Calls section's list (unit 2.3): JustCall's calls, newest first, with
@@ -74,6 +76,12 @@ export function CallsList({ page, query, team, dispositions }: Props) {
     { value: NO_DISPOSITION, label: "No disposition" },
   ];
   const clear = () => go({ q: "", reps: [], from: null, to: null, dispositions: [], matches: [], missed: false, page: 1 });
+  // Run 4, R10: the calls' leads in the order shown (each once), for the slide-over's Previous and Next.
+  useRegisterLeadSequence([
+    ...new Set(
+      page.rows.flatMap((call) => (call.organization.state === "visible" && !call.organization.inTrash ? [call.organization.leadId] : [])),
+    ),
+  ]);
 
   return (
     <div>
@@ -219,6 +227,7 @@ function CallRowView({ call }: { call: CallRow }) {
   return (
     <tr
       data-call-row={call.id}
+      data-lead-row={call.organization.state === "visible" ? call.organization.leadId : undefined}
       className="bg-sheet hover:bg-pad max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-1 max-md:rounded-panel max-md:p-3"
     >
       <td className={`${cell} pl-3 max-md:col-span-2 max-md:text-sm max-md:text-copy md:whitespace-nowrap`} data-cell="when">
@@ -270,16 +279,30 @@ function CallRowView({ call }: { call: CallRow }) {
 
 function CallOrganizationCell({ call }: { call: CallRow }) {
   const org = call.organization;
+  const { openLead } = useWorkspace();
   return (
     <div className="min-w-0">
       {org.state === "visible" ? (
         <>
-          <Link
-            href={`/organizations/${org.organizationId}`}
-            className="font-semibold break-words underline-offset-2 hover:underline"
-          >
-            {org.organizationName}
-          </Link>
+          {org.inTrash ? (
+            // A lead in Trash doesn't open in the slide-over; its record says so and offers Restore.
+            <Link
+              href={`/organizations/${org.organizationId}`}
+              className="font-semibold wrap-break-word underline-offset-2 hover:underline"
+            >
+              {org.organizationName}
+            </Link>
+          ) : (
+            // Run 4, R10: a lead in a list opens in the slide-over only.
+            <button
+              type="button"
+              onClick={() => openLead(org.leadId)}
+              data-call-lead
+              className="text-left font-semibold wrap-break-word underline-offset-2 hover:underline"
+            >
+              {org.organizationName}
+            </button>
+          )}
           <p className="text-sm text-copy">
             {org.personName ?? "No contact name"}
             {org.doNotCall ? (

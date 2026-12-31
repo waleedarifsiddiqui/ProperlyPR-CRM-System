@@ -36,7 +36,16 @@ export function useLeadActions() {
     async function change(
       lead: LeadRef,
       to: LeadStatus,
-      options: { note?: string; isUndo?: boolean; task?: TaskInput; agreedTime?: string } = {},
+      options: {
+        note?: string;
+        isUndo?: boolean;
+        task?: TaskInput;
+        agreedTime?: string;
+        /** Run 4, R08-C: the outcome button's click id; the server saves one click once. */
+        requestKey?: string;
+        /** R08: the address given with Email requested or Meeting booked (becomes the working email). */
+        email?: string;
+      } = {},
     ): Promise<LeadSummary | null> {
       const note = options.note?.trim() || undefined;
       // Unit 3.7e (done rule follow-up.md 1a): an outcome that matters to the follow-up may be logged
@@ -45,13 +54,18 @@ export function useLeadActions() {
       if (lead.status === to && !note && !options.task && !logsAgain) return null;
       local.begin(lead.id);
       // Undo puts the status back and logs no outcome; every other change logs one (rule 1a).
-      const result = await changeStatusAction(lead.id, to, note, options.task, options.agreedTime, options.isUndo === true);
+      const result = await changeStatusAction(lead.id, to, note, options.task, options.agreedTime, options.isUndo === true, {
+        ...(options.requestKey ? { requestKey: options.requestKey } : {}),
+        ...(options.email?.trim() ? { email: options.email.trim() } : {}),
+      });
       if (!result.ok) {
         toast({ message: result.error, tone: "error" });
         return null;
       }
-      const { lead: saved, followUpChanged } = result.data;
+      const { lead: saved, followUpChanged, duplicate } = result.data;
       local.apply(saved);
+      // R08-C: the same click reached the server twice; the first one is the one that counted (and toasted).
+      if (duplicate) return saved;
       if (lead.status === to && !options.isUndo) {
         // Unit 3.7a-1: an outcome logged again ("No answer" on the Day 3 call); nothing to undo on the status.
         toast({ message: `Logged ${statusLabel(to)} again on ${lead.organizationName}.` });

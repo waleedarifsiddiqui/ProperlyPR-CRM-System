@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { startTransition, useId, useOptimistic, useState } from "react";
 import { clearDoNotCallAction } from "@/app/actions/do-not-call";
 import type { DoNotCallItem, DoNotCallPage } from "@/lib/record-sections";
@@ -134,13 +133,7 @@ function DoNotCallRow({
           ) : null}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Link
-            href={`/organizations/${item.organizationId}`}
-            aria-label={`Full record of ${item.organizationName}`}
-            className="inline-flex min-h-10 items-center rounded-chip px-2 text-sm font-semibold text-copy underline-offset-2 hover:text-carbon hover:underline"
-          >
-            Full record
-          </Link>
+          {/* Run 4, R10: the row opens the lead in the slide-over only; no "Full record" link. */}
           {canClear && !confirming ? (
             <button
               type="button"

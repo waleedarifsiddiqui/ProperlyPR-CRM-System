@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { Suspense, useId } from "react";
 import { usePendingUsers } from "@/components/workspace/live";
 import { isBuilt, isInSection, SECTIONS } from "./sections";
+import { useTodayOverdue } from "./use-today-overdue";
 
 interface NavListProps {
   /** Current pathname, or null while it is not known yet. */
@@ -15,13 +16,17 @@ interface NavListProps {
 function NavList({ pathname, onNavigate }: NavListProps) {
   // Admins only: people waiting for approval, live over /api/events.
   const pending = usePendingUsers();
+  // Run 4 R09 (today-sections.md 2): the person's own overdue work, live, on Today.
+  const overdue = useTodayOverdue();
   const badgeId = useId();
   return (
     <ul className="px-2 pb-3">
       {SECTIONS.map((section, index) => {
         const active = pathname !== null && isInSection(pathname, section);
         const startsGroup = index > 0 && SECTIONS[index - 1].group !== section.group;
-        const badge = section.slug === "settings" && pending ? pending : null;
+        const badge =
+          section.slug === "settings" && pending ? pending : section.slug === "today" && overdue ? overdue : null;
+        const badgeFor = section.slug === "today" ? "today" : "settings";
         return (
           <li
             key={section.slug}
@@ -31,7 +36,7 @@ function NavList({ pathname, onNavigate }: NavListProps) {
               href={section.href}
               onNavigate={onNavigate}
               aria-current={active ? "page" : undefined}
-              aria-describedby={badge ? badgeId : undefined}
+              aria-describedby={badge ? `${badgeId}-${badgeFor}` : undefined}
               className={[
                 "flex min-h-10 items-center rounded-chip px-3 py-2 text-[0.9375rem] leading-snug",
                 badge ? "pr-12" : "",
@@ -48,15 +53,25 @@ function NavList({ pathname, onNavigate }: NavListProps) {
               // Outside the link so its name stays "Settings"; tied to it with
               // aria-describedby. Clicks fall through to the link.
               <span
-                id={badgeId}
-                data-pending-badge={badge}
+                id={`${badgeId}-${badgeFor}`}
+                data-pending-badge={badgeFor === "settings" ? badge : undefined}
+                data-today-overdue={badgeFor === "today" ? badge : undefined}
                 className={[
                   "pointer-events-none absolute right-3 bottom-2.5 inline-flex min-w-6 items-center justify-center rounded-full px-1.5 text-xs leading-5 font-bold",
-                  active ? "bg-sheet text-carbon" : "bg-carbon text-sheet",
+                  badgeFor === "today"
+                    ? active
+                      ? "bg-sheet text-stop"
+                      : "bg-stop text-sheet"
+                    : active
+                      ? "bg-sheet text-carbon"
+                      : "bg-carbon text-sheet",
                 ].join(" ")}
               >
                 {badge}
-                <span className="sr-only"> {badge === 1 ? "person" : "people"} waiting for approval</span>
+                <span className="sr-only">
+                  {" "}
+                  {badgeFor === "today" ? "overdue" : badge === 1 ? "person waiting for approval" : "people waiting for approval"}
+                </span>
               </span>
             ) : null}
           </li>

@@ -31,7 +31,7 @@ export const BOARD_STATUSES: readonly LeadStatus[] = [
   "interested",
   "meeting_booked",
   "not_connected",
-  "requested_more_info",
+  // Unit 3.18 / R08: Requested more info is retired (migration 0040), so it has no column.
   "missed_meeting",
   "nurture",
   "closed_for_now",
@@ -118,7 +118,7 @@ export function setPinned(pins: readonly LeadStatus[], status: LeadStatus, pinne
   return inBoardOrder(next);
 }
 
-/** The width every status needs as a column with no rail: all 13 at 160 px and the gaps between them. */
+/** The width every status needs as a column with no rail: all 12 at 160 px and the gaps between them. */
 export const BOARD_FULL_WIDTH = BOARD_STATUSES.length * BOARD_COLUMN_MIN + (BOARD_STATUSES.length - 1) * BOARD_GAP;
 
 /**

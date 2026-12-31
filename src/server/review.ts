@@ -442,6 +442,17 @@ export async function reviewItemsForOrganization(
 }
 
 /**
+ * Run 4 (slide-over.md rule 1): `reviewItemsForOrganization` for the signed-in
+ * person, so the slide-over shows the organization's "Needs review" items as
+ * the full record does.
+ */
+export async function getOrganizationReviewItems(organizationId: string): Promise<ReviewItemView[]> {
+  const user = await requireUser();
+  if (!isUuid(organizationId)) return [];
+  return reviewItemsForOrganization(await getDb(), user, organizationId);
+}
+
+/**
  * Marks one item resolved. Admins, or the rep the item's lead is assigned to.
  *
  * Unit 2.3c: resolving a `dnc_phone` item is what lifts the outreach pause on
