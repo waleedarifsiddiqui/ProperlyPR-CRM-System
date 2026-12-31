@@ -27,6 +27,7 @@ import { JustCallValue } from "@/components/leads/justcall-export";
 import { LeadWork } from "@/components/leads/lead-work";
 import { callBackAction, LeadTasks, NewTaskButton } from "@/components/leads/lead-tasks";
 import { LeadFollowUp } from "@/components/leads/lead-follow-up";
+import { LeadMeetings } from "@/components/meetings/lead-meetings";
 import { OutreachBanner } from "@/components/leads/outreach-banner";
 import { PublishedEmailValue } from "@/components/leads/promote-email";
 import { LeadCallsPanel } from "@/components/calls/lead-calls-panel";
@@ -198,6 +199,10 @@ function ReadyRecord({
                 {/* Unit 3.7a-2: the lead's follow-up track (done rule follow-up.md 5), above its tasks. */}
                 <section aria-label="Follow-up" className="mt-5">
                   <LeadFollowUp lead={lead} heading={<h2 className="text-sm font-semibold text-copy">Follow-up</h2>} />
+                </section>
+                {/* Unit 5.6: the lead's meetings and "Book a meeting" (done rules meetings.md 2–4). */}
+                <section aria-label="Meetings" className="mt-5">
+                  <LeadMeetings lead={lead} heading={<h2 className="text-sm font-semibold text-copy">Meetings</h2>} />
                 </section>
                 {/* Unit 3.1a: the lead's tasks, near Work. */}
                 <section aria-label="Tasks" className="mt-5">

@@ -1,0 +1,319 @@
+import { leadZone, zoneLabel, type LeadZone } from "./lead-zone";
+import type { LeadStatus } from "./status-values";
+import { addDays, dateIn, EASTERN, formatDayIn, formatTimeIn, formatWeekdayIn, KARACHI, zoneInstant } from "./time";
+
+/**
+ * Meetings (unit 5.6; done rules docs/done/meetings.md 1–6). The pure parts,
+ * safe in the browser and on the server: the Calendar scopes, what the
+ * connect trip says, the views the screens get, the free-slot arithmetic,
+ * the guests list, and the words written to Google and to the timeline.
+ */
+
+/** Create, change and cancel events on the person's own calendars. */
+export const CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events";
+/**
+ * The person's own busy times (`freebusy.query`). Google's reference lists
+ * `calendar.events.freebusy` among the scopes that method accepts and not
+ * `calendar.events`, so the CRM asks for both (docs/deployment.md).
+ */
+export const CALENDAR_FREEBUSY_SCOPE = "https://www.googleapis.com/auth/calendar.events.freebusy";
+export const CALENDAR_SCOPES = [CALENDAR_EVENTS_SCOPE, CALENDAR_FREEBUSY_SCOPE] as const;
+
+/** Whether a space-separated scope list holds every Calendar scope the CRM needs. */
+export function hasCalendarScopes(scope: string): boolean {
+  const granted = new Set(scope.split(/\s+/).filter(Boolean));
+  return CALENDAR_SCOPES.every((s) => granted.has(s));
+}
+
+/** What `/api/calendar/connect`'s return trip says (`CALENDAR_RESULT_COOKIE`), and what Settings shows for it. */
+export const CALENDAR_CONNECT_RESULTS = {
+  connected: "Your Google Calendar is connected. You can book meetings from a lead's record.",
+  denied: "Google wasn't given permission, so your calendar is still not connected. Nothing was stored. Connect again when you're ready.",
+  no_scope:
+    "Google didn't give the CRM permission to see your free times and add events to your calendar. Nothing was stored. Connect again and leave both calendar boxes ticked.",
+  api_disabled:
+    "Google Calendar isn't switched on for the CRM yet (the Google Calendar API isn't enabled in its Google Cloud project). Nothing was stored. Ask an admin to enable it, then connect again.",
+  wrong_account:
+    "That wasn't your own Google account. Connect again and choose the account you sign in to the CRM with. Nothing was stored.",
+  no_refresh:
+    "Google didn't give the CRM lasting permission. Nothing was stored. Connect again; if it keeps happening, remove the CRM at myaccount.google.com/permissions first.",
+  expired: "That took too long or was started in another tab. Connect again.",
+  not_configured: "Google isn't set up on this server. Ask an admin.",
+  failed: "Connecting Google Calendar didn't finish. Nothing was stored. Try again in a moment.",
+} as const;
+
+export type CalendarConnectResult = keyof typeof CALENDAR_CONNECT_RESULTS;
+
+export function isCalendarConnectResult(value: unknown): value is CalendarConnectResult {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(CALENDAR_CONNECT_RESULTS, value);
+}
+
+/** Two minutes, readable by the page, no secret in it (like the mailbox's `ppcrm.gmail-result`). */
+export const CALENDAR_RESULT_COOKIE = "ppcrm.calendar-result";
+export const CALENDAR_RESULT_MAX_AGE_S = 120;
+
+/** The connect result in a `document.cookie` string, if there is one. */
+export function readCalendarResult(cookieHeader: string): CalendarConnectResult | null {
+  for (const part of cookieHeader.split(";")) {
+    const [name, ...rest] = part.trim().split("=");
+    if (name === CALENDAR_RESULT_COOKIE) {
+      const value = decodeURIComponent(rest.join("="));
+      return isCalendarConnectResult(value) ? value : null;
+    }
+  }
+  return null;
+}
+
+/** Settings' "Your Google Calendar" card, for the signed-in person only. */
+export interface CalendarConnectionView {
+  /** The OAuth client is set up on this server. */
+  configured: boolean;
+  connected: boolean;
+  /** The person's own address (what they connect). */
+  email: string;
+  connectedAt: string | null;
+  /** Google stopped accepting the permission: connect again. */
+  needsReconnect: boolean;
+  lastError: string | null;
+}
+
+export const MEETING_DURATIONS = [15, 30, 45, 60] as const;
+export type MeetingDuration = (typeof MEETING_DURATIONS)[number];
+export const DEFAULT_MEETING_DURATION: MeetingDuration = 30;
+
+export function isMeetingDuration(value: unknown): value is MeetingDuration {
+  return typeof value === "number" && (MEETING_DURATIONS as readonly number[]).includes(value);
+}
+
+/** Offered slots: the lead's working day, 9 AM to 5 PM in their zone, every half hour. */
+export const SLOT_DAY_START_HOUR = 9;
+export const SLOT_DAY_END_HOUR = 17;
+export const SLOT_STEP_MINUTES = 30;
+/** Nothing sooner than this from now, so the lead gets the invite before the meeting. */
+export const SLOT_LEAD_MINUTES = 60;
+/** How many working days (Monday to Friday, in the lead's zone) the panel offers. */
+export const SLOT_DAYS = 10;
+export const MAX_GUESTS = 10;
+
+export interface BusyRange {
+  start: string;
+  end: string;
+}
+
+export interface FreeSlot {
+  start: string;
+  end: string;
+}
+
+export interface SlotDay {
+  /** YYYY-MM-DD in the lead's zone. */
+  date: string;
+  slots: FreeSlot[];
+}
+
+/** The lead's zone for meetings: theirs when known, else Eastern (how the CRM shows times), said so on screen. */
+export function meetingZone(lead: { mailingAddress: string | null; phone: string | null }): { zone: string; known: LeadZone | null } {
+  const known = leadZone(lead);
+  return { zone: known?.zone ?? EASTERN, known };
+}
+
+function isWeekend(date: string): boolean {
+  const [y, m, d] = date.split("-").map(Number);
+  const day = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return day === 0 || day === 6;
+}
+
+/** The next `count` working days (Monday to Friday) in `zone`, from today there. */
+export function bookingDays(now: Date, zone: string, count = SLOT_DAYS): string[] {
+  const out: string[] = [];
+  let date = dateIn(now, zone);
+  for (let i = 0; out.length < count && i < count * 3; i++) {
+    if (!isWeekend(date)) out.push(date);
+    date = addDays(date, 1);
+  }
+  return out;
+}
+
+function overlaps(start: number, end: number, busy: { start: number; end: number }[]): boolean {
+  return busy.some((b) => start < b.end && end > b.start);
+}
+
+/**
+ * Rule 2: the rep's free slots, from their calendar's busy times. For each
+ * of `days` (dates in the lead's zone), every `SLOT_STEP_MINUTES` from 9 AM
+ * to the last start that ends by 5 PM in that zone, leaving out a slot that
+ * overlaps a busy range or starts less than `SLOT_LEAD_MINUTES` from now.
+ */
+export function freeSlots(input: {
+  busy: BusyRange[];
+  now: Date;
+  zone: string;
+  days: string[];
+  durationMinutes: number;
+}): SlotDay[] {
+  const busy = input.busy
+    .map((b) => ({ start: Date.parse(b.start), end: Date.parse(b.end) }))
+    .filter((b) => Number.isFinite(b.start) && Number.isFinite(b.end) && b.end > b.start);
+  const earliest = input.now.getTime() + SLOT_LEAD_MINUTES * 60_000;
+  const length = input.durationMinutes * 60_000;
+  return input.days.map((date) => {
+    const slots: FreeSlot[] = [];
+    const dayEnd = zoneInstant(input.zone, date, SLOT_DAY_END_HOUR, 0).getTime();
+    for (let minutes = SLOT_DAY_START_HOUR * 60; ; minutes += SLOT_STEP_MINUTES) {
+      const start = zoneInstant(input.zone, date, Math.floor(minutes / 60), minutes % 60).getTime();
+      const end = start + length;
+      if (end > dayEnd) break;
+      if (start < earliest || overlaps(start, end, busy)) continue;
+      slots.push({ start: new Date(start).toISOString(), end: new Date(end).toISOString() });
+    }
+    return { date, slots };
+  });
+}
+
+/** Whether a chosen start is one `freeSlots` offers for these days (the server checks the pick). */
+export function isOfferedSlot(days: SlotDay[], start: string): FreeSlot | null {
+  for (const day of days) for (const slot of day.slots) if (slot.start === start) return slot;
+  return null;
+}
+
+const EMAIL_PATTERN = /^[^\s@<>(),;:"[\]]+@[^\s@<>(),;:"[\]]+\.[^\s@<>(),;:"[\]]+$/;
+
+/**
+ * The extra guests (rule 2: "Hunza, or anyone else"): addresses separated by
+ * commas, spaces or new lines, trimmed, lower case, each once, at most
+ * `MAX_GUESTS`. Leaves out the lead's own address and the organizer's (they
+ * are on the invite anyway). An address that isn't one is an error, named.
+ */
+export function parseGuests(
+  input: unknown,
+  { leadEmail, organizerEmail }: { leadEmail?: string | null; organizerEmail?: string | null } = {},
+): { ok: true; guests: string[] } | { ok: false; error: string } {
+  const parts = Array.isArray(input)
+    ? input.filter((v): v is string => typeof v === "string")
+    : typeof input === "string"
+      ? input.split(/[\s,;]+/)
+      : [];
+  const skip = new Set([leadEmail, organizerEmail].map((e) => (e ?? "").trim().toLowerCase()).filter(Boolean));
+  const out: string[] = [];
+  for (const raw of parts) {
+    const email = raw.trim().toLowerCase();
+    if (!email) continue;
+    if (email.length > 254 || !EMAIL_PATTERN.test(email)) return { ok: false, error: `“${raw.trim().slice(0, 80)}” isn't an email address.` };
+    if (skip.has(email) || out.includes(email)) continue;
+    out.push(email);
+  }
+  if (out.length > MAX_GUESTS) return { ok: false, error: `Add up to ${MAX_GUESTS} guests.` };
+  return { ok: true, guests: out };
+}
+
+/** Rule 2: the organization in the title. */
+export function meetingTitle(organizationName: string): string {
+  return `ProperlyPR meeting with ${organizationName.trim()}`.slice(0, 250);
+}
+
+/**
+ * The event's description: what it is, and (rule 2) the CRM link to the
+ * lead. Signed by ProperlyPR, never by the rep (docs/done/follow-up.md 9b):
+ * no rep name or phone here; the company phone when one is set.
+ */
+export function meetingDescription(input: { organizationName: string; crmLink: string | null; companyPhone: string | null }): string {
+  const lines = [`A meeting between ${input.organizationName.trim()} and ProperlyPR.`, "Join with the Google Meet link on this invite."];
+  if (input.companyPhone) lines.push(`ProperlyPR ${input.companyPhone}`);
+  if (input.crmLink) lines.push("", `CRM record (ProperlyPR team only): ${input.crmLink}`);
+  return lines.join("\n");
+}
+
+export const MEETING_OUTCOME_LABELS = {
+  held: "Held",
+  no_show: "No-show",
+  rescheduled: "Rescheduled",
+} as const;
+
+export type MeetingOutcome = keyof typeof MEETING_OUTCOME_LABELS;
+
+export function isMeetingOutcome(value: unknown): value is MeetingOutcome {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(MEETING_OUTCOME_LABELS, value);
+}
+
+export const LEAD_RESPONSE_LABELS: Record<string, string> = {
+  accepted: "accepted the invite",
+  declined: "declined the invite",
+  tentative: "said maybe",
+  needsAction: "hasn't answered the invite yet",
+};
+
+/** A meeting as the record, Today and the Meetings page show it. */
+export interface MeetingView {
+  id: string;
+  leadId: string;
+  organizationId: string;
+  organizationName: string;
+  personName: string | null;
+  /** For the lead's zone (`meetingZone`). */
+  mailingAddress: string | null;
+  phone: string | null;
+  organizerId: string | null;
+  organizerName: string;
+  startsAt: string;
+  endsAt: string;
+  meetLink: string | null;
+  htmlLink: string | null;
+  leadEmail: string;
+  guests: string[];
+  leadResponse: string | null;
+  status: "scheduled" | "cancelled";
+  cancelledAt: string | null;
+  cancelledBy: "crm" | "google" | null;
+  cancelledByName: string | null;
+  /** Cancelled in Google Calendar and nobody has said what to log yet (rule 3: the CRM asks). */
+  cancelQuestionOpen: boolean;
+  outcome: MeetingOutcome | null;
+  outcomeAt: string | null;
+  outcomeByName: string | null;
+  /** The lead's status now (the cancellation question shows it). */
+  leadStatus: LeadStatus;
+  /** Reschedule and Cancel: the organizer (the event is on their calendar), before it ends. */
+  canChange: boolean;
+  /** Log the outcome: the organizer or an admin, once it has started, while not cancelled. */
+  canLogOutcome: boolean;
+  /** Answer the cancellation: anyone who may change the lead. */
+  canAnswer: boolean;
+}
+
+/** The record's Meetings section: the lead's meetings and whether this person can book one. */
+export interface LeadMeetingsView {
+  meetings: MeetingView[];
+  /** Why "Book a meeting" isn't offered, or null when it is. */
+  bookBlock: string | null;
+  /** The person's own calendar: connected and working. */
+  calendar: "connected" | "not_connected" | "reconnect" | "not_configured";
+}
+
+/** What the booking panel shows: the days and their free slots, in the lead's zone. */
+export interface BookingSlots {
+  zone: string;
+  zoneKnown: boolean;
+  durationMinutes: number;
+  days: SlotDay[];
+  /** The rep's own address (the organizer). */
+  organizerEmail: string;
+}
+
+/** "Mon, Jan 5, 10:00 AM CT": an instant in the lead's zone, with a label (ET when unknown). */
+export function formatMeetingInZone(instant: string | Date, zone: string, label?: string): string {
+  return `${formatWeekdayIn(instant, zone)}, ${formatDayIn(instant, zone)}, ${formatTimeIn(instant, zone)} ${label ?? zoneLabel(zone, instant)}`;
+}
+
+/** "Mon, Jan 5, 8:00 PM PKT". */
+export function formatMeetingPkt(instant: string | Date): string {
+  return `${formatWeekdayIn(instant, KARACHI)}, ${formatDayIn(instant, KARACHI)}, ${formatTimeIn(instant, KARACHI)} PKT`;
+}
+
+/** For the timeline: "Mon, Jan 5, 10:00 AM CT (8:00 PM PKT)"; with an unknown zone, ET. */
+export function meetingWhenText(instant: string | Date, lead: { mailingAddress: string | null; phone: string | null }): string {
+  const { zone, known } = meetingZone(lead);
+  return `${formatMeetingInZone(instant, zone, known ? undefined : "ET")} (${formatTimeIn(instant, KARACHI)} PKT)`;
+}
+
+/** The statuses the cancellation question offers besides Missed meeting (rule 3; "Cancelled" isn't a status). */
+export const CANCEL_KEEP = "keep" as const;

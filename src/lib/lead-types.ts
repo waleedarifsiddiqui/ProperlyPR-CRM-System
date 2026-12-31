@@ -1,4 +1,5 @@
 import type { FollowUpView } from "./follow-up-view";
+import type { LeadMeetingsView } from "./meetings";
 import type { OutreachBlock } from "./outreach";
 import type { OutreachRemovals } from "./outreach-removals";
 import type { DialerCampaignView } from "./sales-dialer";
@@ -121,13 +122,16 @@ export type TimelineKind =
   // next one set, a track finished (moving the lead to Nurture or Closed for now), stopped or replaced.
   | "track_started"
   | "track_step"
-  | "track_ended";
+  | "track_ended"
+  // Unit 5.6: a meeting moved or cancelled (in Google Calendar or the CRM), an outcome logged, a cancellation answered.
+  | "meeting";
 
 /**
  * Where a timeline entry came from. `instantly` (unit 2.7): Instantly.ai's
  * webhook. `mailbox` (unit 5.4): an email read from the shared mailbox.
+ * `calendar` (unit 5.6): a change made in the rep's Google Calendar.
  */
-export type TimelineSource = "manual" | "justcall" | "import" | "n8n" | "instantly" | "crm" | "mailbox";
+export type TimelineSource = "manual" | "justcall" | "import" | "n8n" | "instantly" | "crm" | "mailbox" | "calendar";
 
 /** Unit 5.4: the email behind an `email_received` timeline row. */
 export interface TimelineEmail {
@@ -209,6 +213,8 @@ export interface LeadDetail extends LeadSummary {
   taskOwnerChoices: TaskOwnerChoice[];
   /** Unit 3.7a-2: the lead's follow-up track for the Follow-up panel (running, ended, or none). */
   followUp: FollowUpView;
+  /** Unit 5.6: the lead's meetings and whether the viewer can book one (the record's Meetings section). */
+  meetings: LeadMeetingsView;
 }
 
 /** "In Instantly campaign X since …" on the record and the slide-over (unit 2.8). */

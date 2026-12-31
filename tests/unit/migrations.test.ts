@@ -731,7 +731,7 @@ describe("migrations on a fresh PGlite database", () => {
       entries: { tag: string }[];
     };
     const tags = journal.entries.map((e) => e.tag);
-    expect(tags.at(-1)).toBe("0037_company_phone");
+    expect(tags).toContain("0037_company_phone");
     const run = async (client: PGlite, tag: string) => {
       const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
       for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
@@ -775,6 +775,69 @@ describe("migrations on a fresh PGlite database", () => {
       await client.exec(`update company_settings set phone = null`);
       await client.exec(`delete from users where id = '${ADMIN}'`);
       expect((await client.query(`select id, phone, updated_by_id from company_settings`)).rows).toEqual([{ id: "default", phone: null, updated_by_id: null }]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("0038 (unit 5.6) applies on a database with leads: one calendar per person, meetings checked, gone with their lead", async () => {
+    const journal = JSON.parse(readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const tags = journal.entries.map((e) => e.tag);
+    expect(tags.at(-1)).toBe("0038_meetings");
+    const run = async (client: PGlite, tag: string) => {
+      const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
+      for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
+    };
+    const client = new PGlite();
+    const ORG = "00000000-0000-4000-8000-0000000000d8";
+    const LEAD = "00000000-0000-4000-8000-0000000000e8";
+    const REP = "00000000-0000-4000-8000-0000000000a8";
+    const MEETING = "00000000-0000-4000-8000-0000000000f8";
+    try {
+      for (const tag of tags.slice(0, tags.indexOf("0038_meetings"))) await run(client, tag);
+      await client.exec(`
+        insert into users (id, email, role, status) values ('${REP}', 'rep38@properlypr.com', 'rep', 'approved');
+        insert into organizations (id, name) values ('${ORG}', 'Org 38');
+        insert into leads (id, organization_id, assigned_rep_id, status) values ('${LEAD}', '${ORG}', '${REP}', 'interested');
+        insert into lead_status_history (lead_id, from_status, to_status, note) values ('${LEAD}', null, 'interested', 'before');
+      `);
+      await run(client, "0038_meetings");
+      // Existing rows are untouched; the new history kind and source work.
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from lead_status_history`)).rows).toEqual([{ n: 1 }]);
+      await client.exec(
+        `insert into lead_status_history (lead_id, kind, from_status, to_status, source, note) values ('${LEAD}', 'meeting', 'interested', 'interested', 'calendar', 'moved')`,
+      );
+      // One calendar connection per person.
+      const connection = `insert into calendar_connections (user_id, google_email, google_sub, scope, refresh_token_enc) values ('${REP}', 'rep38@properlypr.com', 'sub', 's', 'enc')`;
+      await client.exec(connection);
+      await expect(client.exec(connection)).rejects.toThrow();
+      // A meeting: known status and outcome, a cancellation has its time, it ends after it starts, one row per event.
+      const meeting = (id: string, extra = "", values = "") =>
+        `insert into meetings (id, lead_id, organizer_id, organizer_email, calendar_event_id, title, starts_at, ends_at, lead_email${extra}) values ('${id}', '${LEAD}', '${REP}', 'rep38@properlypr.com', 'ev-${id.slice(-2)}', 'T', '2027-01-05T15:00:00Z', '2027-01-05T15:30:00Z', 'maria@example.org'${values})`;
+      await client.exec(meeting(MEETING));
+      expect((await client.query(`select status, guests from meetings`)).rows).toEqual([{ status: "scheduled", guests: [] }]);
+      await expect(client.exec(meeting(MEETING.replace("f8", "f9"), ", status", ", 'deleted'"))).rejects.toThrow();
+      await expect(client.exec(meeting(MEETING.replace("f8", "fa"), ", status", ", 'cancelled'"))).rejects.toThrow();
+      await expect(client.exec(meeting(MEETING.replace("f8", "fb"), ", outcome", ", 'great'"))).rejects.toThrow();
+      await expect(client.exec(meeting(MEETING.replace("f8", "fc"), ", cancelled_by", ", 'someone'"))).rejects.toThrow();
+      await expect(
+        client.exec(
+          `insert into meetings (lead_id, organizer_email, calendar_event_id, title, starts_at, ends_at, lead_email) values ('${LEAD}', 'rep38@properlypr.com', 'ev-f8', 'T', now(), now() + interval '1 hour', 'm@example.org')`,
+        ),
+      ).rejects.toThrow();
+      await expect(
+        client.exec(
+          `insert into meetings (lead_id, organizer_email, calendar_event_id, title, starts_at, ends_at, lead_email) values ('${LEAD}', 'rep38@properlypr.com', 'ev-x', 'T', now(), now(), 'm@example.org')`,
+        ),
+      ).rejects.toThrow();
+      // Removing the organizer keeps the meeting; removing the lead removes it; removing the person removes their connection.
+      await client.exec(`delete from users where id = '${REP}'`);
+      expect((await client.query(`select organizer_id from meetings where id = '${MEETING}'`)).rows).toEqual([{ organizer_id: null }]);
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from calendar_connections`)).rows).toEqual([{ n: 0 }]);
+      await client.exec(`delete from leads where id = '${LEAD}'`);
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from meetings`)).rows).toEqual([{ n: 0 }]);
     } finally {
       await client.close();
     }

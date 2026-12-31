@@ -15,6 +15,8 @@ import Link from "next/link";
 import { useFlashKey, useLeadChanges, useLiveLeads, usePendingUsers } from "@/components/workspace/live";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { TodayTasksSection } from "./today-tasks";
+import { TodayMeetings } from "@/components/meetings/today-meetings";
+import type { MeetingView } from "@/lib/meetings";
 
 /**
  * Today, in US Eastern time: the day rail (agreed call-backs and meetings
@@ -66,6 +68,7 @@ export function TodayView({
   pendingApprovals = null,
   tasks = null,
   viewerId = "",
+  meetings = null,
 }: {
   data: TodayData;
   scope: "team" | "mine";
@@ -74,6 +77,8 @@ export function TodayView({
   /** Unit 3.1b: the viewer's open tasks (or, for an admin who asked, everyone's). */
   tasks?: TodayTasks | null;
   viewerId?: string;
+  /** Unit 5.6: the viewer's own meetings today, and cancellations awaiting their answer. */
+  meetings?: MeetingView[] | null;
 }) {
   const now = useNow();
   const agreed = useLiveLeads(data.agreed, isOpen, { addNew: false });
@@ -127,6 +132,9 @@ export function TodayView({
       {pendingApprovals !== null ? <PendingApprovals initial={pendingApprovals} /> : null}
 
       {nextUp ? <NextUp lead={nextUp} now={nowMs} /> : null}
+
+      {/* Unit 5.6: the viewer's meetings today (done rule meetings.md 4). */}
+      {meetings ? <TodayMeetings meetings={meetings} /> : null}
 
       {/* Unit 3.1b: open tasks, overdue first (done rule tasks.md 2). */}
       {tasks ? <TodayTasksSection data={tasks} viewerId={viewerId} /> : null}
@@ -437,6 +445,8 @@ function ChangeLine({ change, fresh }: { change: ChangeEntry; fresh: boolean }) 
   else if (change.kind === "track_started") what = <>started a follow-up on</>;
   else if (change.kind === "track_step") what = <>set the next follow-up step on</>;
   else if (change.kind === "track_ended") what = <>ended the follow-up on</>;
+  // Unit 5.6: a meeting moved, cancelled or its outcome logged.
+  else if (change.kind === "meeting") what = <>updated a meeting with</>;
   else if (change.kind === "status_change" && change.fromStatus === change.toStatus) what = <>logged an outcome again on</>;
   else if (change.fromStatus === null) what = <>added</>;
   else what = <>moved</>;

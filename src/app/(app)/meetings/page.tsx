@@ -1,6 +1,12 @@
 import type { Metadata } from "next";
-import { SectionPlaceholder } from "@/components/shell/section-placeholder";
+import { Suspense } from "react";
+import { MeetingsList, MeetingsTabs, OrganizerFilter, type MeetingsTab } from "@/components/meetings/meetings-list";
+import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
+import { isUuid } from "@/lib/lead-query";
+import { requireUser } from "@/server/auth";
+import { listMeetings } from "@/server/meetings";
+import { listTeam } from "@/server/team";
 
 const section = getSection("meetings");
 
@@ -9,6 +15,56 @@ export const metadata: Metadata = {
   description: section.description,
 };
 
-export default function MeetingsPage() {
-  return <SectionPlaceholder section={section} />;
+/**
+ * Meetings (unit 5.6; done rule docs/done/meetings.md 4): upcoming and past
+ * meetings booked from the CRM on the reps' own Google Calendars, with the
+ * outcome logged afterwards. Reps see the meetings they booked; admins see
+ * everyone's, or one person's. `listMeetings` runs `requireUser()` and the
+ * lead visibility rule; the page refreshes on live lead changes.
+ */
+export default function MeetingsPage({ searchParams }: PageProps<"/meetings">) {
+  return (
+    <PageBody wide>
+      <Suspense fallback={<MeetingsSkeleton />}>
+        <MeetingsContent searchParams={searchParams} />
+      </Suspense>
+    </PageBody>
+  );
+}
+
+async function MeetingsContent({ searchParams }: Pick<PageProps<"/meetings">, "searchParams">) {
+  const user = await requireUser();
+  const admin = user.role === "admin";
+  const params = await searchParams;
+  const tab: MeetingsTab = params.tab === "past" ? "past" : "upcoming";
+  const organizer = admin && typeof params.organizer === "string" && isUuid(params.organizer) ? params.organizer : null;
+  const [meetings, team] = await Promise.all([listMeetings({ tab, organizer }), admin ? listTeam() : Promise.resolve([])]);
+  return (
+    <>
+      <PageHeader
+        title={section.label}
+        description={
+          admin
+            ? "Meetings booked from the CRM on each person's Google Calendar, in the lead's time and Pakistan time (PKT). Log how each went once it is over."
+            : "Meetings you booked from the CRM on your Google Calendar, in the lead's time and Pakistan time (PKT). Log how each went once it is over."
+        }
+      />
+      <div className="flex flex-wrap items-end gap-x-4">
+        <MeetingsTabs tab={tab} organizer={organizer} />
+        {admin ? <OrganizerFilter tab={tab} organizer={organizer} team={team} /> : null}
+      </div>
+      <MeetingsList meetings={meetings} tab={tab} admin={admin} />
+    </>
+  );
+}
+
+function MeetingsSkeleton() {
+  return (
+    <div aria-busy="true">
+      <PageHeader title={section.label} />
+      <span className="mt-3 block h-4 w-96 max-w-full rounded-chip bg-wash" />
+      <ListSkeleton rows={6} />
+      <p className="sr-only">Loading meetings</p>
+    </div>
+  );
 }

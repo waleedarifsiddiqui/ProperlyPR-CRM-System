@@ -3,7 +3,7 @@ import path from "node:path";
 import { getURLFromRedirectError } from "next/dist/client/components/redirect";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { describe, expect, it } from "vitest";
-import { SECTIONS, getSection, isInSection } from "@/components/shell/sections";
+import { SECTIONS, getSection, isBuilt, isInSection } from "@/components/shell/sections";
 
 describe("sidebar sections", () => {
   it("match the sections in docs/decisions.md, in order, less Emails due (unit 5.1b)", () => {
@@ -45,6 +45,13 @@ describe("sidebar sections", () => {
     expect(isInSection("/organizations/123", organizations)).toBe(true);
     expect(isInSection("/organizationsx", organizations)).toBe(false);
     expect(isInSection("/today", organizations)).toBe(false);
+  });
+
+  // Unit 2.18: the Sales Dialer page is built (no longer a placeholder).
+  it("count the Sales Dialer as built", () => {
+    expect(isBuilt(getSection("sales-dialer"))).toBe(true);
+    expect(isBuilt(getSection("calls"))).toBe(true);
+    expect(isBuilt(getSection("forecast"))).toBe(false);
   });
 
   // docs/done/emails-due-sidebar.md 1: no sidebar entry for Emails due; its

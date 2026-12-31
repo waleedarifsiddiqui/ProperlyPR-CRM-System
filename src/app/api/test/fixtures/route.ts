@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { connection } from "next/server";
 import { getDb } from "@/db/client";
-import { leadCampaigns, leadStatusHistory, leads, leadTracks, organizations, reviewItems, tasks, users } from "@/db/schema";
+import { calls, leadCampaigns, leadDialerCampaigns, leadStatusHistory, leads, leadTracks, organizations, reviewItems, tasks, users } from "@/db/schema";
 import { trackStep } from "@/lib/follow-up";
 import { isTaskType, TASK_TYPE_LABELS } from "@/lib/tasks";
 import { REVIEW_REASON_LABELS, type ReviewReason } from "@/lib/import-types";
@@ -21,7 +21,9 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  *         justcallNote? (a timeline row from JustCall; unit 3.1a),
  *         tasks?: { type?, title?, dueAt?, ownerEmail?, createdByEmail? (3.1b), status?: "open" | "done" }[] (unit 3.1a),
  *         followUp?: { kind: "nurture" | "email", step, dueAt?, done? } (a running track and its open step; unit 3.7b-2;
- *                     `done`: that many of the steps before it marked done, unit 3.7d) }
+ *                     `done`: that many of the steps before it marked done, unit 3.7d),
+ *         dialerCampaigns?: { id, name, addedByEmail?, minutesAgo?, removedReason?, removedMinutesAgo? }[] (rows as 2.16/2.17 write them; unit 2.18),
+ *         calls?: { disposition?, minutesAgo?, missed?, callType? }[] (calls JustCall reported on the lead; unit 2.18) }
  */
 export async function POST(request: Request) {
   await connection();
@@ -186,6 +188,46 @@ export async function POST(request: Request) {
         dueAt: typeof followUp.dueAt === "string" ? new Date(followUp.dueAt) : new Date(),
         trackId: track.id,
         trackStep: def.index,
+      });
+    }
+  }
+  // Unit 2.18: the lead in JustCall Sales Dialer campaigns, as Add to Sales Dialer (2.16) or the import (2.17)
+  // leaves it, optionally taken out again (2.12's runner: `removedReason` do_not_call | paused | trashed).
+  if (Array.isArray(body.dialerCampaigns)) {
+    for (const raw of body.dialerCampaigns as Record<string, unknown>[]) {
+      if (typeof raw.id !== "string" || typeof raw.name !== "string") continue;
+      const [adder] =
+        typeof raw.addedByEmail === "string"
+          ? await db.select({ id: users.id }).from(users).where(eq(users.email, raw.addedByEmail)).limit(1)
+          : [];
+      const ago = (value: unknown) => new Date(Date.now() - (typeof value === "number" ? value : 0) * 60_000);
+      const removed = typeof raw.removedReason === "string";
+      await db.insert(leadDialerCampaigns).values({
+        leadId: lead.id,
+        campaignId: raw.id,
+        campaignName: raw.name,
+        phone: `+1${lead.phone ?? "6095550100"}`,
+        addedById: adder?.id ?? null,
+        addedAt: ago(raw.minutesAgo),
+        removedAt: removed ? ago(raw.removedMinutesAgo) : null,
+        removedReason: removed ? (raw.removedReason as string) : null,
+      });
+    }
+  }
+  // Unit 2.18: calls JustCall reported on the lead (matched), `minutesAgo` before now.
+  if (Array.isArray(body.calls)) {
+    for (const raw of body.calls as Record<string, unknown>[]) {
+      await db.insert(calls).values({
+        source: "justcall",
+        justcallCallId: `fixture-${lead.id}-${Math.random().toString(36).slice(2)}`,
+        direction: "outgoing",
+        contactPhone: lead.phone,
+        leadId: lead.id,
+        matchStatus: "matched",
+        disposition: typeof raw.disposition === "string" ? raw.disposition : null,
+        missed: raw.missed === true,
+        callType: typeof raw.callType === "string" ? raw.callType : null,
+        startedAt: new Date(Date.now() - (typeof raw.minutesAgo === "number" ? raw.minutesAgo : 0) * 60_000),
       });
     }
   }
