@@ -184,6 +184,14 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 204. **Migration 0040 clash (3.21):** settled: the cloud worker renumbered the branch's migration to `0041_reschedule_shift` after merging Run 4 into the branch. Closed.
 205. **Orchestrator note (3.21 merge):** 200–203 above still need answers; 204 is closed.
 206. **Cloud branches may pre-merge staging (3.21 merge):** the cloud run merged staging into `unit/3.21` itself before the merge unit ran, so the briefed conflicts and renumbering were already done. Future merge briefs should check `git log origin/unit/<x>` first. No decision needed; recorded so the user knows cloud lanes may push merge commits onto their own unit branches.
+210. **Old timeline notes that say "PKT" (3.15):** notes written before 3.15 still say PKT in their stored text. Rewrite them to ET, relabel them, or leave them as history? Left as written now.
+211. **Booking panel day tabs (3.15):** the tabs follow the lead's days, with no zone label. Should they follow Eastern days instead?
+212. **Bell rows (3.15):** show the ET time only, without the lead's time, as before. Should they show the lead's time too?
+213. **"Same time for the lead" / "lead's time unknown" wording (3.15):** the typing previews, the booking slots and the meeting timeline text show nothing where the other displays say this. Should they say it too?
+214. **Top bar "Updated 3:05 PM" (3.15):** should it carry "ET" like every other time?
+215. **Merge briefs should name the done-rules file (3.15 merge):** the merge brief gave the gate but named no rules file; the worker used `docs/done/eastern-times.md`. Orchestrator note: future merge briefs name the file. No decision needed.
+216. **Stored "PKT" in old task notes (3.15 merge):** same question as 210, raised again by the merge reviewer; one answer covers both.
+217. **`pktInputValue` alias (3.15 merge):** the code keeps this deprecated alias but the documented alias list doesn't mention it. Add it to the list so the two match? Docs-only fix.
 
 ## C. Real-world checks (staging or production)
 
