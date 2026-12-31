@@ -76,6 +76,20 @@ export interface CallForOutcome {
   /** The status JustCall's handled disposition set, or null (none, or a note-only one). */
   dispositionStatus: LeadStatus | null;
   disposition: string | null;
+  /**
+   * A call whose outcome is asked for (`callAsksOutcome`): an outgoing call (or one whose direction
+   * JustCall hasn't said), not a missed incoming one. Only these collect outcomes people log.
+   */
+  asked: boolean;
+}
+
+/**
+ * Whether a call asks for an outcome: not incoming and not a missed incoming
+ * call. A call whose direction is still unknown counts, as in the dock's
+ * check (src/server/call-outcome.ts).
+ */
+export function callAsksOutcome(call: { direction: string | null; missed: boolean }): boolean {
+  return call.direction !== "incoming" && !call.missed;
 }
 
 /** An outcome a person logged on the lead (a `status_change` row that logged an outcome). */
@@ -85,26 +99,50 @@ export interface LoggedOutcome {
   name: string | null;
 }
 
+/** What `assignCallOutcomes` answers. */
+export interface CallOutcomes {
+  /** Each call's outcome, or null ("No outcome", rule 3). */
+  outcomes: Map<string, CallOutcome | null>;
+  /**
+   * The one call an outcome logged now would count for, when it has none yet:
+   * the newest call that asks for an outcome. Only it offers "Log outcome".
+   * Null when that call already has an outcome (or there is none).
+   */
+  loggable: string | null;
+}
+
 /**
- * Each call's outcome: the first outcome a person logged from the call's
- * start up to the next call on the lead, else the status its JustCall
- * disposition set, else null ("No outcome", with "Log outcome", rule 3).
- * `calls` in any order; `logged` in any order.
+ * Each call's outcome. A call that asks for one (`asked`) gets the first
+ * outcome a person logged from its start up to the next such call on the
+ * lead, else the status its JustCall disposition set, else null. Any other
+ * call (incoming, missed) gets only its disposition's status: it doesn't
+ * collect outcomes people log, so a missed incoming call never takes the
+ * outcome of the outgoing call before it.
+ *
+ * Outcomes aren't stored against a call (an outcome is a lead's status
+ * change), so an outcome logged now always counts for the newest call that
+ * asks for one. That is why only that call offers "Log outcome" (`loggable`):
+ * an older call's link would log an outcome that shows on the newest call
+ * instead, and could be logged again and again.
+ *
+ * `calls` and `logged` in any order.
  */
-export function assignCallOutcomes(calls: readonly CallForOutcome[], logged: readonly LoggedOutcome[]): Map<string, CallOutcome | null> {
-  const byTime = [...calls].sort((a, b) => a.at.getTime() - b.at.getTime() || a.id.localeCompare(b.id));
-  const outcomes = [...logged].sort((a, b) => a.at.getTime() - b.at.getTime());
-  const result = new Map<string, CallOutcome | null>();
-  byTime.forEach((call, i) => {
+export function assignCallOutcomes(calls: readonly CallForOutcome[], logged: readonly LoggedOutcome[]): CallOutcomes {
+  const asked = calls.filter((c) => c.asked).sort((a, b) => a.at.getTime() - b.at.getTime() || a.id.localeCompare(b.id));
+  const sorted = [...logged].sort((a, b) => a.at.getTime() - b.at.getTime());
+  const fromDisposition = (call: CallForOutcome): CallOutcome | null =>
+    call.dispositionStatus && call.disposition ? { by: "justcall", status: call.dispositionStatus, disposition: call.disposition } : null;
+
+  const outcomes = new Map<string, CallOutcome | null>();
+  for (const call of calls) if (!call.asked) outcomes.set(call.id, fromDisposition(call));
+  asked.forEach((call, i) => {
     const from = call.at.getTime();
-    const until = i + 1 < byTime.length ? byTime[i + 1].at.getTime() : Number.POSITIVE_INFINITY;
-    const person = outcomes.find((o) => o.at.getTime() >= from && o.at.getTime() < until);
-    if (person) result.set(call.id, { by: "person", status: person.status, name: person.name });
-    else if (call.dispositionStatus && call.disposition)
-      result.set(call.id, { by: "justcall", status: call.dispositionStatus, disposition: call.disposition });
-    else result.set(call.id, null);
+    const until = i + 1 < asked.length ? asked[i + 1].at.getTime() : Number.POSITIVE_INFINITY;
+    const person = sorted.find((o) => o.at.getTime() >= from && o.at.getTime() < until);
+    outcomes.set(call.id, person ? { by: "person", status: person.status, name: person.name } : fromDisposition(call));
   });
-  return result;
+  const newest = asked.at(-1);
+  return { outcomes, loggable: newest && outcomes.get(newest.id) === null ? newest.id : null };
 }
 
 /** The disposition as the rep set it, without JustCall's list name ("ProperlyPR Sales: No Answer" → "No Answer"). */
@@ -122,7 +160,8 @@ export function dispositionText(disposition: string): string {
 export function callOutcomeResultLine(organizationName: string, outcome: CallOutcome, now: LeadStatus): string {
   const after = now !== outcome.status ? ` It is now ${statusLabel(now)}.` : "";
   if (outcome.by === "justcall") {
-    return `JustCall logged “${dispositionText(outcome.disposition)}” for this call: ${organizationName} moved to ${statusLabel(outcome.status)}.${after}`;
+    // Not "moved to": the lead may already have had that status (JustCall then adds a note only).
+    return `JustCall logged “${dispositionText(outcome.disposition)}” for this call: ${statusLabel(outcome.status)} on ${organizationName}.${after}`;
   }
   return `${outcome.name ?? "Someone"} already logged ${statusLabel(outcome.status)} on ${organizationName}.${after}`;
 }

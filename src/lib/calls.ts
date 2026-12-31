@@ -280,8 +280,13 @@ export interface LeadCall {
    * src/lib/call-outcome.ts `assignCallOutcomes`), or null when none was logged.
    */
   outcome: CallOutcome | null;
-  /** Unit 3.25: an outgoing call (not a missed incoming one) whose missing outcome shows "No outcome" and "Log outcome". */
+  /** Unit 3.25: a call that asks for an outcome (`callAsksOutcome`): without one it shows "No outcome". */
   outcomeAsked: boolean;
+  /**
+   * Unit 3.25: the call offers "Log outcome": the lead's newest call that asks for an outcome, with none yet
+   * (an outcome logged now counts for it; see `assignCallOutcomes`).
+   */
+  outcomeLoggable: boolean;
 }
 
 export interface LeadCalls {

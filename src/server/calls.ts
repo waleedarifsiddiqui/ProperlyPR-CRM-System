@@ -2,7 +2,7 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, like
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { calls, leads, organizations, users } from "@/db/schema";
-import { assignCallOutcomes } from "@/lib/call-outcome";
+import { assignCallOutcomes, callAsksOutcome } from "@/lib/call-outcome";
 import { safeRecordingUrl } from "@/lib/call-review";
 import {
   CALLS_PAGE_SIZE,
@@ -460,9 +460,10 @@ export async function loadLeadCalls(db: Database, user: CurrentUser, leadId: str
     at: call.startedAt ?? call.createdAt,
     dispositionStatus: call.handledDisposition ? (dispositionRule(call.handledDisposition)?.status ?? null) : null,
     disposition: call.handledDisposition,
+    asked: callAsksOutcome(call),
   }));
   const since = forOutcome.reduce<Date | null>((min, c) => (min === null || c.at < min ? c.at : min), null);
-  const outcomes = assignCallOutcomes(forOutcome, since ? await loadLoggedOutcomes(db, leadId, since) : []);
+  const { outcomes, loggable } = assignCallOutcomes(forOutcome, since ? await loadLoggedOutcomes(db, leadId, since) : []);
 
   const list: LeadCall[] = listed.map(({ call, agentUserName, agentUserEmail }) => {
     const insights = call.aiInsights ?? { moments: [], tags: [], actionItems: [] };
@@ -491,7 +492,8 @@ export async function loadLeadCalls(db: Database, user: CurrentUser, leadId: str
         ? call.aiTranscript.map((line) => ({ speaker: line.speaker, text: line.text, start: line.start }))
         : null,
       outcome: outcomes.get(call.id) ?? null,
-      outcomeAsked: directionOf(call.direction) === "outgoing" && missedOf(call) === null,
+      outcomeAsked: callAsksOutcome(call),
+      outcomeLoggable: call.id === loggable,
     };
   });
   return { leadId: lead.id, doNotCall: lead.doNotCall, calls: list, more: rows.length > LEAD_CALLS_LIMIT };

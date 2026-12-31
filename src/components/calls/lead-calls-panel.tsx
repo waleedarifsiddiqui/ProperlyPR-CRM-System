@@ -30,9 +30,11 @@ import { useCallChanges, useLeadChanges } from "@/components/workspace/live";
  *
  * Unit 3.25 (docs/done/call-outcome-prompt.md rule 3): each outgoing call
  * shows its outcome (JustCall's disposition, or the one a person logged after
- * it), or "No outcome" with "Log outcome", which opens the same outcome
- * buttons as the dock's prompt and the lead's status box (`OutcomeButtons`,
- * the same status action). A call skipped in the dock is one of these.
+ * it), or "No outcome". The lead's newest outgoing call, while it has no
+ * outcome, also offers "Log outcome", which opens the same outcome buttons as
+ * the dock's prompt and the lead's status box (`OutcomeButtons`, the same
+ * status action). Only that call: an outcome logged now counts for it
+ * (`assignCallOutcomes`). A call skipped in the dock is one of these.
  */
 export function LeadCallsPanel({
   data,
@@ -115,7 +117,7 @@ function CallEntry({ call, outcomeLead, onLogged }: { call: LeadCall; outcomeLea
             ) : (
               <span className="flex flex-wrap items-baseline gap-x-2">
                 <span>No outcome</span>
-                {outcomeLead?.canEdit && !logging ? (
+                {call.outcomeLoggable && outcomeLead?.canEdit && !logging ? (
                   <button
                     type="button"
                     onClick={() => setLogging(true)}
@@ -149,7 +151,7 @@ function CallEntry({ call, outcomeLead, onLogged }: { call: LeadCall; outcomeLea
           </Fact>
         ) : null}
       </dl>
-      {logging && outcomeLead && !call.outcome ? (
+      {logging && outcomeLead && call.outcomeLoggable && !call.outcome ? (
         <div className="mt-2 rounded-panel border border-ruling bg-pad p-3" data-call-outcome-form={call.id}>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-semibold">Log the outcome of this call</p>
