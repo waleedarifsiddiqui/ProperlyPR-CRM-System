@@ -40,6 +40,14 @@ export interface NotificationItem {
   fromName: string | null;
   /** When it was given to them (ISO). */
   assignedAt: string;
+  /** Unit 3.7a-2: a step of a follow-up track (the row is marked "Follow-up"). */
+  followUp?: boolean;
+  /**
+   * Unit 3.7a-2 (done rule follow-up.md 7): an email step on a lead the
+   * viewer may email now; the row offers "Email from template", which opens
+   * the compose panel for this step. Null otherwise.
+   */
+  emailStep?: { toName: string | null; toEmail: string } | null;
 }
 
 /** The bell's numbers, as the server counted them. */

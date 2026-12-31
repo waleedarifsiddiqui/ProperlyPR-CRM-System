@@ -1,0 +1,88 @@
+import type { FollowUpTemplateKey } from "./email-templates";
+import type { StepAction, TrackKind, TrackStatus } from "./follow-up";
+import type { LeadStatus } from "./status-values";
+
+/**
+ * The record's and slide-over's Follow-up panel (unit 3.7a-2; done rule
+ * `docs/done/follow-up.md` 5: "the lead record and slide-over show the
+ * current track, the step that is due and what comes next"). The server
+ * builds it (src/server/follow-up-view.ts) from `lead_tracks` and the track's
+ * step tasks; the panel (src/components/leads/lead-follow-up.tsx) draws it.
+ * Plain JSON.
+ */
+
+/** One step of the running track as the panel lists it. */
+export interface FollowUpStepView {
+  index: number;
+  /** "Day 3 call, new time of day". */
+  name: string;
+  action: StepAction;
+  /** "Day 6, Jan 5"; "Within 15 minutes"; "Right after the call before it, if that call isn't answered". */
+  when: string;
+  state: "done" | "open" | "upcoming" | "skipped";
+  /** The step's task (done and open steps; null for steps not set yet). */
+  taskId: string | null;
+  /** ISO instant the step is (or was) due; null for steps not set yet. */
+  dueAt: string | null;
+  /** Done: who completed it and when (ISO), or "logged" when an outcome moved the track on. */
+  completedAt: string | null;
+  completedByName: string | null;
+  /** The open step's owner. */
+  ownerName: string | null;
+  /** The viewer may act on the open step (its owner or an admin). */
+  canManage: boolean;
+  /** The email template the step's compose opens with (email and call-and-email steps). */
+  templateKey: FollowUpTemplateKey | null;
+}
+
+export interface FollowUpTrackSummary {
+  id: string;
+  kind: TrackKind;
+  /** "No answer", "Callback requested", "Email requested", "Nurture". */
+  label: string;
+  /** Nurture after Not interested: "every 90 days". */
+  variantNote: string | null;
+  /** Day 1, US Eastern (YYYY-MM-DD). */
+  dayOne: string;
+  /** ISO instant the track was started. */
+  startedAt: string;
+  startedByName: string | null;
+}
+
+export type FollowUpView =
+  /** The lead has never had a track. */
+  | { state: "none" }
+  | {
+      state: "active";
+      track: FollowUpTrackSummary;
+      /** The steps in order: done ones, the open one, then the ones to come. Nurture shows its next check-ins only. */
+      steps: FollowUpStepView[];
+      /** Nurture: how many check-ins are already behind it (not listed). */
+      earlierCheckIns: number;
+      /** How it ends: "If the last call isn't answered either, the lead moves to Closed for now." */
+      endText: string;
+      /** The status the lead moves to at the end (null for nurture, which goes on). */
+      endStatus: LeadStatus | null;
+    }
+  | {
+      /** No track running; the latest one ended (`lead_tracks`). */
+      state: "ended";
+      track: FollowUpTrackSummary;
+      status: Exclude<TrackStatus, "active">;
+      /** ISO instant it ended. */
+      endedAt: string | null;
+      /** In words: "Finished after No answer: Day 6 call, new time of day", "the lead is now Interested". */
+      endReason: string | null;
+      /** Where a finished track moved the lead (Closed for now, Nurture). */
+      endStatus: LeadStatus | null;
+    };
+
+/** The line for a lead with no running track (done rule 5's "plainly"). */
+export const NO_FOLLOW_UP_TEXT = "No follow-up running; log an outcome to start one.";
+
+/** "finished", "stopped", "replaced" as the panel says it. */
+export const TRACK_END_VERBS: Record<Exclude<TrackStatus, "active">, string> = {
+  finished: "finished",
+  stopped: "stopped",
+  replaced: "was replaced",
+};

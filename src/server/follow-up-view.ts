@@ -1,0 +1,124 @@
+import { alias } from "drizzle-orm/pg-core";
+import { asc, desc, eq, sql } from "drizzle-orm";
+import type { Database } from "@/db/client";
+import { leadTracks, tasks, users } from "@/db/schema";
+import {
+  stepWhenText,
+  TRACK_LABELS,
+  trackEndStatus,
+  trackEndText,
+  trackLength,
+  trackStep,
+  type TrackVariant,
+} from "@/lib/follow-up";
+import type { FollowUpStepView, FollowUpTrackSummary, FollowUpView } from "@/lib/follow-up-view";
+import type { CurrentUser } from "./auth";
+import { displayName } from "./lead-summary";
+import type { Tx } from "./leads";
+import { canManageTask } from "./tasks";
+
+/**
+ * The record's and slide-over's Follow-up panel (unit 3.7a-2; done rule
+ * follow-up.md 5). Read-only: the caller has checked the viewer may see the
+ * lead (`getLeadDetail`). Built from the lead's latest `lead_tracks` row (the
+ * active one if there is one) and that track's step tasks; the steps still to
+ * come are the track's definitions (src/lib/follow-up.ts), with their days
+ * counted from the track's Day 1.
+ */
+
+type Reader = Database | Tx;
+
+const starters = alias(users, "track_starters");
+const stepOwners = alias(users, "step_owners");
+const stepCompleters = alias(users, "step_completers");
+
+const VARIANT_NOTES: Record<string, string> = {
+  after_not_interested: "After Not interested: a check-in every 90 days.",
+};
+
+export async function loadLeadFollowUp(reader: Reader, viewer: Pick<CurrentUser, "id" | "role">, leadId: string): Promise<FollowUpView> {
+  const [row] = await reader
+    .select({ track: leadTracks, starterName: starters.name, starterEmail: starters.email })
+    .from(leadTracks)
+    .leftJoin(starters, eq(leadTracks.startedById, starters.id))
+    .where(eq(leadTracks.leadId, leadId))
+    .orderBy(sql`(${leadTracks.status} = 'active') desc`, desc(leadTracks.createdAt))
+    .limit(1);
+  if (!row) return { state: "none" };
+  const track = row.track;
+  const variant = track.variant as TrackVariant;
+  const summary: FollowUpTrackSummary = {
+    id: track.id,
+    kind: track.kind,
+    label: TRACK_LABELS[track.kind],
+    variantNote: track.variant ? (VARIANT_NOTES[track.variant] ?? null) : null,
+    dayOne: track.dayOne,
+    startedAt: track.createdAt.toISOString(),
+    startedByName: row.starterEmail ? displayName({ name: row.starterName, email: row.starterEmail }) : null,
+  };
+
+  if (track.status !== "active") {
+    return {
+      state: "ended",
+      track: summary,
+      status: track.status,
+      endedAt: track.endedAt?.toISOString() ?? null,
+      endReason: track.endReason,
+      endStatus: track.status === "finished" ? trackEndStatus(track.kind) : null,
+    };
+  }
+
+  const stepRows = await reader
+    .select({
+      task: tasks,
+      ownerName: stepOwners.name,
+      ownerEmail: stepOwners.email,
+      completerName: stepCompleters.name,
+      completerEmail: stepCompleters.email,
+    })
+    .from(tasks)
+    .leftJoin(stepOwners, eq(tasks.ownerId, stepOwners.id))
+    .leftJoin(stepCompleters, eq(tasks.completedById, stepCompleters.id))
+    .where(eq(tasks.trackId, track.id))
+    .orderBy(asc(tasks.createdAt));
+  // The latest task for each step (a step has one; the latest wins if anything left two).
+  const byIndex = new Map<number, (typeof stepRows)[number]>();
+  for (const r of stepRows) if (r.task.trackStep !== null) byIndex.set(r.task.trackStep, r);
+
+  const length = trackLength(track.kind);
+  // Nurture goes on for ever: the open check-in and the one after it; the earlier ones are counted.
+  const first = length === null ? track.stepIndex : 0;
+  const last = length === null ? track.stepIndex + 1 : length - 1;
+  const steps: FollowUpStepView[] = [];
+  for (let index = first; index <= last; index++) {
+    const def = trackStep(track.kind, variant, index);
+    if (!def) break;
+    const r = byIndex.get(index);
+    const t = r?.task;
+    const state: FollowUpStepView["state"] =
+      index < track.stepIndex ? (t?.status === "done" ? "done" : "skipped") : index === track.stepIndex && t?.status === "open" ? "open" : "upcoming";
+    steps.push({
+      index,
+      name: def.name,
+      action: def.action,
+      when: stepWhenText(def, track.dayOne),
+      state,
+      taskId: t && state !== "upcoming" ? t.id : null,
+      dueAt: t && state !== "upcoming" ? t.dueAt.toISOString() : null,
+      completedAt: state === "done" ? (t?.completedAt?.toISOString() ?? null) : null,
+      completedByName:
+        state === "done" && r?.completerEmail ? displayName({ name: r.completerName, email: r.completerEmail }) : null,
+      ownerName: state === "open" && r?.ownerEmail ? displayName({ name: r.ownerName, email: r.ownerEmail }) : null,
+      canManage: state === "open" && t ? canManageTask(viewer, t.ownerId) : false,
+      templateKey: def.templateKey,
+    });
+  }
+  return {
+    state: "active",
+    track: summary,
+    steps,
+    earlierCheckIns: length === null ? track.stepIndex : 0,
+    endText: trackEndText(track.kind),
+    endStatus: trackEndStatus(track.kind),
+  };
+}

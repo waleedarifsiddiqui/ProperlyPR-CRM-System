@@ -14,6 +14,8 @@ import {
 } from "@/lib/notifications";
 import { badgeCount, badgeText, bucketNotifications, overdueFor, type NotificationItem } from "@/lib/task-summary";
 import { formatPkt } from "@/lib/tasks";
+import { EmailButton } from "@/components/email/email-button";
+import { FollowUpChip } from "@/components/leads/follow-up-chip";
 import { useNow } from "@/components/time/use-now";
 import { useSetTaskSummary, useTaskSummary } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
@@ -368,7 +370,13 @@ function BellList({
           const overdue = new Date(item.at).getTime() < now.getTime();
           const body = (
             <>
-              <span className="block font-semibold wrap-break-word">{item.title}</span>
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="min-w-0 font-semibold wrap-break-word" data-bell-item-title>
+                  {item.title}
+                </span>
+                {/* Unit 3.7a-2 (done rule follow-up.md 5): a follow-up step, named for its track and step. */}
+                {item.followUp ? <FollowUpChip /> : null}
+              </span>
               <span className="block text-sm wrap-break-word text-copy">{item.leadName}</span>
               <span className={`block text-sm ${overdue ? "font-semibold text-stop" : "text-copy"}`}>
                 {overdue ? `Overdue ${overdueFor(item.at, now)} · ` : "Due "}
@@ -395,6 +403,23 @@ function BellList({
                   <span className="block text-xs text-copy">This lead is in Trash or now another rep&apos;s; see Today.</span>
                 </div>
               )}
+              {/* Unit 3.7a-2 (done rule follow-up.md 7): an email step opens the compose panel with its template (the bell closes). */}
+              {item.emailStep ? (
+                <div className="px-1 pb-2.5">
+                  <EmailButton
+                    lead={{
+                      id: item.leadId,
+                      organizationName: item.leadName,
+                      personName: item.emailStep.toName,
+                      workingEmail: item.emailStep.toEmail,
+                      outreachBlock: null,
+                      emailAllowed: "yes",
+                      doNotEmail: false,
+                    }}
+                    step={{ taskId: item.id, title: item.title }}
+                  />
+                </div>
+              ) : null}
             </li>
           );
         })}

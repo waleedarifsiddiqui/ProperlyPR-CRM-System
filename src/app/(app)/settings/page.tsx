@@ -1,14 +1,17 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { FollowUpTemplatesCard } from "@/components/settings/follow-up-templates";
 import { FollowUpTimesCard } from "@/components/settings/follow-up-times";
 import { SharedMailboxCard } from "@/components/settings/gmail-connection";
 import { PendingCount } from "@/components/settings/pending-count";
 import { ScheduledJobsCard } from "@/components/settings/scheduled-jobs";
+import { YourDetailsCard } from "@/components/settings/your-details";
 import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { ROLE_LABEL } from "@/lib/user-types";
 import { requireUser } from "@/server/auth";
+import { getMyDetails, listFollowUpTemplates } from "@/server/email-templates";
 import { getFollowUpTimes } from "@/server/follow-up";
 import { getSharedMailbox } from "@/server/gmail-connect";
 import { listScheduledJobs } from "@/server/job-admin";
@@ -36,11 +39,13 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [pending, mailbox, jobs, followUpTimes] = await Promise.all([
+  const [pending, mailbox, jobs, followUpTimes, templates, details] = await Promise.all([
     admin ? getPendingUserCount() : Promise.resolve(null),
     getSharedMailbox(),
     admin ? listScheduledJobs() : Promise.resolve(null),
     admin ? getFollowUpTimes() : Promise.resolve(null),
+    admin ? listFollowUpTemplates() : Promise.resolve(null),
+    getMyDetails(),
   ]);
 
   return (
@@ -129,6 +134,12 @@ async function SettingsIndex() {
 
       {/* Unit 3.7a-1: the times of day follow-up steps are due at (admins). */}
       {followUpTimes ? <FollowUpTimesCard initial={followUpTimes} /> : null}
+
+      {/* Unit 3.7a-2: what {rep_name} and {rep_phone} become in follow-up emails (everyone, own row). */}
+      <YourDetailsCard initial={details} />
+
+      {/* Unit 3.7a-2: the follow-up email templates, subject and body per step (admins). */}
+      {templates ? <FollowUpTemplatesCard initial={templates} /> : null}
 
       {/* Unit 2.14: the dock's calls and emails that matched no lead. */}
       <Link

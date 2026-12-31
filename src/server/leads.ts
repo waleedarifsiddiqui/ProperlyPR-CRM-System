@@ -63,6 +63,7 @@ import {
   publishTaskChange,
 } from "./tasks";
 import { followUpAfterChangeInTx, publishFollowUp, type FollowUpResult, type OutcomeLog } from "./follow-up";
+import { loadLeadFollowUp } from "./follow-up-view";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -345,6 +346,8 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
   // Unit 3.1a: anyone who may see the lead sees its tasks.
   const leadTasks = await loadLeadTasks(db, user, leadId);
   const taskOwnerChoices = await loadTaskOwnerChoices(db, user, row.assignedRepId);
+  // Unit 3.7a-2 (done rule follow-up.md 5): the running track, or how the last one ended.
+  const followUp = await loadLeadFollowUp(db, user, leadId);
 
   return {
     ...toSummary(row),
@@ -375,6 +378,7 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     tasks: leadTasks,
     canAddTask: canEditLead(user, row.assignedRepId),
     taskOwnerChoices,
+    followUp,
   };
 }
 

@@ -1,3 +1,4 @@
+import type { PlaceholderName } from "./email-templates";
 import { SHARED_SENDER_EMAIL, SHARED_SENDER_NOT_CONNECTED, SHARED_SENDER_WHO_CONNECTS } from "./shared-sender";
 
 /**
@@ -56,6 +57,38 @@ export interface ComposeInfo {
    * the same Gmail thread.
    */
   reply?: { receivedId: string; subject: string } | null;
+  /**
+   * Unit 3.7a-2 (done rule follow-up.md 7): opened from a follow-up step
+   * that sends an email ("Email from template"): the step and the draft to
+   * start from. Null when the step can't be used (`stepNotice` says why).
+   */
+  step?: StepComposeInfo | null;
+  /** Unit 3.7a-2: opened for a step that is done, cancelled or someone else's: why the email isn't tied to it. */
+  stepNotice?: string | null;
+  /**
+   * Unit 3.7a-2: opened without a step (the record's Email, the dock) on a
+   * lead whose open follow-up step is an email this person may send: the
+   * panel offers that step's template.
+   */
+  stepOffer?: { taskId: string; title: string } | null;
+}
+
+/** Unit 3.7a-2: a compose opened from a follow-up step. */
+export interface StepComposeInfo {
+  taskId: string;
+  /** The step's task title, "Email requested: Send the email within 15 min". */
+  title: string;
+  /**
+   * Where the draft came from. "template": the step's template (Settings).
+   * Unit 3.7b adds an AI draft from the call's transcript here.
+   */
+  source: "template";
+  /** The template's name on Settings ("The email they asked for"). */
+  templateName: string;
+  subject: string;
+  body: string;
+  /** Placeholders the CRM had no value for, left in the text for the rep to replace. */
+  missing: PlaceholderName[];
 }
 
 /** Why a send didn't happen, for the compose panel. */
@@ -73,6 +106,12 @@ export interface EmailSent {
   subject: string;
   toEmail: string;
   fromEmail: string;
+  /**
+   * Unit 3.7a-2: sent from a follow-up step. `completed`: the step was marked
+   * done with the email; otherwise `note` says why not (unticked, or the step
+   * was no longer open or the person's to complete).
+   */
+  step?: { title: string; completed: boolean; note: string | null } | null;
 }
 
 export type SendEmailResult =

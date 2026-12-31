@@ -496,7 +496,8 @@ export async function followUpAfterChangeInTx(
  */
 export async function followUpStepCompletedInTx(
   tx: Tx,
-  input: { lead: LeadRow; task: TaskRow; by: CurrentUser },
+  /** `why`: how the step was done, for the CRM's row (default "completed by Sehar"; unit 3.7a-2: "email sent by Sehar"). */
+  input: { lead: LeadRow; task: TaskRow; by: CurrentUser; why?: string },
 ): Promise<FollowUpResult | null> {
   const { lead, task, by } = input;
   if (!task.trackId || lead.deletedAt || lead.doNotCall) return null;
@@ -504,7 +505,7 @@ export async function followUpStepCompletedInTx(
   if (!track || track.id !== task.trackId || track.stepIndex !== task.trackStep) return null;
   const run = await startRun(tx, by.id);
   // Completed already by completeTask: `advance` only sets what follows.
-  await advance(run, { ...lead }, track, { ...task, status: "done" }, run.now, `completed by ${displayName(by) ?? by.email}`, by.id);
+  await advance(run, { ...lead }, track, { ...task, status: "done" }, run.now, input.why ?? `completed by ${displayName(by) ?? by.email}`, by.id);
   if (task.ownerId) run.ownerIds.add(task.ownerId);
   return resultOf(run);
 }

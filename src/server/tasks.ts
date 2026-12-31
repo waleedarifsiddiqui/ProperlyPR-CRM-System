@@ -1,7 +1,8 @@
 import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
-import { leadStatusHistory, leads, organizations, tasks, users } from "@/db/schema";
+import { leadStatusHistory, leadTracks, leads, organizations, tasks, users } from "@/db/schema";
+import { TRACK_LABELS, trackStep, type TrackKind, type TrackVariant } from "@/lib/follow-up";
 import { isUuid } from "@/lib/lead-query";
 import {
   CANCEL_REASON_DO_NOT_CALL,
@@ -16,6 +17,7 @@ import {
   type ParsedTask,
   type TaskOwnerChoice,
   type TaskStatus,
+  type TaskStepInfo,
   type TaskType,
   type TaskView,
 } from "@/lib/tasks";
@@ -80,7 +82,10 @@ export const owners = alias(users, "task_owners");
 export const creators = alias(users, "task_creators");
 export const completers = alias(users, "task_completers");
 
-/** A task with its people's names (join `owners`, `creators` and `completers`; unit 3.1b's Today reuses it). */
+/**
+ * A task with its people's names (join `owners`, `creators` and `completers`; unit 3.1b's Today reuses it)
+ * and, unit 3.7a-2, its follow-up track's kind and variant (left join `leadTracks` on `tasks.trackId`).
+ */
 export const taskColumns = {
   task: tasks,
   ownerName: owners.name,
@@ -89,6 +94,8 @@ export const taskColumns = {
   creatorEmail: creators.email,
   completerName: completers.name,
   completerEmail: completers.email,
+  trackKind: leadTracks.kind,
+  trackVariant: leadTracks.variant,
 };
 
 export type TaskRow = {
@@ -99,6 +106,8 @@ export type TaskRow = {
   creatorEmail: string | null;
   completerName: string | null;
   completerEmail: string | null;
+  trackKind: TrackKind | null;
+  trackVariant: string | null;
 };
 
 const nameOf = (name: string | null, email: string | null) => (email ? displayName({ name, email }) : null);
@@ -106,6 +115,13 @@ const nameOf = (name: string | null, email: string | null) => (email ? displayNa
 /** Whether the viewer may complete, edit, reopen or delete a task (rule 1). */
 export function canManageTask(viewer: Pick<CurrentUser, "id" | "role">, ownerId: string | null): boolean {
   return viewer.role === "admin" || (ownerId !== null && ownerId === viewer.id);
+}
+
+/** Unit 3.7a-2: the follow-up step a task is (its track's step definition), or null. */
+export function taskStepInfo(task: { trackId: string | null; trackStep: number | null }, kind: TrackKind | null, variant: string | null): TaskStepInfo | null {
+  if (!task.trackId || !kind || task.trackStep === null) return null;
+  const step = trackStep(kind, variant as TrackVariant, task.trackStep);
+  return step ? { trackLabel: TRACK_LABELS[kind], name: step.name, templateKey: step.templateKey } : null;
 }
 
 export function toView(row: TaskRow, viewer: Pick<CurrentUser, "id" | "role">): TaskView {
@@ -128,6 +144,7 @@ export function toView(row: TaskRow, viewer: Pick<CurrentUser, "id" | "role">): 
     cancelReason: t.cancelReason,
     canManage: canManageTask(viewer, t.ownerId),
     followUp: t.trackId !== null,
+    step: taskStepInfo(t, row.trackKind, row.trackVariant),
   };
 }
 
@@ -138,6 +155,7 @@ function taskQuery(reader: Reader, where: SQL | undefined) {
     .leftJoin(owners, eq(tasks.ownerId, owners.id))
     .leftJoin(creators, eq(tasks.createdById, creators.id))
     .leftJoin(completers, eq(tasks.completedById, completers.id))
+    .leftJoin(leadTracks, eq(tasks.trackId, leadTracks.id))
     .where(where);
 }
 
@@ -482,26 +500,44 @@ export async function completeTask(taskId: string): Promise<TaskView> {
   const db = await getDb();
   const change = await db.transaction(async (tx) => {
     const { lead, task } = await lockTask(tx, user, taskId, { allowTrashed: true });
-    if (task.status === "done") throw new ConflictError("This task is already completed.");
-    if (task.status === "cancelled") throw new ConflictError("This task was cancelled, so it can't be completed.");
-    const now = new Date();
-    await tx.update(tasks).set({ status: "done", completedAt: now, completedById: user.id, updatedAt: now }).where(eq(tasks.id, task.id));
-    await writeHistory(tx, lead, user, "task_completed", describeTaskForTimeline(task));
-    // Unit 3.7a-1 (done rule follow-up.md 1): the open step of a follow-up track
-    // was done, so the engine sets the next step, or ends the track and moves
-    // the lead itself (its own row, by the CRM). The task write itself still
-    // changes nothing on the lead.
-    const followUp = await followUpStepCompletedInTx(tx, { lead, task, by: user });
-    const change = { leadId: lead.id, leadAssignedRepId: lead.assignedRepId, ownerIds: task.ownerId ? [task.ownerId] : [] } satisfies TaskChange;
-    return { change, followUp };
+    return completeTaskInTx(tx, user, lead, task);
   });
   publish(change.change);
   await publishFollowUpAfterTask(db, change.change.leadId, change.followUp);
   return loadTaskView(db, user, taskId);
 }
 
+/**
+ * Marks a task done inside a transaction that has locked the lead and then
+ * the task, and checked the person may manage it (`completeTask`, and unit
+ * 3.7a-2's email sent from a follow-up step, src/server/step-email.ts).
+ * Writes "Task completed by …" (with `extraLine` under it, e.g. "Done by
+ * sending the email …", dated `createdAt` when given) and lets the follow-up
+ * engine set the next step (`why` in its row, default "completed by …").
+ */
+export async function completeTaskInTx(
+  tx: Tx,
+  user: CurrentUser,
+  lead: LeadRow,
+  task: typeof tasks.$inferSelect,
+  { extraLine, why, createdAt }: { extraLine?: string; why?: string; createdAt?: SQL<Date> } = {},
+): Promise<{ change: TaskChange; followUp: FollowUpResult | null }> {
+  if (task.status === "done") throw new ConflictError("This task is already completed.");
+  if (task.status === "cancelled") throw new ConflictError("This task was cancelled, so it can't be completed.");
+  const now = new Date();
+  await tx.update(tasks).set({ status: "done", completedAt: now, completedById: user.id, updatedAt: now }).where(eq(tasks.id, task.id));
+  await writeHistory(tx, lead, user, "task_completed", withNote([describeTaskForTimeline(task), extraLine ?? null]), createdAt);
+  // Unit 3.7a-1 (done rule follow-up.md 1): the open step of a follow-up track
+  // was done, so the engine sets the next step, or ends the track and moves
+  // the lead itself (its own row, by the CRM). The task write itself still
+  // changes nothing on the lead.
+  const followUp = await followUpStepCompletedInTx(tx, { lead, task, by: user, why });
+  const change = { leadId: lead.id, leadAssignedRepId: lead.assignedRepId, ownerIds: task.ownerId ? [task.ownerId] : [] } satisfies TaskChange;
+  return { change, followUp };
+}
+
 /** Publishes what the follow-up engine did after a task write (logged if it can't; the write is saved). */
-async function publishFollowUpAfterTask(db: Database, leadId: string, followUp: FollowUpResult | null): Promise<void> {
+export async function publishFollowUpAfterTask(db: Database, leadId: string, followUp: FollowUpResult | null): Promise<void> {
   try {
     await publishFollowUp(db, leadId, followUp, { publishMove: true });
   } catch (error) {

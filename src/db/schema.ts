@@ -78,9 +78,16 @@ export const users = pgTable(
      * them after this count as new on the bell. Null: never looked.
      */
     tasksSeenAt: timestamp("tasks_seen_at", { withTimezone: true }),
+    /**
+     * Unit 3.7a-2 (migration 0029): the person's phone number, 10 US digits,
+     * which they save on Settings → Your details. Email templates fill
+     * `{rep_phone}` with it (done rule follow-up.md 7). Null until saved.
+     */
+    phone: text("phone"),
     ...timestamps,
   },
   (table) => [
+    check("users_phone_digits", sql`${table.phone} IS NULL OR ${table.phone} ~ '^[0-9]{10}$'`),
     // Defence in depth for done rule 1: even if application code had a bug,
     // the database refuses a user whose email is not lowercase @properlypr.com.
     check(
@@ -1438,6 +1445,34 @@ export const followUpSettings = pgTable(
     check("follow_up_settings_first_slot", sql`${table.firstSlotMinutes} BETWEEN 0 AND 1439`),
     check("follow_up_settings_second_slot", sql`${table.secondSlotMinutes} BETWEEN 0 AND 1439`),
     check("follow_up_settings_slots_differ", sql`${table.firstSlotMinutes} <> ${table.secondSlotMinutes}`),
+  ],
+);
+
+/**
+ * Email templates (unit 3.7a-2; done rule `docs/done/follow-up.md` 7): the
+ * subject and body a compose panel starts from, with placeholders it fills
+ * (src/lib/email-templates.ts). One row per `key`. This unit's keys are the
+ * follow-up steps that send an email (`follow_up.email_requested.first`, …,
+ * `follow_up.nurture.90`), edited by admins on Settings; migration 0029
+ * inserts their defaults. Unit 5.2 generalises templates (more keys, personal
+ * snippets) in this same table, so nothing here is specific to follow-ups
+ * except the keys.
+ */
+export const emailTemplates = pgTable(
+  "email_templates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    key: text("key").notNull(),
+    subject: text("subject").notNull(),
+    body: text("body").notNull(),
+    updatedById: uuid("updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("email_templates_key").on(table.key),
+    check("email_templates_key_present", sql`length(btrim(${table.key})) > 0`),
+    check("email_templates_subject_length", sql`length(btrim(${table.subject})) BETWEEN 1 AND 200`),
+    check("email_templates_body_length", sql`length(btrim(${table.body})) BETWEEN 1 AND 20000`),
   ],
 );
 

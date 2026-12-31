@@ -1,3 +1,4 @@
+import type { FollowUpTemplateKey } from "./email-templates";
 import { OUTREACH_BLOCK_TEXT, type OutreachBlock } from "./outreach";
 import { addDays, dateIn, formatDayIn, formatTimeIn, KARACHI, zoneInstant, zoneParts } from "./time";
 
@@ -75,6 +76,20 @@ export interface TaskView {
   canManage: boolean;
   /** Unit 3.7a-1: a step of a follow-up track (made by the CRM; it can't be reopened once done). */
   followUp: boolean;
+  /**
+   * Unit 3.7a-2 (done rules follow-up.md 5 and 7): for a follow-up step, its
+   * track and step ("No answer", "Day 3 call, new time of day") and the email
+   * template its "Email from template" opens with (email and call-and-email
+   * steps); null for other tasks.
+   */
+  step: TaskStepInfo | null;
+}
+
+/** Unit 3.7a-2: what a task knows about the follow-up step it is. */
+export interface TaskStepInfo {
+  trackLabel: string;
+  name: string;
+  templateKey: FollowUpTemplateKey | null;
 }
 
 /** Unit 3.7a-1: why a done follow-up step can't be reopened. */

@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, lt, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
-import { leads, organizations, tasks, users } from "@/db/schema";
+import { leadTracks, leads, organizations, tasks, users } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
 import { outreachBlock } from "@/lib/outreach";
 import {
@@ -17,11 +17,11 @@ import { pktDate } from "@/lib/tasks";
 import { requireUser } from "@/server/auth";
 import { InvalidInputError } from "./errors";
 import { publishTasksSeen } from "./events";
-import { canViewLead, type Viewer } from "./lead-access";
+import { canEditLead, canViewLead, type Viewer } from "./lead-access";
 import { displayName, summaryColumns } from "./lead-summary";
 import type { Tx } from "./leads";
 import { loadLeadNotifications } from "./notifications";
-import { completers, creators, owners, taskColumns, toView } from "./tasks";
+import { completers, creators, owners, taskColumns, taskStepInfo, toView } from "./tasks";
 
 /**
  * The viewer's open tasks on Today and the notification bell (unit 3.1b;
@@ -100,6 +100,17 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
       assignedAt: assignedAtSql,
       fromName: assigners.name,
       fromEmail: assigners.email,
+      // Unit 3.7a-2: a follow-up step's track (its name and template) and whether its lead may be emailed now.
+      trackId: tasks.trackId,
+      trackStep: tasks.trackStep,
+      trackKind: leadTracks.kind,
+      trackVariant: leadTracks.variant,
+      personName: leads.personName,
+      workingEmail: leads.workingEmail,
+      emailAllowed: leads.emailAllowed,
+      doNotEmail: leads.doNotEmail,
+      doNotCall: leads.doNotCall,
+      dncPhoneReviewOpen: summaryColumns.dncPhoneReviewOpen,
       overdue: sql<number>`count(*) filter (where not ${isNew} and ${tasks.dueAt} < ${nowSql}) over ()`.mapWith(Number),
       dueToday: sql<number>`count(*) filter (where not ${isNew} and ${tasks.dueAt} >= ${nowSql}) over ()`.mapWith(Number),
       assigned: sql<number>`count(*) filter (where ${isNew}) over ()`.mapWith(Number),
@@ -109,6 +120,7 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
     .innerJoin(leads, eq(tasks.leadId, leads.id))
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
     .leftJoin(assigners, sql`${assigners.id} = ${assignedBySql}`)
+    .leftJoin(leadTracks, eq(tasks.trackId, leadTracks.id))
     .where(
       and(
         eq(tasks.ownerId, viewer.id),
@@ -124,18 +136,37 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
   const leadNotifications = await loadLeadNotifications(reader, viewer);
 
   const first = rows[0];
-  const items: NotificationItem[] = rows.map((r) => ({
-    kind: "task",
-    id: r.id,
-    title: r.title,
-    at: r.dueAt.toISOString(),
-    leadId: r.leadId,
-    leadName: r.leadName,
-    canOpen: !r.leadDeletedAt && !r.orgDeletedAt && canViewLead(viewer, r.leadRepId),
-    isNew: r.isNew,
-    fromName: r.fromEmail ? displayName({ name: r.fromName, email: r.fromEmail }) : null,
-    assignedAt: iso(r.assignedAt),
-  }));
+  const items: NotificationItem[] = rows.map((r) => {
+    const canOpen = !r.leadDeletedAt && !r.orgDeletedAt && canViewLead(viewer, r.leadRepId);
+    const step = taskStepInfo({ trackId: r.trackId, trackStep: r.trackStep }, r.trackKind, r.trackVariant);
+    // "Email from template" on the bell's row: an email step on a lead this person may email now
+    // (the Email button's own rule, so the row never offers what the record wouldn't; the server checks again).
+    const emailable =
+      canOpen &&
+      canEditLead(viewer, r.leadRepId) &&
+      Boolean(r.workingEmail?.trim()) &&
+      !r.doNotCall &&
+      !r.dncPhoneReviewOpen &&
+      !r.doNotEmail &&
+      r.emailAllowed !== "no";
+    return {
+      kind: "task",
+      id: r.id,
+      title: r.title,
+      at: r.dueAt.toISOString(),
+      leadId: r.leadId,
+      leadName: r.leadName,
+      canOpen,
+      isNew: r.isNew,
+      fromName: r.fromEmail ? displayName({ name: r.fromName, email: r.fromEmail }) : null,
+      assignedAt: iso(r.assignedAt),
+      followUp: r.trackId !== null,
+      emailStep:
+        step?.templateKey && emailable
+          ? { toName: r.personName?.trim() || null, toEmail: r.workingEmail!.trim() }
+          : null,
+    };
+  });
   return {
     at: now.toISOString(),
     day: pktDate(now),
@@ -221,6 +252,8 @@ export async function getTodayTasks({ everyone = false, now = new Date() }: { ev
     .leftJoin(owners, eq(tasks.ownerId, owners.id))
     .leftJoin(creators, eq(tasks.createdById, creators.id))
     .leftJoin(completers, eq(tasks.completedById, completers.id))
+    // Unit 3.7a-2: the step's track, for its name and email template.
+    .leftJoin(leadTracks, eq(tasks.trackId, leadTracks.id))
     .where(and(eq(tasks.status, "open"), notClosedForNow, scope === "mine" ? eq(tasks.ownerId, user.id) : undefined))
     .orderBy(asc(tasks.dueAt), asc(tasks.createdAt), asc(tasks.id))
     .limit(TODAY_TASK_LIMIT + 1);

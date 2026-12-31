@@ -13,7 +13,7 @@ import {
   type TodayTasks,
 } from "@/lib/task-summary";
 import { isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
-import { OverdueChip, TASK_SECONDARY_BUTTON, TaskOutreach, useTaskActions } from "@/components/leads/lead-tasks";
+import { FollowUpChip, OverdueChip, TASK_SECONDARY_BUTTON, TaskOutreach, useTaskActions } from "@/components/leads/lead-tasks";
 import { PktDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
@@ -259,6 +259,8 @@ function TodayTaskRow({
         <span data-task-title className="wrap-break-word">
           {task.title}
         </span>
+        {/* Unit 3.7a-2 (done rule follow-up.md 5): a follow-up step, named for its track and step. */}
+        {task.followUp ? <FollowUpChip /> : null}
         {overdue ? <OverdueChip>{` · ${overdueFor(task.dueAt, now)}`}</OverdueChip> : null}
       </p>
       <PktDueTime
@@ -271,7 +273,7 @@ function TodayTaskRow({
         <div className="flex flex-wrap items-start gap-x-2">
           {/* Call and Email too: inert until hydrated, like the row's other controls. */}
           <div inert={!hydrated} className="contents">
-            <TaskOutreach lead={lead} blocked={blocked} />
+            <TaskOutreach lead={lead} blocked={blocked} task={task} />
           </div>
           <div className="mt-2">
             {/* Gone from the list at once (useOptimistic above); back if the server refuses. */}

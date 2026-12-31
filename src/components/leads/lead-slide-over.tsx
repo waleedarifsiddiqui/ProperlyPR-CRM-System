@@ -10,6 +10,7 @@ import { LeadConversationLoader } from "@/components/leads/lead-conversation";
 import { MoveToTrash } from "@/components/trash/move-to-trash";
 import { useFlashKey, useLeadChanges, useLeadHidden, useTaskChanges } from "@/components/workspace/live";
 import { callBackAction, LeadTasks, NewTaskButton } from "./lead-tasks";
+import { LeadFollowUp } from "./lead-follow-up";
 import { Modal } from "@/components/workspace/modal";
 import { rememberRecent } from "@/components/workspace/recent";
 import {
@@ -272,6 +273,11 @@ function LeadRecord({
           }
           onSaved={onChanged}
         />
+      </section>
+
+      {/* Unit 3.7a-2: the lead's follow-up track (done rule follow-up.md 5), above its tasks. */}
+      <section aria-label="Follow-up" className="mt-5 px-4 sm:px-5">
+        <LeadFollowUp lead={lead} heading={<h3 className="text-sm font-semibold text-copy">Follow-up</h3>} />
       </section>
 
       {/* Unit 3.1a: the lead's tasks, near Work. */}

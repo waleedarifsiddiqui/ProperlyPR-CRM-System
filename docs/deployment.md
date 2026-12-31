@@ -455,11 +455,29 @@ After a call outcome is logged (a status change with a note, or a JustCall dispo
 1. As an admin, open Settings: **Follow-up times** shows 11:00 AM and 3:00 PM ET, each with its PKT time. Try 11:00 and 11:30: "at least an hour apart". Leave the defaults.
 2. As a rep, on a lead of yours, **Change status with a note** → No answer: the line under the status says it starts the No answer follow-up. Save with a note. The timeline shows "CRM (automatic): No answer follow-up started. Day 1 is …" and the Tasks list "No answer: Day 3 call, new time of day", due on Day 3 (two days later, Sundays counted) at 11:00 AM or 3:00 PM ET (the one further from now), shown in PKT and the lead's time.
 3. Open the form again: "No answer (again)" is offered; saving it without a note asks for one; with a note the timeline says "… logged No answer again" and the step stays the same.
-4. Choose **Callback requested** in the Status field: the note form opens with an **Agreed time (ET)** field (required) and its preview. Save: the step "Callback: Call at the agreed time" is due at that time.
+4. Choose **Callback requested** in the Status field: the note form opens with an **Agreed time (ET)** field (required) and its preview. Save: the step "Callback requested: Call at the agreed time" is due at that time (unit 3.7a-2 renamed the track from "Callback").
 5. **Email requested** with a note: "Email requested: Send the email within 15 min" is in Today's **Your tasks** at once. **Complete** it: "Email requested: Day 3 call back" follows.
 6. **Not interested** with a note: the lead moves to Nurture, and the step "Nurture: First check-in after 90 days" is due 90 days later.
 7. Set a lead on a track to **Interested** (any way, even the board): the open step is cancelled and the timeline says "… follow-up stopped: the lead is now Interested.".
 8. On staging, set the JustCall disposition "ProperlyPR Sales: No Answer" on a call to a test lead: the No answer track starts as in step 2, with JustCall's row and the CRM's row.
+
+### Follow-up panel and email templates (unit 3.7a-2)
+
+The lead record and the slide-over get a **Follow-up** section showing the running track, the step that is due and what comes next; email steps open the compose panel filled from a template that admins edit on Settings; sending from the step marks it done. Every email still goes from hunza.k@properlypr.com through the shared mailbox (unit 2.15), and nothing is sent without the rep pressing Send. How it works: `docs/architecture.md`, "Follow-up surfaces (unit 3.7a-2)". No new variable and nothing in the background.
+
+**1. Migration.** `drizzle/0029_follow_up_templates.sql`: one new table, `email_templates` (unique `key`, check constraints on key, subject and body, foreign key `updated_by_id` to `users` `ON DELETE SET NULL`), filled with the five default follow-up templates by the migration (`ON CONFLICT ("key") DO NOTHING`, so running it again changes nothing and never overwrites an admin's edit); and one nullable column, `users.phone`, with a check (null or 10 digits). Nothing existing is rewritten: safe in Railway's pre-deploy step. Rolling back the app leaves the table and column unused.
+
+**2. After deploy.** Ask each rep to open **Settings → Your details** and save the phone number leads should call them back on: it is what `{rep_phone}` becomes in follow-up emails. Until they do, the email shows `{rep_phone}` and Send asks them to replace it.
+
+**3. Check it on localhost or staging** (release flow above):
+
+1. As a rep, open a lead of yours with no follow-up: the **Follow-up** section says "No follow-up running; log an outcome to start one."
+2. **Change status with a note** → Email requested. The section shows "Email requested", Day 1 (US Eastern), the four steps with "Send the email within 15 min" due next (PKT and the lead's time), and "Then: … Nurture".
+3. Press **Email from template** on that step: the email panel opens with the subject and message filled in ("Hi <first name>, …", the organization, your name and phone), "Follow-up step: Email requested: Send the email within 15 min" above the subject and "Mark this step done when the email is sent" ticked. If you saved no phone, `{rep_phone}` is listed in red and Send says to replace it.
+4. Send: the toast ends "Step done: Email requested: Send the email within 15 min."; the timeline shows the email and "Task completed … Done by sending the email “…”."; the section and Tasks show "Day 3 call back" next. The email arrives from ProperlyPR <hunza.k@properlypr.com>.
+5. The same **Email from template** button is on the step in Today's **Your tasks**, in the bell and in the record's Tasks, each row marked **Follow-up**. A plain **Email** on that lead offers "Use its template".
+6. As an admin, **Settings → Follow-up email templates**: open one, change the subject, **Save template**; the next email opened from that step uses it. Type `{frist_name}`: it is refused and named. **Put back the default** restores the shipped text. A rep's Settings has no templates card.
+7. Set the lead to **Interested**: the section says "No follow-up running …" and "Last follow-up: Email requested, stopped …".
 
 ## Known limits
 

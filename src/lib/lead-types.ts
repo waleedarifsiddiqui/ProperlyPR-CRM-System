@@ -1,3 +1,4 @@
+import type { FollowUpView } from "./follow-up-view";
 import type { OutreachBlock } from "./outreach";
 import type { OutreachRemovals } from "./outreach-removals";
 import type { DialerCampaignView } from "./sales-dialer";
@@ -206,6 +207,8 @@ export interface LeadDetail extends LeadSummary {
   canAddTask: boolean;
   /** Unit 3.1a: who an admin may give a task to (approved people who can see the lead); empty for reps. */
   taskOwnerChoices: TaskOwnerChoice[];
+  /** Unit 3.7a-2: the lead's follow-up track for the Follow-up panel (running, ended, or none). */
+  followUp: FollowUpView;
 }
 
 /** "In Instantly campaign X since …" on the record and the slide-over (unit 2.8). */

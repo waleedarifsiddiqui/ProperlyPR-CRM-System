@@ -117,9 +117,9 @@ test("Callback requested asks for the agreed time and sets the call for it", asy
   await expect(toasts(page)).toContainText("to Callback requested with a note.");
   await expect(form).toHaveCount(0);
   await expect(page.getByRole("combobox", { name: "Status" })).toHaveValue("callback_requested");
-  await expect(page.locator("[data-lead-tasks] [data-task-title]", { hasText: "Callback: Call at the agreed time" })).toBeVisible();
+  await expect(page.locator("[data-lead-tasks] [data-task-title]", { hasText: "Callback requested: Call at the agreed time" })).toBeVisible();
   await expect(
-    page.getByRole("list", { name: "Timeline" }).getByRole("listitem").filter({ hasText: "CRM (automatic): Callback follow-up started." }),
+    page.getByRole("list", { name: "Timeline" }).getByRole("listitem").filter({ hasText: "CRM (automatic): Callback requested follow-up started." }),
   ).toHaveCount(1);
 });
 

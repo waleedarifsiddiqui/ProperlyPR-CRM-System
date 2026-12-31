@@ -1,11 +1,16 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
 import { leadEmails, leads, organizations, receivedEmails } from "@/db/schema";
 import { checkDraft, emailSentNote, type ComposeInfo, type EmailSent } from "@/lib/email";
+import { unfilledMessage, unfilledPlaceholders } from "@/lib/email-templates";
 import { replySubject } from "@/lib/instantly-replies";
 import { isUuid } from "@/lib/lead-query";
 import { isSharedSenderAccount, SHARED_SENDER_EMAIL, SHARED_SENDER_NAME } from "@/lib/shared-sender";
-import { requireUser } from "./auth";
+import { requireUser, type CurrentUser } from "./auth";
+import type { FollowUpResult } from "./follow-up";
+import { displayName } from "./lead-summary";
+import { openEmailStepOffer, readEmailStep, stepEmailBody, type EmailStep } from "./step-email";
+import { completeTaskInTx, publishFollowUpAfterTask, publishTaskChange, type TaskChange } from "./tasks";
 import { DoNotCallError, DoNotEmailError, ForbiddenError, InvalidInputError, NotConfiguredError, NotFoundError } from "./errors";
 import { buildMessage, InvalidAddressError, isPlainAddress, toBase64Url } from "./email-message";
 import {
@@ -139,7 +144,7 @@ async function readReplyTarget(reader: Database | Tx, leadId: string, receivedId
  * email's id): To is that email's sender and the subject "Re: …"; the same
  * checks apply, to the sender's address.
  */
-export async function getEmailComposeInfo(leadId: string, replyTo?: unknown): Promise<ComposeInfo> {
+export async function getEmailComposeInfo(leadId: string, replyTo?: unknown, stepTaskId?: unknown): Promise<ComposeInfo> {
   const user = await requireUser();
   if (typeof leadId !== "string" || !isUuid(leadId)) throw new NotFoundError();
   const db = await getDb();
@@ -160,6 +165,20 @@ export async function getEmailComposeInfo(leadId: string, replyTo?: unknown): Pr
       blocked = error.message;
     } else throw error;
   }
+  // Unit 3.7a-2 (done rule follow-up.md 7): opened from a follow-up step, the draft starts from the
+  // body for that step (its template today, `stepEmailBody`); opened without one, the lead's open
+  // email step is offered. A reply is never a step's email.
+  let stepFields: Pick<ComposeInfo, "step" | "stepNotice" | "stepOffer"> = {};
+  if (!reply && !blocked) {
+    if (stepTaskId != null) {
+      const step = await readEmailStep(db, user, leadId, stepTaskId);
+      stepFields = step.ok
+        ? { step: { taskId: step.task.id, title: step.title, ...(await stepEmailBody(db, { leadId, key: step.key, user })) } }
+        : { step: null, stepNotice: step.reason };
+    } else {
+      stepFields = { stepOffer: await openEmailStepOffer(db, user, leadId) };
+    }
+  }
   return {
     leadId,
     organizationName: row.organizationName,
@@ -171,6 +190,7 @@ export async function getEmailComposeInfo(leadId: string, replyTo?: unknown): Pr
     canConnect: isSharedSenderAccount(user.email),
     blocked,
     ...(reply ? { reply: { receivedId: reply.receivedId, subject: replySubject(reply.subject) } } : {}),
+    ...stepFields,
   };
 }
 
@@ -261,6 +281,14 @@ export async function sendLeadEmail(
      * that address.
      */
     replyTo?: unknown;
+    /**
+     * Unit 3.7a-2 (done rule follow-up.md 7): written from this follow-up
+     * step's compose panel. No template placeholder may be left in it, and
+     * with `complete` the step is marked done in the same transaction as the
+     * email's row (when it is still open and the person's to complete); the
+     * follow-up engine then sets the next step.
+     */
+    step?: { taskId: unknown; complete: boolean } | null;
   } = {},
 ): Promise<EmailSent> {
   const user = await requireUser();
@@ -268,6 +296,10 @@ export async function sendLeadEmail(
   const checked = checkDraft(draft ?? {});
   if (!checked.ok) throw new InvalidInputError(checked.error);
   const { subject, body } = checked.draft;
+  const fromStep = deps.step && deps.replyTo == null ? deps.step : null;
+  // Rule 7: the rep edits the template before it goes; a placeholder the CRM couldn't fill never reaches a client.
+  const unfilled = fromStep ? unfilledMessage(unfilledPlaceholders(subject, body)) : null;
+  if (unfilled) throw new InvalidInputError(unfilled);
   const client = deps.client === undefined ? currentGoogleClient() : deps.client;
   if (!client) throw new NotConfiguredError(GOOGLE_NOT_CONFIGURED_MESSAGE);
   const now = deps.now ?? Date.now;
@@ -336,6 +368,10 @@ export async function sendLeadEmail(
         },
       }));
 
+      // Unit 3.7a-2: the step this email was written from, locked after the lead and read before Gmail
+      // is asked, so whether it can be completed is settled before anything is sent.
+      const step = fromStep ? await readEmailStep(tx, user, leadId, fromStep.taskId, { lock: true }) : null;
+
       const sent = await sendThroughGmail(tx, client, access, raw, now, reply?.threadId ?? null);
 
       const sentAt = new Date(now());
@@ -351,7 +387,8 @@ export async function sendLeadEmail(
         sentAt,
       });
       await markSharedMailboxUsed(tx, sent.mailboxId, sentAt);
-      return { applied, toEmail, sentAt };
+      const stepOutcome = step ? await completeStepWithEmail(tx, user, leadId, step, fromStep!.complete, subject) : null;
+      return { applied, toEmail, sentAt, stepOutcome };
     });
   } catch (error) {
     return rethrowFailedSend(db, error);
@@ -363,5 +400,54 @@ export async function sendLeadEmail(
   } catch (error) {
     console.error("Email sent and recorded, but the change wasn't published", error instanceof Error ? error.message : error);
   }
-  return { sentAt: outcome.sentAt.toISOString(), subject, toEmail: outcome.toEmail, fromEmail: SHARED_SENDER_EMAIL };
+  const stepOutcome = outcome.stepOutcome;
+  if (stepOutcome?.change) {
+    publishTaskChange(stepOutcome.change);
+    await publishFollowUpAfterTask(db, leadId, stepOutcome.followUp);
+  }
+  return {
+    sentAt: outcome.sentAt.toISOString(),
+    subject,
+    toEmail: outcome.toEmail,
+    fromEmail: SHARED_SENDER_EMAIL,
+    ...(stepOutcome ? { step: stepOutcome.result } : {}),
+  };
+}
+
+/** Why an email from a step didn't complete it, when the rep left "Mark the step done" unticked. */
+const STEP_LEFT_OPEN = "The step was left open, as you chose.";
+const STEP_NOT_COMPLETED = "The email was sent, but the step couldn't be marked done. Complete it under Tasks.";
+
+/**
+ * Unit 3.7a-2: after the email is sent and recorded, inside its transaction:
+ * marks the step done ("Task completed by Sehar: … Done by sending the email
+ * “…”.", then the engine's next step), when it was asked for and the step can
+ * be. In a savepoint, so a failure here can't roll back the record of an
+ * email Gmail has already sent; the rep is told to complete it by hand.
+ */
+async function completeStepWithEmail(
+  tx: Tx,
+  user: CurrentUser,
+  leadId: string,
+  step: EmailStep,
+  complete: boolean,
+  subject: string,
+): Promise<{ result: NonNullable<EmailSent["step"]>; change: TaskChange | null; followUp: FollowUpResult | null }> {
+  if (!step.ok) return { result: { title: "", completed: false, note: step.reason }, change: null, followUp: null };
+  if (!complete) return { result: { title: step.title, completed: false, note: STEP_LEFT_OPEN }, change: null, followUp: null };
+  try {
+    const done = await tx.transaction(async (sp) => {
+      const [lead] = await sp.select().from(leads).where(eq(leads.id, leadId)).limit(1);
+      return completeTaskInTx(sp, user, lead, step.task, {
+        extraLine: `Done by sending the email “${subject}”.`,
+        why: `email sent by ${displayName(user) ?? user.email}`,
+        // After the email's own row (written at the transaction's now()).
+        createdAt: sql<Date>`now() + interval '2 milliseconds'` as SQL<Date>,
+      });
+    });
+    return { result: { title: step.title, completed: true, note: null }, ...done };
+  } catch (error) {
+    console.error("An email was sent from a follow-up step, but the step wasn't completed", error instanceof Error ? error.name : "error");
+    return { result: { title: step.title, completed: false, note: STEP_NOT_COMPLETED }, change: null, followUp: null };
+  }
 }

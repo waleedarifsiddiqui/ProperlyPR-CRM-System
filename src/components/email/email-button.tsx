@@ -24,7 +24,20 @@ type EmailLead = Pick<LeadSummary, "id" | "organizationName" | "personName" | "w
   canEdit?: boolean;
 };
 
-export function EmailButton({ lead, className = "" }: { lead: EmailLead; className?: string }) {
+export function EmailButton({
+  lead,
+  step,
+  className = "",
+}: {
+  lead: EmailLead;
+  /**
+   * Unit 3.7a-2 (done rule follow-up.md 7): a follow-up step that sends an
+   * email. The button reads "Email from template" and opens the compose
+   * panel filled in from the step's template; sending marks the step done.
+   */
+  step?: { taskId: string; title: string } | null;
+  className?: string;
+}) {
   const composer = useEmailComposer();
   const ref = useRef<HTMLButtonElement>(null);
   const email = lead.workingEmail?.trim();
@@ -35,6 +48,7 @@ export function EmailButton({ lead, className = "" }: { lead: EmailLead; classNa
       ref={ref}
       type="button"
       data-email-compose={lead.id}
+      data-email-compose-step={step?.taskId}
       onClick={() => {
         ref.current?.closest("dialog")?.close();
         composer.open({
@@ -42,15 +56,22 @@ export function EmailButton({ lead, className = "" }: { lead: EmailLead; classNa
           organizationName: lead.organizationName,
           toName: lead.personName?.trim() || null,
           toEmail: email,
+          ...(step ? { step: { taskId: step.taskId, title: step.title } } : {}),
         });
       }}
       className={`inline-flex min-h-10 items-center gap-2 rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash ${className}`}
     >
-      <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-        <rect x="2" y="3.5" width="12" height="9" rx="1.5" />
-        <path d="m2.5 4.5 5.5 4.3 5.5-4.3" />
-      </svg>
-      Email
+      <EnvelopeIcon />
+      {step ? "Email from template" : "Email"}
     </button>
+  );
+}
+
+export function EnvelopeIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+      <rect x="2" y="3.5" width="12" height="9" rx="1.5" />
+      <path d="m2.5 4.5 5.5 4.3 5.5-4.3" />
+    </svg>
   );
 }

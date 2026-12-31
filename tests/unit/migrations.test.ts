@@ -37,6 +37,7 @@ describe("migrations on a fresh PGlite database", () => {
       "image",
       "last_sign_in_at",
       "name",
+      "phone",
       "role",
       "status",
       "tasks_seen_at",
@@ -317,6 +318,47 @@ describe("migrations on a fresh PGlite database", () => {
       // A lead deleted for good takes its tracks with it.
       await client.exec(`delete from lead_status_history; delete from tasks; delete from leads`);
       expect((await client.query<{ n: number }>(`select count(*)::int as n from lead_tracks`)).rows[0].n).toBe(0);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("0029 (unit 3.7a-2) applies on a database with users: the five default templates, users.phone, the checks", async () => {
+    const journal = JSON.parse(readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const tags = journal.entries.map((e) => e.tag);
+    expect(tags).toContain("0029_follow_up_templates");
+    const run = async (client: PGlite, tag: string) => {
+      const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
+      for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
+    };
+    const client = new PGlite();
+    const USER = "00000000-0000-4000-8000-0000000000c4";
+    try {
+      for (const tag of tags.slice(0, tags.indexOf("0029_follow_up_templates"))) await run(client, tag);
+      await client.exec(`insert into users (id, email, role, status) values ('${USER}', 'rep29@properlypr.com', 'rep', 'approved')`);
+      await run(client, "0029_follow_up_templates");
+      // The user is kept, with no phone; a phone is 10 digits or nothing.
+      expect((await client.query<{ phone: string | null }>(`select phone from users where id = '${USER}'`)).rows[0].phone).toBeNull();
+      await client.exec(`update users set phone = '4155550100' where id = '${USER}'`);
+      await expect(client.exec(`update users set phone = '555-0100' where id = '${USER}'`)).rejects.toThrow();
+      // The five defaults, one per step key; a second row for a key is refused.
+      const keys = (await client.query<{ key: string }>(`select key from email_templates order by key`)).rows.map((r) => r.key);
+      expect(keys).toEqual([
+        "follow_up.email_requested.again",
+        "follow_up.email_requested.first",
+        "follow_up.nurture.30",
+        "follow_up.nurture.60",
+        "follow_up.nurture.90",
+      ]);
+      await expect(client.exec(`insert into email_templates (key, subject, body) values ('follow_up.nurture.30', 'x', 'y')`)).rejects.toThrow();
+      await expect(client.exec(`insert into email_templates (key, subject, body) values ('other.key', '  ', 'y')`)).rejects.toThrow();
+      await expect(client.exec(`insert into email_templates (key, subject, body) values ('other.key', 'x', '')`)).rejects.toThrow();
+      // Removing the person who last saved a template keeps the template.
+      await client.exec(`update email_templates set updated_by_id = '${USER}' where key = 'follow_up.nurture.30'`);
+      await client.exec(`delete from users where id = '${USER}'`);
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from email_templates`)).rows[0].n).toBe(5);
     } finally {
       await client.close();
     }

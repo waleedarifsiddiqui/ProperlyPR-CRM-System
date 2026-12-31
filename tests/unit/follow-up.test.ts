@@ -107,9 +107,9 @@ describe("the tracks' steps (rules 1 and 4)", () => {
   });
 
   it("Callback: the agreed time, Day 3, Day 6, then Nurture", () => {
-    expect(trackStep("callback", null, 0)).toMatchObject({ title: "Callback: Call at the agreed time", timing: { at: "agreed" } });
+    expect(trackStep("callback", null, 0)).toMatchObject({ title: "Callback requested: Call at the agreed time", timing: { at: "agreed" } });
     expect(trackStep("callback", null, 1)).toMatchObject({ timing: { at: "day", day: 3, slot: "default" } });
-    expect(trackStep("callback", null, 2)).toMatchObject({ title: "Callback: Day 6 final call", timing: { at: "day", day: 6 } });
+    expect(trackStep("callback", null, 2)).toMatchObject({ title: "Callback requested: Day 6 final call", timing: { at: "day", day: 6 } });
     expect(trackStep("callback", null, 3)).toBeNull();
     expect(trackEndStatus("callback")).toBe("nurture");
   });
@@ -516,12 +516,12 @@ describe("Callback track (rules 1 and 8)", () => {
     expect((await leadRow(lead.id))).toMatchObject({ status: "callback_requested", agreedTime: agreed });
     expect(await active(lead.id)).toMatchObject({ kind: "callback", dayOne: day });
     const [call] = await openSteps(lead.id);
-    expect(call).toMatchObject({ title: "Callback: Call at the agreed time", dueAt: agreed });
+    expect(call).toMatchObject({ title: "Callback requested: Call at the agreed time", dueAt: agreed });
 
     // Completing a call step by hand counts as a try that didn't connect.
     await completeTask(call.id);
     const [third] = await openSteps(lead.id);
-    expect(third).toMatchObject({ title: "Callback: Day 3 call again" });
+    expect(third).toMatchObject({ title: "Callback requested: Day 3 call again" });
     expect(third.dueAt.toISOString()).toBe(easternInstant(addDays(day, 2), 11, 0).toISOString());
     await completeTask(third.id);
     const [sixth] = await openSteps(lead.id);

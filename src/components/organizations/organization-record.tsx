@@ -26,6 +26,7 @@ import { InstantlyCampaignValue } from "@/components/leads/instantly-campaign";
 import { JustCallValue } from "@/components/leads/justcall-export";
 import { LeadWork } from "@/components/leads/lead-work";
 import { callBackAction, LeadTasks, NewTaskButton } from "@/components/leads/lead-tasks";
+import { LeadFollowUp } from "@/components/leads/lead-follow-up";
 import { OutreachBanner } from "@/components/leads/outreach-banner";
 import { PublishedEmailValue } from "@/components/leads/promote-email";
 import { LeadCallsPanel } from "@/components/calls/lead-calls-panel";
@@ -194,6 +195,10 @@ function ReadyRecord({
                     }
                   />
                 </div>
+                {/* Unit 3.7a-2: the lead's follow-up track (done rule follow-up.md 5), above its tasks. */}
+                <section aria-label="Follow-up" className="mt-5">
+                  <LeadFollowUp lead={lead} heading={<h2 className="text-sm font-semibold text-copy">Follow-up</h2>} />
+                </section>
                 {/* Unit 3.1a: the lead's tasks, near Work. */}
                 <section aria-label="Tasks" className="mt-5">
                   <LeadTasks

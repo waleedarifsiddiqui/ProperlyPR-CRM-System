@@ -20,10 +20,17 @@ import { GoogleApiError } from "@/server/google-api";
  * mailbox (hunza.k@properlypr.com) is not connected.
  */
 
-/** What the compose panel shows when it opens. Reads only. `replyTo` (unit 5.4): the received email it answers. */
-export async function emailComposeInfoAction(leadId: string, replyTo?: string | null): Promise<ActionResult<ComposeInfo>> {
+/**
+ * What the compose panel shows when it opens. Reads only. `replyTo` (unit 5.4): the received email it
+ * answers. `stepTaskId` (unit 3.7a-2): the follow-up step it was opened from, whose template fills it.
+ */
+export async function emailComposeInfoAction(
+  leadId: string,
+  replyTo?: string | null,
+  stepTaskId?: string | null,
+): Promise<ActionResult<ComposeInfo>> {
   try {
-    return { ok: true, data: await getEmailComposeInfo(leadId, replyTo ?? null) };
+    return { ok: true, data: await getEmailComposeInfo(leadId, replyTo ?? null, stepTaskId ?? null) };
   } catch (error) {
     unstable_rethrow(error);
     if (isExpectedError(error)) return { ok: false, error: error.message };
@@ -32,14 +39,21 @@ export async function emailComposeInfoAction(leadId: string, replyTo?: string | 
   }
 }
 
-/** Sends one email to the lead from the shared mailbox; with `replyTo` (unit 5.4), as a reply in that email's thread. */
+/**
+ * Sends one email to the lead from the shared mailbox; with `replyTo` (unit 5.4), as a reply in that
+ * email's thread; with `step` (unit 3.7a-2), from that follow-up step, which it marks done when `complete`.
+ */
 export async function sendLeadEmailAction(
   leadId: string,
   draft: { subject: string; body: string },
   replyTo?: string | null,
+  step?: { taskId: string; complete: boolean } | null,
 ): Promise<SendEmailResult> {
   try {
-    const data = await sendLeadEmail(leadId, draft, replyTo ? { replyTo } : {});
+    const data = await sendLeadEmail(leadId, draft, {
+      ...(replyTo ? { replyTo } : {}),
+      ...(step ? { step: { taskId: step.taskId, complete: step.complete === true } } : {}),
+    });
     refresh();
     return { ok: true, data };
   } catch (error) {

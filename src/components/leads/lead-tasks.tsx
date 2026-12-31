@@ -39,6 +39,9 @@ import { PktDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
 import { useToast } from "@/components/workspace/toasts";
 import { CallButton } from "./click-to-call";
+import { FollowUpChip } from "./follow-up-chip";
+
+export { FollowUpChip };
 
 /**
  * Tasks on the lead record and the slide-over (unit 3.1a; done rules
@@ -225,6 +228,7 @@ function OpenTask({
     <li className="py-3" data-task-id={task.id} data-task-status="open" data-overdue={overdue ? "true" : undefined}>
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold break-words">
         <span data-task-title>{task.title}</span>
+        {task.followUp ? <FollowUpChip /> : null}
         {overdue ? <OverdueChip /> : null}
       </p>
       <PktDueTime
@@ -244,7 +248,7 @@ function OpenTask({
       ) : null}
       {task.canManage ? (
         <>
-          <TaskOutreach lead={lead} blocked={blocked} onCalled={onChanged} />
+          <TaskOutreach lead={lead} blocked={blocked} onCalled={onChanged} task={task} />
           {mode === "delete" ? (
             <div role="group" aria-label="Delete this task?" className="mt-2 rounded-panel border border-stop bg-sheet p-3">
               <p className="text-sm">Delete this task? The timeline keeps a line saying it was deleted.</p>
@@ -317,6 +321,7 @@ export function TaskOutreach({
   lead,
   blocked,
   onCalled,
+  task,
 }: {
   lead: Pick<
     TaskLead,
@@ -324,6 +329,8 @@ export function TaskOutreach({
   > & { canEdit?: boolean };
   blocked: string | null;
   onCalled?: () => void;
+  /** Unit 3.7a-2: the task; a follow-up step that sends an email gets "Email from template" (done rule follow-up.md 7). */
+  task?: Pick<TaskView, "id" | "title" | "step">;
 }) {
   if (blocked) {
     return (
@@ -335,9 +342,14 @@ export function TaskOutreach({
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden" data-task-outreach>
       <CallButton lead={lead} onCalled={onCalled} />
-      <EmailButton lead={lead} />
+      <EmailButton lead={lead} step={stepEmail(task)} />
     </div>
   );
+}
+
+/** Unit 3.7a-2: the step an "Email from template" button opens, for a follow-up step that sends an email; else null. */
+export function stepEmail(task: Pick<TaskView, "id" | "title" | "step"> | undefined): { taskId: string; title: string } | null {
+  return task?.step?.templateKey ? { taskId: task.id, title: task.title } : null;
 }
 
 function ClosedTask({ task, zone, onChanged }: { task: TaskView; zone: LeadZone | null; onChanged?: () => void }) {
@@ -346,10 +358,11 @@ function ClosedTask({ task, zone, onChanged }: { task: TaskView; zone: LeadZone 
   const done = task.status === "done";
   return (
     <li className="py-3" data-task-id={task.id} data-task-status={task.status}>
-      <p className="font-semibold break-words text-copy">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold break-words text-copy">
         <span data-task-title className={done ? "line-through" : ""}>
           {task.title}
         </span>
+        {task.followUp ? <FollowUpChip /> : null}
       </p>
       <PktDueTime instant={task.dueAt} zone={zone} className="mt-1 text-sm text-copy" />
       <p className="mt-1 text-sm" data-task-outcome>

@@ -1,0 +1,128 @@
+import { and, asc, eq, isNotNull } from "drizzle-orm";
+import type { Database } from "@/db/client";
+import { leadTracks, leads, organizations, tasks } from "@/db/schema";
+import { fillTemplate, FOLLOW_UP_TEMPLATE_INFO, templateValues, type FollowUpTemplateKey } from "@/lib/email-templates";
+import type { StepComposeInfo } from "@/lib/email";
+import { isUuid } from "@/lib/lead-query";
+import { leadZone } from "@/lib/lead-zone";
+import type { CurrentUser } from "./auth";
+import { loadRepDetails, loadTemplate } from "./email-templates";
+import { displayName } from "./lead-summary";
+import type { Tx } from "./leads";
+import { canManageTask, taskStepInfo } from "./tasks";
+
+/**
+ * Email from a follow-up step (unit 3.7a-2; done rule follow-up.md 7: "A
+ * 'Send email' step opens the compose panel pre-filled from a template for
+ * that step … the rep edits and sends through the shared sender; nothing is
+ * sent automatically").
+ *
+ * - `readEmailStep`: the step a compose panel was opened for, if it can be
+ *   used: a task on this lead, open, a follow-up step whose step sends an
+ *   email (it has a template), and the person may act on it (its owner or an
+ *   admin, as for completing it). Otherwise why not, in words.
+ * - `stepEmailBody`: **the body for this step**. Today it is the step's
+ *   template with the placeholders filled. This is the seam for unit 3.7b
+ *   (done rule 9): when the call's transcript has given an AI draft, 3.7b
+ *   returns that draft here instead (with `source: "ai_draft"`), and the
+ *   compose panel and the send path don't change.
+ * - `openEmailStepOffer`: a compose opened without a step (the record's
+ *   Email, the dock) on a lead whose open step is an email the person may
+ *   send, so the panel can offer that step's template.
+ *
+ * Sending from a step (src/server/email.ts `sendLeadEmail`, `step`) marks the
+ * step done in the same transaction as the email's own row, unless the rep
+ * unticked it; the follow-up engine then sets the next step.
+ */
+
+type Reader = Database | Tx;
+type TaskRow = typeof tasks.$inferSelect;
+
+export type EmailStep = { ok: true; task: TaskRow; key: FollowUpTemplateKey; title: string } | { ok: false; reason: string };
+
+/** Why a step can't fill a compose (or be completed by its email). */
+export const STEP_GONE = "That follow-up step is no longer open, so the email isn't tied to it.";
+export const STEP_NOT_YOURS = "That follow-up step is someone else's, so the email isn't tied to it. Only they or an admin can complete it.";
+export const STEP_NO_EMAIL = "That task isn't a follow-up step that sends an email, so there is no template for it.";
+
+/**
+ * The step a compose is for. `lock`: inside the send's transaction, after the
+ * lead's own lock (the writers' order: lead, then task).
+ */
+export async function readEmailStep(
+  reader: Reader,
+  user: Pick<CurrentUser, "id" | "role">,
+  leadId: string,
+  taskId: unknown,
+  { lock = false }: { lock?: boolean } = {},
+): Promise<EmailStep> {
+  if (typeof taskId !== "string" || !isUuid(taskId)) return { ok: false, reason: STEP_GONE };
+  const query = reader
+    .select({ task: tasks, kind: leadTracks.kind, variant: leadTracks.variant })
+    .from(tasks)
+    .leftJoin(leadTracks, eq(tasks.trackId, leadTracks.id))
+    .where(and(eq(tasks.id, taskId), eq(tasks.leadId, leadId)));
+  const [row] = lock ? await query.for("update", { of: tasks }).limit(1) : await query.limit(1);
+  if (!row || row.task.status !== "open") return { ok: false, reason: STEP_GONE };
+  const step = taskStepInfo(row.task, row.kind, row.variant);
+  if (!step?.templateKey) return { ok: false, reason: STEP_NO_EMAIL };
+  if (!canManageTask(user, row.task.ownerId)) return { ok: false, reason: STEP_NOT_YOURS };
+  return { ok: true, task: row.task, key: step.templateKey, title: row.task.title };
+}
+
+/**
+ * The body for this step (see the module comment: unit 3.7b's seam). Fills
+ * the template from the lead (contact's first name, organization, agreed
+ * time in the lead's zone) and the person writing (name, saved phone).
+ */
+export async function stepEmailBody(
+  reader: Reader,
+  input: { leadId: string; key: FollowUpTemplateKey; user: Pick<CurrentUser, "id" | "name" | "email"> },
+): Promise<Pick<StepComposeInfo, "source" | "subject" | "body" | "missing" | "templateName">> {
+  const [lead] = await reader
+    .select({
+      personName: leads.personName,
+      agreedTime: leads.agreedTime,
+      phone: leads.phone,
+      organizationName: organizations.name,
+      mailingAddress: organizations.mailingAddress,
+    })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .where(eq(leads.id, input.leadId))
+    .limit(1);
+  const rep = await loadRepDetails(reader, input.user.id);
+  const template = await loadTemplate(reader, input.key);
+  const filled = fillTemplate(
+    template,
+    templateValues({
+      personName: lead?.personName ?? null,
+      organizationName: lead?.organizationName ?? null,
+      repName: rep?.name ?? displayName({ name: input.user.name, email: input.user.email }),
+      repPhone: rep?.phone ?? null,
+      agreedTime: lead?.agreedTime ?? null,
+      zone: lead ? leadZone({ mailingAddress: lead.mailingAddress, phone: lead.phone }) : null,
+    }),
+  );
+  return { source: "template", templateName: FOLLOW_UP_TEMPLATE_INFO[input.key].name, ...filled };
+}
+
+/** The lead's open email step this person may send from (the earliest due), for a compose opened without one. */
+export async function openEmailStepOffer(
+  reader: Reader,
+  user: Pick<CurrentUser, "id" | "role">,
+  leadId: string,
+): Promise<{ taskId: string; title: string } | null> {
+  const rows = await reader
+    .select({ task: tasks, kind: leadTracks.kind, variant: leadTracks.variant })
+    .from(tasks)
+    .innerJoin(leadTracks, eq(tasks.trackId, leadTracks.id))
+    .where(and(eq(tasks.leadId, leadId), eq(tasks.status, "open"), isNotNull(tasks.trackId)))
+    .orderBy(asc(tasks.dueAt))
+    .limit(5);
+  for (const row of rows) {
+    const step = taskStepInfo(row.task, row.kind, row.variant);
+    if (step?.templateKey && canManageTask(user, row.task.ownerId)) return { taskId: row.task.id, title: row.task.title };
+  }
+  return null;
+}

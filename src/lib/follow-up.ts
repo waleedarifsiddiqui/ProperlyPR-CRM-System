@@ -1,5 +1,6 @@
+import type { FollowUpTemplateKey } from "./email-templates";
 import type { LeadStatus } from "./status-values";
-import { addDays, easternDate, easternInstant, easternParts, formatLongDate } from "./time";
+import { addDays, easternDate, easternInstant, easternParts, formatLongDate, formatShortDate } from "./time";
 
 /**
  * The follow-up system's rules (unit 3.7a-1; done rules
@@ -37,10 +38,14 @@ export type TrackKind = (typeof TRACK_KINDS)[number];
 export type TrackVariant = "after_not_interested" | null;
 export type TrackStatus = "active" | "finished" | "stopped" | "replaced";
 
-/** How a track is named in step titles and on the timeline. */
+/**
+ * How a track is named in step titles, on the timeline and on the record's
+ * Follow-up panel. Unit 3.7a-2: "Callback requested" (was "Callback"), so
+ * every track that starts from a status carries that status's name.
+ */
 export const TRACK_LABELS: Record<TrackKind, string> = {
   no_answer: "No answer",
-  callback: "Callback",
+  callback: "Callback requested",
   email: "Email requested",
   nurture: "Nurture",
 };
@@ -138,6 +143,12 @@ export interface TrackStep {
   /** What to do, on the task. */
   note: string;
   taskType: StepTaskType;
+  /**
+   * Unit 3.7a-2 (done rule 7): the email template this step's compose panel
+   * opens with (`email_templates.key`), for steps that send an email (Email
+   * requested's two emails, Nurture's call-and-email check-ins); null for calls.
+   */
+  templateKey: FollowUpTemplateKey | null;
 }
 
 const LOG_HINT = "Log the call's outcome (or set the JustCall disposition) and the CRM sets the next step.";
@@ -189,7 +200,7 @@ const TRACK_STEPS: Record<Exclude<TrackKind, "nurture">, readonly StepBase[]> = 
       action: "email",
       timing: { at: "soon", minutes: 15 },
       name: "Send the email within 15 min",
-      note: "They asked for an email. Send it to the address you confirmed on the call. Nothing is sent automatically: complete this step once it's sent.",
+      note: "They asked for an email. Use Email from template: it opens the email filled in from this step's template, to edit and send. Sending it from there completes this step; nothing is sent automatically.",
     },
     {
       action: "call",
@@ -201,7 +212,7 @@ const TRACK_STEPS: Record<Exclude<TrackKind, "nurture">, readonly StepBase[]> = 
       action: "email",
       timing: { at: "now" },
       name: "Email again, right after the missed call",
-      note: "The Day 3 call didn't connect. Email them again now. Nothing is sent automatically: complete this step once it's sent.",
+      note: "The Day 3 call didn't connect. Email them again now. Use Email from template: sending it from there completes this step; nothing is sent automatically.",
     },
     {
       action: "call",
@@ -239,11 +250,28 @@ function nurtureStep(variant: TrackVariant, index: number): StepBase {
     action: "call_email",
     timing: { at: "day", day: nurtureDay(variant, index), slot: "default" },
     name,
-    note: "They talked to us but aren't ready. Call and email to check in. Log the call's outcome, or complete this step once you've called and emailed; the next check-in follows. It goes on until they say yes or ask us to stop.",
+    note: "They talked to us but aren't ready. Call and email to check in (Email from template fills in the email). Log the call's outcome, send the email from this step, or complete it by hand; the next check-in follows. It goes on until they say yes or ask us to stop.",
   };
 }
 
 const TASK_TYPE_FOR: Record<StepAction, StepTaskType> = { call: "call_back", email: "send_info", call_email: "follow_up" };
+
+/**
+ * Unit 3.7a-2 (done rule 7): the template a step's email starts from. Email
+ * requested: the first email, and the one after the missed Day 3 call.
+ * Nurture: the 30-day and 60-day check-ins have their own; every 90-day one
+ * (and the first check-in after Not interested, which is 90 days too) shares
+ * the 90-day template. Calls have none.
+ */
+export function stepTemplateKey(kind: TrackKind, variant: TrackVariant, index: number, action: StepAction): FollowUpTemplateKey | null {
+  if (action === "call") return null;
+  if (kind === "email") return index === 0 ? "follow_up.email_requested.first" : "follow_up.email_requested.again";
+  if (kind === "nurture") {
+    const day = nurtureDay(variant, index);
+    return day === 31 ? "follow_up.nurture.30" : day === 61 ? "follow_up.nurture.60" : "follow_up.nurture.90";
+  }
+  return null;
+}
 
 /** The track's step at `index`, or null after its last step (nurture never ends). */
 export function trackStep(kind: TrackKind, variant: TrackVariant, index: number): TrackStep | null {
@@ -256,7 +284,35 @@ export function trackStep(kind: TrackKind, variant: TrackVariant, index: number)
     ...base,
     title: `${TRACK_LABELS[kind]}: ${base.name}`,
     taskType: TASK_TYPE_FOR[base.action],
+    templateKey: stepTemplateKey(kind, variant, index, base.action),
   };
+}
+
+/** How many steps a track has; null for nurture, which goes on until the lead says yes or asks us to stop. */
+export function trackLength(kind: TrackKind): number | null {
+  return kind === "nurture" ? null : TRACK_STEPS[kind].length;
+}
+
+/**
+ * Unit 3.7a-2 (done rule 5): when a step is due, in words, for the record's
+ * Follow-up panel ("Day 6, Jan 5"; "Right after, if the call before it isn't
+ * answered"). `dayOne` is the track's Day 1 (US Eastern).
+ */
+export function stepWhenText(step: Pick<TrackStep, "timing">, dayOne: string): string {
+  const { timing } = step;
+  if (timing.at === "agreed") return "At the time agreed with them";
+  if (timing.at === "soon") return `Within ${timing.minutes} minutes`;
+  if (timing.at === "now") return "Right after the call before it, if that call isn't answered";
+  return `Day ${timing.day}, ${formatShortDate(addDays(dayOne, timing.day - 1))}${timing.slot === "new" ? ", at a new time of day" : ""}`;
+}
+
+/** Unit 3.7a-2 (done rule 5): how the track ends, for the Follow-up panel. */
+export function trackEndText(kind: TrackKind): string {
+  if (kind === "no_answer") return "If the last call isn't answered either, the lead moves to Closed for now.";
+  if (kind === "callback" || kind === "email") {
+    return "If the last call doesn't connect, the lead moves to Nurture: call and email after 30 days, after 60 days, then every 90 days.";
+  }
+  return "Then every 90 days, until they say yes or ask us to stop.";
 }
 
 /** Where the lead goes when the track's last step is done (rule 3); null for nurture, which goes on. */
@@ -514,7 +570,7 @@ export function followUpHint(status: LeadStatus): string | null {
     case "missed":
       return "With a note, this logs the call: it starts the No answer follow-up, or moves the current follow-up to its next step.";
     case "callback":
-      return "With a note, this starts the Callback follow-up: a call at the agreed time, then Day 3 and Day 6 if it doesn't connect.";
+      return "With a note, this starts the Callback requested follow-up: a call at the agreed time, then Day 3 and Day 6 if it doesn't connect.";
     case "email":
       return "With a note, this starts the Email requested follow-up: send the email within 15 minutes, then a Day 3 call.";
     case "not_interested":

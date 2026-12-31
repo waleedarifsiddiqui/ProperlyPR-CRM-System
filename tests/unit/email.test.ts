@@ -877,6 +877,8 @@ describe("sending an email", () => {
       connected: true,
       canConnect: false,
       blocked: null,
+      // Unit 3.7a-2: no follow-up email step is open on this lead, so none is offered.
+      stepOffer: null,
     });
     const { lead: dne } = await makeLead({ doNotEmail: true });
     expect((await getEmailComposeInfo(dne.id)).blocked).toBe(new DoNotEmailError().message);

@@ -1,0 +1,218 @@
+"use client";
+
+import { useId } from "react";
+import { NO_FOLLOW_UP_TEXT, TRACK_END_VERBS, type FollowUpStepView, type FollowUpView } from "@/lib/follow-up-view";
+import type { LeadZone } from "@/lib/lead-zone";
+import { formatPkt, isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
+import { formatLongDate } from "@/lib/time";
+import { EmailButton } from "@/components/email/email-button";
+import { PktDueTime, useLeadZone } from "@/components/time/two-zone";
+import { useNow } from "@/components/time/use-now";
+import { CallButton } from "./click-to-call";
+import { OverdueChip, type TaskLead } from "./lead-tasks";
+import { StatusLamp, StatusTag } from "./status";
+
+/**
+ * The Follow-up panel on the lead record and the slide-over (unit 3.7a-2;
+ * done rule `docs/done/follow-up.md` 5: "the lead record and slide-over show
+ * the current track, the step that is due and what comes next"; "Every open
+ * lead has a dated next step").
+ *
+ * - A running track: its name, Day 1 (US Eastern) and who started it, then
+ *   its steps on a rail, in order: the ones done (who, when), the one that is
+ *   due (due time in PKT and the lead's own time, overdue in red, with Call
+ *   and, for an email step, "Email from template" for its owner and admins),
+ *   the ones to come (their day), and how the track ends, down to the status
+ *   the lead moves to. Nurture never ends, so it shows the open check-in and
+ *   the next one, and counts the earlier ones.
+ * - No track running: "No follow-up running; log an outcome to start one",
+ *   and how the last track ended, if there was one (`lead_tracks`).
+ *
+ * The step's own Complete, Edit and Delete stay in the Tasks section below;
+ * this panel is about the track. It reloads with the record (live).
+ */
+
+type FollowUpLead = TaskLead & { followUp: FollowUpView; canEdit?: boolean };
+
+export function LeadFollowUp({ lead, heading }: { lead: FollowUpLead; heading: React.ReactNode }) {
+  const view = lead.followUp;
+  const zone = useLeadZone(lead);
+
+  if (view.state !== "active") {
+    return (
+      <div data-lead-follow-up={view.state}>
+        <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1">{heading}</div>
+        <p className="mt-1 text-[0.9375rem] font-semibold" data-follow-up-none>
+          {NO_FOLLOW_UP_TEXT}
+        </p>
+        {view.state === "ended" ? (
+          <div className="mt-1 text-sm leading-relaxed text-copy" data-follow-up-ended={view.status}>
+            <p>
+              Last follow-up: <span className="font-semibold text-carbon">{view.track.label}</span>, {TRACK_END_VERBS[view.status]}
+              {view.endedAt ? ` ${formatPkt(view.endedAt)}` : ""}.
+            </p>
+            {view.endReason || view.endStatus ? (
+              <p>
+                {view.endReason ? `${sentence(view.endReason)}.` : ""}
+                {view.endStatus ? (
+                  <>
+                    {view.endReason ? " " : ""}It moved the lead to <StatusTag status={view.endStatus} className="font-semibold text-carbon" />.
+                  </>
+                ) : null}
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          <p className="mt-1 text-sm text-copy">
+            Log a call&apos;s outcome with &ldquo;Change status with a note&rdquo;, or set its disposition in JustCall.
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  const { track } = view;
+  return (
+    <div data-lead-follow-up="active" data-track-kind={track.kind}>
+      <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1">
+        {heading}
+        <span className="rounded-chip bg-carbon px-2.5 py-0.5 text-sm font-semibold text-sheet" data-follow-up-track>
+          {track.label}
+        </span>
+      </div>
+      <p className="text-sm text-copy">
+        Day 1 is {formatLongDate(track.dayOne)} (US Eastern){track.startedByName ? `, started by ${track.startedByName}` : ""}.
+        {track.variantNote ? ` ${track.variantNote}` : ""}
+        {view.earlierCheckIns ? ` ${view.earlierCheckIns} ${view.earlierCheckIns === 1 ? "check-in" : "check-ins"} done so far.` : ""}
+      </p>
+      <ol aria-label={`${track.label} follow-up steps`} className="mt-3">
+        {view.steps.map((step) => (
+          <StepItem key={step.index} step={step} trackLabel={track.label} lead={lead} zone={zone} />
+        ))}
+        <li className="relative pl-6" data-follow-up-end>
+          {view.endStatus ? (
+            <StatusLamp status={view.endStatus} className="absolute top-1 -left-1.5 size-3.5 rounded-[3px]" />
+          ) : (
+            <span aria-hidden="true" className="absolute top-2 -left-1.25 h-0.5 w-3 bg-copy" />
+          )}
+          <p className="text-[0.9375rem] leading-snug">
+            <span className="font-semibold">Then: </span>
+            {view.endText}
+          </p>
+        </li>
+      </ol>
+    </div>
+  );
+}
+
+/** "the lead is now Interested" → "The lead is now Interested" (the reason is stored mid-sentence). */
+function sentence(text: string): string {
+  const trimmed = text.trim().replace(/\.$/, "");
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
+
+const STATE_WORDS: Record<FollowUpStepView["state"], string> = {
+  done: "Done",
+  open: "Due",
+  upcoming: "To come",
+  skipped: "Passed",
+};
+
+function StepItem({
+  step,
+  trackLabel,
+  lead,
+  zone,
+}: {
+  step: FollowUpStepView;
+  trackLabel: string;
+  lead: FollowUpLead;
+  zone: LeadZone | null;
+}) {
+  const now = useNow();
+  const labelId = useId();
+  const overdue = step.state === "open" && step.dueAt !== null && now !== null && isTaskOverdue({ status: "open", dueAt: step.dueAt }, new Date(now));
+  const rail = step.state === "done" || step.state === "skipped" ? "border-carbon" : "border-ruling";
+  const blocked = taskOutreachBlock(lead);
+  const title = `${trackLabel}: ${step.name}`;
+
+  return (
+    <li
+      className={`relative border-l-2 pb-4 pl-6 ${rail}`}
+      aria-labelledby={labelId}
+      data-follow-up-step={step.state}
+      data-overdue={overdue ? "true" : undefined}
+      aria-current={step.state === "open" ? "step" : undefined}
+    >
+      <Marker state={step.state} overdue={overdue} />
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.9375rem] leading-snug">
+        <span id={labelId} className={`font-semibold wrap-break-word ${step.state === "upcoming" ? "text-copy" : ""}`} data-follow-up-step-name>
+          {step.name}
+        </span>
+        <span className="sr-only">({STATE_WORDS[step.state]})</span>
+        {step.state === "open" ? (
+          overdue ? (
+            <OverdueChip />
+          ) : (
+            <span className="rounded-chip bg-focus px-2 py-0.5 text-xs font-bold text-sheet">Due next</span>
+          )
+        ) : null}
+      </p>
+      {step.state === "done" ? (
+        <p className="mt-0.5 text-sm text-copy">
+          Done{step.completedByName ? ` by ${step.completedByName}` : ""}
+          {step.completedAt ? `, ${formatPkt(step.completedAt)}` : ""}
+        </p>
+      ) : step.state === "skipped" ? (
+        <p className="mt-0.5 text-sm text-copy">Passed without being completed.</p>
+      ) : step.state === "upcoming" ? (
+        <p className="mt-0.5 text-sm text-copy" data-follow-up-when>
+          {step.when}
+        </p>
+      ) : null}
+      {step.state === "open" && step.dueAt ? (
+        <>
+          <PktDueTime instant={step.dueAt} zone={zone} className="mt-1 text-[0.9375rem]" pktClassName={overdue ? "font-semibold text-stop" : ""} />
+          <p className="mt-0.5 text-sm text-copy">For {step.ownerName ?? "nobody (account removed)"}</p>
+          {step.canManage ? (
+            blocked ? (
+              <p className="mt-2 text-sm font-semibold text-stop">{blocked}</p>
+            ) : (
+              <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden" data-follow-up-actions>
+                {step.action !== "email" ? <CallButton lead={lead} /> : null}
+                {step.templateKey && step.taskId ? <EmailButton lead={lead} step={{ taskId: step.taskId, title }} /> : null}
+              </div>
+            )
+          ) : null}
+        </>
+      ) : null}
+    </li>
+  );
+}
+
+/** The rail's marker: filled with a tick when done, a ring when due (red when overdue), hollow to come. */
+function Marker({ state, overdue }: { state: FollowUpStepView["state"]; overdue: boolean }) {
+  if (state === "done") {
+    return (
+      <span aria-hidden="true" className="absolute top-0.5 -left-2.25 inline-flex size-4 items-center justify-center rounded-full bg-carbon text-sheet">
+        <svg viewBox="0 0 12 12" className="size-2.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="m2.5 6.2 2.3 2.3 4.7-5" />
+        </svg>
+      </span>
+    );
+  }
+  if (state === "open") {
+    return (
+      <span
+        aria-hidden="true"
+        className={`absolute top-0.5 -left-2.25 inline-flex size-4 items-center justify-center rounded-full border-2 bg-sheet ${overdue ? "border-stop" : "border-focus"}`}
+      >
+        <span className={`size-1.5 rounded-full ${overdue ? "bg-stop" : "bg-focus"}`} />
+      </span>
+    );
+  }
+  if (state === "skipped") {
+    return <span aria-hidden="true" className="absolute top-1 -left-1.75 size-3 rounded-full border-2 border-carbon bg-sheet" />;
+  }
+  return <span aria-hidden="true" className="absolute top-1 -left-1.75 size-3 rounded-full border-2 border-ruling bg-sheet" />;
+}

@@ -19,8 +19,10 @@ import {
   readConnectResult,
   SUBJECT_MAX,
   type ComposeInfo,
+  type EmailSent,
   type SendRefusal,
 } from "@/lib/email";
+import { PLACEHOLDERS, unfilledMessage, unfilledPlaceholders } from "@/lib/email-templates";
 import type { InstantlyReplyInfo } from "@/lib/instantly-replies";
 import { SHARED_SENDER_EMAIL, SHARED_SENDER_NOT_CONNECTED } from "@/lib/shared-sender";
 import { useMailboxChanges } from "@/components/workspace/live";
@@ -105,14 +107,22 @@ export interface ComposeTarget {
    * "Re: subject", in the same Gmail thread.
    */
   gmailReply?: { receivedId: string; subject: string };
+  /**
+   * Unit 3.7a-2 (done rule follow-up.md 7): written from this follow-up step
+   * ("Email from template"). The panel starts from the body for the step (its
+   * template, filled in by the server), shows which step it is, and sending
+   * marks the step done unless the rep unticks it.
+   */
+  step?: { taskId: string; title: string };
 }
 
-/** The same draft: the same lead, and the same email answered (or none). */
+/** The same draft: the same lead, the same email answered (or none), the same follow-up step (or none). */
 function sameTarget(a: ComposeTarget, b: ComposeTarget): boolean {
   return (
     a.leadId === b.leadId &&
     (a.reply?.messageId ?? null) === (b.reply?.messageId ?? null) &&
-    (a.gmailReply?.receivedId ?? null) === (b.gmailReply?.receivedId ?? null)
+    (a.gmailReply?.receivedId ?? null) === (b.gmailReply?.receivedId ?? null) &&
+    (a.step?.taskId ?? null) === (b.step?.taskId ?? null)
   );
 }
 
@@ -126,9 +136,15 @@ function newSendKey(): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-/** Something typed that would be lost: a body, or a subject other than the one it started with. */
-function isDirty(compose: { subject: string; body: string; initialSubject: string }): boolean {
-  return Boolean(compose.body.trim() || (compose.subject.trim() && compose.subject.trim() !== compose.initialSubject.trim()));
+/**
+ * Something typed that would be lost: a body, or a subject, other than the one it started with (unit
+ * 3.7a-2: a step's template fills both, and that alone isn't the person's work).
+ */
+function isDirty(compose: { subject: string; body: string; initialSubject: string; initialBody: string }): boolean {
+  return Boolean(
+    (compose.body.trim() && compose.body.trim() !== compose.initialBody.trim()) ||
+      (compose.subject.trim() && compose.subject.trim() !== compose.initialSubject.trim()),
+  );
 }
 
 /** Who a draft is to, for its title and pill: the organization, else the address, else "New email". */
@@ -215,8 +231,12 @@ interface Compose {
   sendKey: string;
   /** The subject the draft started with ("Re: …" for a reply), so it alone isn't an unsaved draft. */
   initialSubject: string;
+  /** Unit 3.7a-2: the body it started with (a step's template), likewise. */
+  initialBody: string;
   subject: string;
   body: string;
+  /** Unit 3.7a-2: from a follow-up step, mark the step done when the email is sent (ticked by default). */
+  completeStep: boolean;
   phase: Phase;
   /** A note from the trip to Google ("hunza.k@properlypr.com is connected…"), good or bad. */
   notice: { text: string; tone: "good" | "bad" } | null;
@@ -258,8 +278,9 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
       try {
         // Unit 2.14: a new email from the dock with no lead picked asks only who it is from.
         // Unit 5.4: a reply to a received email asks about that email too.
+        // Unit 3.7a-2: from a follow-up step, the step too (the server fills its template).
         result = target.leadId
-          ? await emailComposeInfoAction(target.leadId, target.gmailReply?.receivedId ?? null)
+          ? await emailComposeInfoAction(target.leadId, target.gmailReply?.receivedId ?? null, target.step?.taskId ?? null)
           : await dockComposeInfoAction();
       } catch {
         result = { ok: false, error: "The email couldn't be started. Check your connection and try again." };
@@ -267,6 +288,20 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
       setCompose((current) => {
         if (!current || !sameTarget(current.target, target)) return current;
         if (!result.ok) return { ...current, phase: { kind: "error", message: result.error, refusal: "load" } };
+        const step = result.data.step;
+        // The step's draft fills an untouched panel only: a draft brought back from the trip to Google keeps its text.
+        const untouched = current.subject === current.initialSubject && current.body === current.initialBody;
+        if (step && untouched) {
+          return {
+            ...current,
+            info: result.data,
+            phase: { kind: "ready" },
+            subject: step.subject,
+            body: step.body,
+            initialSubject: step.subject,
+            initialBody: step.body,
+          };
+        }
         return { ...current, info: result.data, phase: { kind: "ready" } };
       });
     });
@@ -281,8 +316,10 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
         replyInfo: null,
         sendKey: newSendKey(),
         initialSubject,
+        initialBody: "",
         subject: draft?.subject ?? initialSubject,
         body: draft?.body ?? "",
+        completeStep: true,
         phase: { kind: "loading" },
         notice,
         minimised: false,
@@ -451,6 +488,14 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
       update({ phase: { kind: "error", message: ADDRESS_INPUT_ERROR, refusal: "error" } });
       return;
     }
+    // Unit 3.7a-2 (done rule follow-up.md 7): a step's email goes only once the rep has replaced every
+    // placeholder the CRM couldn't fill (the server refuses it too).
+    const step = leadId && current.target.step && !replyTo ? { taskId: current.target.step.taskId, complete: current.completeStep } : null;
+    const unfilled = step ? unfilledMessage(unfilledPlaceholders(checked.draft.subject, checked.draft.body)) : null;
+    if (unfilled) {
+      update({ phase: { kind: "error", message: unfilled, refusal: "error" } });
+      return;
+    }
     if (!current.info.connected) {
       // Rule 3: nobody can send; only hunza.k@properlypr.com can connect it from here.
       if (current.info.canConnect) connect();
@@ -461,7 +506,7 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
       let result: Awaited<ReturnType<typeof sendDockEmailAction>> | Awaited<ReturnType<typeof sendLeadEmailAction>>;
       try {
         result = leadId
-          ? await sendLeadEmailAction(leadId, checked.draft, replyTo)
+          ? await sendLeadEmailAction(leadId, checked.draft, replyTo, step)
           : await sendDockEmailAction({ to: typed!, ...checked.draft });
       } catch {
         result = {
@@ -475,13 +520,16 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
         // Unit 2.14: where a dock email went (a lead's timeline, or the person's own history); undefined from the record.
         const matched = (result.data as Partial<DockEmailSent>).matched;
         const from = result.data.fromEmail;
+        // Unit 3.7a-2: from a follow-up step, whether the step is done now.
+        const sentStep = (result.data as Partial<EmailSent>).step;
+        const stepLine = sentStep ? (sentStep.completed ? ` Step done: ${sentStep.title}.` : sentStep.note ? ` ${sentStep.note}` : "") : "";
         toast({
           message:
-            matched === null
+            (matched === null
               ? `Email sent to ${result.data.toEmail} from ${from}. It isn't on any lead, so it's saved to My calls and emails.`
               : matched
                 ? `Email sent to ${result.data.toEmail} from ${from}. It's on ${matched.organizationName}'s timeline.`
-                : `Email sent to ${result.data.toEmail} from ${from}.`,
+                : `Email sent to ${result.data.toEmail} from ${from}.`) + stepLine,
         });
         return;
       }
@@ -509,6 +557,7 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
             update({ phase: { kind: "loading" } });
             load(compose.target);
           }}
+          onUseStep={(offer) => begin({ ...compose.target, step: offer })}
           onClose={() => setCompose(null)}
         />
       ) : pills ? (
@@ -604,6 +653,95 @@ function statusLine(compose: Compose): { text: string; tone: "plain" | "good" | 
   return { text: `Sends from ${SHARED_SENDER_EMAIL}, the CRM's shared mailbox. The lead's timeline says you sent it.`, tone: "plain" };
 }
 
+/**
+ * Unit 3.7a-2 (done rule follow-up.md 7): above the subject, when the email
+ * is written from a follow-up step: which step, which template filled it,
+ * the placeholders still to replace (named, with why the CRM had nothing for
+ * them; they go as the text is edited), and "Mark this step done when the
+ * email is sent" (ticked). Opened for a step that can't be used, the line
+ * says why. Opened without a step on a lead whose open step is an email,
+ * an offer to use that step's template (only while nothing has been typed).
+ */
+function StepStrip({
+  compose,
+  busy,
+  dirty,
+  onChange,
+  onUseStep,
+}: {
+  compose: Compose;
+  busy: boolean;
+  dirty: boolean;
+  onChange: (patch: Partial<Compose>) => void;
+  onUseStep: (step: { taskId: string; title: string }) => void;
+}) {
+  const { target, info } = compose;
+  const checkboxId = useId();
+  if (!info || !target.leadId) return null;
+  if (target.step && info.step) {
+    const left = unfilledPlaceholders(compose.subject, compose.body);
+    return (
+      <div className="border-b border-ruling bg-pad px-3 py-2 text-sm" data-email-step={info.step.taskId}>
+        <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+          <span className="rounded-chip border border-ruling bg-sheet px-2 py-0.5 text-xs font-semibold">Follow-up step</span>
+          <span className="min-w-0 font-semibold wrap-break-word" data-email-step-title>
+            {info.step.title}
+          </span>
+        </p>
+        <p className="mt-1 text-copy">
+          Filled in from the template &ldquo;{info.step.templateName}&rdquo;. Edit anything before you send; nothing goes until you press Send.
+        </p>
+        {left.length ? (
+          <ul className="mt-1 space-y-0.5 font-semibold text-stop" data-email-placeholders aria-label="Placeholders to replace">
+            {left.map((name) => (
+              <li key={name} className="wrap-break-word">
+                Replace {PLACEHOLDERS[name].token}: {info.step!.missing.includes(name) ? PLACEHOLDERS[name].missing : "it's still in the text"}.
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <label htmlFor={checkboxId} className="mt-1 flex min-h-10 cursor-pointer items-center gap-2 font-semibold">
+          <input
+            id={checkboxId}
+            type="checkbox"
+            checked={compose.completeStep}
+            disabled={busy}
+            onChange={(event) => onChange({ completeStep: event.target.checked })}
+            className="size-4 shrink-0 accent-carbon"
+            data-email-complete-step
+          />
+          Mark this step done when the email is sent
+        </label>
+      </div>
+    );
+  }
+  if (target.step && info.stepNotice) {
+    return (
+      <p className="border-b border-ruling bg-pad px-3 py-2 text-sm text-copy" data-email-step-notice>
+        {info.stepNotice}
+      </p>
+    );
+  }
+  if (!target.step && info.stepOffer && !dirty && !busy) {
+    const offer = info.stepOffer;
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-ruling bg-pad px-3 py-2 text-sm" data-email-step-offer={offer.taskId}>
+        <span className="min-w-0 flex-1 wrap-break-word">
+          This lead&apos;s follow-up step is an email: <span className="font-semibold">{offer.title}</span>
+        </span>
+        <button
+          type="button"
+          onClick={() => onUseStep(offer)}
+          className="min-h-9 rounded-chip border border-ruling bg-sheet px-3 font-semibold hover:border-copy"
+        >
+          Use its template
+        </button>
+      </div>
+    );
+  }
+  return null;
+}
+
 function ComposePanel({
   compose,
   pills,
@@ -612,6 +750,7 @@ function ComposePanel({
   onSend,
   onConnect,
   onRetryLoad,
+  onUseStep,
   onClose,
 }: {
   compose: Compose;
@@ -623,6 +762,8 @@ function ComposePanel({
   onSend: () => void;
   onConnect: () => void;
   onRetryLoad: () => void;
+  /** Unit 3.7a-2: "Use its template" for the lead's open email step. */
+  onUseStep: (step: { taskId: string; title: string }) => void;
   onClose: () => void;
 }) {
   const titleId = useId();
@@ -861,6 +1002,11 @@ function ComposePanel({
               </div>
             )}
           </dl>
+
+          {/* Unit 3.7a-2 (done rule follow-up.md 7): the follow-up step this email is for, or an offer of it. */}
+          {!reply && !loading && !blocked ? (
+            <StepStrip compose={compose} busy={busy} dirty={dirty} onChange={onChange} onUseStep={onUseStep} />
+          ) : null}
 
           <label className="flex min-w-0 items-center gap-3 border-b border-ruling px-3">
             <span className="w-14 shrink-0 text-sm text-copy">Subject</span>
