@@ -295,6 +295,13 @@
       "when": 1798757689489,
       "tag": "0041_reschedule_shift",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798758484548,
+      "tag": "0042_dialer_campaigns_created",
+      "breakpoints": true
     }
   ]
 }

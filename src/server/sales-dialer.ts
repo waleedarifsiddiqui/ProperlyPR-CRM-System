@@ -1,16 +1,19 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { leadDialerCampaigns, leads, organizations } from "@/db/schema";
+import { dialerCampaignsCreated, leadDialerCampaigns, leads, organizations } from "@/db/schema";
 import type { LeadSummary } from "@/lib/lead-types";
 import { isUuid } from "@/lib/lead-query";
 import {
   canUseDialerCampaign,
   DIALER_CAMPAIGN_CACHE_MS,
   dialerCampaignAddLine,
+  emailMatchKey,
+  NEW_DIALER_CAMPAIGN_NAME_MAX,
   SALES_DIALER_ADD_LIMIT,
   type DialerAddItem,
   type DialerAddResult,
   type DialerCampaignChoices,
+  type DialerCampaignCreation,
   type DialerSkipReason,
 } from "@/lib/sales-dialer";
 import { requireUser, type CurrentUser } from "@/server/auth";
@@ -219,19 +222,12 @@ export async function addLeadsToDialerCampaign(
   deps: Deps = {},
 ): Promise<DialerAddResult> {
   const user = await requireUser();
-  if (!Array.isArray(leadIds) || leadIds.length === 0) throw new InvalidInputError("Select at least one lead to add.");
-  const ids = [...new Set(leadIds.filter((id) => typeof id === "string"))];
-  if (ids.length > SALES_DIALER_ADD_LIMIT) {
-    throw new InvalidInputError(
-      `You selected ${ids.length} leads. One run adds up to ${SALES_DIALER_ADD_LIMIT} to the Sales Dialer; select fewer and add the rest after.`,
-    );
-  }
+  const ids = selectedIds(leadIds);
   if (typeof campaignId !== "string" || !CAMPAIGN_ID.test(campaignId)) throw new InvalidInputError("Choose a campaign from the list.");
   const client = deps.client === undefined ? justCallClientFromEnv() : deps.client;
   if (!client) throw new NotConfiguredError(NOT_CONFIGURED_MESSAGE);
   const now = deps.now ?? Date.now;
   const started = now();
-  const baseUrl = options.baseUrl?.trim() || null;
   const db = await getDb();
 
   // The campaign first, before anything about a lead is read or sent: it must
@@ -254,7 +250,145 @@ export async function addLeadsToDialerCampaign(
     }
   }
 
-  // What the person may see of the selection, and why the CRM won't call any of it.
+  const sorted = await sortSelection(db, user, ids);
+  return runAdd({ db, user, client, ids, sorted, campaign, campaignId, stopped, started, now, baseUrl: options.baseUrl });
+}
+
+/**
+ * Unit 3.24, "New campaign" (done rules docs/done/justcall-campaign-create.md
+ * 1–3; docs/architecture.md "New Sales Dialer campaign (unit 3.24)"): creates
+ * a Sales Dialer campaign called `name` in JustCall, records it
+ * (`dialer_campaigns_created`, so the Sales Dialer page lists it at once),
+ * then adds the selection to it exactly as `addLeadsToDialerCampaign` does
+ * (the same skips, refusals under each lead's lock, and result).
+ *
+ * - Nothing is created when the request is invalid (no leads, over the
+ *   limit, no name or too long a name, JustCall not set up), when none of
+ *   the selection can be added (all do not call, paused, in Trash, without a
+ *   phone or not the person's), when JustCall's campaigns can't be read, or
+ *   when an active campaign already has this name (any case).
+ * - Created, then the adds fail (a refused key, the rate limit, each lead
+ *   refused): the campaign and its record stay, and the result says so.
+ * - Every approved user may create one, for the leads they may see (as Add
+ *   to Sales Dialer). JustCall decides who it is assigned to; the result
+ *   names them.
+ */
+export async function createDialerCampaignAndAdd(
+  leadIds: string[],
+  name: string,
+  options: { baseUrl?: string | null } = {},
+  deps: Deps = {},
+): Promise<DialerAddResult> {
+  const user = await requireUser();
+  const ids = selectedIds(leadIds);
+  const campaignName = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
+  if (!campaignName) throw new InvalidInputError("Type a name for the new campaign.");
+  if (campaignName.length > NEW_DIALER_CAMPAIGN_NAME_MAX) {
+    throw new InvalidInputError(`Campaign names can be up to ${NEW_DIALER_CAMPAIGN_NAME_MAX} characters.`);
+  }
+  const client = deps.client === undefined ? justCallClientFromEnv() : deps.client;
+  if (!client) throw new NotConfiguredError(NOT_CONFIGURED_MESSAGE);
+  const now = deps.now ?? Date.now;
+  const started = now();
+  const db = await getDb();
+  const forAdmin = user.role === "admin";
+  const creation: DialerCampaignCreation = { name: campaignName, created: false, agentNames: [], assignedToYou: false, recordError: null };
+
+  const sorted = await sortSelection(db, user, ids);
+  const notCreated = (why: string) =>
+    runAdd({ db, user, client, ids, sorted, campaign: null, campaignId: "", stopped: why, started, now, baseUrl: options.baseUrl, creation, forAdmin });
+
+  if (sorted.toSend.length === 0) {
+    return notCreated(`No campaign was created: none of the selected leads can be added to the Sales Dialer.`);
+  }
+
+  // One campaign per name: a second press, or a retry after a timeout that did create it, finds it here.
+  try {
+    const key = campaignName.toLowerCase();
+    const same = (await activeCampaigns(client, now, { fresh: true })).find((c) => c.name.toLowerCase() === key);
+    if (same) {
+      return notCreated(
+        `No campaign was created: JustCall already has an active Sales Dialer campaign called “${same.name}”. Pick it from the list, or choose another name.`,
+      );
+    }
+  } catch (error) {
+    return notCreated(`No campaign was created: JustCall's campaigns couldn't be read to check the name. ${messageOf(error)}`);
+  }
+
+  let campaign: DialerCampaign;
+  try {
+    campaign = await client.createDialerCampaign(campaignName);
+  } catch (error) {
+    const unsure = error instanceof JustCallApiError && (error.kind === "timeout" || error.kind === "network" || error.kind === "server");
+    return notCreated(
+      `JustCall didn't create the campaign “${campaignName}”: ${creationWords(messageOf(error))}${
+        unsure ? " It may have been created anyway: check JustCall's Sales Dialer before trying again." : ""
+      }`,
+    );
+  }
+  creation.created = true;
+  creation.name = campaign.name;
+  creation.agentNames = campaign.agents.map((a) => a.name ?? a.email);
+  creation.assignedToYou = campaign.agents.some((a) => emailMatchKey(a.email) === emailMatchKey(user.email) && emailMatchKey(user.email) !== "");
+  // The picker's list is a minute old at most; the new campaign should be in it next time.
+  resetDialerCampaignCache();
+
+  // Recorded before any lead is added, in its own commit: the Sales Dialer page lists it from now on,
+  // and it stays recorded whatever happens to the adds.
+  try {
+    await db
+      .insert(dialerCampaignsCreated)
+      .values({ campaignId: campaign.id, name: campaign.name, createdById: user.id })
+      .onConflictDoNothing({ target: dialerCampaignsCreated.campaignId });
+  } catch (error) {
+    console.error("New Sales Dialer campaign: created in JustCall, but not recorded", error instanceof Error ? error.message : error);
+    creation.recordError =
+      "The CRM couldn't record the campaign itself, so the Sales Dialer page shows it only once a lead is in it.";
+  }
+
+  return runAdd({ db, user, client, ids, sorted, campaign, campaignId: campaign.id, stopped: null, started, now, baseUrl: options.baseUrl, creation, forAdmin });
+}
+
+/** The selection: 1 to SALES_DIALER_ADD_LIMIT ids, duplicates dropped. */
+function selectedIds(leadIds: string[]): string[] {
+  if (!Array.isArray(leadIds) || leadIds.length === 0) throw new InvalidInputError("Select at least one lead to add.");
+  const ids = [...new Set(leadIds.filter((id) => typeof id === "string"))];
+  if (ids.length > SALES_DIALER_ADD_LIMIT) {
+    throw new InvalidInputError(
+      `You selected ${ids.length} leads. One run adds up to ${SALES_DIALER_ADD_LIMIT} to the Sales Dialer; select fewer and add the rest after.`,
+    );
+  }
+  return ids;
+}
+
+/** The client's rate-limit messages talk about adding; a creation that failed is about the campaign. */
+function creationWords(message: string): string {
+  return message
+    .replace(/,? so adding to the Sales Dialer stopped\./, ".")
+    .replace("then add the rest again", "then try again")
+    .replace("Add the rest after that", "Try again after that");
+}
+
+type SkipFn = (
+  leadId: string,
+  organizationName: string | null,
+  reason: DialerSkipReason,
+  extra?: { message?: string | null; exported?: boolean },
+) => void;
+
+interface SortedSelection {
+  /** The leads skipped before anything is sent, with their reasons. */
+  skipped: DialerAddItem[];
+  /** The leads to send, in the order selected. */
+  toSend: { id: string; name: string; inJustCall: boolean }[];
+}
+
+/**
+ * What the person may see of the selection, and why the CRM won't call any
+ * of it (done rule 3: not theirs, Trash, do not call, paused, no phone).
+ * Reads only; each lead is checked again under its lock before it is sent.
+ */
+async function sortSelection(db: Database, user: CurrentUser, ids: string[]): Promise<SortedSelection> {
   const valid = ids.filter(isUuid);
   const rows = valid.length
     ? await db
@@ -274,14 +408,10 @@ export async function addLeadsToDialerCampaign(
   const byId = new Map(rows.map((r) => [r.id, r]));
   const blocks = await outreachBlocks(db, ids);
 
-  const items = new Map<string, DialerAddItem>();
-  const skip = (
-    leadId: string,
-    organizationName: string | null,
-    reason: DialerSkipReason,
-    { message = null, exported = false }: { message?: string | null; exported?: boolean } = {},
-  ) => items.set(leadId, { leadId, organizationName, outcome: "skipped", reason, message, exported });
-  const toSend: { id: string; name: string; inJustCall: boolean }[] = [];
+  const skipped: DialerAddItem[] = [];
+  const skip = (leadId: string, organizationName: string | null, reason: DialerSkipReason) =>
+    skipped.push({ leadId, organizationName, outcome: "skipped", reason, message: null, exported: false });
+  const toSend: SortedSelection["toSend"] = [];
 
   for (const id of ids) {
     const row = byId.get(id);
@@ -300,14 +430,58 @@ export async function addLeadsToDialerCampaign(
     else if (!row.phone) skip(id, row.organizationName, "no_phone");
     else toSend.push({ id, name: row.organizationName, inJustCall: Boolean(row.justcallContactId) });
   }
+  return { skipped, toSend };
+}
+
+/**
+ * Sends the sorted selection to the campaign, one lead at a time (rule 6 of
+ * sales-dialer.md), and builds the result. With no campaign or `stopped`
+ * already set, nothing is sent and every lead to send is "not sent".
+ */
+async function runAdd({
+  db,
+  user,
+  client,
+  ids,
+  sorted,
+  campaign,
+  campaignId,
+  stopped: stoppedAtStart,
+  started,
+  now,
+  baseUrl: rawBaseUrl,
+  creation,
+  forAdmin,
+}: {
+  db: Database;
+  user: CurrentUser;
+  client: JustCallClient;
+  ids: string[];
+  sorted: SortedSelection;
+  campaign: DialerCampaign | null;
+  campaignId: string;
+  stopped: string | null;
+  started: number;
+  now: () => number;
+  baseUrl?: string | null;
+  creation?: DialerCampaignCreation;
+  forAdmin?: boolean;
+}): Promise<DialerAddResult> {
+  let stopped = stoppedAtStart;
+  const baseUrl = rawBaseUrl?.trim() || null;
+  const items = new Map<string, DialerAddItem>();
+  for (const item of sorted.skipped) items.set(item.leadId, item);
+  const skip: SkipFn = (leadId, organizationName, reason, { message = null, exported = false } = {}) =>
+    items.set(leadId, { leadId, organizationName, outcome: "skipped", reason, message, exported });
 
   const latest = new Map<string, LeadSummary>();
-  for (const { id, name, inJustCall } of toSend) {
+  for (const { id, name, inJustCall } of sorted.toSend) {
     if (!stopped && now() - started > SALES_DIALER_TIME_BUDGET_MS) {
       stopped = `The run stopped after ${Math.round(SALES_DIALER_TIME_BUDGET_MS / 60_000)} minutes (JustCall's rate limit slows large runs). Select the leads not added and add them again.`;
     }
     if (stopped || !campaign) {
-      skip(id, name, "not_sent", { message: stopped });
+      // Unit 3.24: "New campaign" that wasn't created: `stopped` says why once; each lead just says so.
+      skip(id, name, "not_sent", { message: creation && !creation.created ? "The campaign wasn't created." : stopped });
       continue;
     }
     let exported = false;
@@ -348,16 +522,25 @@ export async function addLeadsToDialerCampaign(
   }
 
   const list = ids.map((id) => items.get(id)!);
+  const added = list.filter((i) => i.outcome === "added").length;
+  const already = list.filter((i) => i.outcome === "already").length;
+  // Unit 3.24: created, then nothing got in: say so plainly (the campaign and its record stay).
+  if (creation?.created && added + already === 0 && stopped === null) {
+    stopped = "The campaign was created in JustCall, but none of the selected leads could be added to it. The campaign stays in JustCall and on the Sales Dialer page.";
+  } else if (creation?.created && added + already === 0 && stopped) {
+    stopped = `The campaign was created in JustCall, but no lead was added: ${stopped} The campaign stays in JustCall and on the Sales Dialer page.`;
+  }
   return {
     campaignId,
     campaignName: campaign?.name ?? null,
     items: list,
-    added: list.filter((i) => i.outcome === "added").length,
-    already: list.filter((i) => i.outcome === "already").length,
+    added,
+    already,
     skipped: list.filter((i) => i.outcome === "skipped").length,
     exported: list.filter((i) => i.exported).length,
     stopped,
     leads: [...latest.values()],
+    ...(creation ? { creation, forAdmin: forAdmin ?? user.role === "admin" } : {}),
   };
 }
 

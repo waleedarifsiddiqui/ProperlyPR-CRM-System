@@ -98,7 +98,47 @@ export interface DialerAddItem {
   exported: boolean;
 }
 
+/**
+ * Unit 3.24: what "New campaign" did about the campaign itself (done rules
+ * docs/done/justcall-campaign-create.md 1–2). The leads' part is the rest of
+ * the `DialerAddResult`, exactly as for an existing campaign.
+ */
+export interface DialerCampaignCreation {
+  /** The name typed (tidied). */
+  name: string;
+  /** True when JustCall created it (the leads may still have failed). */
+  created: boolean;
+  /** The agents JustCall assigned the new campaign to (names, or emails without one). */
+  agentNames: string[];
+  /** The person is one of them (matched by email); always false when it wasn't created. */
+  assignedToYou: boolean;
+  /** Set when JustCall created it but the CRM couldn't record it for the Sales Dialer page. */
+  recordError: string | null;
+}
+
+/** Unit 3.24: the longest campaign name "New campaign" takes (also checked by the server). */
+export const NEW_DIALER_CAMPAIGN_NAME_MAX = 100;
+
+/**
+ * Unit 3.24: the line above the counts after "New campaign":
+ * "Created “Spring calls” in JustCall's Sales Dialer, assigned there to Sehar."
+ * Nothing when it wasn't created (the result's `stopped` says why).
+ */
+export function describeDialerCreation(creation: DialerCampaignCreation, forAdmin: boolean): string {
+  if (!creation.created) return "";
+  const who = creation.agentNames.length
+    ? `, assigned there to ${creation.agentNames.join(", ")}.`
+    : ". JustCall didn't say who it is assigned to: check it there before dialing.";
+  const mine =
+    !forAdmin && creation.agentNames.length && !creation.assignedToYou
+      ? " It isn't assigned to you in JustCall, so it won't be in your campaign list here: ask an admin to assign it to you there."
+      : "";
+  const record = creation.recordError ? ` ${creation.recordError}` : "";
+  return `Created “${creation.name}” in JustCall's Sales Dialer${who}${mine}${record}`;
+}
+
 export interface DialerAddResult {
+  /** JustCall's id for the campaign; "" when "New campaign" didn't get one created. */
   campaignId: string;
   /** The campaign's name, when the server got as far as finding it. */
   campaignName: string | null;
@@ -113,6 +153,10 @@ export interface DialerAddResult {
   stopped: string | null;
   /** The changed leads as they are now, for the screen to apply at once. */
   leads: LeadSummary[];
+  /** Unit 3.24: set when the run was "New campaign"; absent for an existing campaign. */
+  creation?: DialerCampaignCreation;
+  /** Unit 3.24: the person is an admin (for the creation line's wording). */
+  forAdmin?: boolean;
 }
 
 /** "Added 3 to “Spring calls”, 1 already there, skipped 2." */
