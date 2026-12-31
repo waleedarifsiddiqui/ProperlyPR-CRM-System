@@ -1,5 +1,5 @@
 import type { LeadSummary } from "./lead-types";
-import { isLeadStatus } from "./statuses";
+import { isChoosableStatus } from "./statuses";
 import type { LeadStatus } from "./status-values";
 
 /**
@@ -78,7 +78,7 @@ export function isUuid(value: unknown): value is string {
 
 export function parseLeadQuery(source: ParamSource): LeadQuery {
   const q = (getAll(source, "q")[0] ?? "").trim().slice(0, 100);
-  const statuses = [...new Set(splitValues(getAll(source, "status")).filter(isLeadStatus))];
+  const statuses = [...new Set(splitValues(getAll(source, "status")).filter(isChoosableStatus))];
   const workTabs = [...new Set(splitValues(getAll(source, "tab")).map((t) => t.slice(0, 80)))].slice(0, 20);
   const reps = [
     ...new Set(splitValues(getAll(source, "rep")).filter((r) => r === "unassigned" || isUuid(r))),

@@ -19,7 +19,7 @@ export const metadata: Metadata = {
 };
 
 const DESCRIPTION =
-  "Warm leads: interested, asked for more information, asked for an email, or with a meeting booked, with their next step, due date and agreed time. Search, filter, sort and download them like Organizations.";
+  "Warm leads: interested, asked for an email, or with a meeting booked, with their next step, due date and agreed time. Search, filter, sort and download them like Organizations.";
 
 export default function InterestedLeadsPage({ searchParams }: PageProps<"/interested">) {
   return (

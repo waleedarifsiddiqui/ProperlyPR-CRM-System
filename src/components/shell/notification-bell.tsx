@@ -16,6 +16,7 @@ import { badgeCount, badgeText, bucketNotifications, overdueFor, type Notificati
 import { formatEastern } from "@/lib/tasks";
 import { EmailButton } from "@/components/email/email-button";
 import { FollowUpChip } from "@/components/leads/follow-up-chip";
+import { RescheduleTask } from "@/components/leads/reschedule-task";
 import { useNow } from "@/components/time/use-now";
 import { useSetTaskSummary, useTaskSummary } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
@@ -425,6 +426,12 @@ function BellList({
                     }}
                     step={{ taskId: item.id, title: item.title }}
                   />
+                </div>
+              ) : null}
+              {/* Unit 3.21 (done rule reschedule-step.md 1): the person's own task, on a lead they can open. */}
+              {item.canOpen ? (
+                <div className="flex flex-wrap px-1 pb-2.5" data-bell-reschedule>
+                  <RescheduleTask task={{ id: item.id, title: item.title, dueAt: item.at }} />
                 </div>
               ) : null}
             </li>

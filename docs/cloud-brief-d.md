@@ -4,11 +4,11 @@ Read by cloud worker D (scheduled task "ProperlyPR CRM cloud worker D (on demand
 
 ## Status
 
-Unit **3.21** is assigned: a rep can move a follow-up step. Base: `staging` at or after `14210ca` (pull first). Branch `unit/3.21`. Open questions numbered from **200**.
+Unit **3.30 (Run 1, R06)** is assigned: a contact stop is authoritative everywhere. Base: `staging` at or after `3960072` (pull first; use the head you get; it includes Run 4's outcome buttons, Today sections and slide-over-only work). Branch `unit/3.30`. Open questions numbered from **230**. Your previous run built 3.21 (PR #4, being merged now); don't touch it.
 
 ## Done rules
 
-`docs/done/reschedule-step.md` and `docs/done/all-features.md` (rule 4 waived below; rule 6 does not apply yet). Times a person types are US Eastern (`docs/done/eastern-times.md` rule 2 and its note).
+`docs/done/second-walkthrough-runs.md`: **Shared instructions**, **Run 1 → R06** (with its checks R06-A to R06-D) and the orchestrator's section "How these runs are built here". **R03 is not yours**: it is built in Run 2 by another worker (the shared obligation rule and first-call definition); build R06 only, and where R06 needs "no open obligation" or "first call" read it from whatever Run 2 lands or, if it has not landed when you start, from the existing code with a note in your report. The R rules win over older rules (user: "pick the new R numbered rules over the old ones"). Also `docs/done/dnc-undo.md` is **withdrawn** (R06: no rep self-clear of a stop), `docs/done/all-features.md` rules 2 and 5 (DNC blocks SMS, email, calls, JustCall export; rule 4 waived below; rule 6 n/a), and the Deferred table.
 
 ## Tests: waived by the user (2027-01-01, "no tests at all")
 
@@ -16,15 +16,15 @@ This overrides step 5 of your run instructions and rule 4 of `docs/done/all-feat
 
 ## Read first
 
-The follow-up engine: `src/lib/follow-up.ts` (TRACK_STEPS, stepDueAt, DEFAULT_FOLLOW_UP_TIMES), `src/server/follow-up.ts` (startTrack, advance, the step tasks), `src/server/tasks.ts` and `src/lib/tasks.ts` (tasks, due times, completion), the bell job in `src/server/notification-jobs.ts` (step due reminders), the panels: `src/components/leads/lead-follow-up.tsx`, `lead-tasks.tsx`, `src/components/today/today-tasks.tsx`, `src/components/shell/notification-bell.tsx`. `docs/architecture.md`: grep "Follow-up", "3.7a", "tasks", "step due". Match the existing app exactly (dark theme, phone first).
+Contact stops today: `src/server/do-not-call.ts`, `src/lib/do-not-call*.ts`, `src/components/do-not-call/`, "do not email"/unsubscribe: grep `doNotEmail`, `unsubscribed`, `OUTREACH_BLOCK` in `src/lib/outreach.ts`, `src/server/outreach-removals.ts`; the dispatch paths: `src/server/email.ts`, `src/server/sms.ts`, `src/server/click-to-call.ts`, `src/server/justcall-export.ts`, `src/server/sales-dialer.ts`, the step jobs in `src/server/follow-up.ts` and `src/server/notification-jobs.ts`; the lists: `src/server/today-work.ts` (Run 4), `src/server/nurture.ts`, `src/server/task-summary.ts`, `src/server/sales-inbox*.ts`, `src/lib/lead-query.ts`; the status controls: `src/components/leads/outcome-buttons.tsx` (Run 4; Do not call is one of its outcomes with a confirm), `lead-record-parts.tsx`. `docs/architecture.md`: grep "Do Not Call", "do not email", "unsubscribe", "outreach block". Match the existing app exactly (dark theme, phone first).
 
 ## What to build
 
-Rule 1: a **Reschedule** control on every open step and task (Today rows, the bell rows, the record and slide-over's Follow-up and Tasks panels): pick a day and a time in US Eastern, one tap to save; the due time changes; a timeline row says who moved it from when to when; the bell's due reminder follows the new time. Rule 2: steps after a moved step are counted from the new date, keeping their spacing (Day 3 moved two days later moves Day 6 two days later); the track's end is unchanged. Rule 3: no deleting steps, no skipping, no changing the sequence or the default times. Server action with the lead's permissions (a rep can move only steps on leads they can see).
+R06 as written in the rules file: a stopped contact (Do not call, do not email/unsubscribed, any contact stop) is authoritative for **actions** (Call, Email, SMS, Add to Sales Dialer, Export to JustCall are refused server-side and hidden or disabled with the reason), **lists** (out of every actionable queue: Today's sections, Due today, Overdue, Nurture check-ins, Sales inbox, first calls; still visible on the record, in Do Not Call and in history) and **dispatch** (no step job, reminder or automation contacts them; a running track stops with a "Contact stopped" reason). One "Contact stopped: <reason>" state with the reason and who/when; no duplicate stop controls (one place to stop a contact on the record and slide-over, not several buttons doing the same thing); the nurture suggestion moves to history, not an active prompt. No rep can clear a stop; an admin can, with a timeline row. Checks R06-A to R06-D: build each, prove by reading the path and by a hand run where you can.
 
 ## Out of scope
 
-Everything else; in particular don't touch the status controls, Today's layout or the slide-over's header (another worker's Run 4 is changing `lead-record-parts.tsx`, `lead-slide-over.tsx`, `today-view.tsx`, `workspace-provider.tsx`, `use-lead-actions.ts`). Add your control inside the existing task/step row components only.
+R03 and the shared obligation rule (Run 2, another worker, in `today-work.ts` and a new obligation module: don't create one). Run 3 (R04/R05). Eastern formatting (3.15). Don't edit `docs/done/*.md` or `docs/roadmap.md`.
 
 ## Cloud sandbox notes (learned 2026-12-31)
 

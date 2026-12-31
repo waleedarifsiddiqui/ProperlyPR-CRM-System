@@ -22,6 +22,7 @@ import { OverdueChip } from "@/components/leads/lead-tasks";
 import { DoNotCallMark } from "@/components/leads/status";
 import { EasternDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
+import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 
 /**
@@ -49,6 +50,8 @@ export function NurtureLeads({ data, team }: { data: NurtureList; team: TeamMemb
   const now = useMemo(() => new Date(clock ?? data.now), [clock, data.now]);
   const everyone = data.scope === "everyone";
   const overdue = data.rows.filter((r) => r.nextCheckIn && new Date(r.nextCheckIn.dueAt).getTime() < now.getTime()).length;
+  // Run 4, R10: the rows in the order shown, for the slide-over's Previous and Next.
+  useRegisterLeadSequence(data.rows.map((r) => r.lead.id));
   const ownerOptions = [{ value: NURTURE_UNASSIGNED, label: "Unassigned" }, ...team.map((t) => ({ value: t.id, label: t.name }))];
   const setOwner = (owner: string | null) => startTransition(() => router.replace(nurtureHref({ owner }), { scroll: false }));
 
@@ -155,6 +158,7 @@ function NurtureLeadRow({ row, now, hydrated }: { row: NurtureRow; now: Date; hy
   return (
     <tr
       data-nurture-row={lead.id}
+      data-lead-row={lead.id}
       data-overdue={overdue ? "true" : undefined}
       className="bg-sheet hover:bg-pad max-md:grid max-md:grid-cols-[minmax(0,1fr)] max-md:gap-y-1.5 max-md:rounded-panel max-md:p-3"
     >
@@ -176,13 +180,7 @@ function NurtureLeadRow({ row, now, hydrated }: { row: NurtureRow; now: Date; hy
             </span>
           ) : null}
         </p>
-        <Link
-          href={`/organizations/${lead.organizationId}`}
-          aria-label={`Full record of ${lead.organizationName}`}
-          className="mt-0.5 inline-flex min-h-8 items-center text-sm font-semibold text-copy underline underline-offset-2 hover:text-carbon"
-        >
-          Full record
-        </Link>
+        {/* Run 4, R10: the row opens the lead in the slide-over only; no "Full record" link. */}
       </td>
       <td className={`${cell} max-md:text-sm`} data-cell="owner">
         <span className="text-copy md:hidden">Owner: </span>

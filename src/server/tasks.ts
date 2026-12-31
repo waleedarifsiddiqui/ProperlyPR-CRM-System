@@ -1,15 +1,17 @@
-import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
-import { leadStatusHistory, leadTracks, leads, organizations, tasks, users } from "@/db/schema";
+import { leadStatusHistory, leadTracks, leads, notifications, organizations, tasks, users } from "@/db/schema";
 import { TRACK_LABELS, trackStep, type TrackKind, type TrackVariant } from "@/lib/follow-up";
 import { isUuid } from "@/lib/lead-query";
+import { parseRescheduleInput, rescheduledLine } from "@/lib/reschedule";
 import {
   CANCEL_REASON_DO_NOT_CALL,
   compareOpenTasks,
   describeTaskForTimeline,
   DO_NOT_CALL_TASK_MESSAGE,
   doNotCallCancellationLine,
+  FOLLOW_UP_DELETE_MESSAGE,
   FOLLOW_UP_REOPEN_MESSAGE,
   isOutreachTaskType,
   OUTREACH_TASK_TYPES,
@@ -23,10 +25,11 @@ import {
 } from "@/lib/tasks";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { ConflictError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
-import { publishTaskChanged } from "./events";
+import { publishNotificationsChanged, publishTaskChanged } from "./events";
 import {
   followUpStepCompletedInTx,
   followUpStepDeletedInTx,
+  followUpStepMovedInTx,
   publishFollowUp,
   type FollowUpResult,
 } from "./follow-up";
@@ -117,6 +120,17 @@ export function canManageTask(viewer: Pick<CurrentUser, "id" | "role">, ownerId:
   return viewer.role === "admin" || (ownerId !== null && ownerId === viewer.id);
 }
 
+/**
+ * Unit 3.21 (done rule reschedule-step.md 3, "don't make it easy to delete"):
+ * whether the viewer may delete a task. A rep can't delete a follow-up step
+ * (they reschedule it, or log the call's outcome); an admin still can, which
+ * stops the track. Other tasks: whoever may manage them (rule 1).
+ */
+export function canDeleteTask(viewer: Pick<CurrentUser, "id" | "role">, task: { ownerId: string | null; trackId: string | null }): boolean {
+  if (task.trackId && viewer.role !== "admin") return false;
+  return canManageTask(viewer, task.ownerId);
+}
+
 /** Unit 3.7a-2: the follow-up step a task is (its track's step definition), or null. */
 export function taskStepInfo(task: { trackId: string | null; trackStep: number | null }, kind: TrackKind | null, variant: string | null): TaskStepInfo | null {
   if (!task.trackId || !kind || task.trackStep === null) return null;
@@ -143,6 +157,7 @@ export function toView(row: TaskRow, viewer: Pick<CurrentUser, "id" | "role">): 
     cancelledAt: t.cancelledAt?.toISOString() ?? null,
     cancelReason: t.cancelReason,
     canManage: canManageTask(viewer, t.ownerId),
+    canDelete: canDeleteTask(viewer, t),
     followUp: t.trackId !== null,
     step: taskStepInfo(t, row.trackKind, row.trackVariant),
   };
@@ -462,6 +477,12 @@ export async function updateTask(taskId: string, input: unknown): Promise<TaskVi
       owner === null;
     const ownerIds = [task.ownerId, owner?.id].filter((id): id is string => Boolean(id));
     if (same) return null;
+    // Unit 3.21 (done rule reschedule-step.md 2): a follow-up step's due time changed here moves the
+    // steps after it as Reschedule does, and its due reminder follows the new time.
+    const now = new Date();
+    const dueMoved = task.dueAt.getTime() !== parsed.dueAt.getTime();
+    const moved = dueMoved ? await followUpStepMovedInTx(tx, { lead, task, from: task.dueAt, to: parsed.dueAt }) : null;
+    const remind = Boolean(task.trackId) && dueMoved && parsed.dueAt.getTime() > now.getTime();
     await tx
       .update(tasks)
       .set({
@@ -469,11 +490,13 @@ export async function updateTask(taskId: string, input: unknown): Promise<TaskVi
         title: parsed.title,
         note: parsed.note,
         dueAt: parsed.dueAt,
+        ...(remind ? { dueNotifiedAt: null } : {}),
         // Unit 3.1b: given to someone else, it is new on their bell.
         ...(owner ? { ownerId: owner.id, assignedById: user.id, assignedAt: sql<Date>`now()` } : {}),
-        updatedAt: new Date(),
+        updatedAt: now,
       })
       .where(eq(tasks.id, task.id));
+    const notified = remind ? await retireStepDueNotificationsInTx(tx, task.id, now) : [];
     const before = describeTaskForTimeline(task);
     const after = describeTaskForTimeline(parsed);
     await writeHistory(
@@ -481,12 +504,86 @@ export async function updateTask(taskId: string, input: unknown): Promise<TaskVi
       lead,
       user,
       "task_edited",
-      withNote([after, before !== after && `Was: ${before}`, owner && `Now for ${owner.name}.`, parsed.note]),
+      withNote([after, before !== after && `Was: ${before}`, moved?.line ?? null, owner && `Now for ${owner.name}.`, parsed.note]),
     );
-    return { leadId: lead.id, leadAssignedRepId: lead.assignedRepId, ownerIds } satisfies TaskChange;
+    return { change: { leadId: lead.id, leadAssignedRepId: lead.assignedRepId, ownerIds } satisfies TaskChange, notified };
   });
-  if (change) publish(change);
+  if (change) {
+    publish(change.change);
+    publishNotificationsChanged(change.notified);
+  }
   return loadTaskView(db, user, taskId);
+}
+
+/**
+ * Unit 3.21 (done rule reschedule-step.md 1, "the bell's due reminder follows
+ * the new time"): a step moved to a later time is no longer due, so its
+ * unread "Follow-up due" notifications are marked read (the job announces it
+ * again at the new time, `due_notified_at` having been cleared by the
+ * caller). Returns whose notifications changed.
+ */
+async function retireStepDueNotificationsInTx(tx: Tx, taskId: string, now: Date): Promise<string[]> {
+  const read = await tx
+    .update(notifications)
+    .set({ readAt: now, updatedAt: now })
+    .where(and(eq(notifications.taskId, taskId), eq(notifications.kind, "step_due"), isNull(notifications.readAt)))
+    .returning({ userId: notifications.userId });
+  return [...new Set(read.map((r) => r.userId))];
+}
+
+/** What Reschedule returns: the task as it is now, and what happened to the rest of its follow-up. */
+export interface RescheduleResult {
+  task: TaskView;
+  /** False when the picked time was the one it already had (nothing written). */
+  changed: boolean;
+  /** "The steps after it move 2 days later too, …" (a follow-up step with steps after it), else null. */
+  followUpLine: string | null;
+}
+
+/**
+ * Unit 3.21 (done rules reschedule-step.md 1 to 3): moves an open task or
+ * follow-up step to a day and time picked in US Eastern (`parseRescheduleInput`:
+ * a real time, still ahead, within a year). Who: the task's owner or an admin
+ * (tasks.md rule 1), on a lead they can see now (the lead's permissions:
+ * a rep moves only steps on their own or unassigned leads), not in Trash.
+ *
+ * One transaction, under the lead's lock then the task's: the due time
+ * changes, a follow-up step's track counts the steps after it from the new
+ * date (`followUpStepMovedInTx`), its due reminder is reset to the new time
+ * (`due_notified_at` cleared, the old unread "Follow-up due" marked read), and
+ * one timeline row by the person says "<task> moved from <when> to <when>"
+ * (Eastern), with the line about the rest of the track. Only the due time
+ * moves: not the step's place in the sequence, its type, owner or note, the
+ * steps already done, how the track ends, or Settings' default times.
+ */
+export async function rescheduleTask(taskId: string, input: unknown): Promise<RescheduleResult> {
+  const user = await requireUser();
+  const db = await getDb();
+  const now = new Date();
+  const parsed = parseRescheduleInput(input, now);
+  if (!parsed.ok) throw new InvalidInputError(parsed.error);
+  const dueAt = parsed.dueAt;
+  const result = await db.transaction(async (tx) => {
+    const { lead, task } = await lockTask(tx, user, taskId);
+    // The lead's permissions, now: a task's owner whose lead has since gone to another rep can't move it.
+    if (!canViewLead(user, lead.assignedRepId)) throw new NotFoundError("That task no longer exists or isn't yours to see.");
+    if (task.status !== "open") throw new ConflictError("Only open tasks can be rescheduled.");
+    if (task.dueAt.getTime() === dueAt.getTime()) return { change: null, notified: [] as string[], line: null };
+    const moved = await followUpStepMovedInTx(tx, { lead, task, from: task.dueAt, to: dueAt });
+    await tx
+      .update(tasks)
+      .set({ dueAt, ...(task.trackId ? { dueNotifiedAt: null } : {}), updatedAt: now })
+      .where(eq(tasks.id, task.id));
+    const notified = task.trackId ? await retireStepDueNotificationsInTx(tx, task.id, now) : [];
+    await writeHistory(tx, lead, user, "task_edited", withNote([rescheduledLine(task.title, task.dueAt, dueAt), moved?.line ?? null]));
+    const change = { leadId: lead.id, leadAssignedRepId: lead.assignedRepId, ownerIds: task.ownerId ? [task.ownerId] : [] } satisfies TaskChange;
+    return { change, notified, line: moved?.line ?? null };
+  });
+  if (result.change) {
+    publish(result.change);
+    publishNotificationsChanged(result.notified);
+  }
+  return { task: await loadTaskView(db, user, taskId), changed: result.change !== null, followUpLine: result.line };
 }
 
 /**
@@ -570,12 +667,15 @@ export async function reopenTask(taskId: string): Promise<TaskView> {
 /**
  * Deletes a task (any status). Its row goes; the timeline keeps "Task
  * deleted by Sehar: Call back (due …)". Allowed on a trashed lead too.
+ * Unit 3.21: a follow-up step only by an admin (`canDeleteTask`).
  */
 export async function deleteTask(taskId: string): Promise<{ id: string; leadId: string }> {
   const user = await requireUser();
   const db = await getDb();
   const change = await db.transaction(async (tx) => {
     const { lead, task } = await lockTask(tx, user, taskId, { allowTrashed: true });
+    // Unit 3.21 (done rule reschedule-step.md 3): a rep can't delete a follow-up step; an admin can.
+    if (!canDeleteTask(user, task)) throw new ForbiddenError(FOLLOW_UP_DELETE_MESSAGE);
     await tx.delete(tasks).where(eq(tasks.id, task.id));
     await writeHistory(tx, lead, user, "task_deleted", describeTaskForTimeline(task));
     // Unit 3.7a-1: deleting a track's open step stops the track (a row says so).

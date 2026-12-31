@@ -25,6 +25,7 @@ import {
   TASK_TITLE_MAX,
   TASK_TYPE_LABELS,
   TASK_TYPES,
+  taskCanDelete,
   taskFormValues,
   taskInputFromValues,
   taskOutreachBlock,
@@ -40,6 +41,7 @@ import { useNow } from "@/components/time/use-now";
 import { useToast } from "@/components/workspace/toasts";
 import { CallButton } from "./click-to-call";
 import { FollowUpChip } from "./follow-up-chip";
+import { RescheduleTask } from "./reschedule-task";
 
 export { FollowUpChip };
 
@@ -51,7 +53,8 @@ export { FollowUpChip };
  * eastern-times.md 1, and lead-time 5).
  *
  * Complete, Edit, Delete (and Reopen) are for the task's owner and admins
- * (rule 1; the server checks again). Call and Email on an open task use the
+ * (rule 1; the server checks again). Unit 3.21: so is Reschedule
+ * (reschedule-task.tsx), and a follow-up step's Delete is for admins only. Call and Email on an open task use the
  * record's own buttons (click-to-call, the compose panel), which the server
  * guards; on a do-not-call, paused or trashed lead they are left out and the
  * task says why (rule 4).
@@ -292,9 +295,14 @@ function OpenTask({
               <button type="button" disabled={busy} onClick={() => setMode("edit")} className={TASK_SECONDARY_BUTTON}>
                 Edit
               </button>
-              <button type="button" disabled={busy} onClick={() => setMode("delete")} className={TASK_DANGER_BUTTON}>
-                Delete
-              </button>
+              {/* Unit 3.21 (reschedule-step.md 3): a rep can't delete a follow-up step; Reschedule moves it. */}
+              {taskCanDelete(task) ? (
+                <button type="button" disabled={busy} onClick={() => setMode("delete")} className={TASK_DANGER_BUTTON}>
+                  Delete
+                </button>
+              ) : null}
+              {/* Unit 3.21 (reschedule-step.md 1): a day and a time in Eastern, one tap to save. */}
+              <RescheduleTask task={task} zone={zone} disabled={busy} onChanged={onChanged} />
             </div>
           )}
         </>
@@ -371,7 +379,7 @@ function ClosedTask({ task, zone, onChanged }: { task: TaskView; zone: LeadZone 
           : `${cancelledTaskLine(task.cancelReason)}${task.cancelledAt ? ` (${formatEastern(task.cancelledAt)})` : ""}`}
       </p>
       {task.canManage ? (
-        <div className="mt-2 flex flex-wrap gap-2">
+        <div className="mt-2 flex flex-wrap gap-2 empty:hidden">
           {done && !task.followUp ? (
             <button
               type="button"
@@ -388,20 +396,23 @@ function ClosedTask({ task, zone, onChanged }: { task: TaskView; zone: LeadZone 
               Reopen
             </button>
           ) : null}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              setBusy(true);
-              startTransition(async () => {
-                await actions.remove(task);
-                setBusy(false);
-              });
-            }}
-            className={TASK_DANGER_BUTTON}
-          >
-            Delete
-          </button>
+          {/* Unit 3.21 (reschedule-step.md 3): a rep can't delete a follow-up step. */}
+          {taskCanDelete(task) ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                startTransition(async () => {
+                  await actions.remove(task);
+                  setBusy(false);
+                });
+              }}
+              className={TASK_DANGER_BUTTON}
+            >
+              Delete
+            </button>
+          ) : null}
         </div>
       ) : null}
     </li>

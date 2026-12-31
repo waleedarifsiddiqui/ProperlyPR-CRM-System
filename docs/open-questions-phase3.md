@@ -153,6 +153,31 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 157. **Undo is not a log (3.7e):** putting a status back with the toast's Undo doesn't count as a call's result (so Undo to No answer isn't another try). Keep?
 158. **Undo on a Meeting booked lead (3.7e, review note):** logging No answer or Voicemail on a Meeting booked lead keeps the meeting track running and offers Undo; Undo puts Meeting booked back with no outcome, which counts as a stopping change, so the meeting track stops. Should Undo leave a Meeting booked track running? (Found by reading the code, not by a test; it behaved this way before 3.7e on the note-less path.)
 
+159. **Do not call keeps a confirm step (Run 4, R08):** one click for every other outcome, two for Do not call. Keep it?
+160. **"Also add a task" dropped from the outcome control (Run 4):** it remains on the note form. OK?
+161. **Email optional on Email requested / Meeting booked (Run 4):** the address asked for when the lead has none is optional. Make it required?
+162. **Missed agreed times have no lower bound (Run 4, R09):** every Meeting booked lead whose time has passed counts as overdue, however old. Bound it, or leave it to R04 "Verify outcome"?
+163. **First calls definition (Run 4, R09):** owner set, phone, not DNC, no open DNC-phone review, status New, no call, no outcome ever logged, no active track. Run 2 (R03) may refine this.
+164. **Overdue custom tasks (Run 4):** shown under "Later and other tasks" but not in the overdue count or the sidebar badge. Should they count?
+165. **Today's task query capped at 600 rows (Run 4):** counts could run low on a very large admin Everyone view. Raise it, or show that it was cut?
+166. **Previous/Next and "Lead N of M" cover only the current page of 50 (Run 4, R10):** span the whole filtered result?
+167. **The panel moves on whenever the open lead leaves the list (Run 4, R10-B):** including changes by others or an arriving JustCall disposition, so a half-typed note is lost. Limit it to the rep's own outcome?
+168. **"Later and other tasks" still shows PKT and groups by Karachi day (Run 4, review note):** shared `PktDueTime`/`groupOpenTasks` used by the bell and the record too; converted by 3.15 (Eastern everywhere)?
+169. **"Open full record" link removed from the panel (Run 4, R10):** full record reachable by direct link only. Confirm.
+170. **Sales Dialer campaign rows have no Previous/Next sequence (Run 4, R10):** two tables on one page. OK? *(Numbering note: 3.23's questions, briefed "from 170", are filed from 171.)*
+
+190. **No permanent delete exists (3.22):** rule 1 says "any permanent delete from Trash" needs typed DELETE; the CRM only soft-deletes (decisions.md: "soft delete only"), so none was built. Want a permanent delete? It is a new feature.
+191. **One lead to Trash is two taps today (3.22):** Move to Trash, a short confirm, then the toast with Undo. Rule 1 says it "stays one tap with Undo"; kept as is. Want a literal single tap?
+192. **"Queue removals for existing blocked leads" (3.22):** takes many leads out of JustCall, Instantly and Sales Dialer at once but deletes no CRM data; it is a compliance safeguard, so it did not get the typed box. Should it?
+
+200. **Admins can still delete a follow-up step (3.21):** rule 3 says a rep cannot delete a step; the worker left Delete for admins (it stops the track as before) while the roadmap line says "no deleting or skipping steps". Should admins lose Delete on steps too?
+201. **Shift of a step created late (3.21):** a step created after its planned day (so due "now") that is then moved has the later steps counted from its actual due date, not its planned day (Day 3 created on Day 4 and moved to Day 5 puts Day 6 on Day 7, not Day 8). Keep, or count from the planned day?
+202. **Meeting-anchored steps don't move (3.21):** on the Meeting booked track, moving a step leaves the day-before and morning-of steps on the meeting time; the timeline says so. Right, or should they move too?
+203. **A rep can change a step's type through Edit (3.21):** e.g. Call back → Custom, which renames it; this existed before and was left. Should rule 3's "change the sequence" also block type changes on steps?
+204. **Migration 0040 clash (3.21):** settled: the cloud worker renumbered the branch's migration to `0041_reschedule_shift` after merging Run 4 into the branch. Closed.
+205. **Orchestrator note (3.21 merge):** 200–203 above still need answers; 204 is closed.
+206. **Cloud branches may pre-merge staging (3.21 merge):** the cloud run merged staging into `unit/3.21` itself before the merge unit ran, so the briefed conflicts and renumbering were already done. Future merge briefs should check `git log origin/unit/<x>` first. No decision needed; recorded so the user knows cloud lanes may push merge commits onto their own unit branches.
+
 ## C. Real-world checks (staging or production)
 
 146. Sales Dialer page on production (2.18): open `/sales-dialer` as an admin and as a rep. Compare each campaign's "in it now" with JustCall's own contact count. A difference is expected for contacts added or deleted by hand in JustCall that the CRM never recorded (known-limits.md).

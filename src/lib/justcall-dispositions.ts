@@ -59,7 +59,8 @@ const TEAM: readonly [string, DispositionRule][] = [
   // Unit 3.7a-1 (done rule follow-up.md 8): its own status now, which starts the callback follow-up;
   // it was Requested more info (decisions.md, 2026-12-19).
   ["Callback Requested", rule("callback_requested")],
-  ["Connected - Follow-Up", rule("requested_more_info")],
+  // Unit 3.18 (done rule requested-more-info.md 1): everything that landed on Requested more info lands on Email requested.
+  ["Connected - Follow-Up", rule("email_requested")],
   ["Interested / Qualified", rule("interested")],
   ["Appointment Booked", rule("meeting_booked")],
   ["Not Interested", rule("not_interested")],
@@ -78,9 +79,10 @@ const ALIASES: readonly [string, DispositionRule][] = [
   ["Meeting scheduled", rule("meeting_booked")],
   ["Appointment set", rule("meeting_booked")],
   ["Demo booked", rule("meeting_booked")],
-  ["Requested more info", rule("requested_more_info")],
-  ["Send info", rule("requested_more_info")],
-  ["More info", rule("requested_more_info")],
+  // Unit 3.18: Requested more info is retired; these wordings mean Email requested.
+  ["Requested more info", rule("email_requested")],
+  ["Send info", rule("email_requested")],
+  ["More info", rule("email_requested")],
   ["Email", rule("email_requested")],
   ["Send email", rule("email_requested")],
   ["No interest", rule("not_interested")],

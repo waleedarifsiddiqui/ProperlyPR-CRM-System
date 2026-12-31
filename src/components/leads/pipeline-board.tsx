@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import {
   startTransition,
   useCallback,
@@ -29,6 +28,7 @@ import type { LeadStatus } from "@/lib/status-values";
 import { describeDue, easternDate } from "@/lib/time";
 import { TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
 import { useFlashKey, useLiveLeads } from "@/components/workspace/live";
+import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
 import { Modal } from "@/components/workspace/modal";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { useBoardPins } from "./board-pins";
@@ -300,6 +300,9 @@ export function PipelineBoard({ leads: serverLeads, query, today, truncated, ini
   const sectionId = (status: LeadStatus) => `${idPrefix}-column-${status}`;
   const isDropTarget = (status: LeadStatus) =>
     overColumn === status && dragging !== null && dragging.lead.status !== status;
+  // Run 4, R10: the cards in the order the board shows them (column by column), for the slide-over's Previous and Next.
+  const columnOrder = [...columns, ...(open ? [open] : []), ...SECTIONS.filter((s) => !onBoardSet.has(s))];
+  useRegisterLeadSequence(columnOrder.flatMap((status) => leads.filter((l) => l.status === status).map((l) => l.id)));
 
   return (
     <>
@@ -550,15 +553,7 @@ function BoardCard({
         today={today}
         actions={
           <>
-            <Link
-              href={`/organizations/${lead.organizationId}`}
-              data-no-drag
-              draggable={false}
-              aria-label={`Full record of ${lead.organizationName}`}
-              className="inline-flex min-h-9 items-center rounded-chip px-2 text-xs font-semibold text-copy underline underline-offset-2 hover:text-carbon"
-            >
-              Record
-            </Link>
+            {/* Run 4, R10: a card opens the lead in the slide-over only; no "Record" link. */}
             <button
               type="button"
               data-no-drag

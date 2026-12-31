@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState, useTransition } from "react";
 import { bookingSlotsAction, bookMeetingAction, rescheduleMeetingAction } from "@/app/actions/meetings";
 import { useToast } from "@/components/workspace/toasts";
+import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { zoneLabel } from "@/lib/lead-zone";
 import {
   DEFAULT_MEETING_DURATION,
@@ -93,14 +94,26 @@ export function LeadMeetings({ lead, heading }: { lead: MeetingsLead; heading: R
 
 export function MeetingCard({ meeting, showLead = false }: { meeting: MeetingView; showLead?: boolean }) {
   const [mode, setMode] = useState<"idle" | "reschedule" | "cancel" | "outcome">("idle");
+  const { openLead } = useWorkspace();
   const over = meeting.status === "scheduled" && meeting.canLogOutcome;
   return (
-    <article className="py-3" data-meeting={meeting.id} data-meeting-status={meeting.status}>
+    <article
+      className="py-3"
+      data-meeting={meeting.id}
+      data-meeting-status={meeting.status}
+      data-lead-row={showLead ? meeting.leadId : undefined}
+    >
       {showLead ? (
         <p className="text-[0.9375rem] font-semibold wrap-break-word">
-          <Link href={`/organizations/${meeting.organizationId}`} className="underline-offset-2 hover:underline">
+          {/* Run 4, R10: a lead in a list opens in the slide-over only, not the full record. */}
+          <button
+            type="button"
+            onClick={() => openLead(meeting.leadId)}
+            data-meeting-lead
+            className="text-left font-semibold underline-offset-2 hover:underline"
+          >
             {meeting.organizationName}
-          </Link>
+          </button>
           {meeting.personName ? <span className="font-normal text-copy">, {meeting.personName}</span> : null}
         </p>
       ) : null}

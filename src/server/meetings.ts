@@ -21,7 +21,7 @@ import {
   type MeetingView,
 } from "@/lib/meetings";
 import { formatPhone } from "@/lib/phone";
-import { isLeadStatus, statusLabel } from "@/lib/statuses";
+import { isChoosableStatus, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { dateIn, easternDate, easternInstant, addDays, zoneInstant } from "@/lib/time";
 import { requireUser, type CurrentUser } from "./auth";
@@ -517,7 +517,8 @@ export type CancelAnswer = "keep" | LeadStatus;
 
 function parseAnswer(value: unknown): CancelAnswer {
   if (value === "keep") return "keep";
-  if (isLeadStatus(value) && value !== "meeting_booked") return value;
+  // Unit 3.18: never the retired Requested more info.
+  if (isChoosableStatus(value) && value !== "meeting_booked") return value;
   throw new InvalidInputError("Choose Missed meeting, another status, or keep the status as it is.");
 }
 

@@ -6,6 +6,7 @@ import { useTransition } from "react";
 import type { TeamMember } from "@/lib/lead-types";
 import type { MeetingView } from "@/lib/meetings";
 import { easternDate, formatEasternDay } from "@/lib/time";
+import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
 import { MeetingCard } from "./lead-meetings";
 
 /**
@@ -72,6 +73,9 @@ export function OrganizerFilter({ tab, organizer, team }: { tab: MeetingsTab; or
 }
 
 export function MeetingsList({ meetings, tab, admin }: { meetings: MeetingView[]; tab: MeetingsTab; admin: boolean }) {
+  // Run 4, R10: the meetings' leads in the order shown (questions first), each once, for the slide-over's Previous and Next.
+  const shown = tab === "upcoming" ? [...meetings.filter((m) => m.cancelQuestionOpen), ...meetings.filter((m) => !m.cancelQuestionOpen)] : meetings;
+  useRegisterLeadSequence([...new Set(shown.map((m) => m.leadId))]);
   if (meetings.length === 0) {
     return (
       <div className="mt-5 max-w-[65ch] rounded-panel border border-dashed border-ruling bg-sheet px-5 py-6" data-meetings-empty>

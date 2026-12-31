@@ -52,6 +52,8 @@ async function run<T>(work: () => Promise<T>): Promise<ActionResult<T>> {
  * `undo`: the toast's Undo putting the status back, which logs no outcome (unit 3.7e; every other
  * status change by a person logs one, note or not: done rule follow-up.md 1a).
  * Returns the lead and whether the follow-up changed (unit 3.7a-1: then the toast offers no Undo).
+ * Run 4, R08: `extra.requestKey` is the outcome button's click id (the same click twice is saved
+ * once, `duplicate`); `extra.email` the address asked for with Email requested or Meeting booked.
  */
 export async function changeStatusAction(
   leadId: string,
@@ -60,8 +62,15 @@ export async function changeStatusAction(
   task?: TaskInput,
   agreedTime?: string,
   undo?: boolean,
+  extra?: { requestKey?: string; email?: string },
 ): Promise<ActionResult<StatusChangeResult>> {
-  return run(() => changeLeadStatusReporting(leadId, toStatus, note, task, agreedTime, { undo: undo === true }));
+  return run(() =>
+    changeLeadStatusReporting(leadId, toStatus, note, task, agreedTime, {
+      undo: undo === true,
+      requestKey: extra?.requestKey,
+      email: extra?.email,
+    }),
+  );
 }
 
 export async function bulkChangeStatusAction(

@@ -36,10 +36,15 @@ export async function restoreOrganizationAction(organizationId: string): Promise
   return run(() => restoreOrganization(organizationId));
 }
 
+/**
+ * Unit 3.22: `confirmation` is what the person typed in the box; for more than
+ * one organization the server refuses anything but exactly "DELETE".
+ */
 export async function trashOrganizationsAction(
   organizationIds: string[],
+  confirmation: string,
 ): Promise<ActionResult<{ trashed: TrashChange[]; refused: { organizationId: string; reason: string }[] }>> {
-  return run(() => trashOrganizations(organizationIds));
+  return run(() => trashOrganizations(organizationIds, confirmation));
 }
 
 export async function restoreOrganizationsAction(
