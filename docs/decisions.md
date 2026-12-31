@@ -297,3 +297,11 @@ Asked which other Google APIs a future update should add, the user: **"use googl
 ## Sidebar: "Emails due" link removed (2026-12-31)
 
 The user, looking at the Sales inbox: **"take out emails due on the side bar if you can access it in sales inbox"**. It can (the Emails due tab, `/sales-inbox?tab=due`; `/emails-due` already redirects there). *Orchestrator's reading:* remove the Emails due entry from the sidebar; keep the `/emails-due` redirect so saved links still work; nothing else changes. Built as a small unit (5.1b) right after 5.6, since no two workers run at once. Also answers open question 121.
+
+## Gap check answers (2026-12-31, evening)
+
+The user, on the orchestrator's gap list: **"sales dialer is after nurture, have the templates for now and we can do ai draft after phase 3 is complete and backfil after phase 3, guide should be a priority before shipping"**. *Orchestrator's reading:*
+- The Sales Dialer page is built (option a: a page over the CRM's own campaign records) as unit 2.18, right after 3.7d Nurture; rules drafted in `docs/done/sales-dialer-page.md` for the user to correct.
+- The five meeting emails keep their templates; an AI prefilled draft for them is unit 3.13, after phase 3 is complete (open question 95 answered this way).
+- The Help page (3.12) stays at the end of phase 3 and includes the back-fill of guide pages for everything built before it; it is a priority before shipping, i.e. phase 4 does not start, and no launch release is cut, until 3.12 is done.
+- Not decided: a "small fixes" sweep of the known-limits "later" rows, and the Settings "send a test email" button; both stay unqueued until the user says.
