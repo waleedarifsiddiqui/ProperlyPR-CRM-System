@@ -4,6 +4,7 @@ import { AI_DRAFT_INTERVAL_MS, AI_DRAFT_JOB, AI_DRAFT_LEASE_MS } from "./ai-draf
 import { runAllAiDrafts } from "./ai-draft-follow-up";
 import { every, type JobDefinition } from "./jobs";
 import { MAILBOX_POLL_JOB, pollSharedMailbox } from "./mailbox-poll";
+import { MEETINGS_SYNC_INTERVAL_MS, MEETINGS_SYNC_JOB, syncMeetings } from "./meetings-sync";
 import { runLeadOverdueJob, runNotificationCleanupJob, runOverdueDigestJob, runStepDueJob } from "./notification-jobs";
 
 /**
@@ -75,6 +76,19 @@ export const SCHEDULED_JOBS: readonly JobDefinition[] = [
     next: every(OVERDUE_DIGEST_INTERVAL_MS),
     leaseMs: 5 * 60_000,
     run: async ({ db, now, trigger }) => runOverdueDigestJob({ db, now, trigger }),
+  },
+  // Unit 5.6 (done rule meetings.md 3): meetings moved or cancelled in the reps' own Google Calendars.
+  {
+    name: MEETINGS_SYNC_JOB,
+    label: "Read meeting changes from Google Calendar",
+    description:
+      "About every 2 minutes, reads each booked meeting from its rep's Google Calendar: a new time moves the meeting (and the lead's agreed time); a cancellation is shown on the lead and the rep is asked what to log. The status never changes on its own.",
+    next: every(MEETINGS_SYNC_INTERVAL_MS),
+    leaseMs: 5 * 60_000,
+    run: async ({ db, now }) => {
+      const result = await syncMeetings({ db, now });
+      return { ...result };
+    },
   },
   {
     name: NOTIFICATION_CLEANUP_JOB,

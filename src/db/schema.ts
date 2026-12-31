@@ -186,6 +186,9 @@ export const historySource = pgEnum("history_source", [
   // Unit 5.4 (migration `0027`): an email that arrived in the shared mailbox (hunza.k@properlypr.com) and
   // was read into the lead's timeline by the inbox poll; `actorLabel` is the sender's name or address.
   "mailbox",
+  // Unit 5.6 (migration `0038`): a change to a meeting made in the rep's Google Calendar and read back by the
+  // meetings job (moved, cancelled); `actorLabel` is "Google Calendar".
+  "calendar",
 ]);
 /**
  * What a timeline entry records: a status change, a note, a change of rep, an
@@ -251,6 +254,11 @@ export const historyKind = pgEnum("history_kind", [
   "track_started",
   "track_step",
   "track_ended",
+  // Unit 5.6 (migration `0038`; done rules meetings.md 3 and 4): a meeting changed without a status change:
+  // moved or cancelled in Google Calendar (`source` `calendar`), cancelled in the CRM keeping the status, an
+  // outcome logged (held, no-show, rescheduled), or a cancellation answered. The note's first line says what.
+  // Booking and rescheduling from the CRM are status changes to Meeting booked (with the meeting time).
+  "meeting",
 ]);
 /**
  * Why a record is on Review. Unit 2.3c (migration `0010`) adds
@@ -1846,6 +1854,115 @@ export const receivedEmailReads = pgTable(
   ],
 );
 
+/**
+ * Unit 5.6 (migration 0038; done rule meetings.md 1): each person's own
+ * Google Calendar connection, one row per CRM user. Separate from the shared
+ * mailbox (`shared_mailbox`, hunza.k@'s Gmail permission): connecting or
+ * disconnecting a calendar never touches that row. The refresh token and the
+ * latest access token are encrypted like the shared mailbox's
+ * (src/server/token-crypto.ts), bound to this user's own context
+ * (`calendar:<userId>`), so one person's token never decrypts as another's.
+ *
+ * - `googleEmail` is the Google account that gave it, always the person's
+ *   own CRM address (checked against the ID token when it is given).
+ * - `needsReconnect`: Google stopped accepting it (revoked, expired, the scope
+ *   removed); booking is refused and Settings asks to connect again.
+ *   `lastError` is the last failure, one line, never a token.
+ * Disconnecting deletes the row. Deleting the person deletes it.
+ */
+export const calendarConnections = pgTable(
+  "calendar_connections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    googleEmail: text("google_email").notNull(),
+    googleSub: text("google_sub").notNull(),
+    /** The scopes Google granted, space-separated, as it returned them. */
+    scope: text("scope").notNull(),
+    refreshTokenEnc: text("refresh_token_enc").notNull(),
+    accessTokenEnc: text("access_token_enc"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
+    connectedAt: timestamp("connected_at", { withTimezone: true }).notNull().defaultNow(),
+    needsReconnect: boolean("needs_reconnect").notNull().default(false),
+    lastError: text("last_error"),
+    lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex("calendar_connections_user").on(table.userId)],
+);
+
+export const MEETING_STATUSES = ["scheduled", "cancelled"] as const;
+export const MEETING_OUTCOMES = ["held", "no_show", "rescheduled"] as const;
+export const MEETING_CANCELLED_BY = ["crm", "google"] as const;
+
+/**
+ * Unit 5.6 (migration 0038; done rules meetings.md 2–4): a meeting booked
+ * from the CRM on a rep's own Google Calendar. One row per Google event
+ * (`organizerId`'s primary calendar, `calendarEventId`).
+ *
+ * - Times are UTC instants (`startsAt`, `endsAt`); the lead's agreed time is
+ *   set to `startsAt` when it is booked or moved.
+ * - `guests`: the extra guests (Hunza or anyone), lower case; the lead's own
+ *   address is `leadEmail`. `leadResponse` is the lead's answer to the invite
+ *   as Google last reported it (`needsAction`, `accepted`, `declined`, `tentative`).
+ * - Cancelled from the CRM (`cancelledBy` `crm`) or in Google Calendar
+ *   (`google`, read back by the meetings job). A cancellation read from
+ *   Google is a question for the rep (`cancelAnsweredAt` null until they say
+ *   what to log); one made in the CRM is answered at once.
+ * - `outcome` (held, no-show, rescheduled) is logged afterwards by the rep or an admin.
+ * - `googleUpdated`: Google's `updated` stamp the CRM last read, so the job
+ *   acts once per change.
+ */
+export const meetings = pgTable(
+  "meetings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    organizerId: uuid("organizer_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    /** The organizer's Google address when it was booked (shown if the person is later removed). */
+    organizerEmail: text("organizer_email").notNull(),
+    calendarEventId: text("calendar_event_id").notNull(),
+    meetLink: text("meet_link"),
+    htmlLink: text("html_link"),
+    title: text("title").notNull(),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    leadEmail: text("lead_email").notNull(),
+    guests: text("guests").array().notNull().default(sql`'{}'::text[]`),
+    leadResponse: text("lead_response"),
+    status: text("status").$type<(typeof MEETING_STATUSES)[number]>().notNull().default("scheduled"),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    cancelledBy: text("cancelled_by").$type<(typeof MEETING_CANCELLED_BY)[number]>(),
+    cancelledById: uuid("cancelled_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    cancelAnsweredAt: timestamp("cancel_answered_at", { withTimezone: true }),
+    cancelAnsweredById: uuid("cancel_answered_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    outcome: text("outcome").$type<(typeof MEETING_OUTCOMES)[number]>(),
+    outcomeAt: timestamp("outcome_at", { withTimezone: true }),
+    outcomeById: uuid("outcome_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    googleUpdated: text("google_updated"),
+    lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("meetings_event").on(table.organizerEmail, table.calendarEventId),
+    index("meetings_lead_idx").on(table.leadId, table.startsAt),
+    index("meetings_organizer_idx").on(table.organizerId, table.startsAt),
+    index("meetings_starts_idx").on(table.startsAt),
+    check("meetings_status_known", sql`${table.status} IN ('scheduled', 'cancelled')`),
+    check("meetings_outcome_known", sql`${table.outcome} IS NULL OR ${table.outcome} IN ('held', 'no_show', 'rescheduled')`),
+    check("meetings_cancelled_by_known", sql`${table.cancelledBy} IS NULL OR ${table.cancelledBy} IN ('crm', 'google')`),
+    check("meetings_cancelled_has_time", sql`(${table.status} = 'cancelled') = (${table.cancelledAt} IS NOT NULL)`),
+    check("meetings_ends_after_start", sql`${table.endsAt} > ${table.startsAt}`),
+  ],
+);
+
+export type CalendarConnection = typeof calendarConnections.$inferSelect;
+export type Meeting = typeof meetings.$inferSelect;
 export type ReceivedEmailRead = typeof receivedEmailReads.$inferSelect;
 export type Notification = typeof notifications.$inferSelect;
 export type ReceivedEmail = typeof receivedEmails.$inferSelect;

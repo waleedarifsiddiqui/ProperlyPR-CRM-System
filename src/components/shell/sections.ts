@@ -88,7 +88,7 @@ const list = [
   {
     slug: "meetings",
     label: "Meetings",
-    description: "Meetings booked with leads, by date.",
+    description: "Meetings booked with leads on your Google Calendar: upcoming and past, with how each went.",
     phase: null,
   },
   {
@@ -144,15 +144,17 @@ export function getSection(slug: SectionSlug): Section {
 }
 
 /**
- * Sections built so far (phase 1, plus Calls from unit 2.3, and the Sales
- * inbox with its Emails due tab from unit 5.1); the rest are placeholders.
+ * Sections built so far (phase 1, plus Calls from unit 2.3, the Sales
+ * inbox with its Emails due tab from unit 5.1, and Meetings from unit 5.6);
+ * the rest are placeholders.
  */
 export function isBuilt(section: Section): boolean {
   return (
     section.phase === 1 ||
     section.slug === "today" ||
     section.slug === "calls" ||
-    section.slug === "sales-inbox"
+    section.slug === "sales-inbox" ||
+    section.slug === "meetings"
   );
 }
 

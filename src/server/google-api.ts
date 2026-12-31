@@ -51,7 +51,11 @@ export interface GoogleConfig {
   tokenUrl: string;
   revokeUrl: string;
   gmailUrl: string;
+  /** Unit 5.6: Google Calendar API v3 (src/server/google-calendar.ts). */
+  calendarUrl: string;
 }
+
+export const CALENDAR_API_URL = "https://www.googleapis.com/calendar/v3";
 
 export const GOOGLE_NOT_CONFIGURED_MESSAGE =
   "Sending from Gmail isn't set up on this server: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are needed.";
@@ -71,6 +75,7 @@ export function googleConfig(env: Env = process.env): GoogleConfig | null {
       tokenUrl: `${base}/token`,
       revokeUrl: `${base}/revoke`,
       gmailUrl: `${base}/gmail/v1`,
+      calendarUrl: `${base}/calendar/v3`,
     };
   }
   return {
@@ -80,6 +85,7 @@ export function googleConfig(env: Env = process.env): GoogleConfig | null {
     tokenUrl: GOOGLE_TOKEN_URL,
     revokeUrl: GOOGLE_REVOKE_URL,
     gmailUrl: GMAIL_API_URL,
+    calendarUrl: CALENDAR_API_URL,
   };
 }
 
@@ -104,7 +110,9 @@ export type GoogleErrorKind =
   | "server"
   | "network"
   | "timeout"
-  | "not_found";
+  | "not_found"
+  // Unit 5.6: the Google Calendar API isn't enabled for the CRM's Google Cloud project (403 accessNotConfigured).
+  | "api_disabled";
 
 /** A Google request failed. The message is safe to show to people. */
 export class GoogleApiError extends Error {

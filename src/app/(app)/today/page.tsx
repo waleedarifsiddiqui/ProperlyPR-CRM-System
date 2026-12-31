@@ -5,6 +5,7 @@ import { getSection } from "@/components/shell/sections";
 import { TodayView } from "@/components/today/today-view";
 import { requireUser } from "@/server/auth";
 import { getToday } from "@/server/leads";
+import { getTodayMeetings } from "@/server/meetings";
 import { getTodayTasks } from "@/server/task-summary";
 import { getPendingUserCount } from "@/server/user-admin";
 
@@ -35,12 +36,23 @@ async function TodayContent({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
   const everyone = params.tasks === "everyone";
   const owner = typeof params.owner === "string" ? params.owner : null;
-  const [data, pending, tasks] = await Promise.all([
+  const [data, pending, tasks, meetings] = await Promise.all([
     getToday(),
     admin ? getPendingUserCount() : null,
     getTodayTasks({ everyone, owner }),
+    // Unit 5.6 (done rule meetings.md 4): "Your meetings" for the day.
+    getTodayMeetings(),
   ]);
-  return <TodayView data={data} scope={admin ? "team" : "mine"} pendingApprovals={pending} tasks={tasks} viewerId={user.id} />;
+  return (
+    <TodayView
+      data={data}
+      scope={admin ? "team" : "mine"}
+      pendingApprovals={pending}
+      tasks={tasks}
+      viewerId={user.id}
+      meetings={meetings}
+    />
+  );
 }
 
 function TodaySkeleton() {

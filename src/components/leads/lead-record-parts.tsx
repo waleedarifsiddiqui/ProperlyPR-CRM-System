@@ -555,7 +555,9 @@ function TimelineItem({ entry, action }: { entry: TimelineEntry; action?: React.
             ? "Instantly"
             : entry.source === "crm"
               ? "CRM (automatic)"
-              : "The CRM");
+              : entry.source === "calendar"
+                ? "Google Calendar"
+                : "The CRM");
   let what: React.ReactNode;
   let note = entry.note;
   const task = taskHeadline(entry, who);
@@ -578,6 +580,11 @@ function TimelineItem({ entry, action }: { entry: TimelineEntry; action?: React.
         {who} logged <StatusTag status={entry.toStatus} className="font-semibold" /> again
       </>
     );
+  } else if (entry.kind === "meeting") {
+    // Unit 5.6: "Google Calendar: The meeting on … was cancelled in Google Calendar."; further lines are the note.
+    const [first, ...rest] = (entry.note ?? "Meeting updated").split("\n");
+    what = `${who}: ${first}`;
+    note = rest.join("\n").trim() || null;
   } else if (entry.kind === "outreach_removed" || entry.kind === "dialer_campaign_removed") {
     // Unit 2.12: "CRM (automatic): Removed from JustCall: marked do not call."; any further lines are the note.
     const [first, ...rest] = (entry.note ?? "Removed from outreach").split("\n");
