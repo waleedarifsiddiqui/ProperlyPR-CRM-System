@@ -214,3 +214,9 @@ Standing instruction from the user (2026-12-31): "dont pause the pipeline after 
 What happened: unit 1.2c passed its review gate (PASS WITH NOTES) and meets `docs/done/board-layout.md` as written. Building it showed that rule 1's 160 px minimum per column, with the Parked rail and the app's 15rem sidebar, means the seven default pins only appear as columns in a window about 1816 px wide; on 1366–1680 px laptops the default board is the one-status list with a line telling the person to unpin some statuses (open question 68).
 
 Orchestrator's reading (not the user's words): the rules file is the user's; I did not change it or ask the worker to build around it. I committed the unit on `staging` (`6eaac98`), not to production, and put Q68 first in the report for the user's return. My recommendation to the user: amend rule 1 so that when the window is too narrow for every pin, the rightmost pinned statuses fold into the Parked rail until the rest fit, and the one-status list is only for phones; alternatively lower the minimum column width to about 130 px. Either is a small follow-up unit once the user decides.
+
+## Board width: fold pins into the rail (user, 2026-12-31)
+
+Open question 68: the seven default pins needed a window about 1816 px wide; narrower windows showed the one-status list. Offered three ways out (fold the rightmost pins into the rail; lower the 160 px minimum; drop the room kept for an opened parked status), the user said: "do 1".
+
+Orchestrator's reading: rules 1 and 3 of `docs/done/board-layout.md` amended with folding text (marked as the orchestrator's wording in the file); the list is phone-only; the user's pins are never changed by folding. Built as unit 1.2d after 3.7b.
