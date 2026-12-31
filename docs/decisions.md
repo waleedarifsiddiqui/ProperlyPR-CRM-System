@@ -244,3 +244,9 @@ Orchestrator's reading: build order is now 1.2d → 3.7c → 2.17 → 3.2b → *
 After the JustCall-vs-Twilio SMS cost comparison (JustCall: 500–1,000 segments per user included, then $0.025 a segment; Twilio about $0.012–0.013 a segment; the break-even near 4,000–5,000 texts a month), the user: **"hold on the sms texting unit til i have confirmed how many thousand sms we send"**.
 
 Orchestrator's reading: 3.8 is not briefed until the user lifts the hold; the rest of the queue runs on without it (3.7c → 2.17 → 3.2b → 3.3 → 3.4 → 3.5 → 3.6 → 3.9 → 3.10 → 3.11). 3.9 (inbound calls) does not depend on 3.8. The monthly SMS volume decides the provider (JustCall below roughly 4,000 a month; above that, Twilio or Telnyx by API, which would change rules 1, 2 and 7 of `docs/done/sms.md`) — the rules file is unchanged until then.
+
+## Track 2 judgement calls kept as built (user, 2026-12-31)
+
+Shown open questions 95 (no AI drafts for the five meeting emails), 96 (a callback's agreed time stands in for the meeting time until the rep sets the real one, when Meeting booked arrives without a time) and 100 (an unanswered call during the Meeting booked track leaves the track running while the lead's status shows No answer), each with the orchestrator's recommendation to change it, the user said: **"keep all three"**.
+
+Orchestrator's reading: the behaviour built by 3.7c stands on all three points; rules 9a and 10 of `docs/done/follow-up.md` are unchanged; no 3.7c-2 unit. The three rows stay in `docs/known-limits.md` as descriptions of how it works, not as things to fix.
