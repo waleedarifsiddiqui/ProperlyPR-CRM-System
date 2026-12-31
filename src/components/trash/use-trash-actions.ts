@@ -58,10 +58,10 @@ export function useTrashActions() {
     [local, toast, restoreOne],
   );
 
-  /** Admins: several at once. */
+  /** Admins: several at once. `confirmation` is the typed DELETE (unit 3.22), required for more than one. */
   const trashMany = useCallback(
-    async (organizationIds: string[]): Promise<TrashChange[] | null> => {
-      const result = await trashOrganizationsAction(organizationIds);
+    async (organizationIds: string[], confirmation: string): Promise<TrashChange[] | null> => {
+      const result = await trashOrganizationsAction(organizationIds, confirmation);
       if (!result.ok) {
         toast({ message: result.error, tone: "error" });
         return null;
