@@ -1,6 +1,6 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { importBatches, leadDialerCampaigns, leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
+import { importBatches, leadDialerCampaigns, leadStatusHistory, leads, organizations, reviewItems } from "@/db/schema";
 import {
   CAMPAIGN_IMPORT_ITEMS_SHOWN,
   CAMPAIGN_IMPORT_PAGES_PER_RUN,
@@ -10,7 +10,7 @@ import {
   type CampaignImportResult,
 } from "@/lib/campaign-import";
 import { formatPhone, normalizePhone } from "@/lib/phone";
-import { dialerCampaignAddLine, emailMatchKey } from "@/lib/sales-dialer";
+import { dialerCampaignAddLine } from "@/lib/sales-dialer";
 import { requireAdmin, type CurrentUser } from "@/server/auth";
 import { attachCallsMatchingLeads } from "./call-review";
 import { InvalidInputError, NotConfiguredError, NotFoundError } from "./errors";
@@ -29,6 +29,7 @@ import { insertReviewItemsInTx, notifyLeadsAssignedInTx, personActor } from "./n
 import { kickOutreachRemovals, queueDialerRemovalRequestInTx } from "./outreach-removal-queue";
 import { sharedPhoneReview } from "./record-checks";
 import { findActiveDialerCampaign } from "./sales-dialer";
+import { findUserByAnyEmail } from "./users";
 
 /**
  * Campaign contacts into the CRM (unit 2.17; done rules
@@ -110,7 +111,8 @@ interface Assignee {
 
 /**
  * The campaign's JustCall agent when there is exactly one and their email is
- * an approved CRM user's (ignoring case and spaces, as 2.16 matches them);
+ * one of an approved CRM user's sign-in emails (ignoring case and spaces, as
+ * 2.16 matches them; any of the person's emails since unit 3.31);
  * otherwise nobody, with why.
  */
 async function campaignAssignee(db: Database, campaign: DialerCampaign): Promise<Assignee> {
@@ -124,14 +126,9 @@ async function campaignAssignee(db: Database, campaign: DialerCampaign): Promise
     };
   }
   const [agent] = campaign.agents;
-  const key = emailMatchKey(agent.email);
-  const [user] = key
-    ? await db
-        .select({ id: users.id, name: users.name, email: users.email })
-        .from(users)
-        .where(and(sql`lower(btrim(${users.email})) = ${key}`, eq(users.status, "approved")))
-        .limit(1)
-    : [];
+  // Any of the person's sign-in emails (unit 3.31, user-emails.md rule 2); trimmed, any case.
+  const found = await findUserByAnyEmail(db, agent.email);
+  const user = found && found.status === "approved" ? found : null;
   if (!user) {
     return {
       repId: null,

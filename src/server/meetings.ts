@@ -336,7 +336,7 @@ export async function bookMeeting(
   const durationMinutes = durationOf(input.durationMinutes);
   const lead = await inviteTarget(db, user, leadId);
   await assertNoUpcoming(db, lead.id, now);
-  const parsed = parseGuests(input.guests ?? [], { leadEmail: lead.leadEmail, organizerEmail: user.email });
+  const parsed = parseGuests(input.guests ?? [], { leadEmail: lead.leadEmail, organizerEmail: await organizerAddress(db, user) });
   if (!parsed.ok) throw new InvalidInputError(parsed.error);
   const guests = parsed.guests;
   await assertGuestsEmailable(db, guests);
@@ -457,6 +457,19 @@ async function ownMeeting(db: Database, user: CurrentUser, meetingId: string, no
   if (!canEditLead(user, meeting.assignedRepId)) throw new ForbiddenError("This lead is assigned to another rep now.");
   if (meeting.status !== "scheduled") throw new ConflictError("This meeting was cancelled already.");
   if (meeting.endsAt.getTime() <= now.getTime()) throw new ConflictError("This meeting is over. Log how it went instead.");
+  // Unit 3.31: a person with several sign-in emails (or two merged accounts)
+  // may have meetings on a calendar other than the one connected now; never
+  // move or delete an event on the wrong calendar.
+  const [connection] = await db
+    .select({ email: calendarConnections.googleEmail })
+    .from(calendarConnections)
+    .where(eq(calendarConnections.userId, user.id))
+    .limit(1);
+  if (connection && connection.email.toLowerCase() !== meeting.organizerEmail.toLowerCase()) {
+    throw new ConflictError(
+      `This meeting is on ${meeting.organizerEmail}'s Google Calendar, but the calendar connected now is ${connection.email}'s. Connect ${meeting.organizerEmail}'s calendar on Settings to change it, or change it in Google Calendar.`,
+    );
+  }
   return meeting;
 }
 

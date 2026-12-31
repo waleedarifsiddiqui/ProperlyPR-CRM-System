@@ -10,6 +10,7 @@ import {
   type CalendarConnectResult,
 } from "@/lib/meetings";
 import { isSharedSenderAccount } from "@/lib/shared-sender";
+import { isOneOfTheirEmails } from "@/lib/user-emails";
 import { requireUser, type CurrentUser } from "./auth";
 import { NotConfiguredError } from "./errors";
 import { GMAIL_CALLBACK_PATH } from "./gmail-connect";
@@ -31,8 +32,9 @@ import { decryptToken, encryptToken, TokenDecryptError } from "./token-crypto";
  *   on top of the existing Google sign-in. Google returns to the sign-in's own
  *   redirect URI with a `calendar.` state; the auth route hands that here.
  * - Anyone approved may connect their own calendar, reps and admins. The ID
- *   token must name the person's own CRM address (verified, in the
- *   properlypr.com Workspace), so nobody connects someone else's calendar.
+ *   token must name one of the person's own CRM sign-in emails (the primary
+ *   or, since unit 3.31, an extra one; verified, in the properlypr.com
+ *   Workspace), so nobody connects someone else's calendar.
  * - Stored nothing, and said so on Settings, when: Google was refused
  *   (`denied`), a Calendar scope wasn't given (`no_scope`), there's no
  *   refresh token, the account is someone else's, or the Calendar API
@@ -190,7 +192,7 @@ export async function finishCalendarConnect(
   // Nothing is revoked on any refusal below (see the module comment): only nothing is stored.
   const claims = decodeIdToken(grant.idToken);
   if (!claims || !isFromGoogleFor(claims, client.clientId)) return back("failed");
-  if (claims.email !== user.email.toLowerCase() || !claims.emailVerified || claims.hd !== ALLOWED_EMAIL_DOMAIN || !claims.sub) {
+  if (!claims.email || !isOneOfTheirEmails(user, claims.email) || !claims.emailVerified || claims.hd !== ALLOWED_EMAIL_DOMAIN || !claims.sub) {
     return back("wrong_account");
   }
   if (!hasCalendarScopes(grant.scope)) return back("no_scope");
@@ -246,6 +248,7 @@ export async function getMyCalendar(): Promise<CalendarConnectionView> {
 export async function loadCalendarView(db: Database, user: Pick<CurrentUser, "id" | "email">): Promise<CalendarConnectionView> {
   const [row] = await db
     .select({
+      googleEmail: calendarConnections.googleEmail,
       connectedAt: calendarConnections.connectedAt,
       needsReconnect: calendarConnections.needsReconnect,
       lastError: calendarConnections.lastError,
@@ -256,7 +259,8 @@ export async function loadCalendarView(db: Database, user: Pick<CurrentUser, "id
   return {
     configured: currentGoogleClient() !== null,
     connected: Boolean(row),
-    email: user.email,
+    // The account connected, which may be one of the person's extra sign-in emails (unit 3.31).
+    email: row?.googleEmail ?? user.email,
     connectedAt: row?.connectedAt.toISOString() ?? null,
     needsReconnect: row?.needsReconnect ?? false,
     lastError: row?.lastError ?? null,
@@ -276,7 +280,8 @@ export async function disconnectMyCalendar(deps: Deps = {}): Promise<{ wasConnec
   const db = await getDb();
   const [row] = await db.delete(calendarConnections).where(eq(calendarConnections.userId, user.id)).returning();
   if (!row) return { wasConnected: false, revoked: true, kept: false };
-  if (isSharedSenderAccount(user.email)) return { wasConnected: true, revoked: false, kept: true };
+  // The connected account, not the primary email: since unit 3.31 hunza.k may be an extra sign-in email.
+  if (isSharedSenderAccount(row.googleEmail)) return { wasConnected: true, revoked: false, kept: true };
   const client = deps.client === undefined ? currentGoogleClient() : deps.client;
   if (!client) return { wasConnected: true, revoked: false, kept: false };
   try {

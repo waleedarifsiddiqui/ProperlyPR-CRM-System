@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { calendarConnections, leads, meetings, organizations } from "@/db/schema";
 import { meetingWhenText } from "@/lib/meetings";
@@ -33,6 +33,13 @@ import { applyLeadChangeInTx, CALENDAR_ACTOR, publishAppliedChange, type Applied
  * still has the values the job read (a CRM change in between wins), so
  * running twice is safe. A person whose permission Google refuses is marked
  * for reconnecting and skipped; others carry on.
+ *
+ * Unit 3.31: only meetings on the calendar that is connected now are read
+ * (`organizerEmail` is the connection's Google account). A person with several
+ * sign-in emails may connect another of their accounts, and merging two
+ * accounts can leave one person with meetings on two calendars; a meeting on
+ * a calendar that isn't connected is left alone rather than read from the
+ * wrong calendar, where it would look deleted.
  */
 
 export const MEETINGS_SYNC_JOB = "meetings.sync";
@@ -91,6 +98,7 @@ export async function syncMeetings({ db, now = new Date(), deps = {} }: { db: Da
         isNotNull(meetings.organizerId),
         gt(meetings.endsAt, new Date(now.getTime() - LOOK_BACK_MS)),
         eq(calendarConnections.needsReconnect, false),
+        sql`lower(${meetings.organizerEmail}) = lower(${calendarConnections.googleEmail})`,
       ),
     )
     .orderBy(asc(meetings.startsAt))

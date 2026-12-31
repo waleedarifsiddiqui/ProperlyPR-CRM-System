@@ -5,7 +5,7 @@ import { checkDraft, emailSentNote, type ComposeInfo, type EmailSent } from "@/l
 import { unfilledMessage, unfilledPlaceholders } from "@/lib/email-templates";
 import { replySubject } from "@/lib/instantly-replies";
 import { isUuid } from "@/lib/lead-query";
-import { isSharedSenderAccount, SHARED_SENDER_EMAIL, SHARED_SENDER_NAME } from "@/lib/shared-sender";
+import { isSharedSenderPerson, SHARED_SENDER_EMAIL, SHARED_SENDER_NAME } from "@/lib/shared-sender";
 import { requireUser, type CurrentUser } from "./auth";
 import type { FollowUpResult } from "./follow-up";
 import { displayName } from "./lead-summary";
@@ -188,7 +188,7 @@ export async function getEmailComposeInfo(leadId: string, replyTo?: unknown, ste
     fromName: SHARED_SENDER_NAME,
     fromEmail: SHARED_SENDER_EMAIL,
     connected: await hasSharedMailbox(db),
-    canConnect: isSharedSenderAccount(user.email),
+    canConnect: isSharedSenderPerson(user),
     blocked,
     ...(reply ? { reply: { receivedId: reply.receivedId, subject: replySubject(reply.subject) } } : {}),
     ...stepFields,
