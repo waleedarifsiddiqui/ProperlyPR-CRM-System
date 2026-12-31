@@ -220,3 +220,9 @@ Orchestrator's reading (not the user's words): the rules file is the user's; I d
 Open question 68: the seven default pins needed a window about 1816 px wide; narrower windows showed the one-status list. Offered three ways out (fold the rightmost pins into the rail; lower the 160 px minimum; drop the room kept for an opened parked status), the user said: "do 1".
 
 Orchestrator's reading: rules 1 and 3 of `docs/done/board-layout.md` amended with folding text (marked as the orchestrator's wording in the file); the list is phone-only; the user's pins are never changed by folding. Built as unit 1.2d after 3.7b.
+
+## AI drafts for every follow-up email (user, 2026-12-31)
+
+Shown the five default follow-up templates from 3.7a-2, the user said: "ideally i want the ai to compose the email after looking for the chat". Asked which emails the AI should compose (all five; only email 1 as rule 9 says; emails 1 and 2), the user chose "All five emails".
+
+Orchestrator's reading: rule 9 (3.7b, email 1 from the call transcript) stands; a new rule 9a in `docs/done/follow-up.md` extends the same drafting to the second Email requested email and the Nurture 30/60/90 emails, using the lead's transcripts, sent emails and replies, with templates as the fallback when there is no transcript. Built as unit 3.7b-2 straight after 3.7b, before 1.2d, because the user called AI drafting a priority. The 3.7b worker was not interrupted; its scope stays rule 9.
