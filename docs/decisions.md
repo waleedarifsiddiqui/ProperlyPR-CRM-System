@@ -329,3 +329,7 @@ On 2026-12-31 the user demoed the CRM to Hunza Khan (management). The orchestrat
 - Also asked: **"Walk every status as a salesperson do it now and find where things can be made easy for a sales person nothing should be hard to do the crm makes their life so easy"** → a read-only walkthrough agent is tracing every status path; its friction list becomes further units once the user has seen it.
 
 Order after 3.7e: 3.15 → 3.23 → 3.14 → 3.16 → 3.17 → 3.18 → 3.19 → 3.20 → 3.21 → 3.22 → 3.24, ahead of the rest of phase 3. Hunza's demo words are quoted in each rules file as the source; the user's "yes" adopts them.
+
+## Walkthrough extras adopted (2027-01-01)
+
+The orchestrator's read-only salesperson walkthrough (`docs/reviews/salesperson-walkthrough-2027-01-01.md`) listed ten extra friction points with proposed fixes; the user answered **"yes"**. Recorded as units 3.25 (outcome prompt when a call ends), 3.26 (six small fixes), 3.27 (Interested and Gatekeeper get a default next-step task; the orchestrator chose next business day / Day 2 at the default slots) and 3.28 (a rep can clear their own Do not call within 10 minutes with a reason; Undo clears the flag). The calendar-connect return point was dropped as moot once 3.19 removes per-rep calendars. Order: after 3.22, before 3.24's merge.
