@@ -444,6 +444,25 @@ When a lead becomes do not call, paused or trashed (and, for Instantly, do not e
 
 **What the errors mean.** "JustCall export is not set up on this server": the keys are missing on `crm-app`. "That Sales Dialer campaign isn't active in JustCall any more" / "isn't assigned to you in JustCall": the campaign was completed or reassigned in JustCall; pick another. "JustCall refused it (HTTP 4xx): …": JustCall's own reason for that lead. "JustCall's hourly API limit …, so adding to the Sales Dialer stopped": try the rest after the time it gives. A failed removal is shown in red on the record ("Removal from the Sales Dialer campaigns failed …") and on Review for admins ("May still be in a Sales Dialer campaign"); remove the number from the campaign in JustCall by hand, or press **Retry**.
 
+### New Sales Dialer campaign (unit 3.24)
+
+**New campaign** in the bulk bar's **Add to Sales Dialer** picker (Organizations and Interested) creates a Sales Dialer campaign in JustCall with the name typed (`POST /v2.1/sales_dialer/campaigns` `{ name, country_code: "US" }`), records it so the Sales Dialer page lists it at once, then adds the selected leads exactly as for an existing campaign (same skips, same result panel). See architecture.md, "New Sales Dialer campaign (unit 3.24)".
+
+**Nothing to configure.** Same `JUSTCALL_API_KEY` / `JUSTCALL_API_SECRET`. `JUSTCALL_FAKE_OWNER_EMAIL` is read only by the end-to-end fake JustCall; never set it on Railway.
+
+**1. Migration.** `drizzle/0042_dialer_campaigns_created.sql`: one new table `dialer_campaigns_created` (unique `campaign_id`, foreign key `created_by_id` to `users` `ON DELETE SET NULL`). Nothing else changes; it is applied by the release's migrate step like the others.
+
+**2. Check it on staging** (staging's key is the team's real JustCall account: this creates a real campaign; use a name like "CRM test 3.24" and a test organization with a number you own). The create endpoint has not been called on the live account yet, so steps 1 and 2 are the first real test of it:
+
+1. As an admin, select the test organization on Organizations, press **Add to Sales Dialer**, choose **New campaign**, type "CRM test 3.24" and press **Create campaign and add**. The result panel says "Created “CRM test 3.24” in JustCall's Sales Dialer, assigned there to …" and "Added 1 to “CRM test 3.24”." **Report** who JustCall assigned it to (the account owner, the API key's user, or nobody), and its type in JustCall (expected Power Dialer / Autodial).
+2. In JustCall's Sales Dialer the campaign exists with the test number in it. Open the CRM's **Sales Dialer** page: "CRM test 3.24" is listed with 1 lead. If JustCall refused the create, the panel shows JustCall's message: **report it word for word** (it settles open questions 180 and 182: whether `country_code` "US" is the right format, and the plan's campaign limit).
+3. Do it again with the same name: "No campaign was created: JustCall already has an active Sales Dialer campaign called “CRM test 3.24”…", and nothing new appears in JustCall. If instead a second campaign is created, **report it**: JustCall doesn't list a new campaign as active (its reference shows a new campaign's `status` as "Completed" in the example), so the same-name check and the picker can't see it.
+4. Select a do-not-call lead only, choose New campaign with another name: "No campaign was created: none of the selected leads can be added to the Sales Dialer." and nothing appears in JustCall.
+5. As a rep, create one for a lead of yours: the panel names who JustCall assigned it to and, if it isn't you, says so; the Sales Dialer page lists it for you.
+6. Afterwards, complete or delete the test campaigns in JustCall (the CRM never deletes campaigns), and **Mark do not call** on the test lead to see 2.16's removal take it out as before.
+
+**What the errors mean.** "JustCall didn't create the campaign “…”: JustCall refused it (HTTP 4xx): …": JustCall's own reason (a plan limit, a bad field); nothing was created. "… It may have been created anyway: check JustCall's Sales Dialer before trying again.": JustCall timed out or failed; look in JustCall before pressing again (a retry with the same name is refused once JustCall lists it). "The campaign was created in JustCall, but no lead was added: …": the campaign stays (in JustCall and on the Sales Dialer page); add leads to it later from the picker.
+
 ### Follow-up tracks (unit 3.7a-1)
 
 After a call outcome is logged (a status change with a note, or a JustCall disposition), the CRM sets the lead's next step as a dated task for the lead's rep, following the user's follow-up diagram: No answer, Callback requested, Email requested, Not interested and Nurture each have their track; a yes, do not call or Trash stops it; the end of a track moves the lead to Nurture or Closed for now. Four new statuses: Callback requested, Missed meeting, Nurture, Closed for now. How it works: `docs/architecture.md`, "Follow-up tracks (unit 3.7a-1)". No new variable and no timer: nothing runs in the background.

@@ -171,6 +171,18 @@ export function createFakeJustCall({ key, secret }: { key: string; secret: strin
         data,
       });
     }
+    // Unit 3.24: create a campaign (`name` and `country_code` required), assigned to nobody.
+    if (url.pathname === "/v2.1/sales_dialer/campaigns" && method === "POST") {
+      const name = str(body?.name).trim();
+      if (!name) return json(400, { status: "failed", message: "The name field is required." });
+      if (!str(body?.country_code).trim()) return json(400, { status: "failed", message: "The country code field is required." });
+      const campaign: FakeDialerCampaign = { id: nextId++, name, status: "Remaining", agents: [], contactIds: [] };
+      dialerCampaigns.push(campaign);
+      return json(200, {
+        status: "success",
+        data: { id: campaign.id, name, type: str(body?.type) || "Autodial", status: campaign.status, assigned_to_id: { team_members: [] } },
+      });
+    }
     if (url.pathname === "/v2.1/sales_dialer/campaigns/contact" && method === "POST") {
       const campaign = dialerCampaigns.find((c) => c.id === Number(body?.campaign_id));
       if (!campaign) return json(404, { status: "failed", message: "Campaign not found" });
