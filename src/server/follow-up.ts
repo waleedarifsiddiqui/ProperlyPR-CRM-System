@@ -84,6 +84,12 @@ export interface FollowUpResult {
   moveRow: HistoryRow | null;
 }
 
+/**
+ * R06: why a track stopped when its lead was marked do not call (`lead_tracks.end_reason`, and the
+ * timeline row "… follow-up stopped: contact stopped (marked do not call).").
+ */
+export const CONTACT_STOPPED_REASON = "contact stopped (marked do not call)";
+
 /** `tasks.cancelReason` for steps a stopped or replaced track cancelled. */
 export const CANCEL_REASON_TRACK_STOPPED = "follow_up_stopped";
 export const CANCEL_REASON_TRACK_REPLACED = "follow_up_replaced";
@@ -447,7 +453,8 @@ async function applyOutcome(run: Run, lead: LeadRow, before: LeadRow, outcome: O
  */
 function stopReason(before: LeadRow, after: LeadRow, outcomeLogged: boolean): string | null {
   if (!before.deletedAt && after.deletedAt) return "the lead was moved to Trash";
-  if (!before.doNotCall && after.doNotCall) return "the lead is do not call";
+  // R06: the running track stops with the "Contact stopped" reason (its open step is cancelled with it).
+  if (!before.doNotCall && after.doNotCall) return CONTACT_STOPPED_REASON;
   if (after.status !== before.status && TRACK_STOP_STATUSES.has(after.status)) {
     if (outcomeLogged && trackForOutcome(after.status)) return null;
     return `the lead is now ${statusLabel(after.status)}`;

@@ -33,7 +33,7 @@ import { DoNotEmailValue } from "./do-not-email";
 import { InstantlyCampaignValue } from "./instantly-campaign";
 import { JustCallValue } from "./justcall-export";
 import { LeadWork } from "./lead-work";
-import { OutreachBanner } from "./outreach-banner";
+import { OutreachBanner, StoppedAction } from "./outreach-banner";
 import { PublishedEmailValue } from "./promote-email";
 
 /**
@@ -307,10 +307,20 @@ function LeadRecord({
           )}
           {/* Unit 2.6: Call through JustCall; none for do-not-call or paused leads (the server refuses them too). */}
           {lead.phone ? <CallButton lead={lead} onCalled={onChanged} /> : null}
+          {/* R06: a stopped channel says so where its action would be. */}
+          {lead.phone ? <StoppedAction lead={lead} channel="call" /> : null}
           {/* Unit 2.10: the CRM's own compose panel; none for leads that may not be emailed. */}
-          {lead.workingEmail ? <EmailButton lead={lead} /> : <span className="text-sm text-copy">No working email</span>}
+          {lead.workingEmail ? (
+            <>
+              <EmailButton lead={lead} />
+              <StoppedAction lead={lead} channel="email" />
+            </>
+          ) : (
+            <span className="text-sm text-copy">No working email</span>
+          )}
         </div>
-        <OutreachBanner block={lead.outreachBlock} className="mt-3" />
+        {/* R06: the one "Contact stopped" state: why, by whom and when, and who can clear it. */}
+        <OutreachBanner lead={lead} className="mt-3" />
         <section aria-label="Status" className="mt-3">
           <LeadStatusControl lead={lead} onChanged={onChanged} />
         </section>

@@ -1,6 +1,6 @@
 import type { FollowUpView } from "./follow-up-view";
 import type { LeadMeetingsView } from "./meetings";
-import type { OutreachBlock } from "./outreach";
+import type { ContactStop, OutreachBlock } from "./outreach";
 import type { OutreachRemovals } from "./outreach-removals";
 import type { DialerCampaignView } from "./sales-dialer";
 import type { LeadStatus } from "./status-values";
@@ -215,6 +215,14 @@ export interface LeadDetail extends LeadSummary {
   followUp: FollowUpView;
   /** Unit 5.6: the lead's meetings and whether the viewer can book one (the record's Meetings section). */
   meetings: LeadMeetingsView;
+  /**
+   * R06: the lead's contact stop (do not call, a paused phone, or do not
+   * email) with who set it, when and why, for the one "Contact stopped" state
+   * on the record and the slide-over; null when nothing stops contacting it.
+   */
+  contactStop: ContactStop | null;
+  /** R06: whether the viewer may clear a do-not-call stop (admins, on the Do Not Call page). */
+  canClearDoNotCall: boolean;
 }
 
 /** "In Instantly campaign X since …" on the record and the slide-over (unit 2.8). */

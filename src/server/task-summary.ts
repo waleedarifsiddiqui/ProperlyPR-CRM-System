@@ -17,6 +17,7 @@ import { pktDate } from "@/lib/tasks";
 import { requireUser } from "@/server/auth";
 import { InvalidInputError } from "./errors";
 import { publishTasksSeen } from "./events";
+import { taskNotStopped } from "./contact-stop";
 import { canEditLead, canViewLead, type Viewer } from "./lead-access";
 import { displayName, summaryColumns } from "./lead-summary";
 import type { Tx } from "./leads";
@@ -126,6 +127,8 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
         eq(tasks.ownerId, viewer.id),
         eq(tasks.status, "open"),
         notClosedForNow,
+        // R06: the bell counts no call or email work on a stopped contact (its custom tasks stay).
+        taskNotStopped(),
         or(lt(tasks.dueAt, endOfToday), sql`${isNew}`),
       ),
     )
@@ -271,6 +274,8 @@ export async function getTodayTasks({
       and(
         eq(tasks.status, "open"),
         notClosedForNow,
+        // R06: no call or email work on a stopped contact (its custom tasks stay).
+        taskNotStopped(),
         scope === "mine" ? eq(tasks.ownerId, user.id) : ownerFilter ? eq(tasks.ownerId, ownerFilter.id) : undefined,
       ),
     )

@@ -1,7 +1,7 @@
 "use client";
 
 import { useId } from "react";
-import { NO_FOLLOW_UP_TEXT, TRACK_END_VERBS, type FollowUpStepView, type FollowUpView } from "@/lib/follow-up-view";
+import { NO_FOLLOW_UP_TEXT, PAUSED_FOLLOW_UP_TEXT, STOPPED_FOLLOW_UP_TEXT, TRACK_END_VERBS, type FollowUpStepView, type FollowUpView } from "@/lib/follow-up-view";
 import type { LeadZone } from "@/lib/lead-zone";
 import { formatPkt, isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
 import { formatLongDate } from "@/lib/time";
@@ -28,7 +28,11 @@ import { StatusLamp, StatusTag } from "./status";
  *   track shows the meeting time (the lead's agreed time, in the lead's time
  *   and the viewer's), or says plainly that none is saved.
  * - No track running: "No follow-up running; log an outcome to start one",
- *   and how the last track ended, if there was one (`lead_tracks`).
+ *   and how the last track ended, if there was one (`lead_tracks`). R06: on
+ *   a do-not-call lead, "Contact stopped: no follow-up runs" instead, and on
+ *   a lead paused by a do-not-call phone match, that its follow-up waits for
+ *   the Review item; neither invites one, and how the last track ended
+ *   stays as history.
  *
  * The step's own Complete, Edit and Delete stay in the Tasks section below;
  * this panel is about the track. It reloads with the record (live).
@@ -43,11 +47,15 @@ export function LeadFollowUp({ lead, heading }: { lead: FollowUpLead; heading: R
   const now = useNow();
 
   if (view.state !== "active") {
+    // R06: a stopped contact's panel doesn't invite a follow-up; how the last track ended stays as history. A
+    // do-not-call lead never gets one; a paused lead's steps wait, unlisted and unannounced, until its Review item
+    // is resolved.
+    const stopped = lead.doNotCall ? "do_not_call" : lead.outreachBlock === "dnc_phone_review" ? "paused" : null;
     return (
-      <div data-lead-follow-up={view.state}>
+      <div data-lead-follow-up={view.state} data-follow-up-stopped={stopped ?? undefined}>
         <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1">{heading}</div>
         <p className="mt-1 text-[0.9375rem] font-semibold" data-follow-up-none>
-          {NO_FOLLOW_UP_TEXT}
+          {stopped === "do_not_call" ? STOPPED_FOLLOW_UP_TEXT : stopped === "paused" ? PAUSED_FOLLOW_UP_TEXT : NO_FOLLOW_UP_TEXT}
         </p>
         {view.state === "ended" ? (
           <div className="mt-1 text-sm leading-relaxed text-copy" data-follow-up-ended={view.status}>
@@ -66,7 +74,7 @@ export function LeadFollowUp({ lead, heading }: { lead: FollowUpLead; heading: R
               </p>
             ) : null}
           </div>
-        ) : (
+        ) : stopped ? null : (
           <p className="mt-1 text-sm text-copy">
             Choose the call&apos;s outcome in Status (a note is optional), or set its disposition in JustCall.
           </p>

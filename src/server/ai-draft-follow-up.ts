@@ -69,6 +69,7 @@ import {
   type DraftRequest,
 } from "./ai-draft";
 import { loadCompanyPhone } from "./company-settings";
+import { notEmailStopped } from "./contact-stop";
 import type { Tx } from "./leads";
 
 /**
@@ -405,8 +406,8 @@ async function followUpCandidates(db: Database, now: Date) {
         // checks a paused lead and an unsubscribed address).
         isNull(leads.deletedAt),
         isNull(organizations.deletedAt),
-        eq(leads.doNotCall, false),
-        eq(leads.doNotEmail, false),
+        // R06: no draft for a stopped contact (do not call, paused, or do not email).
+        notEmailStopped(),
         ne(leads.emailAllowed, "no"),
         sql`btrim(coalesce(${leads.workingEmail}, '')) <> ''`,
         or(and(eq(leadTracks.kind, "email"), eq(tasks.trackStep, EMAIL_AGAIN_STEP_INDEX)), eq(leadTracks.kind, "nurture")),
