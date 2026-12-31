@@ -170,6 +170,14 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 191. **One lead to Trash is two taps today (3.22):** Move to Trash, a short confirm, then the toast with Undo. Rule 1 says it "stays one tap with Undo"; kept as is. Want a literal single tap?
 192. **"Queue removals for existing blocked leads" (3.22):** takes many leads out of JustCall, Instantly and Sales Dialer at once but deletes no CRM data; it is a compliance safeguard, so it did not get the typed box. Should it?
 
+200. **Admins can still delete a follow-up step (3.21):** rule 3 says a rep cannot delete a step; the worker left Delete for admins (it stops the track as before) while the roadmap line says "no deleting or skipping steps". Should admins lose Delete on steps too?
+201. **Shift of a step created late (3.21):** a step created after its planned day (so due "now") that is then moved has the later steps counted from its actual due date, not its planned day (Day 3 created on Day 4 and moved to Day 5 puts Day 6 on Day 7, not Day 8). Keep, or count from the planned day?
+202. **Meeting-anchored steps don't move (3.21):** on the Meeting booked track, moving a step leaves the day-before and morning-of steps on the meeting time; the timeline says so. Right, or should they move too?
+203. **A rep can change a step's type through Edit (3.21):** e.g. Call back → Custom, which renames it; this existed before and was left. Should rule 3's "change the sequence" also block type changes on steps?
+204. **Migration 0040 clash (3.21):** settled: the cloud worker renumbered the branch's migration to `0041_reschedule_shift` after merging Run 4 into the branch. Closed.
+205. **Orchestrator note (3.21 merge):** 200–203 above still need answers; 204 is closed.
+206. **Cloud branches may pre-merge staging (3.21 merge):** the cloud run merged staging into `unit/3.21` itself before the merge unit ran, so the briefed conflicts and renumbering were already done. Future merge briefs should check `git log origin/unit/<x>` first. No decision needed; recorded so the user knows cloud lanes may push merge commits onto their own unit branches.
+
 ## C. Real-world checks (staging or production)
 
 146. Sales Dialer page on production (2.18): open `/sales-dialer` as an admin and as a rep. Compare each campaign's "in it now" with JustCall's own contact count. A difference is expected for contacts added or deleted by hand in JustCall that the CRM never recorded (known-limits.md).
