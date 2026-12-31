@@ -273,3 +273,9 @@ Orchestrator's reading: a new unit 3.12 after 3.11 (end of phase 3, when the rep
 Shown the Sales inbox placeholder ("Not built yet") and told it is unit 5.1, still queued after phase 3 and phase 4, the user: **"build 5 before 4"**.
 
 Orchestrator's reading: after phase 3 (3.2b, running → 3.3 → 3.4 → 3.5 → 3.6 → 3.9 → 3.10 → 3.11 → 3.12 Help) the queue is 5.1 Emails due and Sales inbox → 5.2 Email from the lead record (rep's own Gmail) → 5.5 Cadences → 5.6 Meetings, and only then 4.1–4.6 Reporting, then 6.1–6.4. 3.8 SMS stays on hold. The placeholder's "phase 4 … (Messaging)" wording is fixed by 5.1 when it replaces the page. 5.2 and 5.6 still need the Gmail and Calendar scopes on the Google consent screen and Hunza's reconnect of hunza.k@ before they work live; both can be built and tested against fakes first.
+
+## Phase 5 straight after 3.2b; essential phase 3 next (user, 2026-12-31)
+
+The user: **"i need 5 done asap best course of action?"** and **"what is essential for 3?"** Shown that nothing in phase 5 depends on 3.3–3.12, the proposed order 3.2b → 5.1 → 5.2 → 5.6 → 5.5 → 3.3 → 3.12 Help → 3.9 → 3.10 → 3.4 → 3.5 → 3.6 → 3.11 → 4.1–4.6 → 6.1–6.4, and the orchestrator's judgement that 3.3 (assignment) and 3.12 (Help) are the essential remaining phase 3 units, the user: **"do it"**.
+
+Orchestrator's reading: that order is the queue. 5.5 is built now as stop-on-reply for email replies (rule 2 of `docs/done/cadences.md`); its "Send text" steps (rule 1) wait for 3.8, which stays on hold, so 5.5 will report rule 1 as not yet met rather than the rules file changing. 5.2 and 5.6 are built and tested against fakes; live use needs the Gmail send and Calendar scopes on the Google consent screen (user's step) and each rep connecting from Settings. The "essential" ranking of phase 3 is the orchestrator's judgement, not a user rule.

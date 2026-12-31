@@ -86,7 +86,7 @@ Order: 2.11, then 2.12, 2.13 and 2.14 (the dock, rules `docs/done/dock.md`), one
 
 ## Phase 4: Reporting
 
-Built after phase 5 (user, 2026-12-31: "build 5 before 4", after seeing the Sales inbox placeholder).
+Built after phase 5 and the rest of phase 3 (user, 2026-12-31: "build 5 before 4", then "i need 5 done asap" → "do it").
 
 | # | Unit | Status |
 | --- | --- | --- |
@@ -99,7 +99,7 @@ Built after phase 5 (user, 2026-12-31: "build 5 before 4", after seeing the Sale
 
 ## Phase 5: Messaging
 
-Built before phase 4 (user, 2026-12-31: "build 5 before 4"). Order: 5.1 → 5.2 → 5.5 → 5.6, then 4.1–4.6.
+Built straight after 3.2b, before the rest of phase 3 and before phase 4 (user, 2026-12-31: "build 5 before 4", "i need 5 done asap", "do it"). Order: 5.1 → 5.2 → 5.6 → 5.5, then 3.3 → 3.12 → 3.9 → 3.10 → 3.4 → 3.5 → 3.6 → 3.11, then 4.1–4.6, then 6.1–6.4. 5.5 is built as stop-on-reply for email now; its "Send text" steps come when 3.8 leaves hold.
 
 | # | Unit | Status |
 | --- | --- | --- |
