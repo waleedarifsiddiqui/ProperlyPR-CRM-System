@@ -1,4 +1,5 @@
 import { isUuid } from "./lead-query";
+import type { LeadState } from "./obligation";
 import { pktDate } from "./tasks";
 import { daysBetween, formatDayIn, KARACHI, zoneParts } from "./time";
 
@@ -127,6 +128,8 @@ export interface NurtureLead {
   assignedRepId: string | null;
   /** The lead's rep's name; null when unassigned. */
   ownerName: string | null;
+  /** Run 2: the lead's state (src/server/obligation.ts); absent in summaries built without it. */
+  state?: LeadState;
 }
 
 export interface NurtureCheckIn {

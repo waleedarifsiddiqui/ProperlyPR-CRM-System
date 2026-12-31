@@ -11,12 +11,12 @@ import {
   type LeadWorkValues,
 } from "@/lib/lead-work";
 import type { LeadZone } from "@/lib/lead-zone";
-import { obligationOf, obligationTitle, REVIEW_REASON_LABELS } from "@/lib/obligation";
+import { obligationOf, obligationTitle } from "@/lib/obligation";
 import { formatShortDate } from "@/lib/time";
 import { AgreedPreview } from "@/components/time/agreed-preview";
 import { TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
 import { DetailRow as Row } from "./lead-record-parts";
-import { AppointmentLine, ObligationDue, StateTag } from "./obligation-parts";
+import { AppointmentLine, ObligationDue, StateDetail, StateTag } from "./obligation-parts";
 import { useLeadActions } from "./use-lead-actions";
 
 /**
@@ -113,9 +113,7 @@ export function LeadWork({
             <Row term="State">
               <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-work="state">
                 <StateTag state={obligation.state} />
-                {obligation.state === "review" && obligation.reviewReason ? (
-                  <span className="text-sm text-copy">{REVIEW_REASON_LABELS[obligation.reviewReason]}</span>
-                ) : null}
+                <StateDetail obligation={obligation} />
               </span>
             </Row>
             <Row term="Next step">

@@ -73,7 +73,8 @@ export function FilterBar({
         <FilterMenu
           label="State"
           summary={summarise(query.states.map((s) => LEAD_STATE_LABELS[s]))}
-          options={LEAD_STATES.map((s) => ({ value: s, label: LEAD_STATE_LABELS[s] }))}
+          // In Trash is left out: these lists never show trashed leads (the Trash page does).
+          options={LEAD_STATES.filter((s) => s !== "in_trash").map((s) => ({ value: s, label: LEAD_STATE_LABELS[s] }))}
           selected={query.states}
           onChange={(values) => set({ states: values as LeadState[] })}
         />

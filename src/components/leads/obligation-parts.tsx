@@ -11,6 +11,7 @@ import {
   type LeadObligation,
   type LeadState,
 } from "@/lib/obligation";
+import { TRACK_LABELS, type TrackKind } from "@/lib/follow-up";
 import { useNow } from "@/components/time/use-now";
 
 /**
@@ -82,11 +83,28 @@ export function ObligationLine({ lead, className = "" }: { lead: Pick<LeadSummar
     <span className={className} data-obligation-kind={obligation.kind}>
       <span className="break-words">{obligationTitle(obligation)}</span>
       {otherOwner ? <span className="text-copy"> · {otherOwner}</span> : null}
-      {obligation.state === "review" && obligation.reviewReason ? (
-        <span className="block text-sm text-copy">{REVIEW_REASON_LABELS[obligation.reviewReason]}</span>
-      ) : null}
+      <StateDetail obligation={obligation} className="block" />
     </span>
   );
+}
+
+/**
+ * The words under a state: why a lead is in Review, or, In follow-up, which
+ * track and step (lead-states.md 2: "shows which track and step").
+ */
+export function StateDetail({ obligation, className = "" }: { obligation: LeadObligation; className?: string }) {
+  if (obligation.state === "review" && obligation.reviewReason) {
+    return <span className={`text-sm text-copy ${className}`}>{REVIEW_REASON_LABELS[obligation.reviewReason]}</span>;
+  }
+  if (obligation.state === "in_follow_up" && obligation.trackKind && obligation.trackKind in TRACK_LABELS) {
+    return (
+      <span className={`text-sm text-copy ${className}`} data-obligation-track={obligation.trackKind}>
+        {TRACK_LABELS[obligation.trackKind as TrackKind]} follow-up
+        {obligation.trackStep != null ? `, step ${obligation.trackStep + 1}` : ""}
+      </span>
+    );
+  }
+  return null;
 }
 
 /** The meeting time (an appointment), labelled apart from any deadline (R02). */

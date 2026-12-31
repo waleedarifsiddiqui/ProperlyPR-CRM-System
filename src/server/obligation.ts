@@ -275,6 +275,7 @@ export function toObligation(row: ObligationRow): LeadObligation {
     appointmentAt: row.obMeetingAt && (kind === "meeting" || kind === "invite" || row.obTrackKind === "meeting") ? row.obMeetingAt.toISOString() : null,
     followUp: fromTask && row.obTrackId !== null,
     trackKind: fromTask ? row.obTrackKind : null,
+    trackStep: fromTask ? row.obTrackStep : null,
     blocker: sends ? (row.doNotEmail ? "do_not_email" : row.workingEmail?.trim() ? null : "no_email") : null,
     reviewReason: state === "review" ? ((row.obReviewReason as ReviewReason | null) ?? "unknown") : null,
     reviewItem: state === "review" ? row.obReviewItem : null,

@@ -117,6 +117,8 @@ export interface LeadObligation {
   followUp: boolean;
   /** The step's track, e.g. "email", for the words around it. */
   trackKind: string | null;
+  /** The step's index in its track (0 is the first), shown as "step 1" (lead-states.md 2: In follow-up names the track and step). */
+  trackStep?: number | null;
   /** The email or invitation can't be sent yet, and why (the row offers Add email). */
   blocker: ObligationBlocker | null;
   /** Only in Review: why. */
@@ -137,6 +139,7 @@ export const NO_OBLIGATION: LeadObligation = {
   appointmentAt: null,
   followUp: false,
   trackKind: null,
+  trackStep: null,
   blocker: null,
   reviewReason: "unknown",
   reviewItem: null,
