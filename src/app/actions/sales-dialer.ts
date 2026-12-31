@@ -7,7 +7,7 @@ import type { DialerAddResult, DialerCampaignChoices } from "@/lib/sales-dialer"
 import { isExpectedError } from "@/server/errors";
 import { JustCallApiError } from "@/server/justcall-api";
 import { crmPublicUrl } from "@/server/public-url";
-import { addLeadsToDialerCampaign, getDialerCampaignChoices } from "@/server/sales-dialer";
+import { addLeadsToDialerCampaign, createDialerCampaignAndAdd, getDialerCampaignChoices } from "@/server/sales-dialer";
 
 /**
  * "Add to Sales Dialer" (unit 2.16), from the record, the slide-over and the
@@ -40,5 +40,23 @@ export async function addToSalesDialerAction(leadIds: string[], campaignId: stri
     if (isExpectedError(error) || error instanceof JustCallApiError) return { ok: false, error: error.message };
     console.error("Add to Sales Dialer failed", error instanceof Error ? error.message : error);
     return { ok: false, error: "Nothing was added. Check your connection and try again." };
+  }
+}
+
+/**
+ * Unit 3.24, "New campaign" in the bulk bar's Add to Sales Dialer: creates the
+ * campaign in JustCall, records it, then adds the leads exactly as above (the
+ * server function checks everything again).
+ */
+export async function createDialerCampaignAction(leadIds: string[], name: string): Promise<ActionResult<DialerAddResult>> {
+  try {
+    const data = await createDialerCampaignAndAdd(leadIds, name, { baseUrl: await crmPublicUrl() });
+    refresh();
+    return { ok: true, data };
+  } catch (error) {
+    unstable_rethrow(error);
+    if (isExpectedError(error) || error instanceof JustCallApiError) return { ok: false, error: error.message };
+    console.error("New Sales Dialer campaign failed", error instanceof Error ? error.message : error);
+    return { ok: false, error: "The campaign may not have been created. Check JustCall's Sales Dialer before trying again." };
   }
 }

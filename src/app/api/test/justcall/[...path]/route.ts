@@ -47,6 +47,13 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * - GET    /api/test/justcall/v2.1/sales_dialer/campaigns/contacts?campaign_id=&page=&per_page=&order=  (unit 2.17)
  * - POST   /api/test/justcall/test/fail-dialer-remove `{ campaignId, times }` the next `times` removals answer 422
  * - GET    /api/test/justcall/requests also returns `dialerCampaigns`
+ * - POST   /api/test/justcall/v2.1/sales_dialer/campaigns `{ name, country_code, type? }`   create (unit 3.24):
+ *          400 without a name or country_code; answers `{ status: "success", data: <campaign> }`,
+ *          assigned to `JUSTCALL_FAKE_OWNER_EMAIL` when set (JustCall's account owner), else to nobody
+ * - POST   /api/test/justcall/test/fail-dialer-create `{ times, status?, message? }` the next `times`
+ *          creates answer with that status (422 by default) and nothing is created
+ * - POST   /api/test/justcall/test/fail-dialer-add `{ times, status?, message? }` the next `times`
+ *          adds to a campaign answer with that status (422 by default) and nothing is added (unit 3.24)
  *
  * It answers like the real API was seen to (401 `{"status":"failed","message":"Unauthorized"}`
  * without the right key, 400 "Contact not found" for an unknown id) and keeps
@@ -98,6 +105,10 @@ interface FakeState {
   dialerContacts: FakeDialerContact[];
   /** Unit 2.16: how many more removals from a campaign (by id) answer 422. */
   failDialerRemovals: Record<string, number>;
+  /** Unit 3.24: how many more campaign creates fail, and with what. */
+  failDialerCreates?: { times: number; status: number; message: string };
+  /** Unit 3.24: how many more adds to a campaign fail, and with what. */
+  failDialerAdds?: { times: number; status: number; message: string };
 }
 
 const store = globalThis as unknown as { __fakeJustCall?: FakeState };
@@ -177,6 +188,24 @@ async function handleDialer(request: Request, route: string, url: URL, s: FakeSt
     if (!campaign.contactIds.includes(contact.id)) campaign.contactIds.push(contact.id);
     return Response.json({ contact }, { headers: { "Cache-Control": "no-store" } });
   }
+  if (route === "test/fail-dialer-create" && request.method === "POST") {
+    const body = (await request.json().catch(() => null)) as { times?: unknown; status?: unknown; message?: unknown } | null;
+    s.failDialerCreates = {
+      times: typeof body?.times === "number" ? body.times : 1,
+      status: typeof body?.status === "number" ? body.status : 422,
+      message: text(body?.message) || "You have reached the maximum number of campaigns allowed on your plan.",
+    };
+    return Response.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
+  }
+  if (route === "test/fail-dialer-add" && request.method === "POST") {
+    const body = (await request.json().catch(() => null)) as { times?: unknown; status?: unknown; message?: unknown } | null;
+    s.failDialerAdds = {
+      times: typeof body?.times === "number" ? body.times : 1,
+      status: typeof body?.status === "number" ? body.status : 422,
+      message: text(body?.message) || "The contact couldn't be added to the campaign.",
+    };
+    return Response.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
+  }
   if (route === "test/fail-dialer-remove" && request.method === "POST") {
     const body = (await request.json().catch(() => null)) as { campaignId?: unknown; times?: unknown } | null;
     s.failDialerRemovals[String(body?.campaignId)] = typeof body?.times === "number" ? body.times : 1;
@@ -229,6 +258,33 @@ async function handleDialer(request: Request, route: string, url: URL, s: FakeSt
     );
   }
 
+  // Unit 3.24: create a campaign (sales_dialer_create_campaign_v21: `name` and `country_code` required).
+  if (route === "v2.1/sales_dialer/campaigns" && request.method === "POST") {
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    s.requests.push({ method: "POST", path: route, query: {}, body });
+    const failing = s.failDialerCreates;
+    if (failing && failing.times > 0) {
+      failing.times--;
+      return Response.json({ status: "failed", message: failing.message }, { status: failing.status, headers: rateHeaders() });
+    }
+    const name = text(body?.name).trim();
+    if (!name) return Response.json({ status: "failed", message: "The name field is required." }, { status: 400, headers: rateHeaders() });
+    if (!text(body?.country_code).trim()) {
+      return Response.json({ status: "failed", message: "The country code field is required." }, { status: 400, headers: rateHeaders() });
+    }
+    const owner = process.env.JUSTCALL_FAKE_OWNER_EMAIL?.trim();
+    const campaign: FakeDialerCampaign = {
+      id: s.nextId++,
+      name,
+      status: "Remaining",
+      type: text(body?.type) || "Autodial",
+      assigned_to_id: { team_members: owner ? [{ id: s.nextId++, name: owner.split("@")[0], email: owner }] : [] },
+      contactIds: [],
+    };
+    s.dialerCampaigns.push(campaign);
+    return Response.json({ status: "success", data: dialerView(campaign) }, { headers: rateHeaders() });
+  }
+
   if (route === "v2.1/sales_dialer/campaigns" && request.method === "GET") {
     s.requests.push({ method: "GET", path: route, query: Object.fromEntries(url.searchParams), body: null });
     const status = url.searchParams.get("status") ?? "";
@@ -267,6 +323,11 @@ async function handleDialer(request: Request, route: string, url: URL, s: FakeSt
   if (route === "v2.1/sales_dialer/campaigns/contact" && request.method === "POST") {
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     s.requests.push({ method: "POST", path: route, query: {}, body });
+    const failingAdd = s.failDialerAdds;
+    if (failingAdd && failingAdd.times > 0) {
+      failingAdd.times--;
+      return Response.json({ status: "failed", message: failingAdd.message }, { status: failingAdd.status, headers: rateHeaders() });
+    }
     const campaign = s.dialerCampaigns.find((c) => c.id === Number(body?.campaign_id));
     if (!campaign) return Response.json({ status: "failed", message: "Campaign not found" }, { status: 404, headers: rateHeaders() });
     const phone = text(body?.phone_number);
