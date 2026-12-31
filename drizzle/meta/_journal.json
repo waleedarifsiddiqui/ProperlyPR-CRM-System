@@ -302,6 +302,13 @@
       "when": 1798759194140,
       "tag": "0042_dialer_campaigns_created",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1798759976402,
+      "tag": "0043_company_calendar",
+      "breakpoints": true
     }
   ]
 }

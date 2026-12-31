@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { CalendarConnectionCard } from "@/components/settings/calendar-connection";
+import { CompanyCalendarCard } from "@/components/settings/calendar-connection";
 import { CompanyPhoneCard } from "@/components/settings/company-phone";
 import { FollowUpTemplatesCard } from "@/components/settings/follow-up-templates";
 import { FollowUpTimesCard } from "@/components/settings/follow-up-times";
@@ -14,7 +14,7 @@ import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { ROLE_LABEL } from "@/lib/user-types";
 import { requireUser } from "@/server/auth";
-import { getMyCalendar } from "@/server/calendar-connect";
+import { getCompanyCalendar } from "@/server/calendar-connect";
 import { getCompanyPhone } from "@/server/company-settings";
 import { getMyDetails, listFollowUpTemplates } from "@/server/email-templates";
 import { getFollowUpTimes } from "@/server/follow-up";
@@ -54,7 +54,7 @@ async function SettingsIndex() {
     getMyDetails(),
     admin ? getDigestMinutes() : Promise.resolve(null),
     admin ? getCompanyPhone() : Promise.resolve(null),
-    getMyCalendar(),
+    admin ? getCompanyCalendar() : Promise.resolve(null),
   ]);
 
   return (
@@ -151,8 +151,8 @@ async function SettingsIndex() {
           Disconnect for hunza.k only); reps see nothing about Gmail here. */}
       {admin || mailbox.canConnect ? <SharedMailboxCard initial={mailbox} /> : null}
 
-      {/* Unit 5.6: each person's own Google Calendar, for booking meetings (everyone, own connection). */}
-      <CalendarConnectionCard initial={calendar} />
+      {/* Unit 3.19a: the one company meetings calendar every meeting goes on (admins; reps see no calendar card). */}
+      {calendar ? <CompanyCalendarCard initial={calendar} /> : null}
 
       {/* Unit 5.4: the in-app timer's jobs, their last run and error, and Run now (admins). */}
       {jobs ? <ScheduledJobsCard jobs={jobs} /> : null}

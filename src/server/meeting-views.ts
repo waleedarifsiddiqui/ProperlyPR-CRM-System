@@ -1,12 +1,12 @@
 import { and, asc, desc, eq, gte, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "@/db/client";
-import { calendarConnections, leads, meetings, organizations, users } from "@/db/schema";
+import { leads, meetings, organizations, users } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
 import { meetingWhenText, type LeadMeetingsView, type MeetingOutcome, type MeetingView } from "@/lib/meetings";
 import type { LeadStatus } from "@/lib/status-values";
 import type { CurrentUser } from "./auth";
-import { currentGoogleClient } from "./google-api";
+import { companyCalendarEmail, companyCalendarState } from "./calendar-connect";
 import { canEditLead } from "./lead-access";
 import { displayName } from "./lead-summary";
 
@@ -17,8 +17,11 @@ import { displayName } from "./lead-summary";
  * as every lead list (`visibleTo` in src/server/leads.ts, passed in as
  * `visible`, because leads.ts reads the record's section from here): admins
  * every lead outside Trash, reps their own and unassigned leads. On the
- * Meetings page and Today a rep sees only the meetings they booked (on their
- * own calendar); the record shows every meeting of a lead the person may see.
+ * Meetings page and Today a rep sees the meetings they booked and those of
+ * leads assigned to them (since unit 3.19a every meeting is on the company
+ * calendar, so the rep isn't on the invite: the CRM is where they see it,
+ * company-calendar.md 1); the record shows every meeting of a lead the
+ * person may see.
  */
 
 const organizers = alias(users, "meeting_organizers");
@@ -37,6 +40,7 @@ const columns = {
   assignedRepId: leads.assignedRepId,
   organizerId: meetings.organizerId,
   organizerEmail: meetings.organizerEmail,
+  calendar: meetings.calendar,
   organizerName: organizers.name,
   organizerUserEmail: organizers.email,
   startsAt: meetings.startsAt,
@@ -71,10 +75,15 @@ function baseQuery(db: Database) {
 
 type Row = Awaited<ReturnType<ReturnType<typeof baseQuery>["limit"]>>[number];
 
-function toView(row: Row, viewer: Pick<CurrentUser, "id" | "role">, now: Date): MeetingView {
-  const mine = row.organizerId !== null && row.organizerId === viewer.id;
+/**
+ * `companyEmail`: the company calendar's account now (null: none connected).
+ * A meeting is no longer synced when it is on a rep's own calendar (booked
+ * before 3.19a) or on a company account since replaced.
+ */
+function toView(row: Row, viewer: Pick<CurrentUser, "id" | "role">, now: Date, companyEmail: string | null): MeetingView {
   const scheduled = row.status === "scheduled";
   const canEdit = canEditLead(viewer, row.assignedRepId);
+  const noLongerSynced = row.calendar !== "company" || (companyEmail !== null && companyEmail.toLowerCase() !== row.organizerEmail.toLowerCase());
   const cancelQuestionOpen = row.status === "cancelled" && row.cancelledBy === "google" && row.cancelAnsweredAt === null;
   return {
     id: row.id,
@@ -87,6 +96,8 @@ function toView(row: Row, viewer: Pick<CurrentUser, "id" | "role">, now: Date): 
     organizerId: row.organizerId,
     organizerName:
       (row.organizerUserEmail ? displayName({ name: row.organizerName, email: row.organizerUserEmail }) : null) ?? row.organizerEmail,
+    calendarEmail: row.organizerEmail,
+    noLongerSynced,
     startsAt: row.startsAt.toISOString(),
     endsAt: row.endsAt.toISOString(),
     meetLink: row.meetLink,
@@ -108,8 +119,8 @@ function toView(row: Row, viewer: Pick<CurrentUser, "id" | "role">, now: Date): 
     outcomeAt: row.outcomeAt?.toISOString() ?? null,
     outcomeByName: row.outcomeByEmail ? displayName({ name: row.outcomeByName, email: row.outcomeByEmail }) : null,
     leadStatus: row.leadStatus as LeadStatus,
-    canChange: mine && scheduled && canEdit && row.endsAt.getTime() > now.getTime(),
-    canLogOutcome: scheduled && canEdit && (mine || viewer.role === "admin") && row.startsAt.getTime() <= now.getTime(),
+    canChange: scheduled && canEdit && row.endsAt.getTime() > now.getTime(),
+    canLogOutcome: scheduled && canEdit && row.startsAt.getTime() <= now.getTime(),
     canAnswer: cancelQuestionOpen && canEdit,
   };
 }
@@ -124,18 +135,6 @@ export interface LeadForMeetings {
   workingEmail: string | null;
   mailingAddress: string | null;
   phone: string | null;
-}
-
-/** The person's own calendar, as the booking button needs it. */
-export async function calendarState(db: Database, userId: string): Promise<LeadMeetingsView["calendar"]> {
-  if (!currentGoogleClient()) return "not_configured";
-  const [row] = await db
-    .select({ needsReconnect: calendarConnections.needsReconnect })
-    .from(calendarConnections)
-    .where(eq(calendarConnections.userId, userId))
-    .limit(1);
-  if (!row) return "not_connected";
-  return row.needsReconnect ? "reconnect" : "connected";
 }
 
 /**
@@ -167,15 +166,28 @@ export async function loadLeadMeetings(
   lead: LeadForMeetings,
   { now = new Date() }: { now?: Date } = {},
 ): Promise<LeadMeetingsView> {
-  if (!isUuid(lead.id)) return { meetings: [], bookBlock: null, calendar: "not_configured" };
+  const viewerIsAdmin = viewer.role === "admin";
+  if (!isUuid(lead.id)) return { meetings: [], bookBlock: null, calendar: "not_configured", viewerIsAdmin };
   const rows = await baseQuery(db).where(eq(meetings.leadId, lead.id)).orderBy(desc(meetings.startsAt)).limit(20);
-  const views = rows.map((r) => toView(r, viewer, now));
+  const companyEmail = await companyCalendarEmail(db);
+  const views = rows.map((r) => toView(r, viewer, now, companyEmail));
   const upcoming = views.find((m) => m.status === "scheduled" && Date.parse(m.endsAt) > now.getTime()) ?? null;
   return {
     meetings: views,
     bookBlock: bookBlockFor(lead, viewer, upcoming),
-    calendar: await calendarState(db, viewer.id),
+    // Company-calendar.md 1: booking needs the company calendar, not the viewer's own.
+    calendar: await companyCalendarState(db),
+    viewerIsAdmin,
   };
+}
+
+/**
+ * "Mine" on Today and (for reps) the Meetings page: meetings the person booked,
+ * and meetings of leads assigned to them (booked by an admin, say), so the
+ * lead's rep always knows and is asked about a cancellation (company-calendar.md 1 and 3).
+ */
+function mineOrMyLeads(viewer: Pick<CurrentUser, "id">): SQL {
+  return or(eq(meetings.organizerId, viewer.id), eq(leads.assignedRepId, viewer.id)) as SQL;
 }
 
 export type MeetingsTab = "upcoming" | "past";
@@ -192,7 +204,8 @@ export const MEETINGS_LIMIT = 200;
  * The Meetings page (rule 4): upcoming (not yet ended, soonest first; a
  * cancellation read from Google that nobody has answered stays here until it
  * is) or past (ended or cancelled, newest first). Reps: the meetings they
- * booked; admins: everyone's, or one organizer's.
+ * booked and those of leads assigned to them; admins: everyone's, or the
+ * meetings one person booked.
  */
 export async function queryMeetings(
   db: Database,
@@ -202,7 +215,7 @@ export async function queryMeetings(
   { now = new Date() }: { now?: Date } = {},
 ): Promise<MeetingView[]> {
   const conditions: (SQL | undefined)[] = [visible];
-  if (viewer.role !== "admin") conditions.push(eq(meetings.organizerId, viewer.id));
+  if (viewer.role !== "admin") conditions.push(mineOrMyLeads(viewer));
   else if (query.organizer && isUuid(query.organizer)) conditions.push(eq(meetings.organizerId, query.organizer));
   const openQuestion = and(eq(meetings.status, "cancelled"), eq(meetings.cancelledBy, "google"), isNull(meetings.cancelAnsweredAt));
   if (query.tab === "upcoming") {
@@ -211,7 +224,8 @@ export async function queryMeetings(
       .where(and(...conditions))
       .orderBy(sql`case when ${meetings.status} = 'cancelled' then 0 else 1 end`, asc(meetings.startsAt))
       .limit(MEETINGS_LIMIT);
-    return rows.map((r) => toView(r, viewer, now));
+    const companyEmail = await companyCalendarEmail(db);
+    return rows.map((r) => toView(r, viewer, now, companyEmail));
   }
   conditions.push(
     or(
@@ -223,14 +237,15 @@ export async function queryMeetings(
     .where(and(...conditions))
     .orderBy(desc(meetings.startsAt))
     .limit(MEETINGS_LIMIT);
-  return rows.map((r) => toView(r, viewer, now));
+  const companyEmail = await companyCalendarEmail(db);
+  return rows.map((r) => toView(r, viewer, now, companyEmail));
 }
 
 /**
- * Today's "Your meetings" (rule 4): the meetings the person booked that
- * start during the US Eastern day [dayStart, dayEnd), cancelled ones
- * included (marked), plus any of theirs cancelled in Google Calendar that
- * still need an answer.
+ * Today's "Your meetings" (rule 4): the meetings the person booked, or of
+ * leads assigned to them, that start during the US Eastern day [dayStart,
+ * dayEnd), cancelled ones included (marked), plus any of those cancelled in
+ * Google Calendar that still need an answer.
  */
 export async function queryTodayMeetings(
   db: Database,
@@ -242,7 +257,7 @@ export async function queryTodayMeetings(
     .where(
       and(
         visible,
-        eq(meetings.organizerId, viewer.id),
+        mineOrMyLeads(viewer),
         or(
           and(gte(meetings.startsAt, dayStart), lt(meetings.startsAt, dayEnd)),
           and(eq(meetings.status, "cancelled"), eq(meetings.cancelledBy, "google"), isNull(meetings.cancelAnsweredAt)),
@@ -251,7 +266,8 @@ export async function queryTodayMeetings(
     )
     .orderBy(asc(meetings.startsAt))
     .limit(50);
-  return rows.map((r) => toView(r, viewer, now));
+  const companyEmail = await companyCalendarEmail(db);
+  return rows.map((r) => toView(r, viewer, now, companyEmail));
 }
 
 /** One meeting by id, if the viewer may see its lead. */
@@ -264,5 +280,5 @@ export async function queryMeeting(
 ): Promise<MeetingView | null> {
   if (!isUuid(meetingId)) return null;
   const [row] = await baseQuery(db).where(and(eq(meetings.id, meetingId), visible)).limit(1);
-  return row ? toView(row, viewer, now) : null;
+  return row ? toView(row, viewer, now, await companyCalendarEmail(db)) : null;
 }

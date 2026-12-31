@@ -1,18 +1,21 @@
 import { leadZone, zoneLabel, type LeadZone } from "./lead-zone";
+import { SHARED_SENDER_EMAIL } from "./shared-sender";
 import type { LeadStatus } from "./status-values";
 import { addDays, dateIn, EASTERN, formatDayIn, formatTimeIn, formatWeekdayIn, zoneInstant } from "./time";
 
 /**
- * Meetings (unit 5.6; done rules docs/done/meetings.md 1–6). The pure parts,
+ * Meetings (unit 5.6; done rules docs/done/meetings.md 1–6; since unit 3.19a
+ * every meeting is on the company calendar, docs/done/company-calendar.md,
+ * which wins where the two differ). The pure parts,
  * safe in the browser and on the server: the Calendar scopes, what the
  * connect trip says, the views the screens get, the free-slot arithmetic,
  * the guests list, and the words written to Google and to the timeline.
  */
 
-/** Create, change and cancel events on the person's own calendars. */
+/** Create, change and cancel events on the company calendar. */
 export const CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events";
 /**
- * The person's own busy times (`freebusy.query`). Google's reference lists
+ * The company calendar's busy times (`freebusy.query`). Google's reference lists
  * `calendar.events.freebusy` among the scopes that method accepts and not
  * `calendar.events`, so the CRM asks for both (docs/deployment.md).
  */
@@ -27,14 +30,15 @@ export function hasCalendarScopes(scope: string): boolean {
 
 /** What `/api/calendar/connect`'s return trip says (`CALENDAR_RESULT_COOKIE`), and what Settings shows for it. */
 export const CALENDAR_CONNECT_RESULTS = {
-  connected: "Your Google Calendar is connected. You can book meetings from a lead's record.",
-  denied: "Google wasn't given permission, so your calendar is still not connected. Nothing was stored. Connect again when you're ready.",
+  connected: "The company meetings calendar is connected. Every meeting booked from the CRM now goes on it.",
+  denied: "Google wasn't given permission, so the company calendar is still not connected. Nothing was stored. Connect again when you're ready.",
   no_scope:
-    "Google didn't give the CRM permission to see your free times and add events to your calendar. Nothing was stored. Connect again and leave both calendar boxes ticked.",
+    "Google didn't give the CRM permission to see the calendar's free times and add events to it. Nothing was stored. Connect again and leave both calendar boxes ticked.",
   api_disabled:
-    "Google Calendar isn't switched on for the CRM yet (the Google Calendar API isn't enabled in its Google Cloud project). Nothing was stored. Ask an admin to enable it, then connect again.",
+    "Google Calendar isn't switched on for the CRM yet (the Google Calendar API isn't enabled in its Google Cloud project). Nothing was stored. Enable it, then connect again.",
   wrong_account:
-    "That wasn't your own Google account. Connect again and choose the account you sign in to the CRM with. Nothing was stored.",
+    "That account can't hold the company calendar: choose a properlypr.com Google Workspace account (Hunza's). Nothing was stored.",
+  not_allowed: "Only an admin can connect the company meetings calendar. Nothing was stored.",
   no_refresh:
     "Google didn't give the CRM lasting permission. Nothing was stored. Connect again; if it keeps happening, remove the CRM at myaccount.google.com/permissions first.",
   expired: "That took too long or was started in another tab. Connect again.",
@@ -64,17 +68,24 @@ export function readCalendarResult(cookieHeader: string): CalendarConnectResult 
   return null;
 }
 
-/** Settings' "Your Google Calendar" card, for the signed-in person only. */
-export interface CalendarConnectionView {
+/** The account the company calendar is meant to be (Hunza's): Google's account chooser is opened on it. */
+export const COMPANY_CALENDAR_HINT = SHARED_SENDER_EMAIL;
+
+/** Settings' "Company meetings calendar" card (admins only, unit 3.19a). */
+export interface CompanyCalendarView {
   /** The OAuth client is set up on this server. */
   configured: boolean;
   connected: boolean;
-  /** The person's own address (what they connect). */
-  email: string;
+  /** The connected Google account (the organizer of every meeting), or null. */
+  email: string | null;
   connectedAt: string | null;
+  connectedByName: string | null;
   /** Google stopped accepting the permission: connect again. */
   needsReconnect: boolean;
   lastError: string | null;
+  lastSyncedAt: string | null;
+  /** Meetings booked before unit 3.19a on reps' own calendars (no longer synced): all, and those still ahead. */
+  repCalendarMeetings: { total: number; upcoming: number };
 }
 
 export const MEETING_DURATIONS = [15, 30, 45, 60] as const;
@@ -139,7 +150,7 @@ function overlaps(start: number, end: number, busy: { start: number; end: number
 }
 
 /**
- * Rule 2: the rep's free slots, from their calendar's busy times. For each
+ * Rule 2: the free slots, from the company calendar's busy times. For each
  * of `days` (dates in the lead's zone), every `SLOT_STEP_MINUTES` from 9 AM
  * to the last start that ends by 5 PM in that zone, leaving out a slot that
  * overlaps a busy range or starts less than `SLOT_LEAD_MINUTES` from now.
@@ -179,7 +190,7 @@ export function isOfferedSlot(days: SlotDay[], start: string): FreeSlot | null {
 const EMAIL_PATTERN = /^[^\s@<>(),;:"[\]]+@[^\s@<>(),;:"[\]]+\.[^\s@<>(),;:"[\]]+$/;
 
 /**
- * The extra guests (rule 2: "Hunza, or anyone else"): addresses separated by
+ * The extra guests (anyone typed): addresses separated by
  * commas, spaces or new lines, trimmed, lower case, each once, at most
  * `MAX_GUESTS`. Leaves out the lead's own address and the organizer's (they
  * are on the invite anyway). An address that isn't one is an error, named.
@@ -252,8 +263,18 @@ export interface MeetingView {
   /** For the lead's zone (`meetingZone`). */
   mailingAddress: string | null;
   phone: string | null;
+  /** Who booked it (the booking credit). */
   organizerId: string | null;
+  /** The booker's name (or, if they were removed, the calendar's address). */
   organizerName: string;
+  /** The Google account whose calendar holds the event (since 3.19a the company calendar's). */
+  calendarEmail: string;
+  /**
+   * Unit 3.19a (company-calendar.md 4): the event is on a calendar the CRM
+   * no longer reads or changes: a rep's own (booked before 3.19a), or a
+   * company calendar account that has since been replaced.
+   */
+  noLongerSynced: boolean;
   startsAt: string;
   endsAt: string;
   meetLink: string | null;
@@ -272,9 +293,13 @@ export interface MeetingView {
   outcomeByName: string | null;
   /** The lead's status now (the cancellation question shows it). */
   leadStatus: LeadStatus;
-  /** Reschedule and Cancel: the organizer (the event is on their calendar), before it ends. */
+  /**
+   * Reschedule and Cancel: anyone who may change the lead (its rep or an
+   * admin), before it ends. A meeting no longer synced can only be marked
+   * cancelled in the CRM (its event is left as it is), not moved.
+   */
   canChange: boolean;
-  /** Log the outcome: the organizer or an admin, once it has started, while not cancelled. */
+  /** Log the outcome: anyone who may change the lead, once it has started, while not cancelled. */
   canLogOutcome: boolean;
   /** Answer the cancellation: anyone who may change the lead. */
   canAnswer: boolean;
@@ -285,8 +310,10 @@ export interface LeadMeetingsView {
   meetings: MeetingView[];
   /** Why "Book a meeting" isn't offered, or null when it is. */
   bookBlock: string | null;
-  /** The person's own calendar: connected and working. */
+  /** The company calendar: connected and working. */
   calendar: "connected" | "not_connected" | "reconnect" | "not_configured";
+  /** The viewer is an admin (who can connect the company calendar on Settings). */
+  viewerIsAdmin: boolean;
 }
 
 /** What the booking panel shows: the days and their free slots, in the lead's zone. */
@@ -295,7 +322,7 @@ export interface BookingSlots {
   zoneKnown: boolean;
   durationMinutes: number;
   days: SlotDay[];
-  /** The rep's own address (the organizer). */
+  /** The company calendar's account (the organizer of the meeting). */
   organizerEmail: string;
 }
 

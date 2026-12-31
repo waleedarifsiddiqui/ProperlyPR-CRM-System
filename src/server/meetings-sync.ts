@@ -1,29 +1,34 @@
-import { and, asc, eq, gt, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, eq, gt, isNull } from "drizzle-orm";
 import type { Database } from "@/db/client";
-import { calendarConnections, leads, meetings, organizations } from "@/db/schema";
+import { companyCalendar, leads, meetings, organizations } from "@/db/schema";
 import { meetingWhenText } from "@/lib/meetings";
 import { statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
-import { CalendarNotConnectedError, CalendarReconnectError, withCalendar } from "./calendar-connect";
+import { CalendarNotConnectedError, CalendarReconnectError, markCalendarSynced, withCalendar } from "./calendar-connect";
 import { NotFoundError } from "./errors";
 import { GoogleApiError, type GoogleClient } from "./google-api";
 import type { CalendarClient, CalendarEvent } from "./google-calendar";
 import { applyLeadChangeInTx, CALENDAR_ACTOR, publishAppliedChange, type AppliedLeadChange } from "./leads";
 
 /**
- * The meetings job (unit 5.6; done rule meetings.md 3): changes made to a
- * meeting in Google Calendar, read back on the in-app timer (src/server/job-list.ts,
- * `meetings.sync`, every two minutes, so within a few minutes), by polling
- * (decisions.md: "go with polling"; no webhooks).
+ * The meetings job (unit 5.6; done rule meetings.md 3; since unit 3.19a
+ * against the company meetings calendar, company-calendar.md 3): changes
+ * made to a meeting in Google Calendar, read back on the in-app timer
+ * (src/server/job-list.ts, `meetings.sync`, every two minutes, so within a
+ * few minutes), by polling (decisions.md: "go with polling"; no webhooks).
  *
- * For every scheduled meeting that hasn't ended more than a day ago, on the
- * calendar of a person whose connection works, it reads the event
- * (`events.get`, with that person's own token):
+ * While the company calendar is connected and working, for every scheduled
+ * meeting on it (`calendar` 'company' and booked on the account connected
+ * now) that hasn't ended more than a day ago, it reads the event
+ * (`events.get`, with the company calendar's token). Meetings booked on a
+ * rep's own calendar before 3.19a, or on a company account since replaced,
+ * are never read (company-calendar.md 4, a known limit):
  * - **gone or cancelled** (deleted in Google Calendar): the meeting becomes
  *   cancelled (`cancelledBy` `google`) with the question open, and the lead
  *   gets a `meeting` row by "Google Calendar" saying so. The status doesn't
  *   change: what to log (Missed meeting, another status, or nothing) is the
- *   rep's call, asked on the record, Today and the Meetings page.
+ *   call of the lead's rep (or an admin), asked on the record, Today and the
+ *   Meetings page.
  * - **a new time**: the meeting takes it, and so does the lead's agreed time
  *   when it was this meeting's time (so the 3.7c follow-up's next steps go
  *   by it, as when someone edits the agreed time); a `meeting` row says from
@@ -31,8 +36,9 @@ import { applyLeadChangeInTx, CALENDAR_ACTOR, publishAppliedChange, type Applied
  * - **the lead's answer** to the invite is kept (`leadResponse`), no row.
  * Each change is applied once: the meeting's row is updated only while it
  * still has the values the job read (a CRM change in between wins), so
- * running twice is safe. A person whose permission Google refuses is marked
- * for reconnecting and skipped; others carry on.
+ * running twice is safe. A permission Google refuses marks the company
+ * calendar for reconnecting (Settings says so) and the job reads nothing
+ * until an admin connects it again.
  */
 
 export const MEETINGS_SYNC_JOB = "meetings.sync";
@@ -50,14 +56,14 @@ export interface MeetingsSyncResult {
   checked: number;
   moved: number;
   cancelled: number;
-  people: number;
+  /** Nobody has connected the company calendar, or it needs reconnecting: nothing was read. */
+  calendar: "read" | "not_connected" | "reconnect";
   failed: number;
 }
 
 type Tracked = {
   id: string;
   leadId: string;
-  organizerId: string;
   calendarEventId: string;
   startsAt: Date;
   endsAt: Date;
@@ -69,11 +75,18 @@ type Tracked = {
 class Stale extends Error {}
 
 export async function syncMeetings({ db, now = new Date(), deps = {} }: { db: Database; now?: Date; deps?: Deps }): Promise<MeetingsSyncResult> {
+  const result: MeetingsSyncResult = { checked: 0, moved: 0, cancelled: 0, calendar: "read", failed: 0 };
+  const [connection] = await db
+    .select({ id: companyCalendar.id, email: companyCalendar.googleEmail, needsReconnect: companyCalendar.needsReconnect })
+    .from(companyCalendar)
+    .limit(1);
+  if (!connection) return { ...result, calendar: "not_connected" };
+  if (connection.needsReconnect) return { ...result, calendar: "reconnect" };
+
   const rows: Tracked[] = await db
     .select({
       id: meetings.id,
       leadId: meetings.leadId,
-      organizerId: meetings.organizerId,
       calendarEventId: meetings.calendarEventId,
       startsAt: meetings.startsAt,
       endsAt: meetings.endsAt,
@@ -82,57 +95,74 @@ export async function syncMeetings({ db, now = new Date(), deps = {} }: { db: Da
       meetLink: meetings.meetLink,
     })
     .from(meetings)
-    .innerJoin(calendarConnections, eq(calendarConnections.userId, meetings.organizerId))
     .where(
       and(
         eq(meetings.status, "scheduled"),
+        // Company-calendar.md 4: only meetings on the company calendar connected now; a rep's own calendar's aren't read.
+        eq(meetings.calendar, "company"),
+        eq(meetings.organizerEmail, connection.email.toLowerCase()),
         // Once its outcome is logged the meeting is settled: deleting the past event in Google Calendar asks nothing.
         isNull(meetings.outcome),
-        isNotNull(meetings.organizerId),
         gt(meetings.endsAt, new Date(now.getTime() - LOOK_BACK_MS)),
-        eq(calendarConnections.needsReconnect, false),
       ),
     )
     .orderBy(asc(meetings.startsAt))
-    .limit(BATCH)
-    .then((list) => list.filter((r): r is Tracked => r.organizerId !== null));
+    .limit(BATCH);
+  if (rows.length === 0) {
+    await markCalendarSynced(db, connection.id, now, null);
+    return result;
+  }
 
-  const byOrganizer = new Map<string, Tracked[]>();
-  for (const row of rows) byOrganizer.set(row.organizerId, [...(byOrganizer.get(row.organizerId) ?? []), row]);
-  const result: MeetingsSyncResult = { checked: 0, moved: 0, cancelled: 0, people: byOrganizer.size, failed: 0 };
-
-  for (const [organizerId, list] of byOrganizer) {
-    let read: { meeting: Tracked; event: CalendarEvent | null }[];
+  let read: { meeting: Tracked; event: CalendarEvent | null }[];
+  // The first read that failed for one meeting (the others are still applied; it is tried again next run).
+  let readError: string | null = null;
+  let readFailed = 0;
+  try {
+    read = await withCalendar(
+      db,
+      async (token, calendar, email) => {
+        readError = null;
+        readFailed = 0;
+        // Reconnected with another account meanwhile: these events aren't on that calendar; the next run reads its own.
+        if (email !== connection.email.toLowerCase()) return [];
+        const out: { meeting: Tracked; event: CalendarEvent | null }[] = [];
+        for (const meeting of rows) {
+          try {
+            out.push({ meeting, event: await calendar.getEvent(token, meeting.calendarEventId) });
+          } catch (error) {
+            // The token or the project (401, scope, API off): withCalendar retries or marks the calendar for reconnecting.
+            if (!(error instanceof GoogleApiError) || ["unauthorized", "insufficient_scope", "api_disabled", "invalid_grant"].includes(error.kind)) {
+              throw error;
+            }
+            readFailed += 1;
+            readError ??= error.message;
+            // Google busy, down or unreachable: stop for this run (what was read is still applied); one odd event: skip it.
+            if (["rate_limited", "server", "network", "timeout"].includes(error.kind)) break;
+          }
+        }
+        return out;
+      },
+      { ...deps, now: () => now.getTime() },
+    );
+  } catch (error) {
+    result.failed += 1;
+    if (error instanceof CalendarReconnectError) return { ...result, calendar: "reconnect" };
+    if (error instanceof CalendarNotConnectedError) return { ...result, calendar: "not_connected" };
+    const message = error instanceof GoogleApiError ? error.message : "Reading the company calendar failed.";
+    await markCalendarSynced(db, connection.id, now, message);
+    return result;
+  }
+  result.failed += readFailed;
+  await markCalendarSynced(db, connection.id, now, readError);
+  for (const { meeting, event } of read) {
+    result.checked += 1;
     try {
-      read = await withCalendar(
-        db,
-        organizerId,
-        async (token, calendar) => {
-          const out: { meeting: Tracked; event: CalendarEvent | null }[] = [];
-          for (const meeting of list) out.push({ meeting, event: await calendar.getEvent(token, meeting.calendarEventId) });
-          return out;
-        },
-        { ...deps, now: () => now.getTime() },
-      );
+      const done = await applyEvent(db, meeting, event, now);
+      if (done === "cancelled") result.cancelled += 1;
+      if (done === "moved") result.moved += 1;
     } catch (error) {
       result.failed += 1;
-      if (!(error instanceof CalendarReconnectError || error instanceof CalendarNotConnectedError)) {
-        const message = error instanceof GoogleApiError ? error.message : "Reading the calendar failed.";
-        await db.update(calendarConnections).set({ lastError: message.slice(0, 300), updatedAt: now }).where(eq(calendarConnections.userId, organizerId));
-      }
-      continue;
-    }
-    await db.update(calendarConnections).set({ lastSyncedAt: now, lastError: null, updatedAt: now }).where(eq(calendarConnections.userId, organizerId));
-    for (const { meeting, event } of read) {
-      result.checked += 1;
-      try {
-        const done = await applyEvent(db, meeting, event, now);
-        if (done === "cancelled") result.cancelled += 1;
-        if (done === "moved") result.moved += 1;
-      } catch (error) {
-        result.failed += 1;
-        console.error("Meetings sync: a change couldn't be applied", error instanceof Error ? error.name : "error");
-      }
+      console.error("Meetings sync: a change couldn't be applied", error instanceof Error ? error.name : "error");
     }
   }
   return result;

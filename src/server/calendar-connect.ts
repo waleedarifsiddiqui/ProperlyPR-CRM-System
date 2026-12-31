@@ -1,56 +1,66 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, count, eq, gt } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { ALLOWED_EMAIL_DOMAIN, calendarConnections } from "@/db/schema";
+import { ALLOWED_EMAIL_DOMAIN, companyCalendar, meetings, users } from "@/db/schema";
 import { safeReturnPath } from "@/lib/email";
 import {
   CALENDAR_SCOPES,
+  COMPANY_CALENDAR_HINT,
   hasCalendarScopes,
-  type CalendarConnectionView,
   type CalendarConnectResult,
+  type CompanyCalendarView,
 } from "@/lib/meetings";
 import { isSharedSenderAccount } from "@/lib/shared-sender";
-import { requireUser, type CurrentUser } from "./auth";
+import { requireAdmin, type CurrentUser } from "./auth";
 import { NotConfiguredError } from "./errors";
 import { GMAIL_CALLBACK_PATH } from "./gmail-connect";
 import { currentGoogleClient, decodeIdToken, GoogleApiError, isFromGoogleFor, type GoogleClient } from "./google-api";
 import { currentCalendarClient, type CalendarClient } from "./google-calendar";
+import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
 import { decryptToken, encryptToken, TokenDecryptError } from "./token-crypto";
 
 /**
- * Each person's own Google Calendar connection (unit 5.6; done rule
- * docs/done/meetings.md 1). Modelled on the shared mailbox's connect trip
- * (src/server/gmail-connect.ts), but per person and separate from it:
+ * The company meetings calendar (unit 3.19a; done rules
+ * docs/done/company-calendar.md 1 and 4): one Google Calendar, Hunza's, that
+ * an admin connects on Settings. Every meeting the CRM books, from any rep's
+ * lead, is created on it with its account as organizer; reps connect nothing.
+ * It replaces unit 5.6's per-person connection (migration 0043 dropped
+ * `calendar_connections`). The shape is the shared mailbox's (unit 2.15,
+ * src/server/gmail-connect.ts): one stored grant, admin-only connect and
+ * disconnect.
  *
- * - Settings → "Your Google Calendar" → Connect sends the browser to
+ * - Settings → "Company meetings calendar" → Connect sends the browser to
  *   `/api/calendar/connect`, which asks Google for the Calendar scopes
  *   (`CALENDAR_SCOPES`: `calendar.events` to add, move and cancel events,
  *   `calendar.events.freebusy` for the free/busy times) with incremental
  *   authorization (`include_granted_scopes`), `access_type=offline` and PKCE,
- *   on top of the existing Google sign-in. Google returns to the sign-in's own
- *   redirect URI with a `calendar.` state; the auth route hands that here.
- * - Anyone approved may connect their own calendar, reps and admins. The ID
- *   token must name the person's own CRM address (verified, in the
- *   properlypr.com Workspace), so nobody connects someone else's calendar.
+ *   with Google's account chooser opened on Hunza's address
+ *   (`COMPANY_CALENDAR_HINT`). Google returns to the sign-in's own redirect
+ *   URI with a `calendar.` state; the auth route hands that here.
+ * - Only an approved admin may connect or disconnect (checked when the trip
+ *   starts and again when it returns; `not_allowed` otherwise). The account
+ *   given must be a verified properlypr.com Workspace account (the ID token's
+ *   email, `email_verified` and `hd`); it needn't be the admin's own, since
+ *   the calendar is Hunza's whoever presses Connect.
  * - Stored nothing, and said so on Settings, when: Google was refused
  *   (`denied`), a Calendar scope wasn't given (`no_scope`), there's no
- *   refresh token, the account is someone else's, or the Calendar API
+ *   refresh token, the account isn't a properlypr.com one, or the Calendar API
  *   answers that it isn't enabled for the CRM's Google Cloud project
  *   (`api_disabled`; checked with one free/busy request before saving).
- * - The tokens are encrypted (src/server/token-crypto.ts) with the person's
- *   own context (`calendar:<userId>`), in `calendar_connections`, one row per
- *   person; never logged, never sent to a browser.
+ * - The tokens are encrypted (src/server/token-crypto.ts) with the company
+ *   calendar's own context (`TOKEN_CONTEXT`), in `company_calendar` (at most
+ *   one row); never logged, never sent to a browser. Each connect gives the
+ *   row a new id, so a failure on the old permission never marks the new one.
  * - The shared mailbox's row and grant are never touched. A refused connect
  *   revokes nothing: with incremental authorization a token stands for the
  *   account's whole grant to the CRM, so revoking it could end
- *   hunza.k@properlypr.com's mailbox permission (or another person's
- *   calendar, if they picked that account by mistake). Disconnect revokes at
- *   Google, except for hunza.k@properlypr.com, whose grant the mailbox shares:
- *   there the CRM only forgets its copy.
+ *   hunza.k@properlypr.com's mailbox permission. Disconnect revokes at
+ *   Google, except for hunza.k@properlypr.com, whose grant the mailbox
+ *   shares: there the CRM only forgets its copy.
  * - When Google stops accepting it (revoked, expired, a scope removed) the row
- *   is kept with `needsReconnect`, booking is refused, and Settings asks the
- *   person to connect again.
+ *   is kept with `needsReconnect`, booking is refused, the meetings job
+ *   pauses, and Settings asks an admin to connect again.
  */
 
 export const CALENDAR_CONNECT_COOKIE = "ppcrm.calendar-connect";
@@ -58,19 +68,19 @@ export const CALENDAR_CONNECT_MAX_AGE_S = 600;
 const STATE_PREFIX = "calendar.";
 const SEALED_CONTEXT = "calendar-connect";
 const EXPIRY_MARGIN_MS = 60_000;
+/** The additional data the company calendar's tokens are encrypted with (nothing else decrypts as them). */
+export const TOKEN_CONTEXT = "company-calendar";
+const SLOT = "company";
 
-/** What the CRM asks Google for: who it is (to check the account), and the person's own calendar. */
+/** What the CRM asks Google for: who it is (to check the account), and the calendar. */
 export const CALENDAR_CONNECT_SCOPES = ["openid", "email", ...CALENDAR_SCOPES];
 
-export function calendarTokenContext(userId: string): string {
-  return `calendar:${userId}`;
-}
-
-export const CALENDAR_NOT_CONNECTED_MESSAGE = "Connect your Google Calendar on Settings first, so the CRM can see your free times and add the meeting.";
+export const CALENDAR_NOT_CONNECTED_MESSAGE =
+  "The company meetings calendar isn't connected, so meetings can't be booked or changed from the CRM yet. An admin connects it on Settings.";
 export const CALENDAR_RECONNECT_MESSAGE =
-  "Google no longer lets the CRM use your calendar (the permission was removed or expired). Connect it again on Settings.";
+  "Google no longer lets the CRM use the company meetings calendar (the permission was removed or expired). An admin connects it again on Settings.";
 
-/** The person hasn't connected their calendar. */
+/** Nobody has connected the company calendar. */
 export class CalendarNotConnectedError extends NotConfiguredError {
   constructor(message = CALENDAR_NOT_CONNECTED_MESSAGE) {
     super(message);
@@ -107,13 +117,14 @@ export function isCalendarConnectCallback(url: URL): boolean {
   return url.pathname === GMAIL_CALLBACK_PATH && (url.searchParams.get("state") ?? "").startsWith(STATE_PREFIX);
 }
 
-/** Starts the trip to Google for the signed-in, approved person (the route checks). */
+/** Starts the trip to Google for the signed-in, approved person (the route checks); admins only. */
 export function startCalendarConnect(
   user: CurrentUser,
   options: { returnTo: unknown; baseUrl: string | null },
   deps: Deps = {},
 ): { ok: true; url: string; cookie: string } | { ok: false; redirectTo: string; result: CalendarConnectResult } {
   const returnTo = safeReturnPath(options.returnTo === undefined || options.returnTo === null ? "/settings" : options.returnTo);
+  if (user.role !== "admin") return { ok: false, redirectTo: returnTo, result: "not_allowed" };
   const client = deps.client === undefined ? currentGoogleClient() : deps.client;
   if (!client || !options.baseUrl) return { ok: false, redirectTo: returnTo, result: "not_configured" };
   const state = `${STATE_PREFIX}${randomBytes(24).toString("base64url")}`;
@@ -130,7 +141,7 @@ export function startCalendarConnect(
     state,
     codeChallenge: createHash("sha256").update(verifier).digest("base64url"),
     redirectUri,
-    loginHint: user.email,
+    loginHint: COMPANY_CALENDAR_HINT,
     scopes: CALENDAR_CONNECT_SCOPES,
     hostedDomain: ALLOWED_EMAIL_DOMAIN,
   });
@@ -173,6 +184,8 @@ export async function finishCalendarConnect(
   ) {
     return back("expired");
   }
+  // Again on the way back: the person may have stopped being an admin meanwhile.
+  if (user.role !== "admin") return back("not_allowed");
   if (query.get("error")) return back(query.get("error") === "access_denied" ? "denied" : "failed");
   const code = query.get("code");
   if (!code) return back("failed");
@@ -190,7 +203,9 @@ export async function finishCalendarConnect(
   // Nothing is revoked on any refusal below (see the module comment): only nothing is stored.
   const claims = decodeIdToken(grant.idToken);
   if (!claims || !isFromGoogleFor(claims, client.clientId)) return back("failed");
-  if (claims.email !== user.email.toLowerCase() || !claims.emailVerified || claims.hd !== ALLOWED_EMAIL_DOMAIN || !claims.sub) {
+  const email = claims.email;
+  const sub = claims.sub;
+  if (!email || email.split("@")[1] !== ALLOWED_EMAIL_DOMAIN || !claims.emailVerified || claims.hd !== ALLOWED_EMAIL_DOMAIN || !sub) {
     return back("wrong_account");
   }
   if (!hasCalendarScopes(grant.scope)) return back("no_scope");
@@ -210,25 +225,29 @@ export async function finishCalendarConnect(
   }
 
   const db = deps.db ?? (await getDb());
-  const context = calendarTokenContext(user.id);
   const at = new Date(now);
   const values = {
-    googleEmail: claims.email,
-    googleSub: claims.sub,
+    // A new id for every connect, also when it replaces the row: a failure on the old permission
+    // marks only the row it read (`markCalendarBroken`), never this new connection.
+    id: randomUUID(),
+    googleEmail: email,
+    googleSub: sub,
     scope: grant.scope,
-    refreshTokenEnc: encryptToken(grant.refreshToken, context),
-    accessTokenEnc: encryptToken(grant.accessToken, context),
+    refreshTokenEnc: encryptToken(grant.refreshToken, TOKEN_CONTEXT),
+    accessTokenEnc: encryptToken(grant.accessToken, TOKEN_CONTEXT),
     accessTokenExpiresAt: new Date(now + grant.expiresIn * 1000),
     connectedAt: at,
+    connectedById: user.id,
     needsReconnect: false,
     lastError: null,
+    lastSyncedAt: null,
     updatedAt: at,
   };
   try {
     await db
-      .insert(calendarConnections)
-      .values({ id: randomUUID(), userId: user.id, ...values })
-      .onConflictDoUpdate({ target: calendarConnections.userId, set: values });
+      .insert(companyCalendar)
+      .values({ slot: SLOT, ...values })
+      .onConflictDoUpdate({ target: companyCalendar.slot, set: values });
   } catch (error) {
     console.error("Calendar connect: saving the connection failed", error instanceof Error ? error.name : "error");
     return back("failed");
@@ -236,51 +255,77 @@ export async function finishCalendarConnect(
   return back("connected");
 }
 
-/** Settings' card: the signed-in person's own calendar connection. */
-export async function getMyCalendar(): Promise<CalendarConnectionView> {
-  const user = await requireUser();
+/** Settings' card (admins): the company calendar, and the meetings left on reps' own calendars. */
+export async function getCompanyCalendar(): Promise<CompanyCalendarView> {
+  await requireAdmin();
   const db = await getDb();
-  return loadCalendarView(db, user);
+  return loadCompanyCalendarView(db);
 }
 
-export async function loadCalendarView(db: Database, user: Pick<CurrentUser, "id" | "email">): Promise<CalendarConnectionView> {
+export async function loadCompanyCalendarView(db: Database, now = new Date()): Promise<CompanyCalendarView> {
   const [row] = await db
     .select({
-      connectedAt: calendarConnections.connectedAt,
-      needsReconnect: calendarConnections.needsReconnect,
-      lastError: calendarConnections.lastError,
+      email: companyCalendar.googleEmail,
+      connectedAt: companyCalendar.connectedAt,
+      needsReconnect: companyCalendar.needsReconnect,
+      lastError: companyCalendar.lastError,
+      lastSyncedAt: companyCalendar.lastSyncedAt,
+      byName: users.name,
+      byEmail: users.email,
     })
-    .from(calendarConnections)
-    .where(eq(calendarConnections.userId, user.id))
+    .from(companyCalendar)
+    .leftJoin(users, eq(companyCalendar.connectedById, users.id))
     .limit(1);
+  const [total] = await db.select({ n: count() }).from(meetings).where(eq(meetings.calendar, "rep"));
+  const [upcoming] = await db
+    .select({ n: count() })
+    .from(meetings)
+    .where(and(eq(meetings.calendar, "rep"), eq(meetings.status, "scheduled"), gt(meetings.endsAt, now)));
   return {
     configured: currentGoogleClient() !== null,
     connected: Boolean(row),
-    email: user.email,
+    email: row?.email ?? null,
     connectedAt: row?.connectedAt.toISOString() ?? null,
+    connectedByName: row?.byEmail ? displayName({ name: row.byName, email: row.byEmail }) : null,
     needsReconnect: row?.needsReconnect ?? false,
     lastError: row?.lastError ?? null,
+    lastSyncedAt: row?.lastSyncedAt?.toISOString() ?? null,
+    repCalendarMeetings: { total: Number(total?.n ?? 0), upcoming: Number(upcoming?.n ?? 0) },
   };
 }
 
+/** The company calendar's account, or null while none is connected (no Google call). */
+export async function companyCalendarEmail(db: Database | Tx): Promise<string | null> {
+  const [row] = await db.select({ email: companyCalendar.googleEmail }).from(companyCalendar).limit(1);
+  return row?.email ?? null;
+}
+
+/** The company calendar as the booking button needs it. */
+export async function companyCalendarState(db: Database | Tx): Promise<"connected" | "not_connected" | "reconnect" | "not_configured"> {
+  if (!currentGoogleClient()) return "not_configured";
+  const [row] = await db.select({ needsReconnect: companyCalendar.needsReconnect }).from(companyCalendar).limit(1);
+  if (!row) return "not_connected";
+  return row.needsReconnect ? "reconnect" : "connected";
+}
+
 /**
- * Disconnect: forgets the person's calendar permission, then revokes it at
- * Google (best effort), except for hunza.k@properlypr.com, whose Google grant
- * to the CRM also carries the shared mailbox's permission (`kept`: Google
- * still lists the CRM; the mailbox keeps working). Meetings already booked
- * stay on the calendar and in the CRM; they just can't be changed from the
- * CRM until it is connected again.
+ * Disconnect (admins): forgets the company calendar's permission, then
+ * revokes it at Google (best effort), except for hunza.k@properlypr.com,
+ * whose Google grant to the CRM also carries the shared mailbox's permission
+ * (`kept`: Google still lists the CRM; the mailbox keeps working). Meetings
+ * already booked stay on the calendar and in the CRM; they can't be booked,
+ * moved or cancelled from the CRM, nor read back, until it is connected again.
  */
-export async function disconnectMyCalendar(deps: Deps = {}): Promise<{ wasConnected: boolean; revoked: boolean; kept: boolean }> {
-  const user = await requireUser();
+export async function disconnectCompanyCalendar(deps: Deps = {}): Promise<{ wasConnected: boolean; revoked: boolean; kept: boolean }> {
+  await requireAdmin();
   const db = await getDb();
-  const [row] = await db.delete(calendarConnections).where(eq(calendarConnections.userId, user.id)).returning();
+  const [row] = await db.delete(companyCalendar).returning();
   if (!row) return { wasConnected: false, revoked: true, kept: false };
-  if (isSharedSenderAccount(user.email)) return { wasConnected: true, revoked: false, kept: true };
+  if (isSharedSenderAccount(row.googleEmail)) return { wasConnected: true, revoked: false, kept: true };
   const client = deps.client === undefined ? currentGoogleClient() : deps.client;
   if (!client) return { wasConnected: true, revoked: false, kept: false };
   try {
-    await client.revoke(decryptToken(row.refreshTokenEnc, calendarTokenContext(user.id)));
+    await client.revoke(decryptToken(row.refreshTokenEnc, TOKEN_CONTEXT));
     return { wasConnected: true, revoked: true, kept: false };
   } catch (error) {
     console.warn(
@@ -291,16 +336,32 @@ export async function disconnectMyCalendar(deps: Deps = {}): Promise<{ wasConnec
   }
 }
 
-/** Marks a person's connection as no longer working, with a reason (outside any transaction). */
-export async function markCalendarBroken(db: Database | Tx, userId: string, message: string): Promise<void> {
+/** Marks the company calendar's connection (row `rowId`) as no longer working, with a reason (outside any transaction). */
+export async function markCalendarBroken(db: Database | Tx, rowId: string, message: string): Promise<void> {
   await db
-    .update(calendarConnections)
+    .update(companyCalendar)
     .set({ needsReconnect: true, lastError: message.slice(0, 300), updatedAt: new Date() })
-    .where(eq(calendarConnections.userId, userId));
+    .where(eq(companyCalendar.id, rowId));
+}
+
+/** Records the meetings job's last read (`error` null: it worked). Only on the row it read. */
+export async function markCalendarSynced(db: Database, rowId: string, at: Date, error: string | null): Promise<void> {
+  await db
+    .update(companyCalendar)
+    .set(error === null ? { lastSyncedAt: at, lastError: null, updatedAt: at } : { lastError: error.slice(0, 300), updatedAt: at })
+    .where(eq(companyCalendar.id, rowId));
+}
+
+export interface CalendarAccess {
+  token: string;
+  /** The company calendar's Google account (the organizer). */
+  email: string;
+  /** The `company_calendar` row the token came from. */
+  rowId: string;
 }
 
 /**
- * An access token for the person's calendar: the stored one while it is good
+ * An access token for the company calendar: the stored one while it is good
  * for another minute, else a fresh one from the refresh token (saved,
  * encrypted). `force` skips the stored one (Google just refused it).
  * Throws CalendarNotConnectedError without a connection, and
@@ -309,27 +370,27 @@ export async function markCalendarBroken(db: Database | Tx, userId: string, mess
  */
 export async function calendarAccessToken(
   db: Database,
-  userId: string,
   client: GoogleClient,
   { force = false, now = Date.now() }: { force?: boolean; now?: number } = {},
-): Promise<{ token: string; email: string }> {
-  const [row] = await db.select().from(calendarConnections).where(eq(calendarConnections.userId, userId)).limit(1);
+): Promise<CalendarAccess> {
+  const [row] = await db.select().from(companyCalendar).limit(1);
   if (!row) throw new CalendarNotConnectedError();
   if (row.needsReconnect) throw new CalendarReconnectError();
-  const context = calendarTokenContext(userId);
+  const base = { email: row.googleEmail.toLowerCase(), rowId: row.id };
   if (!force && row.accessTokenEnc && row.accessTokenExpiresAt && row.accessTokenExpiresAt.getTime() - EXPIRY_MARGIN_MS > now) {
     try {
-      return { token: decryptToken(row.accessTokenEnc, context), email: row.googleEmail };
+      return { token: decryptToken(row.accessTokenEnc, TOKEN_CONTEXT), ...base };
     } catch {
       // Unreadable: a fresh one below.
     }
   }
   let refreshToken: string;
   try {
-    refreshToken = decryptToken(row.refreshTokenEnc, context);
+    refreshToken = decryptToken(row.refreshTokenEnc, TOKEN_CONTEXT);
   } catch {
-    const message = "The CRM can't read your stored calendar permission any more (the server's key changed). Connect it again on Settings.";
-    await markCalendarBroken(db, userId, message);
+    const message =
+      "The CRM can't read the stored permission for the company meetings calendar any more (the server's key changed). An admin connects it again on Settings.";
+    await markCalendarBroken(db, row.id, message);
     throw new CalendarReconnectError(message);
   }
   let grant;
@@ -337,37 +398,39 @@ export async function calendarAccessToken(
     grant = await client.refresh(refreshToken);
   } catch (error) {
     if (error instanceof GoogleApiError && error.kind === "invalid_grant") {
-      await markCalendarBroken(db, userId, CALENDAR_RECONNECT_MESSAGE);
+      await markCalendarBroken(db, row.id, CALENDAR_RECONNECT_MESSAGE);
       throw new CalendarReconnectError();
     }
     throw error;
   }
   if (grant.scope && !hasCalendarScopes(grant.scope)) {
-    const message = "The CRM's permission no longer covers your calendar. Connect it again on Settings and leave both calendar boxes ticked.";
-    await markCalendarBroken(db, userId, message);
+    const message =
+      "The CRM's permission no longer covers the company meetings calendar. An admin connects it again on Settings, leaving both calendar boxes ticked.";
+    await markCalendarBroken(db, row.id, message);
     throw new CalendarReconnectError(message);
   }
   await db
-    .update(calendarConnections)
+    .update(companyCalendar)
     .set({
-      accessTokenEnc: encryptToken(grant.accessToken, context),
+      accessTokenEnc: encryptToken(grant.accessToken, TOKEN_CONTEXT),
       accessTokenExpiresAt: new Date(now + grant.expiresIn * 1000),
-      ...(grant.refreshToken ? { refreshTokenEnc: encryptToken(grant.refreshToken, context) } : {}),
+      ...(grant.refreshToken ? { refreshTokenEnc: encryptToken(grant.refreshToken, TOKEN_CONTEXT) } : {}),
       ...(grant.scope ? { scope: grant.scope } : {}),
       updatedAt: new Date(now),
     })
-    .where(eq(calendarConnections.id, row.id));
-  return { token: grant.accessToken, email: row.googleEmail };
+    .where(eq(companyCalendar.id, row.id));
+  return { token: grant.accessToken, ...base };
 }
 
 /**
- * Runs `work` with the person's calendar token; when Google refuses the token
- * (401) it tries once more with a fresh one. A permission that no longer
- * covers the calendar (403 scope) marks the connection for reconnecting.
+ * Runs `work` with the company calendar's token; when Google refuses the
+ * token (401) it tries once more with a fresh one. A permission that no
+ * longer covers the calendar (403 scope) marks the connection for reconnecting.
+ * `work` gets the calendar's account (`email`) so a caller can check a
+ * meeting is on this calendar before asking Google about it.
  */
 export async function withCalendar<T>(
   db: Database,
-  userId: string,
   work: (token: string, calendar: CalendarClient, email: string) => Promise<T>,
   deps: Deps = {},
 ): Promise<T> {
@@ -375,22 +438,22 @@ export async function withCalendar<T>(
   const calendar = deps.calendar === undefined ? currentCalendarClient() : deps.calendar;
   if (!client || !calendar) throw new NotConfiguredError("Google isn't set up on this server: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are needed.");
   const now = (deps.now ?? Date.now)();
-  let access = await calendarAccessToken(db, userId, client, { now });
+  let access = await calendarAccessToken(db, client, { now });
   try {
     return await work(access.token, calendar, access.email);
   } catch (error) {
     if (error instanceof GoogleApiError && error.kind === "insufficient_scope") {
-      await markCalendarBroken(db, userId, error.message);
+      await markCalendarBroken(db, access.rowId, error.message);
       throw new CalendarReconnectError(error.message);
     }
     if (!(error instanceof GoogleApiError && error.kind === "unauthorized")) throw error;
   }
-  access = await calendarAccessToken(db, userId, client, { now, force: true });
+  access = await calendarAccessToken(db, client, { now, force: true });
   try {
     return await work(access.token, calendar, access.email);
   } catch (error) {
     if (error instanceof GoogleApiError && (error.kind === "unauthorized" || error.kind === "insufficient_scope")) {
-      await markCalendarBroken(db, userId, CALENDAR_RECONNECT_MESSAGE);
+      await markCalendarBroken(db, access.rowId, CALENDAR_RECONNECT_MESSAGE);
       throw new CalendarReconnectError();
     }
     throw error;

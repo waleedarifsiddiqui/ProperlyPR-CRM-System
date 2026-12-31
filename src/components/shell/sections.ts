@@ -88,7 +88,7 @@ const list = [
   {
     slug: "meetings",
     label: "Meetings",
-    description: "Meetings booked with leads on your Google Calendar: upcoming and past, with how each went.",
+    description: "Meetings booked with leads on the company meetings calendar: upcoming and past, with how each went.",
     phase: null,
   },
   {
