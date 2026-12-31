@@ -261,3 +261,9 @@ Items that will need the user along the way, none of which stop the rest of the 
 - 4.3: the "lead source and attribution" rule is to be added to `docs/done/reporting.md` when 4.3 is briefed. The user's words are "add 1 and 2 3 4" on the gap-check options; the orchestrator will write the rule from the option text the user chose, flag it as orchestrator's wording, and show it.
 - 5.2 and 5.6: each rep connects their own Google mail / Google Calendar; the Gmail and Calendar scopes must be on the Google consent screen (the user's task in Google Cloud), and Hunza reconnects hunza.k@. The code can be built and tested against fakes before that.
 - Any BLOCKED unit the orchestrator resolves itself is written up here and in the unit's commit message.
+
+## In-app Help page for admins and reps (user, 2026-12-31)
+
+The user: **"i want a guide built for the admins and the sales rep what is the best way to do it?"** Offered an in-app Help page rendered from markdown in the repo (recommended), an editable document, or both; the user: **"in app help page yes"**.
+
+Orchestrator's reading: a new unit 3.12 after 3.11 (end of phase 3, when the rep workflow is complete), with its own rules file `docs/done/help.md` to be written in the user's words once they answer the draft rules shown to them. Not briefed until then.
