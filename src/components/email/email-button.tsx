@@ -2,6 +2,7 @@
 
 import { useRef } from "react";
 import type { LeadSummary } from "@/lib/lead-types";
+import { keepOpenBehind } from "@/components/workspace/modal";
 import { useEmailComposer } from "./email-composer";
 
 /**
@@ -15,9 +16,10 @@ import { useEmailComposer } from "./email-composer";
  * No, or one the viewer can't change. That is for people: the server refuses
  * all of those anyway (src/server/email.ts).
  *
- * Pressed in the slide-over (a modal dialog, which would cover the docked
- * panel and make it unusable), the slide-over closes first, as Call does for
- * the JustCall dock.
+ * Pressed in the slide-over (a modal dialog, which would make the docked
+ * panel unusable), the slide-over stays open behind the compose panel but is
+ * no longer modal (Run 4, walkthrough friction 5: `keepOpenBehind`), as Call
+ * does for the JustCall dock.
  */
 
 type EmailLead = Pick<LeadSummary, "id" | "organizationName" | "personName" | "workingEmail" | "outreachBlock" | "emailAllowed" | "doNotEmail"> & {
@@ -53,7 +55,8 @@ export function EmailButton({
       data-email-compose={lead.id}
       data-email-compose-step={step?.taskId}
       onClick={() => {
-        ref.current?.closest("dialog")?.close();
+        // Run 4 (walkthrough friction 5): the slide-over stays open behind the compose panel.
+        keepOpenBehind(ref.current);
         composer.open({
           leadId: lead.id,
           organizationName: lead.organizationName,

@@ -153,6 +153,19 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 157. **Undo is not a log (3.7e):** putting a status back with the toast's Undo doesn't count as a call's result (so Undo to No answer isn't another try). Keep?
 158. **Undo on a Meeting booked lead (3.7e, review note):** logging No answer or Voicemail on a Meeting booked lead keeps the meeting track running and offers Undo; Undo puts Meeting booked back with no outcome, which counts as a stopping change, so the meeting track stops. Should Undo leave a Meeting booked track running? (Found by reading the code, not by a test; it behaved this way before 3.7e on the note-less path.)
 
+159. **Do not call keeps a confirm step (Run 4, R08):** one click for every other outcome, two for Do not call. Keep it?
+160. **"Also add a task" dropped from the outcome control (Run 4):** it remains on the note form. OK?
+161. **Email optional on Email requested / Meeting booked (Run 4):** the address asked for when the lead has none is optional. Make it required?
+162. **Missed agreed times have no lower bound (Run 4, R09):** every Meeting booked lead whose time has passed counts as overdue, however old. Bound it, or leave it to R04 "Verify outcome"?
+163. **First calls definition (Run 4, R09):** owner set, phone, not DNC, no open DNC-phone review, status New, no call, no outcome ever logged, no active track. Run 2 (R03) may refine this.
+164. **Overdue custom tasks (Run 4):** shown under "Later and other tasks" but not in the overdue count or the sidebar badge. Should they count?
+165. **Today's task query capped at 600 rows (Run 4):** counts could run low on a very large admin Everyone view. Raise it, or show that it was cut?
+166. **Previous/Next and "Lead N of M" cover only the current page of 50 (Run 4, R10):** span the whole filtered result?
+167. **The panel moves on whenever the open lead leaves the list (Run 4, R10-B):** including changes by others or an arriving JustCall disposition, so a half-typed note is lost. Limit it to the rep's own outcome?
+168. **"Later and other tasks" still shows PKT and groups by Karachi day (Run 4, review note):** shared `PktDueTime`/`groupOpenTasks` used by the bell and the record too; converted by 3.15 (Eastern everywhere)?
+169. **"Open full record" link removed from the panel (Run 4, R10):** full record reachable by direct link only. Confirm.
+170. **Sales Dialer campaign rows have no Previous/Next sequence (Run 4, R10):** two tables on one page. OK? *(Numbering note: 3.23's questions, briefed "from 170", are filed from 171.)*
+
 ## C. Real-world checks (staging or production)
 
 146. Sales Dialer page on production (2.18): open `/sales-dialer` as an admin and as a rep. Compare each campaign's "in it now" with JustCall's own contact count. A difference is expected for contacts added or deleted by hand in JustCall that the CRM never recorded (known-limits.md).

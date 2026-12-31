@@ -1,37 +1,361 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
-import type { ChangeEntry, LeadSummary, TodayData } from "@/lib/lead-types";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ChangeEntry } from "@/lib/lead-types";
+import type { MeetingView } from "@/lib/meetings";
 import type { TodayTasks } from "@/lib/task-summary";
 import { DNC_PHONE_REVIEW_HREF } from "@/lib/outreach";
 import { formatPhone } from "@/lib/phone";
-import { CLOSED_STATUSES, statusLabel } from "@/lib/statuses";
-import { describeDue, easternDate, easternInstant, easternParts, formatEasternDay, formatEasternTime } from "@/lib/time";
+import { easternDate, easternInstant, formatEasternDay, formatEasternTime } from "@/lib/time";
+import {
+  arrangeTodayWork,
+  describeTodayDue,
+  TODAY_SECTION_LABELS,
+  TODAY_SECTIONS,
+  todayRowsInOrder,
+  type TodaySection,
+  type TodayWork,
+  type TodayWorkRow,
+} from "@/lib/today-work";
 import { CallButton } from "@/components/leads/click-to-call";
-import { StatusLamp, StatusTag } from "@/components/leads/status";
-import { TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
-import { useNow } from "@/components/time/use-now";
-import Link from "next/link";
-import { useFlashKey, useLeadChanges, useLiveLeads, usePendingUsers } from "@/components/workspace/live";
-import { useWorkspace } from "@/components/workspace/workspace-provider";
-import { TodayTasksSection } from "./today-tasks";
+import { EmailButton } from "@/components/email/email-button";
+import { FollowUpChip } from "@/components/leads/follow-up-chip";
+import { OutcomeButtons } from "@/components/leads/outcome-buttons";
+import { StatusTag } from "@/components/leads/status";
 import { TodayMeetings } from "@/components/meetings/today-meetings";
-import type { MeetingView } from "@/lib/meetings";
+import { useNow } from "@/components/time/use-now";
+import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
+import { useLeadChanges, usePendingUsers } from "@/components/workspace/live";
+import { useWorkspace } from "@/components/workspace/workspace-provider";
+import { TodayTasksSection, useHydrated } from "./today-tasks";
 
 /**
- * Today, in US Eastern time: the day rail (agreed call-backs and meetings
- * placed on the working day, with a pink Now line; each one also shows the
- * agreed time in the lead's zone and the viewer's, unit 3.0), calls due today without a
- * time, overdue follow-ups, and what changed today across the team, which
- * streams in live. Since unit 3.1b, open tasks (in Pakistan time) near the
- * top: today-tasks.tsx.
+ * Today (Run 4, R09; done rules second-walkthrough-runs.md R09 and
+ * today-sections.md 2): the signed-in person's own work, in US Eastern time,
+ * in this order: missed agreed times, upcoming agreed times, emails to send,
+ * follow-up calls, first calls. All of it comes from one server function,
+ * `todayWork` (src/server/today-work.ts); never from the imported due date.
+ *
+ * Each row: the organization (opens the slide-over), the contact, the phone,
+ * what is owed, when it is due in Eastern time (and how late), Call (and
+ * Email for an email row), and the outcome buttons (R08). Logging an outcome
+ * takes the lead's rows away at once and puts the focus on the next row
+ * (R09-B); the server's next Today (the save's refresh) then replaces the
+ * list, with whatever the outcome made owed (a callback at the agreed time,
+ * an email to send) in its section.
+ *
+ * Each section's heading has its count, and the header has the overdue count
+ * (the sidebar's Today entry shows the same number, live). Admins can switch
+ * to the Everyone view, where each row names its owner and "Changed today"
+ * shows the team's changes; a rep has no Everyone view.
+ *
+ * The browser's clock takes over after hydration (every 15 seconds), so an
+ * upcoming agreed time turns missed, and a row turns late, without a refresh.
+ * Today streams in its own Suspense boundary, so its controls are inert until
+ * it has hydrated (a tap before then would be lost without a word).
  */
 
-const DAY_START = 8;
-const DAY_END = 19;
+export function TodayView({
+  work,
+  pendingApprovals = null,
+  tasks = null,
+  viewerId = "",
+  meetings = null,
+  changes = null,
+}: {
+  work: TodayWork;
+  /** Admins only: people waiting for approval when the page rendered. */
+  pendingApprovals?: number | null;
+  /** Unit 3.1b: open tasks; here only the ones the sections above don't list. */
+  tasks?: TodayTasks | null;
+  viewerId?: string;
+  /** Unit 5.6: the viewer's own meetings today, and cancellations awaiting their answer. */
+  meetings?: MeetingView[] | null;
+  /** Admins' Everyone view only: the team's changes today. */
+  changes?: { today: string; changes: ChangeEntry[] } | null;
+}) {
+  const hydrated = useHydrated();
+  const clock = useNow();
+  const now = useMemo(() => new Date(clock ?? work.now), [clock, work.now]);
+  const everyone = work.scope === "everyone";
 
-function isOpen(lead: LeadSummary) {
-  return !lead.doNotCall && !CLOSED_STATUSES.has(lead.status);
+  // R09-B: leads whose outcome was just logged here. Their rows go at once, and stay away only until the
+  // server's next Today arrives (the save's own refresh, or a live one): from then on the server decides,
+  // so the follow-up step the outcome started (a callback at the agreed time, an email to send) shows.
+  const [logged, setLogged] = useState<{ work: TodayWork; leads: ReadonlySet<string> }>(() => ({ work, leads: new Set() }));
+  const hiddenLeads = logged.work === work ? logged.leads : null;
+  const focusKey = useRef<string | null>(null);
+
+  const all = useMemo(() => todayRowsInOrder(work), [work]);
+  const remaining = useMemo(() => (hiddenLeads ? all.filter((row) => !hiddenLeads.has(row.lead.id)) : all), [all, hiddenLeads]);
+  const arranged = useMemo(() => {
+    const goneFirstCalls = work.sections.first_calls.length - remaining.filter((r) => r.kind === "first_call").length;
+    return arrangeTodayWork(remaining, now, { firstCallsTotal: work.counts.first_calls - goneFirstCalls });
+  }, [remaining, now, work]);
+  const ordered = useMemo(() => todayRowsInOrder(arranged), [arranged]);
+
+  // The slide-over's Previous / Next follow Today's order; a lead logged in the panel moves it on.
+  useRegisterLeadSequence(useMemo(() => [...new Set(ordered.map((r) => r.lead.id))], [ordered]));
+
+  const onLogged = useCallback(
+    (row: TodayWorkRow) => {
+      const at = ordered.findIndex((r) => r.key === row.key);
+      const next = ordered.slice(at + 1).find((r) => r.lead.id !== row.lead.id) ?? ordered.slice(0, Math.max(at, 0)).findLast((r) => r.lead.id !== row.lead.id);
+      focusKey.current = next?.key ?? "none";
+      setLogged((prev) => ({ work, leads: new Set(prev.work === work ? prev.leads : []).add(row.lead.id) }));
+    },
+    [ordered, work],
+  );
+
+  // After the render that took the rows away: the focus goes to the next row (or the first heading).
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const key = focusKey.current;
+    if (!key) return;
+    focusKey.current = null;
+    const root = list.current;
+    const target =
+      key === "none"
+        ? root?.querySelector<HTMLElement>("[data-today-heading]")
+        : root?.querySelector<HTMLElement>(`[data-today-row="${CSS.escape(key)}"] [data-today-focus]`);
+    target?.focus();
+    target?.scrollIntoView({ block: "nearest" });
+  }, [logged]);
+
+  const shownAbove = useMemo(() => new Set(all.flatMap((r) => (r.taskId ? [r.taskId] : []))), [all]);
+  const who = work.owner ? `${work.owner.name} has` : everyone ? "The team has" : "You have";
+
+  return (
+    <div>
+      <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0">
+          <h1 className="text-2xl leading-tight font-bold sm:text-3xl">Today</h1>
+          <p className="mt-1.5 max-w-[65ch] text-base leading-relaxed text-copy">
+            <span className="font-semibold text-carbon">{formatEasternDay(easternInstant(work.today, 12))}.</span>{" "}
+            {arranged.overdue === 0 ? (
+              <span data-today-overdue-count={0}>{who} nothing overdue.</span>
+            ) : (
+              <span data-today-overdue-count={arranged.overdue}>
+                {who}{" "}
+                <span className="font-semibold text-stop">
+                  {arranged.overdue} overdue
+                </span>
+                .
+              </span>
+            )}{" "}
+            Times are US Eastern (ET).
+          </p>
+        </div>
+        {work.canSeeEveryone ? <ScopeSwitch everyone={everyone} filtered={Boolean(work.owner)} hydrated={hydrated} /> : null}
+      </header>
+
+      {pendingApprovals !== null ? <PendingApprovals initial={pendingApprovals} /> : null}
+
+      <div ref={list} inert={!hydrated} className="mt-6 flex flex-col gap-6" data-today-work={work.scope}>
+        {TODAY_SECTIONS.map((section) => (
+          <TodaySectionList
+            key={section}
+            section={section}
+            rows={arranged.sections[section]}
+            count={arranged.counts[section]}
+            now={now}
+            everyone={everyone}
+            onLogged={onLogged}
+          />
+        ))}
+      </div>
+
+      {/* Unit 5.6: the viewer's meetings today (done rule meetings.md 4). */}
+      {meetings ? <TodayMeetings meetings={meetings} /> : null}
+
+      {/* Unit 3.1b: open tasks not listed above (later ones, and ones that are neither a call nor an email). */}
+      {tasks ? <TodayTasksSection data={tasks} viewerId={viewerId} shownAbove={shownAbove} /> : null}
+
+      {changes ? <ChangedToday today={changes.today} initial={changes.changes} /> : null}
+    </div>
+  );
+}
+
+const EMPTY: Record<TodaySection, string> = {
+  missed: "No missed agreed times.",
+  upcoming: "No more callbacks or meetings at agreed times today.",
+  emails: "No emails to send today.",
+  calls: "No follow-up calls due today.",
+  first_calls: "No leads waiting for a first call.",
+};
+
+function TodaySectionList({
+  section,
+  rows,
+  count,
+  now,
+  everyone,
+  onLogged,
+}: {
+  section: TodaySection;
+  rows: TodayWorkRow[];
+  count: number;
+  now: Date;
+  everyone: boolean;
+  onLogged: (row: TodayWorkRow) => void;
+}) {
+  const id = `today-${section}`;
+  const urgent = section === "missed" && count > 0;
+  return (
+    <section aria-labelledby={id} className="rounded-panel bg-sheet p-4 sm:p-5" data-today-section={section}>
+      <h2
+        id={id}
+        tabIndex={-1}
+        data-today-heading
+        className={`text-lg font-bold outline-none ${urgent ? "text-stop" : ""}`}
+      >
+        {TODAY_SECTION_LABELS[section]} <span data-today-count={count}>({count})</span>
+      </h2>
+      {rows.length === 0 ? (
+        <p className="mt-2 text-sm text-copy">{EMPTY[section]}</p>
+      ) : (
+        <ul aria-label={TODAY_SECTION_LABELS[section]} className="mt-2 divide-y divide-ruling">
+          {rows.map((row) => (
+            <TodayRow key={row.key} row={row} now={now} everyone={everyone} onLogged={onLogged} />
+          ))}
+        </ul>
+      )}
+      {section === "first_calls" && count > rows.length ? (
+        <p className="mt-2 text-sm text-copy">
+          Showing the {rows.length} oldest of {count}. Log an outcome on these to see the next ones.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function TodayRow({
+  row,
+  now,
+  everyone,
+  onLogged,
+}: {
+  row: TodayWorkRow;
+  now: Date;
+  everyone: boolean;
+  onLogged: (row: TodayWorkRow) => void;
+}) {
+  const { openLead } = useWorkspace();
+  const { lead } = row;
+  const due = row.dueAt ? describeTodayDue(row.dueAt, now) : null;
+  return (
+    <li className="py-3" data-today-row={row.key} data-lead-row={lead.id} data-overdue={row.overdue ? "true" : undefined}>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => openLead(lead.id)}
+            className="text-left text-base font-semibold wrap-break-word underline-offset-2 hover:underline"
+            data-today-focus
+          >
+            {lead.organizationName}
+          </button>
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[0.9375rem] text-copy">
+            <span className="wrap-break-word">{lead.personName ?? "No contact name"}</span>
+            <span aria-hidden="true">·</span>
+            {lead.phone ? (
+              <span className="font-semibold text-carbon tabular-nums" data-contact="phone">
+                {formatPhone(lead.phone)}
+              </span>
+            ) : (
+              <span>No phone</span>
+            )}
+          </p>
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.9375rem]">
+            <span className="wrap-break-word" data-today-owed>
+              {row.owed}
+            </span>
+            {row.followUp ? <FollowUpChip /> : null}
+            <StatusTag status={lead.status} className="text-sm text-copy" />
+          </p>
+          <p className="mt-0.5 text-[0.9375rem]" data-today-due>
+            {due ? (
+              <>
+                <span className={row.overdue ? "font-semibold text-stop" : "font-semibold"}>
+                  {row.kind === "callback" || row.kind === "meeting" ? "Agreed for " : "Due "}
+                  {due.at}
+                </span>
+                {due.late ? <span className="font-semibold text-stop"> · {due.late}</span> : null}
+              </>
+            ) : (
+              <span className="text-copy">No call on record yet</span>
+            )}
+          </p>
+          {everyone ? (
+            <p className="mt-0.5 text-sm text-copy" data-today-owner>
+              Owner: {row.ownerName ?? "Nobody"}
+            </p>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {/* No Call for a do-not-call lead (never listed here), a lead with no phone, or one paused by a
+              do-not-call phone match (unit 2.3c): that one says why. */}
+          {lead.outreachBlock === "dnc_phone_review" ? (
+            <Link
+              href={DNC_PHONE_REVIEW_HREF}
+              data-outreach-block={lead.outreachBlock}
+              className="inline-flex min-h-11 items-center rounded-chip border border-stop px-4 text-sm font-semibold text-stop"
+            >
+              Outreach paused: see Review
+            </Link>
+          ) : (
+            <>
+              <CallButton lead={lead} />
+              {row.kind === "email" || row.emailStep ? <EmailButton lead={lead} step={row.emailStep} /> : null}
+            </>
+          )}
+        </div>
+      </div>
+      <div className="mt-2">
+        <OutcomeButtons
+          lead={{ ...lead, canEdit: true }}
+          noteField="toggle"
+          label={`Log the outcome for ${lead.organizationName}`}
+          onLogged={() => onLogged(row)}
+        />
+      </div>
+    </li>
+  );
+}
+
+/**
+ * Mine and Everyone for admins: links, so the choice is in the URL
+ * (`?tasks=everyone`, as the admin digest links it). Filtered to one person
+ * (`&owner=`), neither is current; Everyone clears the filter.
+ */
+function ScopeSwitch({ everyone, filtered, hydrated }: { everyone: boolean; filtered: boolean; hydrated: boolean }) {
+  const mine = !everyone;
+  const all = everyone && !filtered;
+  const base = `inline-flex min-h-10 items-center rounded-chip px-3 text-sm font-semibold ${hydrated ? "" : "opacity-60"}`;
+  const waiting = hydrated ? {} : { "aria-disabled": true, tabIndex: -1 };
+  return (
+    <nav aria-label="Whose work" className="flex shrink-0 gap-1 rounded-chip border border-ruling p-0.5" data-today-scope>
+      <Link
+        href="/today"
+        scroll={false}
+        aria-current={mine ? "page" : undefined}
+        {...waiting}
+        className={`${base} ${mine ? "bg-carbon text-sheet" : "hover:bg-wash"}`}
+      >
+        Mine
+      </Link>
+      <Link
+        href="/today?tasks=everyone"
+        scroll={false}
+        aria-current={all ? "page" : undefined}
+        {...waiting}
+        className={`${base} ${all ? "bg-carbon text-sheet" : "hover:bg-wash"}`}
+      >
+        Everyone
+      </Link>
+    </nav>
+  );
 }
 
 /**
@@ -62,341 +386,42 @@ function PendingApprovals({ initial }: { initial: number }) {
   );
 }
 
-export function TodayView({
-  data,
-  scope,
-  pendingApprovals = null,
-  tasks = null,
-  viewerId = "",
-  meetings = null,
-}: {
-  data: TodayData;
-  scope: "team" | "mine";
-  /** Admins only: people waiting for approval when the page rendered. */
-  pendingApprovals?: number | null;
-  /** Unit 3.1b: the viewer's open tasks (or, for an admin who asked, everyone's). */
-  tasks?: TodayTasks | null;
-  viewerId?: string;
-  /** Unit 5.6: the viewer's own meetings today, and cancellations awaiting their answer. */
-  meetings?: MeetingView[] | null;
-}) {
-  const now = useNow();
-  const agreed = useLiveLeads(data.agreed, isOpen, { addNew: false });
-  const dueToday = useLiveLeads(data.dueToday, isOpen, { addNew: false });
-  const overdue = useLiveLeads(data.overdue, isOpen, { addNew: false });
+/** Admins' Everyone view: the team's status changes and notes today, streaming in live. */
+function ChangedToday({ today, initial }: { today: string; initial: ChangeEntry[] }) {
   const [streamed, setStreamed] = useState<ChangeEntry[]>([]);
-
   useLeadChanges(
     useCallback(
       (event) => {
-        if (easternDate(new Date(event.change.at)) !== data.today) return;
-        // Instantly's email events stay on the lead's timeline (as getToday leaves them out).
+        if (easternDate(new Date(event.change.at)) !== today) return;
+        // Instantly's email events stay on the lead's timeline (as the server leaves them out).
         if (event.change.kind === "instantly_event") return;
         setStreamed((list) => (list.some((c) => c.id === event.change.id) ? list : [event.change, ...list].slice(0, 40)));
       },
-      [data.today],
+      [today],
     ),
   );
-
   const changes = useMemo(() => {
     const byId = new Map<string, ChangeEntry>();
-    for (const c of [...streamed, ...data.changes]) if (!byId.has(c.id)) byId.set(c.id, c);
+    for (const c of [...streamed, ...initial]) if (!byId.has(c.id)) byId.set(c.id, c);
     return [...byId.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 40);
-  }, [streamed, data.changes]);
+  }, [streamed, initial]);
   const streamedIds = useMemo(() => new Set(streamed.map((c) => c.id)), [streamed]);
-
-  const who = scope === "team" ? "The team has" : "You have";
-  const summary = [
-    agreed.length === 0
-      ? `${who} no calls at agreed times today`
-      : `${who} ${agreed.length} ${agreed.length === 1 ? "call" : "calls"} at agreed times today`,
-    dueToday.length ? ` and ${dueToday.length} more due` : "",
-    ".",
-    overdue.length ? ` ${overdue.length} ${overdue.length === 1 ? "follow-up is" : "follow-ups are"} overdue.` : " Nothing is overdue.",
-  ].join("");
-
-  const nowMs = now ?? null;
-  const nextUp = nowMs
-    ? agreed.find((l) => new Date(l.agreedTime!).getTime() >= nowMs - 15 * 60_000)
-    : agreed[0];
-
   return (
-    <div>
-      <header>
-        <h1 className="text-2xl leading-tight font-bold sm:text-3xl">Today</h1>
-        <p className="mt-1.5 max-w-[65ch] text-base leading-relaxed text-copy">
-          <span className="font-semibold text-carbon">{formatEasternDay(easternInstant(data.today, 12))}.</span> {summary}
-        </p>
-      </header>
-
-      {pendingApprovals !== null ? <PendingApprovals initial={pendingApprovals} /> : null}
-
-      {nextUp ? <NextUp lead={nextUp} now={nowMs} /> : null}
-
-      {/* Unit 5.6: the viewer's meetings today (done rule meetings.md 4). */}
-      {meetings ? <TodayMeetings meetings={meetings} /> : null}
-
-      {/* Unit 3.1b: open tasks, overdue first (done rule tasks.md 2). */}
-      {tasks ? <TodayTasksSection data={tasks} viewerId={viewerId} /> : null}
-
-      <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-        <div className="flex min-w-0 flex-col gap-6">
-          <section aria-labelledby="rail-title" className="rounded-panel bg-sheet p-4 sm:p-5">
-            <h2 id="rail-title" className="text-lg font-bold">
-              Agreed times
-            </h2>
-            <p className="text-sm text-copy">
-              Call-backs and meetings set for today, placed on Eastern time. Each shows the lead&apos;s time first, then yours.
-            </p>
-            <DayRail leads={agreed} today={data.today} now={nowMs} />
-          </section>
-
-          <section aria-labelledby="due-title" className="rounded-panel bg-sheet p-4 sm:p-5">
-            <h2 id="due-title" className="text-lg font-bold">
-              Due today
-            </h2>
-            {dueToday.length === 0 ? (
-              <p className="mt-2 text-sm text-copy">Nothing else is due today. Overdue follow-ups are next to work through.</p>
-            ) : (
-              <ul className="mt-2 divide-y divide-ruling">
-                {dueToday.map((lead) => (
-                  <LeadLine key={lead.id} lead={lead} today={data.today} />
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
-
-        <div className="flex min-w-0 flex-col gap-6">
-          <section aria-labelledby="overdue-title" className="rounded-panel bg-sheet p-4 sm:p-5">
-            <h2 id="overdue-title" className="text-lg font-bold">
-              Overdue follow-ups
-            </h2>
-            {overdue.length === 0 ? (
-              <p className="mt-2 text-sm text-copy">No overdue follow-ups.</p>
-            ) : (
-              <ul className="mt-2 divide-y divide-ruling">
-                {overdue.map((lead) => (
-                  <LeadLine key={lead.id} lead={lead} today={data.today} />
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section aria-labelledby="changes-title" className="rounded-panel bg-sheet p-4 sm:p-5">
-            <h2 id="changes-title" className="text-lg font-bold">
-              Changed today
-            </h2>
-            <p className="text-sm text-copy">Status changes and notes from the whole team, as they happen.</p>
-            {changes.length === 0 ? (
-              <p className="mt-3 text-sm text-copy">No changes yet today.</p>
-            ) : (
-              <ol aria-label="Changes today" className="mt-2 divide-y divide-ruling">
-                {changes.map((change) => (
-                  <ChangeLine key={change.id} change={change} fresh={streamedIds.has(change.id)} />
-                ))}
-              </ol>
-            )}
-          </section>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function minutesOf(iso: string): number {
-  const p = easternParts(new Date(iso));
-  return p.hour * 60 + p.minute;
-}
-
-type RailEntry =
-  | { kind: "hour"; minute: number; hour: number; empty: boolean }
-  | { kind: "lead"; minute: number; lead: LeadSummary }
-  | { kind: "now"; minute: number };
-
-/** The working day as a list: hour marks, agreed times in order, and the Now line. */
-function DayRail({ leads, today, now }: { leads: LeadSummary[]; today: string; now: number | null }) {
-  const leadMinutes = leads.map((l) => minutesOf(l.agreedTime!));
-  const first = Math.min(DAY_START, ...leadMinutes.map((m) => Math.floor(m / 60)));
-  const last = Math.max(DAY_END, ...leadMinutes.map((m) => Math.floor(m / 60)));
-  const nowMinute = now && easternDate(new Date(now)) === today ? minutesOf(new Date(now).toISOString()) : null;
-
-  const entries: RailEntry[] = [];
-  for (let hour = first; hour <= last; hour++) {
-    const empty = !leadMinutes.some((m) => Math.floor(m / 60) === hour) && !(nowMinute !== null && Math.floor(nowMinute / 60) === hour);
-    entries.push({ kind: "hour", minute: hour * 60, hour, empty });
-  }
-  leads.forEach((lead, i) => entries.push({ kind: "lead", minute: leadMinutes[i], lead }));
-  if (nowMinute !== null) entries.push({ kind: "now", minute: nowMinute });
-  const order = { hour: 0, now: 1, lead: 2 } as const;
-  entries.sort((a, b) => a.minute - b.minute || order[a.kind] - order[b.kind]);
-
-  if (leads.length === 0) {
-    return (
-      <p className="mt-3 text-sm text-copy">
-        No call-backs or meetings at agreed times today. When you agree a time with a lead, it shows up here.
-      </p>
-    );
-  }
-
-  return (
-    <ol aria-label="Agreed times today" className="mt-3">
-      {entries.map((entry) => {
-        if (entry.kind === "hour") {
-          return (
-            <li
-              key={`h${entry.hour}`}
-              aria-hidden="true"
-              className={`flex items-center gap-3 py-1 ${entry.empty ? "max-lg:hidden" : ""}`}
-            >
-              <span className="w-12 shrink-0 text-right text-xs text-copy tabular-nums">
-                {formatEasternTime(easternInstant(today, entry.hour)).replace(":00", "")}
-              </span>
-              <span className="h-px flex-1 bg-ruling" />
-            </li>
-          );
-        }
-        if (entry.kind === "now") {
-          return (
-            <li key="now" className="flex items-center gap-3 py-1" data-now-line>
-              <span className="w-12 shrink-0 text-right text-xs font-bold text-slip tabular-nums">Now</span>
-              <span className="relative h-0.5 flex-1 rounded-full bg-slip">
-                <span aria-hidden="true" className="absolute top-1/2 -left-1 size-2.5 -translate-y-1/2 rounded-full bg-slip" />
-              </span>
-              <span className="sr-only">It is now {formatEasternTime(new Date(now!))} Eastern.</span>
-            </li>
-          );
-        }
-        const past = nowMinute !== null && entry.minute < nowMinute - 15;
-        return <RailLead key={entry.lead.id} lead={entry.lead} past={past} />;
-      })}
-    </ol>
-  );
-}
-
-function RailLead({ lead, past }: { lead: LeadSummary; past: boolean }) {
-  const { openLead } = useWorkspace();
-  const flashKey = useFlashKey(lead.id);
-  const zone = useLeadZone(lead);
-  return (
-    <li key={flashKey} className={`flex items-stretch gap-3 py-1 ${flashKey ? "animate-flash rounded-chip" : ""}`}>
-      {/* Where it sits on the Eastern ruler; the card says the time in the lead's zone and the viewer's (unit 3.0). */}
-      <span
-        aria-hidden="true"
-        title="Eastern time"
-        className={`w-12 shrink-0 pt-2 text-right text-sm tabular-nums ${past ? "text-copy" : "font-semibold"}`}
-      >
-        {formatEasternTime(lead.agreedTime!).replace(" AM", "a").replace(" PM", "p")}
-      </span>
-      <button
-        type="button"
-        onClick={() => openLead(lead.id)}
-        className={`flex min-w-0 flex-1 items-center gap-3 rounded-chip border border-ruling px-3 py-2 text-left hover:border-copy ${past ? "opacity-70" : ""}`}
-      >
-        <StatusLamp status={lead.status} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate font-semibold">{lead.organizationName}</span>
-          <span className="block truncate text-sm text-copy">
-            {statusLabel(lead.status)}
-            {lead.personName ? `, ${lead.personName}` : ""}
-          </span>
-          {/* Unit 3.0: the agreed time in the lead's zone first, then the viewer's. */}
-          <span className="block text-sm text-copy" data-rail-agreed>
-            <TwoZoneTime instant={lead.agreedTime!} zone={zone} leadClassName="font-semibold text-carbon" />
-          </span>
-        </span>
-        <span className="shrink-0 text-sm text-copy tabular-nums max-sm:hidden">{formatPhone(lead.phone)}</span>
-      </button>
-    </li>
-  );
-}
-
-/** The next agreed time, with the actions a rep needs to make the call. */
-function NextUp({ lead, now }: { lead: LeadSummary; now: number | null }) {
-  const { openLead } = useWorkspace();
-  const zone = useLeadZone(lead);
-  const at = new Date(lead.agreedTime!).getTime();
-  const minutes = now ? Math.round((at - now) / 60_000) : null;
-  const when =
-    minutes === null ? "at" : minutes <= 0 ? "now, agreed for" : minutes < 60 ? `in ${minutes} min, at` : "at";
-  return (
-    <section
-      aria-label="Next up"
-      className="mt-5 flex flex-col gap-3 rounded-panel border-l-4 border-slip bg-sheet p-4 sm:flex-row sm:items-center sm:p-5"
-    >
-      <div className="min-w-0 flex-1">
-        <p className="text-sm text-copy" data-next-up-when>
-          Next up {when}{" "}
-          {/* Unit 3.0: the lead's zone first, then the viewer's. */}
-          <TwoZoneTime instant={lead.agreedTime!} zone={zone} leadClassName="font-semibold text-carbon" />
-        </p>
-        <p className="mt-0.5 text-xl leading-tight font-bold break-words">{lead.organizationName}</p>
-        <p className="mt-0.5 text-[0.9375rem] text-copy">
-          <StatusTag status={lead.status} className="text-carbon" />
-          {lead.personName ? `, ${lead.personName}` : ""}
-          {lead.nextStep ? `. ${lead.nextStep}` : ""}
-        </p>
-        {/* The number as plain text, for anyone who dials by hand. */}
-        {lead.phone ? (
-          <p className="mt-1 text-base font-semibold tracking-wide tabular-nums" data-contact="phone">
-            {formatPhone(lead.phone)}
-          </p>
-        ) : null}
-      </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 sm:max-w-88 sm:justify-end">
-        {/* Today never lists do-not-call leads; CallButton shows nothing for them or for a
-            lead with no phone, and the server refuses them (unit 2.6, done rules 2 and 5).
-            Outreach paused (phone matches a do-not-call lead, unit 2.3c): no Call, and why. */}
-        {lead.phone && !lead.outreachBlock ? (
-          <CallButton lead={lead} />
-        ) : lead.outreachBlock === "dnc_phone_review" ? (
-          <Link
-            href={DNC_PHONE_REVIEW_HREF}
-            data-outreach-block={lead.outreachBlock}
-            className="inline-flex min-h-11 items-center rounded-chip border border-stop px-4 text-sm font-semibold text-stop"
-          >
-            Outreach paused: see Review
-          </Link>
-        ) : null}
-        <button
-          type="button"
-          onClick={() => openLead(lead.id)}
-          className="min-h-11 rounded-chip border border-ruling px-4 text-sm font-semibold hover:border-copy"
-        >
-          Open
-        </button>
-      </div>
+    <section aria-labelledby="changes-title" className="mt-6 rounded-panel bg-sheet p-4 sm:p-5" data-changed-today>
+      <h2 id="changes-title" className="text-lg font-bold">
+        Changed today
+      </h2>
+      <p className="text-sm text-copy">Status changes and notes from the whole team, as they happen.</p>
+      {changes.length === 0 ? (
+        <p className="mt-3 text-sm text-copy">No changes yet today.</p>
+      ) : (
+        <ol aria-label="Changes today" className="mt-2 divide-y divide-ruling">
+          {changes.map((change) => (
+            <ChangeLine key={change.id} change={change} fresh={streamedIds.has(change.id)} />
+          ))}
+        </ol>
+      )}
     </section>
-  );
-}
-
-function LeadLine({ lead, today }: { lead: LeadSummary; today: string }) {
-  const { openLead } = useWorkspace();
-  const flashKey = useFlashKey(lead.id);
-  const overdue = lead.dueDate !== null && lead.dueDate < today;
-  return (
-    <li key={flashKey} className={flashKey ? "animate-flash" : ""}>
-      <button
-        type="button"
-        onClick={() => openLead(lead.id)}
-        className="flex w-full items-start gap-3 rounded-chip px-1 py-2.5 text-left hover:bg-pad"
-      >
-        <StatusLamp status={lead.status} className="mt-1.5" />
-        <span className="min-w-0 flex-1">
-          <span className="block font-semibold break-words">{lead.organizationName}</span>
-          <span className="block truncate text-sm text-copy">
-            {statusLabel(lead.status)}
-            {lead.nextStep ? `. ${lead.nextStep}` : ""}
-          </span>
-        </span>
-        <span className="shrink-0 text-right text-sm">
-          {lead.dueDate ? (
-            <span className={`block ${overdue ? "font-semibold text-stop" : "text-copy"}`}>{describeDue(lead.dueDate, today)}</span>
-          ) : null}
-          <span className="block text-copy">{lead.assignedRepName ?? "Unassigned"}</span>
-        </span>
-      </button>
-    </li>
   );
 }
 

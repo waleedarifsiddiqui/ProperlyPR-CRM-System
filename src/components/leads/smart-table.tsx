@@ -2,7 +2,7 @@
 
 import { startTransition, useCallback, useMemo, useState } from "react";
 import { assignRepAction, bulkChangeStatusAction } from "@/app/actions/leads";
-import Link from "next/link";
+import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
 import { downloadLabel, EXPORT_LIMIT, leadQueryToParams, matchesQuery, type LeadQuery, type SortKey } from "@/lib/lead-query";
 import type { ImportBatchOption } from "@/lib/import-types";
 import type { LeadPage, LeadSummary, TeamMember } from "@/lib/lead-types";
@@ -100,6 +100,8 @@ export function SmartTable({
   );
   const include = useCallback((lead: LeadSummary) => matchesQuery(lead, effectiveQuery, today), [effectiveQuery, today]);
   const rows = useLiveLeads(page.rows, include, { addNew: false });
+  // Run 4, R10: the rows as shown (filter, search, sort), for the slide-over's Previous and Next.
+  useRegisterLeadSequence(rows.map((r) => r.id));
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // What the last Export to JustCall from the bulk bar did (unit 2.4).
   const [exportResult, setExportResult] = useState<JustCallExportResult | null>(null);
@@ -371,13 +373,7 @@ function LeadRow({
             </span>
           ) : null}
         </p>
-        <Link
-          href={`/organizations/${lead.organizationId}`}
-          aria-label={`Full record of ${lead.organizationName}`}
-          className="mt-0.5 inline-flex min-h-8 items-center text-sm font-semibold text-copy underline underline-offset-2 hover:text-carbon"
-        >
-          Full record
-        </Link>
+        {/* Run 4, R10: the row opens the lead in the slide-over only; no "Full record" link. */}
       </td>
       <td className={`${cell} whitespace-nowrap`} data-cell="status">
         <StatusTag status={lead.status} />

@@ -180,7 +180,8 @@ const FIRST_ROUND: readonly LeadStatus[] = [
   "voicemail",
   "not_connected",
   "interested",
-  "requested_more_info",
+  // Unit 3.18: Requested more info is retired; its slot seeds Email requested.
+  "email_requested",
   "email_requested",
   "meeting_booked",
   "not_interested",
@@ -316,7 +317,7 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
   // Every status appears at least twice; the rest lean towards early statuses.
   const weighted: LeadStatus[] = [
     "new", "new", "new", "no_answer", "no_answer", "voicemail", "voicemail", "not_connected",
-    "interested", "interested", "requested_more_info", "email_requested", "meeting_booked",
+    "interested", "interested", "email_requested", "email_requested", "meeting_booked",
     "not_interested", "do_not_call",
   ];
   const agreedSlots = [
@@ -338,7 +339,7 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
     const closed = status === "not_interested" || status === "do_not_call";
     const dueOffset = closed ? null : [-6, -3, -2, -1, 0, 0, 0, 0, 1, 1, 2, 3, 5, 7][Math.floor(random() * 14)];
     let agreedTime: Date | null = null;
-    if ((status === "meeting_booked" || status === "interested" || status === "requested_more_info" || i % 7 === 0) && !closed) {
+    if ((status === "meeting_booked" || status === "interested" || i % 7 === 0) && !closed) {
       if (slot < agreedSlots.length) {
         const [h, m] = agreedSlots[slot++];
         agreedTime = easternInstant(today, h, m);
@@ -346,7 +347,7 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
         agreedTime = easternInstant(addDays(today, 1 + (i % 3)), 10 + (i % 6), (i % 2) * 30);
       }
     }
-    const emailAllowed = status === "email_requested" || status === "requested_more_info" ? "yes" : random() > 0.7 ? "no" : "unknown";
+    const emailAllowed = status === "email_requested" ? "yes" : random() > 0.7 ? "no" : "unknown";
     const attempts: LeadStatus[] = status === "new" ? [] : ["new", ...(random() > 0.5 ? (["no_answer"] as LeadStatus[]) : []), ...(random() > 0.6 ? (["voicemail"] as LeadStatus[]) : [])];
     planned.push({
       org: {

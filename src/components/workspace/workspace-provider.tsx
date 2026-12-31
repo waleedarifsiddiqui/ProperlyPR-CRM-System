@@ -6,7 +6,9 @@ import { DialerDockProvider, useDialerDock, type DockStore } from "@/components/
 import { EmailComposerProvider, useEmailComposer, type ComposerStore } from "@/components/email/email-composer";
 import { LeadSlideOver } from "@/components/leads/lead-slide-over";
 import { DOCK_KEYS } from "@/lib/dock";
+import { leadAfterRemoval, sequencePlace } from "@/lib/lead-sequence";
 import { CommandPalette } from "./command-palette";
+import { LeadSequenceProvider, useLeadSequence } from "./lead-sequence";
 import { LiveProvider } from "./live";
 import { ShortcutsSheet } from "./shortcuts-sheet";
 import { ToastProvider } from "./toasts";
@@ -151,10 +153,13 @@ export function WorkspaceProvider({
           <EmailComposerProvider>
             <WorkspaceContext.Provider value={value}>
               <DockHandles dockRef={dockRef} composerRef={composerRef} />
-              {children}
-              <Suspense fallback={null}>
-                <SlideOverHost onClose={closeLead} />
-              </Suspense>
+              {/* Run 4, R10: the list on screen, for the slide-over's Previous and Next. */}
+              <LeadSequenceProvider>
+                {children}
+                <Suspense fallback={null}>
+                  <SlideOverHost onClose={closeLead} onOpen={openLead} />
+                </Suspense>
+              </LeadSequenceProvider>
               {paletteOpen ? <CommandPalette onClose={() => setPaletteOpen(false)} /> : null}
               {shortcutsOpen ? <ShortcutsSheet onClose={() => setShortcutsOpen(false)} /> : null}
             </WorkspaceContext.Provider>
@@ -182,9 +187,50 @@ function DockHandles({
   return null;
 }
 
-/** Shows the slide-over for ?lead=<id>. Reads search params, so it sits in <Suspense>. */
-function SlideOverHost({ onClose }: { onClose: () => void }) {
+/**
+ * Shows the slide-over for ?lead=<id>. Reads search params, so it sits in <Suspense>.
+ *
+ * Run 4, R10 (done rule second-walkthrough-runs.md R10): Previous and Next
+ * move through the list on screen (`useLeadSequence`, its current filter,
+ * search and sort) by replacing ?lead=, so Close (and Back) still returns to
+ * the list as it was; the open lead's row is kept in view behind the panel.
+ * When the open lead leaves the list (R10-B: an outcome took it out of the
+ * filter, and the list dropped the row), the panel moves to the next lead
+ * still in the list, or closes when none is left.
+ */
+function SlideOverHost({ onClose, onOpen }: { onClose: () => void; onOpen: (leadId: string) => void }) {
   const leadId = useSearchParams().get("lead");
+  const ids = useLeadSequence();
+  const place = leadId ? sequencePlace(ids, leadId) : null;
+  const before = useRef<{ ids: readonly string[] | null; leadId: string | null }>({ ids: null, leadId: null });
+
+  useEffect(() => {
+    const previous = before.current;
+    before.current = { ids, leadId };
+    if (!leadId || !ids || !previous.ids || previous.leadId !== leadId) return;
+    if (previous.ids.includes(leadId) && !ids.includes(leadId)) {
+      const next = leadAfterRemoval(previous.ids, ids, leadId);
+      if (next) onOpen(next);
+      else onClose();
+    }
+  }, [ids, leadId, onOpen, onClose]);
+
+  const inList = place !== null;
+  useEffect(() => {
+    // Keep the open lead's row in view behind the panel, so closing it leaves the list where the rep is.
+    if (!leadId || !inList) return;
+    document.querySelector(`[data-lead-row="${CSS.escape(leadId)}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [leadId, inList]);
+
   if (!leadId) return null;
-  return <LeadSlideOver key={leadId} leadId={leadId} onClose={onClose} />;
+  return (
+    <LeadSlideOver
+      key={leadId}
+      leadId={leadId}
+      onClose={onClose}
+      place={place ? { index: place.index, total: place.total } : null}
+      onPrevious={place?.previous ? () => onOpen(place.previous!) : null}
+      onNext={place?.next ? () => onOpen(place.next!) : null}
+    />
+  );
 }

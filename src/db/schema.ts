@@ -552,11 +552,20 @@ export const leadStatusHistory = pgTable(
      * change with a note, and JustCall's status changes.
      */
     logsOutcome: boolean("logs_outcome").notNull().default(false),
+    /**
+     * Run 4, R08-C (migration `0040`): the id the browser gave one click on
+     * an outcome button. A second request with the same id for the same lead
+     * (a double click, a retried request) writes nothing and starts no
+     * follow-up (`applyLeadChangeInTx`, `requestKey`); the unique index
+     * below is the last guard. Null on every other row.
+     */
+    requestKey: uuid("request_key"),
     ...timestamps,
   },
   (table) => [
     index("lead_status_history_lead_idx").on(table.leadId, table.createdAt),
     index("lead_status_history_created_idx").on(table.createdAt),
+    uniqueIndex("lead_status_history_request_key").on(table.leadId, table.requestKey).where(sql`${table.requestKey} IS NOT NULL`),
   ],
 );
 

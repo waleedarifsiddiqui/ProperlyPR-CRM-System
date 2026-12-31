@@ -11,6 +11,7 @@ import { FilterMenu } from "@/components/leads/filter-bar";
 import { OverdueChip } from "@/components/leads/lead-tasks";
 import { PktDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
+import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 
 /**
@@ -37,6 +38,8 @@ export function EmailsDueList({ data, team }: { data: EmailsDue; team: TeamMembe
   const everyone = data.scope === "everyone";
   const overdue = data.items.filter((i) => new Date(i.dueAt).getTime() < now.getTime());
   const today = data.items.filter((i) => new Date(i.dueAt).getTime() >= now.getTime());
+  // Run 4, R10: the steps' leads in the order shown (each once), for the slide-over's Previous and Next.
+  useRegisterLeadSequence([...new Set([...overdue, ...today].filter((i) => i.lead.canEdit).map((i) => i.lead.id))]);
 
   return (
     <section aria-labelledby="emails-due-title" className="mt-4 rounded-panel bg-sheet p-4 sm:p-5" data-emails-due={data.scope}>
@@ -119,7 +122,13 @@ function DueRow({ item, now, everyone, hydrated }: { item: DueItem; now: Date; e
   const overdue = new Date(item.dueAt).getTime() < now.getTime();
   const lead = item.lead;
   return (
-    <li className="py-3" data-due-step={item.taskId} data-due-channel={item.channel} data-overdue={overdue ? "true" : undefined}>
+    <li
+      className="py-3"
+      data-due-step={item.taskId}
+      data-due-channel={item.channel}
+      data-lead-row={lead.id}
+      data-overdue={overdue ? "true" : undefined}
+    >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {lead.canEdit ? (
           <button
