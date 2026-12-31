@@ -289,3 +289,7 @@ Orchestrator's reading: `docs/done/inbox-templates.md` 5.2 rules 5–8 are rewri
 ## 5.2: the follow-up template editor stays (2026-12-31)
 
 Open question 125: `docs/done/inbox-templates.md` rule 6 ("There is no admin templates editor and no personal snippets") conflicts with `docs/done/follow-up.md` 9a (templates "stay editable by admins"). The user: **"keep the editor"**. The existing Settings → Follow-up email templates editor (3.7a) remains; 5.2 built no new templates screen and no snippets. *Orchestrator's reading:* rule 6 is read as "5.2 adds no templates screen and no snippets"; the done-rules file itself is unchanged until the user says to change it.
+
+## Google Sheets joins phase 6 (2026-12-31)
+
+Asked which other Google APIs a future update should add, the user: **"use google sheets for sure"**. Asked what Sheets should do, the user picked all four offered uses — exports go to a Sheet, import leads from a Sheet, a live reporting Sheet, sync with an existing Sheet — and for timing **"With phase 6"**; then: **"along with download csv"**. *Orchestrator's reading:* exports write to a Sheet in addition to the CSV download, never instead of it. Recorded as roadmap unit 6.5. Not decided yet: which existing Sheet the two-way sync covers, and the done rules (to be asked for before 6.5 starts). Google side when it comes up: enable the Google Sheets API and add the `drive.file` scope (lets the CRM create and edit only the Sheets it made).

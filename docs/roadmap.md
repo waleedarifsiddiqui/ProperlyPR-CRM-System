@@ -118,6 +118,7 @@ Built straight after 3.2b, before the rest of phase 3 and before phase 4 (user, 
 | 6.2 | Outbound webhooks and a public API so N8N and other tools can react to CRM changes | todo; rules `docs/done/platform.md` (user, 2026-12-31) |
 | 6.3 | Global audit log: who changed what, searchable by admins | todo; rules `docs/done/platform.md` (user, 2026-12-31) |
 | 6.4 | Full data export (everything, not one list) | todo; rules `docs/done/platform.md` (user, 2026-12-31) |
+| 6.5 | Google Sheets (added 2026-12-31; user: "use google sheets for sure", then chose all four uses and "With phase 6", "along with download csv"): (a) every export, 6.4 included, can go to a Google Sheet as well as the CSV download; (b) import leads/organizations from a Sheet link under the CSV import rules (every imported lead starts as New); (c) a live reporting Sheet kept up to date by the scheduled-jobs timer; (d) two-way sync with an existing Sheet the user names. Needs the Sheets API and a Drive scope on the Google project (user step, when the unit comes up). Done rules to be asked for before it starts; which Sheet (d) syncs is still to come from the user | todo; no rules file yet |
 
 ## Phase 7: After launch (added 2026-12-31; user: "the audit and design pass take them out that is after everything is built and we can do that after people have been using it" and "put both of them at the end of the roadmap")
 
