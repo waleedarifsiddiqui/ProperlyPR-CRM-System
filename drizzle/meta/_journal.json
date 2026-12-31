@@ -281,6 +281,13 @@
       "when": 1798747419999,
       "tag": "0039_outcome_rows",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798756717117,
+      "tag": "0040_dialer_campaigns_created",
+      "breakpoints": true
     }
   ]
 }

@@ -1,11 +1,13 @@
 "use client";
 
 import { startTransition, useCallback, useEffect, useId, useState } from "react";
-import { addToSalesDialerAction, dialerCampaignChoicesAction } from "@/app/actions/sales-dialer";
+import { addToSalesDialerAction, createDialerCampaignAction, dialerCampaignChoicesAction } from "@/app/actions/sales-dialer";
 import type { ActionResult } from "@/lib/lead-types";
 import {
   describeDialerAdd,
+  describeDialerCreation,
   dialerSkipText,
+  NEW_DIALER_CAMPAIGN_NAME_MAX,
   noDialerCampaignsText,
   type DialerAddResult,
   type DialerCampaignChoice,
@@ -44,6 +46,31 @@ export function useDialerAdd() {
   );
 }
 
+/**
+ * Unit 3.24: runs "New campaign" from this tab (create it in JustCall, then add
+ * the leads) and applies the changed leads at once.
+ */
+export function useDialerCreate() {
+  const toast = useToast();
+  const local = useLocalChanges();
+  return useCallback(
+    async (leadIds: string[], name: string): Promise<ActionResult<DialerAddResult>> => {
+      leadIds.forEach((id) => local.begin(id));
+      const result = await createDialerCampaignAction(leadIds, name);
+      if (!result.ok) {
+        toast({ message: result.error, tone: "error" });
+        return result;
+      }
+      result.data.leads.forEach(local.apply);
+      return result;
+    },
+    [local, toast],
+  );
+}
+
+/** The picker's value for "New campaign" (JustCall's campaign ids are digits). */
+const NEW_CAMPAIGN = "new";
+
 const DIALER_CLASS = "m-auto w-[min(32rem,calc(100vw-2rem))] max-w-none animate-rise rounded-panel bg-sheet p-0 text-carbon";
 
 type Choices =
@@ -55,21 +82,30 @@ type Choices =
  * The picker: the Sales Dialer campaigns this person may add to (an admin
  * every active campaign, a rep the ones JustCall assigns to them), read when
  * it opens. `onPick` runs the add; the picker closes when it resolves.
+ * With `onCreate` (the bulk bar, unit 3.24) it also offers "New campaign": a
+ * name, then "Create campaign and add" creates it in JustCall and adds the
+ * leads to it.
  */
 export function DialerCampaignPicker({
   what,
   onPick,
+  onCreate,
   onClose,
 }: {
   /** "1 lead", "4 leads", or the organization's name. */
   what: string;
   onPick: (campaignId: string) => Promise<void>;
+  onCreate?: (name: string) => Promise<void>;
   onClose: () => void;
 }) {
   const id = useId();
   const [choices, setChoices] = useState<Choices>({ state: "loading" });
   const [chosen, setChosen] = useState<string>("");
+  const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
+  const creating = chosen === NEW_CAMPAIGN;
+  const cleanName = newName.replace(/\s+/g, " ").trim();
+  const canSubmit = creating ? cleanName.length > 0 && cleanName.length <= NEW_DIALER_CAMPAIGN_NAME_MAX : chosen !== "";
 
   useEffect(() => {
     let current = true;
@@ -92,11 +128,12 @@ export function DialerCampaignPicker({
         data-dialer-picker
         onSubmit={(event) => {
           event.preventDefault();
-          if (!chosen || busy) return;
+          if (!canSubmit || busy) return;
           const form = event.currentTarget;
           setBusy(true);
           startTransition(async () => {
-            await onPick(chosen);
+            if (creating && onCreate) await onCreate(cleanName);
+            else await onPick(chosen);
             setBusy(false);
             closeDialogOf(form);
           });
@@ -122,10 +159,49 @@ export function DialerCampaignPicker({
             {noDialerCampaignsText(choices.forAdmin)}
           </p>
         ) : null}
-        {choices.state === "ready" && choices.campaigns.length > 0 ? (
+        {choices.state === "ready" && (choices.campaigns.length > 0 || onCreate) ? (
           <fieldset className="mt-4">
             <legend className="text-sm font-semibold text-copy">Campaign</legend>
             <ul className="mt-2 max-h-[50dvh] divide-y divide-ruling overflow-y-auto rounded-panel border border-ruling">
+              {onCreate ? (
+                <li data-dialer-new-campaign>
+                  <label className="flex min-h-12 cursor-pointer items-start gap-3 px-3 py-2 hover:bg-wash">
+                    <input
+                      type="radio"
+                      name={`${id}-dialer-campaign`}
+                      value={NEW_CAMPAIGN}
+                      checked={creating}
+                      onChange={() => setChosen(NEW_CAMPAIGN)}
+                      className="mt-1 size-4 shrink-0 accent-carbon"
+                    />
+                    <span className="min-w-0">
+                      <span className="block font-semibold">New campaign</span>
+                      <span className="block text-sm wrap-break-word text-copy">
+                        JustCall creates it with the name you type, then the CRM adds the selection to it.
+                      </span>
+                    </span>
+                  </label>
+                  {creating ? (
+                    <div className="px-3 pb-3">
+                      <label htmlFor={`${id}-new-campaign-name`} className="block text-sm font-semibold">
+                        Campaign name
+                      </label>
+                      <input
+                        id={`${id}-new-campaign-name`}
+                        type="text"
+                        value={newName}
+                        onChange={(event) => setNewName(event.target.value)}
+                        maxLength={NEW_DIALER_CAMPAIGN_NAME_MAX}
+                        autoComplete="off"
+                        autoFocus
+                        required
+                        data-new-campaign-name
+                        className="mt-1 block min-h-10 w-full min-w-0 rounded-chip border border-ruling bg-sheet px-3 text-[0.9375rem]"
+                      />
+                    </div>
+                  ) : null}
+                </li>
+              ) : null}
               {choices.campaigns.map((c) => (
                 <li key={c.id}>
                   <label className="flex min-h-12 cursor-pointer items-start gap-3 px-3 py-2 hover:bg-wash">
@@ -159,10 +235,10 @@ export function DialerCampaignPicker({
           </button>
           <button
             type="submit"
-            disabled={!chosen || busy}
+            disabled={!canSubmit || busy}
             className="inline-flex min-h-10 items-center rounded-chip bg-carbon px-3 text-sm font-semibold text-sheet hover:bg-focus disabled:opacity-50"
           >
-            {busy ? "Adding…" : "Add to campaign"}
+            {creating ? (busy ? "Creating…" : "Create campaign and add") : busy ? "Adding…" : "Add to campaign"}
           </button>
         </div>
       </form>
@@ -232,6 +308,8 @@ export function AddToDialerButton({ leadId, organizationName, onAdded }: { leadI
  */
 export function DialerAddPanel({ result, onClose }: { result: DialerAddResult; onClose: () => void }) {
   const skipped = result.items.filter((i) => i.outcome === "skipped");
+  // Unit 3.24: "New campaign" says what happened to the campaign above the usual counts.
+  const created = result.creation ? describeDialerCreation(result.creation, result.forAdmin ?? false) : "";
   return (
     <section aria-label="Add to Sales Dialer result" data-dialer-result className="mt-3 rounded-panel border border-ruling bg-sheet p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -246,6 +324,11 @@ export function DialerAddPanel({ result, onClose }: { result: DialerAddResult; o
           Close
         </button>
       </div>
+      {created ? (
+        <p className="mt-1 text-sm wrap-break-word" data-dialer-created={result.campaignId}>
+          {created}
+        </p>
+      ) : null}
       {result.exported ? (
         <p className="mt-1 text-sm text-copy" data-dialer-exported={result.exported}>
           {result.exported === 1 ? "1 lead wasn't in JustCall and was exported first." : `${result.exported} leads weren't in JustCall and were exported first.`}

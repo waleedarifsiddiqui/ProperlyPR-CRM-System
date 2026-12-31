@@ -930,6 +930,30 @@ export const leadDialerCampaigns = pgTable(
   ],
 );
 
+/**
+ * Unit 3.24 (migration 0040): the Sales Dialer campaigns the CRM created in
+ * JustCall ("New campaign" in Add to Sales Dialer). Written as soon as
+ * JustCall has created one, before any lead is added, so the Sales Dialer
+ * page lists it at once and keeps it when no lead could be added. Never
+ * deleted from the UI.
+ */
+export const dialerCampaignsCreated = pgTable(
+  "dialer_campaigns_created",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** JustCall's campaign id (a number there), as text. */
+    campaignId: text("campaign_id").notNull(),
+    /** The name it was created with. */
+    name: text("name").notNull(),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("dialer_campaigns_created_campaign_unique").on(table.campaignId),
+    index("dialer_campaigns_created_by_idx").on(table.createdById),
+  ],
+);
+
 /** Unit 2.17: one Sales Dialer campaign to take a number out of (`outreach_removals.request`). */
 export interface DialerRemovalRequest {
   campaignId: string;
