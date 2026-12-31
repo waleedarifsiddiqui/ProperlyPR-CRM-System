@@ -192,6 +192,15 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 215. **Merge briefs should name the done-rules file (3.15 merge):** the merge brief gave the gate but named no rules file; the worker used `docs/done/eastern-times.md`. Orchestrator note: future merge briefs name the file. No decision needed.
 216. **Stored "PKT" in old task notes (3.15 merge):** same question as 210, raised again by the merge reviewer; one answer covers both.
 217. **`pktInputValue` alias (3.15 merge):** the code keeps this deprecated alias but the documented alias list doesn't mention it. Add it to the list so the two match? Docs-only fix.
+230. **Paused leads keep their running track (3.30):** should a pause (phone matches a do-not-call lead) also end the running follow-up track and stop new tracks from starting, the way do not call does? Today its steps are held back and the track resumes once the Review item is resolved.
+231. **Do not email and an open email-only step (3.30):** when a lead is marked do not email, what should happen to an open Send info step? Today it stays open and is unlisted; if a rep completes it by hand it counts as the email being sent.
+232. **Work-tab filter still lists stopped leads (3.30):** R06's observation says the restricted lead appeared under Available, but R03-A (Run 2) counts a stopped lead among the leads labelled Available. The filter was left alone; Today's first calls excludes them. Drop stopped leads from the work tabs too?
+233. **R05-C vs R06 on Emails due (3.30):** R05-C (Run 3) expects a contact stop to appear in Emails due as a blocked row with an explanation; R06 takes stopped leads out of Emails due. Which should Run 3 follow?
+234. **Held-back count repeats (3.30):** the step-due job reports "N due steps on stopped contacts held back" on every run (every 30 s). Fine as the recorded suppression decision, or record each step once?
+235. **Paused lead's step still reads as overdue (3.30 merge):** a paused lead's Follow-up panel shows its open step as overdue with Reschedule, and list rows and board cards show its due date in red. Should a paused lead's step read as held, like a DNC lead's? (Same root as 230.)
+236. **Hiding the "Do not call" button (3.30 merge):** today it follows the do-not-call flag when the lead carries one, so it can stay visible for a moment after a click until the record reloads. Hide it whenever the status is Do not call as well, even if an admin cleared the flag?
+237. **Work-tab filter (3.30 merge):** same question as 232, raised again by the merge reviewer; one answer covers both.
+238. **CSV export and paused leads (3.30 merge):** the list export leaves out DNC leads but still includes paused ones (already so before 3.30). Leave paused leads out too?
 
 ## C. Real-world checks (staging or production)
 

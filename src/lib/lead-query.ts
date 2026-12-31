@@ -148,7 +148,8 @@ export function matchesQuery(
     | "dueDate"
     | "importBatchId"
     | "doNotCall"
-  >,
+  > &
+    Partial<Pick<LeadSummary, "outreachBlock">>,
   query: LeadQuery,
   today: string,
 ): boolean {
@@ -169,20 +170,22 @@ export function matchesQuery(
     const ok = lead.assignedRepId ? query.reps.includes(lead.assignedRepId) : query.reps.includes("unassigned");
     if (!ok) return false;
   }
+  // R06: a stopped contact (do not call, or paused) is in no due filter, whatever its status.
+  const stopped = lead.doNotCall || Boolean(lead.outreachBlock);
   switch (query.due) {
     case "overdue":
       // Like Today: closed and do-not-call leads aren't follow-ups, whatever their status.
       return Boolean(
         lead.dueDate &&
           lead.dueDate < today &&
-          !lead.doNotCall &&
+          !stopped &&
           lead.status !== "not_interested" &&
           lead.status !== "do_not_call",
       );
     case "today":
-      return lead.dueDate === today;
+      return lead.dueDate === today && !stopped;
     case "week": {
-      if (!lead.dueDate || lead.dueDate < today) return false;
+      if (!lead.dueDate || lead.dueDate < today || stopped) return false;
       const [y, m, d] = today.split("-").map(Number);
       const end = new Date(Date.UTC(y, m - 1, d + 6)).toISOString().slice(0, 10);
       return lead.dueDate <= end;

@@ -40,6 +40,76 @@ export const DNC_PROPAGATION_SOURCE = "dnc_propagation";
  */
 export type DncPropagationCause = "mark" | "phone_change";
 
+/**
+ * R06 (done rules second-walkthrough-runs.md, Run 1): the lead's contact
+ * stop, the one state the record and the slide-over show ("Contact stopped:
+ * <reason>", with who and when). The stored restriction is what counts for
+ * actions, lists and dispatch; a status edit never clears it, and only an
+ * admin can (Do Not Call page, or "Clear do not email"), with a timeline row.
+ *
+ * The app's two kinds stay as they are (R06: "preserve that; do not add the
+ * distinction"):
+ *  - `do_not_call` and `dnc_phone_review` stop every channel: no call, text,
+ *    email, JustCall export or Sales Dialer;
+ *  - `do_not_email` (unsubscribed, a "stop" reply, or marked by a person)
+ *    stops email only: the CRM won't email it or add it to a campaign, and
+ *    calls are still allowed.
+ */
+export type ContactStopKind = OutreachBlock | "do_not_email";
+
+export interface ContactStop {
+  kind: ContactStopKind;
+  /** What was typed or recorded when it was set ("Asked us not to call", "unsubscribed"); null when nothing was. */
+  reason: string | null;
+  /** Who set it: a person's name, "Import", "JustCall", "Instantly", or null when the CRM has no record of it. */
+  byName: string | null;
+  /** ISO instant it was set, or null when the CRM has no record of it. */
+  at: string | null;
+  /** An all-channel stop on a lead that is also do not email (shown as one extra line). */
+  alsoDoNotEmail: boolean;
+}
+
+/** The stop's kind for a lead, strongest first; null when nothing stops contacting it. */
+export function contactStopKind(lead: {
+  doNotCall?: boolean;
+  outreachBlock: OutreachBlock | null;
+  doNotEmail?: boolean;
+}): ContactStopKind | null {
+  if (lead.doNotCall) return "do_not_call";
+  if (lead.outreachBlock) return lead.outreachBlock;
+  if (lead.doNotEmail) return "do_not_email";
+  return null;
+}
+
+/** Whether every channel is stopped (do not call, or paused by a do-not-call phone match). */
+export function stopsEveryChannel(kind: ContactStopKind | null): kind is OutreachBlock {
+  return kind === "do_not_call" || kind === "dnc_phone_review";
+}
+
+export const CONTACT_STOP_TEXT: Record<ContactStopKind, { title: string; body: string; release: string }> = {
+  do_not_call: {
+    title: "Contact stopped: Do not call",
+    body: "The CRM won't call, text, email, export it to JustCall or add it to the Sales Dialer, whatever its status. It is out of Today, Due today, Overdue, Nurture and Emails due, and no follow-up runs.",
+    release: "A status change never clears it. Only an admin can, on the Do Not Call page, with a reason kept on the timeline.",
+  },
+  dnc_phone_review: {
+    title: "Contact stopped: phone matches a do-not-call lead",
+    body: "This phone number is also the number of a lead marked do not call. The CRM won't call, text, email, export or dial this lead, and it is out of every work list, until someone checks it and marks the Review item resolved.",
+    release: "A status change never clears it. Resolving the Review item does.",
+  },
+  do_not_email: {
+    title: "Contact stopped: Do not email",
+    body: "The CRM won't email it or add it to an email campaign, and its email steps are out of Today and Emails due. Calls are still allowed.",
+    release: "A status change never clears it. Only an admin can, with a reason kept on the timeline.",
+  },
+};
+
+/** "Marked by Sehar on Dec 31, 2026, 3:12 PM ET" without the date formatting (the screen adds it). */
+export function contactStopActor(stop: Pick<ContactStop, "kind" | "byName">): string {
+  const verb = stop.kind === "dnc_phone_review" ? "Paused" : "Marked";
+  return stop.byName ? `${verb} by ${stop.byName}` : verb;
+}
+
 export const OUTREACH_BLOCK_TEXT: Record<OutreachBlock, { title: string; body: string }> = {
   do_not_call: {
     title: "Do not call",
