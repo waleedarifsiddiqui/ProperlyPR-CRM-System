@@ -7,11 +7,12 @@ import { parseRepPhone } from "@/lib/email-templates";
 import { formatPhone } from "@/lib/phone";
 
 /**
- * Settings → "Your details" (unit 3.7a-2; done rule follow-up.md 7): the
- * phone number a follow-up email's `{rep_phone}` becomes, for every signed-in
- * person, their own only (the action changes the caller's row and nobody
- * else's). `{rep_name}` is the account's name, shown here so a rep knows what
- * their emails will say.
+ * Settings → "Your details" (unit 3.7a-2): the person's own phone number,
+ * for every signed-in person, their own only (the action changes the
+ * caller's row and nobody else's). Until unit 5.2 follow-up emails were
+ * signed with it and the account's name; since then (done rule follow-up.md
+ * 9b) every email is signed "ProperlyPR" with the company phone, and the card
+ * says so. The phone is kept on the person's record.
  */
 export function YourDetailsCard({ initial }: { initial: { name: string; phone: string | null } }) {
   const id = useId();
@@ -55,8 +56,8 @@ export function YourDetailsCard({ initial }: { initial: { name: string; phone: s
         Your details
       </h2>
       <p className="mt-1 text-[0.9375rem] leading-relaxed text-copy">
-        Follow-up emails sign off with your name, <span className="font-semibold text-carbon">{saved.name}</span>, and your phone
-        number below.
+        Your phone number, kept with your account, <span className="font-semibold text-carbon">{saved.name}</span>. Emails
+        aren&apos;t signed with it: every email from the CRM is signed ProperlyPR with the company phone an admin sets.
       </p>
       <form onSubmit={onSubmit} noValidate aria-label="Your details" className="mt-3 space-y-3">
         <div>

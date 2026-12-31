@@ -64,15 +64,19 @@ export default defineConfig({
       teardown: "mailbox-off",
     },
     { name: "mailbox-off", testMatch: /shared-mailbox\.teardown\.ts$/ },
+    // Unit 5.2: every email is signed "ProperlyPR" with one company phone, also state the
+    // whole server shares. This project sets it (tests/e2e/helpers/company-phone.ts) before
+    // any phone or desktop test runs; no test changes it after.
+    { name: "company", testMatch: /company-phone\.setup\.ts$/, dependencies: ["seed"] },
     {
       name: "phone",
       use: { ...devices["Pixel 7"] },
-      dependencies: ["mailbox"],
+      dependencies: ["mailbox", "company"],
     },
     {
       name: "desktop",
       use: { ...devices["Desktop Chrome"], viewport: { width: 1366, height: 900 } },
-      dependencies: ["mailbox"],
+      dependencies: ["mailbox", "company"],
     },
   ],
   webServer: {

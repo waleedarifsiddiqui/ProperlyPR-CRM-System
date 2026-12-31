@@ -726,6 +726,60 @@ describe("migrations on a fresh PGlite database", () => {
     }
   });
 
+  it("0037 (unit 5.2) signs the shipped templates ProperlyPR with {company_phone}, keeps an admin's words, and adds the company phone row", async () => {
+    const journal = JSON.parse(readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const tags = journal.entries.map((e) => e.tag);
+    expect(tags.at(-1)).toBe("0037_company_phone");
+    const run = async (client: PGlite, tag: string) => {
+      const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
+      for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
+    };
+    const { DEFAULT_FOLLOW_UP_TEMPLATES } = await import("@/lib/email-templates");
+    const client = new PGlite();
+    const ADMIN = "00000000-0000-4000-8000-0000000000b7";
+    try {
+      for (const tag of tags.slice(0, tags.indexOf("0037_company_phone"))) await run(client, tag);
+      // Before 0037: the ten shipped texts are signed by the rep. An admin changed one, keeping the rep's placeholders.
+      const before = await client.query<{ key: string; body: string }>(`select key, body from email_templates order by key`);
+      expect(before.rows).toHaveLength(10);
+      for (const row of before.rows) expect(row.body, row.key).toContain("{rep_name}");
+      await client.exec(`
+        insert into users (id, email, role, status) values ('${ADMIN}', 'admin37@properlypr.com', 'admin', 'approved');
+        update email_templates set subject = 'From {rep_name}', body = E'Hi {first_name}, call me on {rep_phone}.\\n\\nThanks,\\n{rep_name}\\nProperlyPR', updated_by_id = '${ADMIN}'
+          where key = 'follow_up.nurture.60';
+      `);
+      await run(client, "0037_company_phone");
+      const after = await client.query<{ key: string; subject: string; body: string; updated_by_id: string | null }>(
+        `select key, subject, body, updated_by_id from email_templates order by key`,
+      );
+      for (const row of after.rows) {
+        expect(`${row.subject}\n${row.body}`, row.key).not.toMatch(/\{rep_(name|phone)\}/);
+        if (row.key === "follow_up.nurture.60") continue;
+        // Untouched by anyone: exactly the new shipped text.
+        const key = row.key as keyof typeof DEFAULT_FOLLOW_UP_TEMPLATES;
+        expect({ subject: row.subject, body: row.body }, key).toEqual(DEFAULT_FOLLOW_UP_TEMPLATES[key]);
+        expect(row.updated_by_id).toBeNull();
+      }
+      // The admin's text keeps their words; the rep's name under it goes, the rep's phone becomes the company phone.
+      expect(after.rows.find((r) => r.key === "follow_up.nurture.60")).toMatchObject({
+        subject: "From ProperlyPR",
+        body: "Hi {first_name}, call me on {company_phone}.\n\nThanks,\nProperlyPR",
+        updated_by_id: ADMIN,
+      });
+      // The company phone: one row at most, 10 digits or none; removing its editor keeps it.
+      await client.exec(`insert into company_settings (id, phone, updated_by_id) values ('default', '2125550199', '${ADMIN}')`);
+      await expect(client.exec(`insert into company_settings (id) values ('other')`)).rejects.toThrow();
+      await expect(client.exec(`update company_settings set phone = '555'`)).rejects.toThrow();
+      await client.exec(`update company_settings set phone = null`);
+      await client.exec(`delete from users where id = '${ADMIN}'`);
+      expect((await client.query(`select id, phone, updated_by_id from company_settings`)).rows).toEqual([{ id: "default", phone: null, updated_by_id: null }]);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("rejects a role or status outside the allowed values", async () => {
     await expect(
       db().execute(sql`insert into users (email, role) values ('x1@properlypr.com', 'owner')`),

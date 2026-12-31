@@ -26,7 +26,10 @@ import type { Tx } from "./leads";
  *   Settings → "Follow-up email templates", admins only (`requireAdmin`
  *   first, so a rep calling the actions directly is refused).
  * - `getMyDetails`, `saveMyPhone`: Settings → "Your details", every signed-in
- *   person, their own row only. `{rep_phone}` is filled from it.
+ *   person, their own row only. Since unit 5.2 (done rule follow-up.md 9b) no
+ *   email uses it: emails are signed "ProperlyPR" with the company phone
+ *   (src/server/company-settings.ts). The phone is kept for the person's own
+ *   record.
  */
 
 type Reader = Database | Tx;
@@ -112,13 +115,13 @@ export async function resetFollowUpTemplate(key: unknown): Promise<TemplateView>
 // --- Your details --------------------------------------------------------------------
 
 export interface MyDetails {
-  /** What `{rep_name}` becomes: the account's name, else the address's local part. */
+  /** The account's name, else the address's local part. */
   name: string;
   /** 10 digits, or null. */
   phone: string | null;
 }
 
-/** The person's phone (and name) as templates use them. */
+/** The person's name and saved phone (Settings → Your details; no email uses them since unit 5.2). */
 export async function loadRepDetails(reader: Reader, userId: string): Promise<{ name: string | null; phone: string | null } | null> {
   const [row] = await reader.select({ name: users.name, email: users.email, phone: users.phone }).from(users).where(eq(users.id, userId)).limit(1);
   return row ? { name: displayName(row), phone: row.phone } : null;

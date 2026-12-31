@@ -185,8 +185,9 @@ test("Missed meeting starts its five steps; Email from template on “Email new 
   await expect(message).toHaveValue(/^Hi Test,/);
   await expect(message).toHaveValue(new RegExp(lead.name));
   await expect(message).toHaveValue(/Sorry we missed each other for our meeting\./);
-  // This rep saved no phone: {rep_phone} stays in the text and is named.
-  await expect(compose.locator("[data-email-placeholders]")).toContainText("{rep_phone}");
+  // Unit 5.2: signed ProperlyPR with the company phone (company-phone.setup.ts), so nothing is left to replace.
+  await expect(message).toHaveValue(/\nProperlyPR\n\(609\) 555-0142$/);
+  await expect(compose.locator("[data-email-placeholders]")).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
 
   await compose.getByRole("button", { name: /^Close the / }).click();

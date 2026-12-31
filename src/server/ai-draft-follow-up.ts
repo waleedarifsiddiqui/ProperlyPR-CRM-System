@@ -11,7 +11,6 @@ import {
   organizations,
   receivedEmails,
   tasks,
-  users,
   type AiDraftSources,
   type CallTranscriptLine,
 } from "@/db/schema";
@@ -36,8 +35,10 @@ import {
   followUpSendDate,
   isDraftFailure,
   isFollowUpDraftKey,
+  isSignedByRep,
   newerDraftFailedNote,
   NOT_CONFIGURED_NOTE,
+  OUTDATED_DRAFT_NOTE,
   scheduledNote,
   type DraftFailure,
   type FollowUpDraftInput,
@@ -67,7 +68,7 @@ import {
   type AiDraftRunResult,
   type DraftRequest,
 } from "./ai-draft";
-import { loadRepDetails } from "./email-templates";
+import { loadCompanyPhone } from "./company-settings";
 import type { Tx } from "./leads";
 
 /**
@@ -97,6 +98,10 @@ import type { Tx } from "./leads";
  * shows the newest ready one. Sent emails alone never start a draft or a new
  * one, and nothing is drafted for a lead with no transcript (the step says
  * so and the template is used).
+ *
+ * **Signed as ProperlyPR** (unit 5.2, done rule follow-up.md 9b): the
+ * prompt carries the company phone from Settings, never the rep's name or
+ * phone; `ai_email_drafts.signed_as_id` is left null on new rows.
  *
  * **Privacy and failures** are unit 3.7b's: a lead that may not be emailed
  * sends nothing; a refusal or a cut-off answer falls back to the template with
@@ -237,7 +242,8 @@ export async function loadFollowUpStepAiDraft(
     .where(and(eq(aiEmailDrafts.taskId, step.taskId), eq(aiEmailDrafts.leadId, step.leadId), isNull(aiEmailDrafts.callId)))
     .orderBy(desc(aiEmailDrafts.generation));
   const latest = rows[0] ?? null;
-  const ready = rows.find(isReady);
+  // Unit 5.2 (follow-up.md rule 9b): a draft signed with the rep's name, made before, isn't offered.
+  const ready = rows.filter(isReady).find((row) => !isSignedByRep(row));
   if (ready) {
     const sources = ready.sources ?? null;
     const newer = latest !== ready ? latest : null;
@@ -267,6 +273,8 @@ export async function loadFollowUpStepAiDraft(
   if (!(await mayEmail(reader, step.leadId)).ok) return { state: "blocked", note: FOLLOW_UP_BLOCKED_NOTE };
   if (latest) {
     if (latest.status === "drafting" && !isStaleClaim(latest, now)) return { state: "drafting", note: FOLLOW_UP_DRAFTING_NOTE };
+    // Ready but not offered above: made before unit 5.2, signed with the rep's name.
+    if (isReady(latest)) return { state: "outdated", note: OUTDATED_DRAFT_NOTE };
     const failure: DraftFailure = latest.status === "drafting" ? "interrupted" : isDraftFailure(latest.failure) ? latest.failure : "error";
     return { state: "failed", note: failedNote(failure, willRetry(latest, now), FOLLOW_UP_DRAFT_FROM) };
   }
@@ -411,13 +419,6 @@ async function followUpCandidates(db: Database, now: Date) {
     .limit(MAX_CANDIDATES);
 }
 
-/** The step's owner signs it (the rep who will send it), when they are an approved user; else "the ProperlyPR team". */
-async function stepSigner(db: Database, ownerId: string | null): Promise<string | null> {
-  if (!ownerId) return null;
-  const [owner] = await db.select({ id: users.id, status: users.status }).from(users).where(eq(users.id, ownerId)).limit(1);
-  return owner?.status === "approved" ? owner.id : null;
-}
-
 /** Up to when the job has looked at the lead for this row (so an unrelated change isn't looked at again). */
 async function markChecked(db: Database, row: Pick<DraftRow, "id" | "updatedAt">, at: Date) {
   // `updated_at` is written back as it was (the column's $onUpdate would set it to now): it times a retry.
@@ -480,15 +481,15 @@ export async function runFollowUpDrafts(deps: Deps): Promise<FollowUpDraftRunRes
       result.blocked++;
       continue;
     }
-    const signedAsId = await stepSigner(db, step.ownerId);
     const sources = sourcesOf(history);
     const claimed =
       plan.kind === "new"
-        ? await claimNew(db, { taskId: step.taskId, leadId: step.leadId, key, generation: plan.generation }, sources, signedAsId, at)
-        : await claimRetry(db, plan.row, sources, signedAsId, at);
+        ? await claimNew(db, { taskId: step.taskId, leadId: step.leadId, key, generation: plan.generation }, sources, at)
+        : await claimRetry(db, plan.row, sources, at);
     if (!claimed) continue;
 
-    const rep = signedAsId ? await loadRepDetails(db, signedAsId) : null;
+    // Unit 5.2 (done rule follow-up.md 9b): signed "ProperlyPR" with the company phone, never the rep.
+    const companyPhone = await loadCompanyPhone(db);
     const request = followUpDraftRequest({
       key,
       variant: step.variant,
@@ -496,8 +497,7 @@ export async function runFollowUpDrafts(deps: Deps): Promise<FollowUpDraftRunRes
       sendDate: followUpSendDate(step.dueAt, at),
       organizationName: allowed.lead.organizationName,
       contactFirstName: firstName(allowed.lead.personName),
-      repName: rep?.name ?? null,
-      repPhone: rep?.phone ? formatPhone(rep.phone) : null,
+      companyPhone: companyPhone ? formatPhone(companyPhone) : null,
       calls: history.calls.map((c) => ({
         startedAt: c.startedAt?.toISOString() ?? null,
         transcript: c.transcript.map((line) => ({ speaker: line.speaker, text: line.text })),
@@ -525,7 +525,6 @@ async function claimNew(
   db: Database,
   step: { taskId: string; leadId: string; key: FollowUpDraftKey; generation: number },
   sources: AiDraftSources,
-  signedAsId: string | null,
   at: Date,
 ): Promise<{ id: string; token: string } | null> {
   const token = randomUUID();
@@ -540,7 +539,6 @@ async function claimNew(
       sources,
       sourcesCheckedAt: at,
       status: "drafting",
-      signedAsId,
       model: AI_DRAFT_MODEL,
       attempts: 1,
       claimToken: token,
@@ -553,7 +551,7 @@ async function claimNew(
 }
 
 /** Takes a row again (a failure Anthropic caused, after its back-off, or a dead run's claim), with the material as it is now. */
-async function claimRetry(db: Database, row: DraftRow, sources: AiDraftSources, signedAsId: string | null, at: Date): Promise<{ id: string; token: string } | null> {
+async function claimRetry(db: Database, row: DraftRow, sources: AiDraftSources, at: Date): Promise<{ id: string; token: string } | null> {
   const token = randomUUID();
   const retryBefore = new Date(at.getTime() - RETRY_AFTER_MS);
   const staleBefore = new Date(at.getTime() - STALE_CLAIM_MS);
@@ -564,7 +562,6 @@ async function claimRetry(db: Database, row: DraftRow, sources: AiDraftSources, 
       status: "drafting",
       sources,
       sourcesCheckedAt: at,
-      signedAsId,
       attempts: sql`${aiEmailDrafts.attempts} + 1`,
       claimToken: token,
       claimedAt: at,

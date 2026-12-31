@@ -469,7 +469,7 @@ The lead record and the slide-over get a **Follow-up** section showing the runni
 
 **1. Migration.** `drizzle/0029_follow_up_templates.sql`: one new table, `email_templates` (unique `key`, check constraints on key, subject and body, foreign key `updated_by_id` to `users` `ON DELETE SET NULL`), filled with the five default follow-up templates by the migration (`ON CONFLICT ("key") DO NOTHING`, so running it again changes nothing and never overwrites an admin's edit); and one nullable column, `users.phone`, with a check (null or 10 digits). Nothing existing is rewritten: safe in Railway's pre-deploy step. Rolling back the app leaves the table and column unused.
 
-**2. After deploy.** Ask each rep to open **Settings → Your details** and save the phone number leads should call them back on: it is what `{rep_phone}` becomes in follow-up emails. Until they do, the email shows `{rep_phone}` and Send asks them to replace it.
+**2. After deploy.** Ask each rep to open **Settings → Your details** and save the phone number leads should call them back on: it is what `{rep_phone}` becomes in follow-up emails. Until they do, the email shows `{rep_phone}` and Send asks them to replace it. (Replaced by unit 5.2: emails are signed ProperlyPR with the company phone an admin sets on Settings → Company phone; see "Draft with AI, and emails signed ProperlyPR" below.)
 
 **3. Check it on localhost or staging** (release flow above):
 
@@ -496,7 +496,7 @@ When a call ends with **Email requested** and JustCall's transcript of that call
 1. As an admin, Settings → **Scheduled jobs**: "Draft follow-up emails from call transcripts" is listed. Without the key its summary says it's off.
 2. As a rep, call a test lead you own through JustCall, talk for a minute (ask for "the case studies by Friday"), and set the disposition "ProperlyPR Sales: Email Requested". On the lead, the Follow-up section's step "Send the email within 15 min" says JustCall hasn't sent the transcript yet.
 3. When JustCall's AI report arrives (the call's transcript shows on the lead's Calls panel), within a minute the step shows the **AI draft** chip, "Drafted from the call on … ET: check every word before sending.", and its button reads **Email from AI draft** (no reload needed).
-4. Press it: the subject and message are Claude's draft, mentioning what was said, signed with your name (and phone, if saved under Settings → Your details). **Use the template instead** puts the template back; **Use the AI draft again** returns. After editing, switching asks first.
+4. Press it: the subject and message are Claude's draft, mentioning what was said, signed with your name (and phone, if saved under Settings → Your details); since unit 5.2, signed "ProperlyPR" with the company phone instead. **Use the template instead** puts the template back; **Use the AI draft again** returns. After editing, switching asks first.
 5. Edit a word and **Send**: the toast ends "Step done: Email requested: Send the email within 15 min."; the email arrives from ProperlyPR <hunza.k@properlypr.com> as edited.
 6. Log **Email requested** in the CRM on a lead with no JustCall call: the step says no call was found and the email starts from the template.
 
@@ -569,6 +569,27 @@ The sidebar's **Sales inbox** is now a page: every reply that unit 5.4 put on a 
 5. As another rep, the first rep's lead's email isn't listed. Write from an address no lead has: it is on Review for admins and in nobody's inbox.
 6. **Emails due:** on a test lead of the rep, log **Email requested** with a note; the tab lists "Email requested: Send the email within 15 min"; **Email from template** opens it filled in; send it and the step leaves the list. As an admin the tab lists everyone's, with "For <rep>" and a Rep filter.
 7. On your phone: the list, an open email (with "Back to the inbox") and Emails due fit the screen with no sideways scrolling.
+
+### Draft with AI, and emails signed ProperlyPR (unit 5.2)
+
+Every compose panel for an email to a lead (the record, the slide-over, a step, Emails due, a Reply in the Sales inbox, the dock once a lead is picked) has **Draft with AI**: the rep types what the email is for in one line, or nothing, and the CRM asks Claude for the subject and message from that lead's calls, emails, replies and call outcomes. The draft replaces what was in the panel (**Undo** puts it back); nothing is sent until the rep presses Send, and nothing is stored. Every email the CRM drafts or fills in (these drafts, the follow-up steps' AI drafts and the templates) is now signed **ProperlyPR** with the company phone, never with the rep's name or phone. Emails still go from ProperlyPR <hunza.k@properlypr.com>. No new variable: it uses `ANTHROPIC_API_KEY` from unit 3.7b.
+
+**1. Migration.** `drizzle/0037_company_phone.sql`: one new table, `company_settings` (one row: the company phone, who changed it, when). Then the follow-up templates: every template still holding the text it shipped with is replaced by the new ProperlyPR-signed text; a template an admin edited keeps its words, with `{rep_name}` replaced by "ProperlyPR" and `{rep_phone}` by `{company_phone}`. Nothing else changes; safe in Railway's pre-deploy step. Rolling back the app after it leaves the templates signed ProperlyPR with a `{company_phone}` placeholder the old app doesn't know, so step emails would show it unfilled: put the templates back by hand on Settings if you roll back.
+
+**2. Set the company phone (an admin, once, right after the release).** Settings → **Company phone**: type the number every email should end with and press **Save company phone**; the card shows how emails end. Until it is set, emails end "ProperlyPR" alone. A template an admin had edited that called the rep's phone in a sentence ("call me on {company_phone}") can't be sent from a step until the phone is set or the sentence is edited: Settings → Follow-up email templates, read each template once after the release.
+
+**3. Check it on staging** (needs the real `ANTHROPIC_API_KEY` set on staging):
+
+1. As an admin, Settings → **Company phone**: save a number. The preview reads "Best, ProperlyPR" and the number. As a rep, Settings has no Company phone card, and Your details says the rep's own phone isn't used to sign emails.
+2. As a rep, open a test lead of yours that has a call, an email or a reply on record, press **Email**, then **Draft with AI**. Type "send our pricing and two examples" and press **Draft**: "Drafting…" shows for a few seconds, then the subject and message are filled in, with the **AI draft** note "Drafted from what you asked for and …: check every word before sending." Read it: it should use only what is on the lead, say "we", and end "ProperlyPR" and the company phone, with no rep name.
+3. Press **Undo**: your earlier text is back. Press **Draft with AI** again with the line empty: the natural next email. Edit a word and **Send**: it arrives from ProperlyPR <hunza.k@properlypr.com> as edited.
+4. In the Sales inbox, open a reply on a test lead and press **Reply**, then **Draft with AI**: the draft answers that email and the subject stays "Re: …".
+5. Open the dock's Email pill, pick a test lead in To, **Draft with AI**: a draft for that lead.
+6. On a do-not-email test lead there is no Email button, so no Draft with AI. Leads that can't be emailed are refused by the server before anything goes to Anthropic (covered by the automated tests).
+7. From an Email requested step, **Email from template** (on a lead with no call): the template ends "ProperlyPR" and the company phone.
+8. On your phone: the compose panel with the instruction line, the draft and its note, and the Company phone card, fit the screen with no sideways scrolling.
+
+**What the lines mean.** "AI drafting isn't set up on this server (ANTHROPIC_API_KEY isn't set)": set the key (unit 3.7b, step 1). "The CRM couldn't draft this email (…)": Anthropic refused or timed out; the rep's text is unchanged; try again or write it. "You asked for 20 drafts in the last 10 minutes. Try again in … min.": the per-person limit; wait the minutes it says.
 
 ## Known limits
 

@@ -10,7 +10,10 @@ import { formatPkt } from "@/lib/tasks";
 /**
  * Settings → "Follow-up email templates" (unit 3.7a-2; done rule
  * follow-up.md 7: "a template for that step, editable by admins on
- * Settings"). Admins only: the page decides, and the actions check again.
+ * Settings"; 9a: "Templates remain as the fallback and stay editable by
+ * admins"). Admins only: the page decides, and the actions check again.
+ * Unit 5.2 adds no templates and no snippets (inbox-templates.md 6); these
+ * stay as the AI drafts' fallback.
  *
  * One row per template, folded: its name, which follow-up steps use it, and
  * whether it is the default or who changed it. Unfolded: the subject and the
@@ -26,8 +29,10 @@ export function FollowUpTemplatesCard({ initial }: { initial: TemplateView[] }) 
         Follow-up email templates
       </h2>
       <p className="mt-1 max-w-[70ch] text-[0.9375rem] leading-relaxed text-copy">
-        What a follow-up step&apos;s email starts as when a rep presses &ldquo;Email from template&rdquo;. The rep reads and edits
-        it before sending; the CRM never sends one by itself. Placeholders are filled from the lead and the rep writing.
+        What a follow-up step&apos;s email starts as when the AI hasn&apos;t drafted it (AI drafting isn&apos;t set up, there was
+        nothing to draft from, or the draft failed), or when the rep picks the template. The rep reads and edits it before
+        sending; the CRM never sends one by itself. Placeholders are filled from the lead and the company phone; emails are
+        signed ProperlyPR, never with the rep&apos;s name.
       </p>
       <ul className="mt-3 divide-y divide-ruling border-y border-ruling">
         {initial.map((template) => (

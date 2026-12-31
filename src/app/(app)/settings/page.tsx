@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { CompanyPhoneCard } from "@/components/settings/company-phone";
 import { FollowUpTemplatesCard } from "@/components/settings/follow-up-templates";
 import { FollowUpTimesCard } from "@/components/settings/follow-up-times";
 import { SharedMailboxCard } from "@/components/settings/gmail-connection";
@@ -12,6 +13,7 @@ import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { ROLE_LABEL } from "@/lib/user-types";
 import { requireUser } from "@/server/auth";
+import { getCompanyPhone } from "@/server/company-settings";
 import { getMyDetails, listFollowUpTemplates } from "@/server/email-templates";
 import { getFollowUpTimes } from "@/server/follow-up";
 import { getSharedMailbox } from "@/server/gmail-connect";
@@ -41,7 +43,7 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes] = await Promise.all([
+  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone] = await Promise.all([
     admin ? getPendingUserCount() : Promise.resolve(null),
     getSharedMailbox(),
     admin ? listScheduledJobs() : Promise.resolve(null),
@@ -49,6 +51,7 @@ async function SettingsIndex() {
     admin ? listFollowUpTemplates() : Promise.resolve(null),
     getMyDetails(),
     admin ? getDigestMinutes() : Promise.resolve(null),
+    admin ? getCompanyPhone() : Promise.resolve(null),
   ]);
 
   return (
@@ -154,7 +157,10 @@ async function SettingsIndex() {
       {/* Unit 3.2b: when the admin digest of overdue follow-ups goes (admins). */}
       {digestMinutes !== null ? <NotificationDigestCard initial={digestMinutes} /> : null}
 
-      {/* Unit 3.7a-2: what {rep_name} and {rep_phone} become in follow-up emails (everyone, own row). */}
+      {/* Unit 5.2: the one shared number every email is signed with, "ProperlyPR" and it (admins). */}
+      {companyPhone ? <CompanyPhoneCard initial={companyPhone} /> : null}
+
+      {/* Unit 3.7a-2: the person's own phone (everyone, own row); since unit 5.2 no email uses it. */}
       <YourDetailsCard initial={details} />
 
       {/* Unit 3.7a-2: the follow-up email templates, subject and body per step (admins). */}

@@ -312,8 +312,8 @@ test("Emails due for a rep: the step opens the compose panel with its template, 
   await expect(compose.locator("[data-email-complete-step]")).toBeChecked();
   const message = compose.getByLabel("Message");
   await expect(message).toHaveValue(/^Hi Test,/);
-  // This rep saved no phone: the placeholder must be filled before Send.
-  await message.fill((await message.inputValue()).replaceAll("{rep_phone}", "(609) 555-0142"));
+  // Unit 5.2: signed ProperlyPR with the company phone (company-phone.setup.ts), so nothing is left to fill.
+  await expect(message).toHaveValue(/\nProperlyPR\n\(609\) 555-0142$/);
   await expect(compose.locator("[data-email-placeholders]")).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
   await tap(compose.getByRole("button", { name: "Send", exact: true }));

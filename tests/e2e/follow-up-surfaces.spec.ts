@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { expectNoHorizontalOverflow, signInAs, signInAsAdmin } from "./helpers/auth";
+import { COMPANY_PHONE } from "./helpers/company-phone";
 import { fakeGoogleState, SHARED_EMAIL } from "./helpers/shared-mailbox";
 
 /**
@@ -20,6 +21,10 @@ import { fakeGoogleState, SHARED_EMAIL } from "./helpers/shared-mailbox";
  * - Settings: an admin edits a template (placeholders beside the editor) and
  *   puts back the default; a rep has no template editor, and saves their own
  *   phone under Your details.
+ *
+ * Unit 5.2 (follow-up.md rule 9b): every template is signed "ProperlyPR"
+ * with the company phone (set once by company-phone.setup.ts), never with
+ * the rep's name or the phone under Your details.
  */
 
 type Fixture = { leadId: string; organizationId: string; name: string };
@@ -129,13 +134,17 @@ test("the record and slide-over show the follow-up; Email from template on its p
   await expect(subject).not.toHaveValue("");
   await expect(message).toHaveValue(/^Hi Test,/);
   await expect(message).toHaveValue(new RegExp(lead.name));
-  // This rep saved no phone, so {rep_phone} stays in the text and Send refuses it.
-  await expect(compose.locator("[data-email-placeholders]")).toContainText("{rep_phone}");
+  // Unit 5.2: signed ProperlyPR with the company phone, so nothing is left to replace.
+  await expect(message).toHaveValue(new RegExp(`\\nProperlyPR\\n\\(609\\) 555-0142$`));
+  await expect(compose.locator("[data-email-placeholders]")).toHaveCount(0);
+  // A placeholder the CRM can't fill (no meeting here) is named, and Send refuses it until it is replaced.
+  const template = await message.inputValue();
+  await message.fill(template.replace("\n\nBest,", "\n\nThe link: {meeting_link}\n\nBest,"));
+  await expect(compose.locator("[data-email-placeholders]")).toContainText("{meeting_link}");
   await expectNoHorizontalOverflow(page);
   await tap(compose.getByRole("button", { name: "Send", exact: true }));
-  await expect(compose).toContainText("Replace {rep_phone} before sending");
-  const filled = (await message.inputValue()).replaceAll("{rep_phone}", "(609) 555-0142");
-  await message.fill(filled);
+  await expect(compose).toContainText("Replace {meeting_link} before sending");
+  await message.fill((await message.inputValue()).replace("{meeting_link}", "https://meet.example.org/abc"));
   await expect(compose.locator("[data-email-placeholders]")).toHaveCount(0);
   const sentSubject = await subject.inputValue();
   await tap(compose.getByRole("button", { name: "Send", exact: true }));
@@ -146,7 +155,8 @@ test("the record and slide-over show the follow-up; Email from template on its p
   const sent = state.sent.filter((m) => m.to.includes(address));
   expect(sent).toHaveLength(1);
   expect(sent[0]).toMatchObject({ account: SHARED_EMAIL, subject: sentSubject });
-  expect(sent[0].body).toContain("(609) 555-0142");
+  expect(sent[0].body).toContain("https://meet.example.org/abc");
+  expect(sent[0].body).toContain(`ProperlyPR\n${COMPANY_PHONE}`);
 
   // The step is done and the next one is due, on the panel and in Tasks.
   await expect(steps.locator('[data-follow-up-step="done"] [data-follow-up-step-name]')).toHaveText("Send the email within 15 min");
@@ -186,7 +196,7 @@ test("Email from template on Today, in the bell and in the record's Tasks; Use i
   test.setTimeout(150_000);
   const { lead, address } = await repOnRecord(page, testInfo, "entry");
 
-  // Your details: the rep's own phone, so the template has nothing left to replace.
+  // Your details: the rep's own phone is still saved there, but (unit 5.2) emails aren't signed with it.
   await page.goto("/settings");
   const details = page.locator("[data-your-details]");
   await expect(page.locator("[data-follow-up-templates]")).toHaveCount(0);
@@ -210,7 +220,8 @@ test("Email from template on Today, in the bell and in the record's Tasks; Use i
   await expect(offer).toContainText(FIRST_STEP);
   await offer.getByRole("button", { name: "Use its template" }).click();
   await expect(composer(page).locator("[data-email-step-title]")).toHaveText(FIRST_STEP);
-  await expect(composer(page).getByLabel("Message")).toHaveValue(/\(609\) 555-0177/);
+  await expect(composer(page).getByLabel("Message")).toHaveValue(/\nProperlyPR\n\(609\) 555-0142$/);
+  await expect(composer(page).getByLabel("Message")).not.toHaveValue(/555-0177/);
   await expect(composer(page).locator("[data-email-placeholders]")).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
   await composer(page).getByRole("button", { name: /^Close the / }).click();
@@ -268,9 +279,13 @@ test("Settings: an admin edits a follow-up template beside its placeholders and 
   const form = template.getByRole("form");
   await expect(form).toHaveAccessibleName(/^Template: /);
   const placeholders = template.locator("[data-template-placeholders]");
-  for (const token of ["{first_name}", "{organization}", "{rep_name}", "{rep_phone}", "{agreed_time}"]) {
+  for (const token of ["{first_name}", "{organization}", "{company_phone}", "{agreed_time}"]) {
     await expect(placeholders).toContainText(token);
   }
+  // Unit 5.2: signed ProperlyPR, never the rep; the rep's placeholders are gone.
+  await expect(placeholders).not.toContainText("{rep_name}");
+  await expect(placeholders).not.toContainText("{rep_phone}");
+  await expect(form.getByLabel("Message")).toHaveValue(/\nProperlyPR\n\{company_phone\}$/);
   await expectNoHorizontalOverflow(page);
 
   const subject = form.getByLabel("Subject");
@@ -285,6 +300,10 @@ test("Settings: an admin edits a follow-up template beside its placeholders and 
   await subject.fill("Hello {frist_name}");
   await form.getByRole("button", { name: "Save template" }).click();
   await expect(form).toContainText("{frist_name} isn't a placeholder the CRM knows");
+  // The rep's old placeholders are refused, and why.
+  await subject.fill("A note from {rep_name}");
+  await form.getByRole("button", { name: "Save template" }).click();
+  await expect(form).toContainText("{rep_name} is no longer used: emails are signed ProperlyPR with {company_phone}");
   await form.getByRole("button", { name: "Undo changes" }).click();
   await expect(subject).toHaveValue(edited);
 

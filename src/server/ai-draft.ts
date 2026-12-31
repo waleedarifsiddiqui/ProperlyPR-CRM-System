@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import Anthropic, { APIConnectionError, APIConnectionTimeoutError, APIError } from "@anthropic-ai/sdk";
 import { and, desc, eq, gte, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
-import { aiEmailDrafts, calls, leads, leadTracks, organizations, tasks, users } from "@/db/schema";
+import { aiEmailDrafts, calls, leads, leadTracks, organizations, tasks } from "@/db/schema";
 import {
   AI_DRAFT_MAX_TOKENS,
   AI_DRAFT_MODEL,
@@ -13,8 +13,10 @@ import {
   draftUserMessage,
   failedNote,
   isDraftFailure,
+  isSignedByRep,
   NO_CALL_NOTE,
   NOT_CONFIGURED_NOTE,
+  OUTDATED_DRAFT_NOTE,
   parseDraftAnswer,
   readyNote,
   RETRYABLE_FAILURES,
@@ -25,7 +27,7 @@ import {
 } from "@/lib/ai-draft";
 import { firstName } from "@/lib/email-templates";
 import { formatPhone } from "@/lib/phone";
-import { loadRepDetails } from "./email-templates";
+import { loadCompanyPhone } from "./company-settings";
 import { DoNotCallError, DoNotEmailError, NotFoundError } from "./errors";
 import type { Tx } from "./leads";
 import { assertAddressNotUnsubscribed, assertEmailAllowed } from "./outreach";
@@ -61,7 +63,8 @@ import { areTestRoutesEnabled } from "./test-routes";
  *
  * **What leaves the CRM** (only to Anthropic, only for the draft): the
  * transcript, the call's date, the organization's name, the contact's first
- * name, and the rep's name and saved phone (`draftUserMessage`). A lead that
+ * name, and the company phone the email is signed with (`draftUserMessage`;
+ * unit 5.2, done rule follow-up.md 9b: signed "ProperlyPR", never the rep). A lead that
  * may not be emailed (do not call, outreach paused, do not email, Email
  * allowed No, an unsubscribed address, no working email, Trash) sends
  * nothing: it is skipped until that changes. Failures are logged without the
@@ -111,9 +114,15 @@ export const AI_DRAFT_TEMPLATE_KEY = "follow_up.email_requested.first";
 
 // --- The Claude client ---------------------------------------------------------------------
 
+/** Per-request limits (unit 5.2: a draft asked for in the compose panel waits once, for less). */
+export interface AiDraftRequestOptions {
+  timeout?: number;
+  maxRetries?: number;
+}
+
 /** What the CRM asks of the Claude API: one non-streaming Messages request. */
 export interface AiDraftClient {
-  createMessage(params: Anthropic.MessageCreateParamsNonStreaming): Promise<DraftAnswer & { model?: string }>;
+  createMessage(params: Anthropic.MessageCreateParamsNonStreaming, options?: AiDraftRequestOptions): Promise<DraftAnswer & { model?: string }>;
 }
 
 type Env = Partial<Record<string, string | undefined>>;
@@ -129,7 +138,7 @@ export function aiDraftClientFromEnv(env: Env = process.env): AiDraftClient | nu
   const apiKey = env.ANTHROPIC_API_KEY?.trim();
   if (!apiKey) return null;
   const anthropic = new Anthropic({ apiKey, baseURL: aiDraftBaseUrl(env), timeout: AI_DRAFT_TIMEOUT_MS, maxRetries: AI_DRAFT_MAX_RETRIES });
-  return { createMessage: (params) => anthropic.messages.create(params) };
+  return { createMessage: (params, options) => anthropic.messages.create(params, options) };
 }
 
 /** Where the client sends requests: Anthropic's API, or the e2e fake only where the test routes are on. */
@@ -278,10 +287,12 @@ export async function loadStepAiDraft(
     .where(and(eq(aiEmailDrafts.taskId, step.taskId), eq(aiEmailDrafts.leadId, step.leadId)))
     .orderBy(desc(aiEmailDrafts.updatedAt))
     .limit(1);
-  if (row && isReady(row.draft)) return readyView(row.draft, row.callStartedAt);
+  if (row && isReady(row.draft) && !isSignedByRep(row.draft)) return readyView(row.draft, row.callStartedAt);
   if (!configured) return { state: "not_configured", note: NOT_CONFIGURED_NOTE };
   // A lead the CRM may not email gets no draft (the job skips it), so the step mustn't promise one.
   if (!(await mayEmail(reader, step.leadId)).ok) return { state: "blocked", note: BLOCKED_NOTE };
+  // Unit 5.2 (follow-up.md rule 9b): a draft signed with the rep's name, made before, isn't offered.
+  if (row && isReady(row.draft)) return OUTDATED;
   if (row) return unsettledView(row.draft, now);
   const [task] = await reader
     .select({ createdAt: tasks.createdAt, trackStartedAt: leadTracks.lastAttemptAt })
@@ -300,10 +311,15 @@ export async function loadStepAiDraft(
     .innerJoin(calls, eq(aiEmailDrafts.callId, calls.id))
     .where(and(eq(aiEmailDrafts.callId, call.id), eq(aiEmailDrafts.leadId, step.leadId)))
     .limit(1);
-  if (fromCall) return isReady(fromCall.draft) ? readyView(fromCall.draft, fromCall.callStartedAt) : unsettledView(fromCall.draft, now);
+  if (fromCall) {
+    if (!isReady(fromCall.draft)) return unsettledView(fromCall.draft, now);
+    return isSignedByRep(fromCall.draft) ? OUTDATED : readyView(fromCall.draft, fromCall.callStartedAt);
+  }
   if (!hasTranscript(call)) return { state: "waiting", note: waitingNote(call.startedAt?.toISOString() ?? null) };
   return { state: "drafting", note: DRAFTING_NOTE };
 }
+
+const OUTDATED: StepAiDraft = { state: "outdated", note: OUTDATED_DRAFT_NOTE };
 
 export function isReady(draft: DraftRow): draft is DraftRow & { subject: string; body: string } {
   return draft.status === "ready" && Boolean(draft.subject) && Boolean(draft.body);
@@ -425,7 +441,7 @@ type LeadFacts = { personName: string | null; workingEmail: string | null; assig
  * another run has it or it is settled. A ready draft made for an earlier step
  * from the same call (that step was replaced) is moved to this step instead.
  */
-async function claim(db: Database, call: CallRow, step: { taskId: string; leadId: string }, signedAsId: string | null, now: Date) {
+async function claim(db: Database, call: CallRow, step: { taskId: string; leadId: string }, now: Date) {
   const token = randomUUID();
   const transcriptLines = call.aiTranscript?.length ?? 0;
   const [inserted] = await db
@@ -437,7 +453,6 @@ async function claim(db: Database, call: CallRow, step: { taskId: string; leadId
       transcriptAt: call.aiReportAt,
       transcriptLines,
       status: "drafting",
-      signedAsId,
       model: AI_DRAFT_MODEL,
       attempts: 1,
       claimToken: token,
@@ -475,7 +490,6 @@ async function claim(db: Database, call: CallRow, step: { taskId: string; leadId
       taskId: step.taskId,
       transcriptAt: call.aiReportAt,
       transcriptLines,
-      signedAsId,
       attempts: sql`${aiEmailDrafts.attempts} + 1`,
       claimToken: token,
       claimedAt: now,
@@ -495,15 +509,6 @@ async function claim(db: Database, call: CallRow, step: { taskId: string; leadId
     )
     .returning({ id: aiEmailDrafts.id });
   return retaken ? { id: retaken.id, token, reused: false } : null;
-}
-
-/** Whose name and phone the draft is signed with: the rep who was on the call, else the step's owner. */
-async function signer(db: Database, call: CallRow, ownerId: string | null): Promise<string | null> {
-  if (call.agentUserId) {
-    const [agent] = await db.select({ id: users.id, status: users.status }).from(users).where(eq(users.id, call.agentUserId)).limit(1);
-    if (agent?.status === "approved") return agent.id;
-  }
-  return ownerId;
 }
 
 /**
@@ -550,20 +555,19 @@ export async function runAiDrafts(deps: Deps): Promise<AiDraftRunResult> {
       result.blocked++;
       continue;
     }
-    const signedAsId = await signer(db, call, step.ownerId);
-    const claimed = await claim(db, call, step, signedAsId, now());
+    const claimed = await claim(db, call, step, now());
     if (!claimed) continue;
     if (claimed.reused) {
       publishDraftChange(step.leadId, allowed.lead.assignedRepId, step.ownerId);
       continue;
     }
 
-    const rep = signedAsId ? await loadRepDetails(db, signedAsId) : null;
+    // Unit 5.2 (done rule follow-up.md 9b): signed "ProperlyPR" with the company phone, never the rep.
+    const companyPhone = await loadCompanyPhone(db);
     const request = draftRequest({
       organizationName: allowed.lead.organizationName,
       contactFirstName: firstName(allowed.lead.personName),
-      repName: rep?.name ?? null,
-      repPhone: rep?.phone ? formatPhone(rep.phone) : null,
+      companyPhone: companyPhone ? formatPhone(companyPhone) : null,
       callStartedAt: call.startedAt?.toISOString() ?? null,
       transcript: call.aiTranscript.map((line) => ({ speaker: line.speaker, text: line.text })),
     });

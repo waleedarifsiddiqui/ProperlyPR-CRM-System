@@ -87,8 +87,9 @@ export const users = pgTable(
     tasksSeenAt: timestamp("tasks_seen_at", { withTimezone: true }),
     /**
      * Unit 3.7a-2 (migration 0029): the person's phone number, 10 US digits,
-     * which they save on Settings → Your details. Email templates fill
-     * `{rep_phone}` with it (done rule follow-up.md 7). Null until saved.
+     * which they save on Settings → Your details. Null until saved. Since unit
+     * 5.2 (done rule follow-up.md 9b) no email uses it: emails are signed
+     * "ProperlyPR" with the company phone (`company_settings.phone`).
      */
     phone: text("phone"),
     /**
@@ -1514,9 +1515,10 @@ export const followUpSettings = pgTable(
  * (src/lib/email-templates.ts). One row per `key`. This unit's keys are the
  * follow-up steps that send an email (`follow_up.email_requested.first`, …,
  * `follow_up.nurture.90`), edited by admins on Settings; migration 0029
- * inserts their defaults. Unit 5.2 generalises templates (more keys, personal
- * snippets) in this same table, so nothing here is specific to follow-ups
- * except the keys.
+ * inserts their defaults. Unit 5.2 (done rules inbox-templates.md 6 and
+ * follow-up.md 9b) adds no keys and no snippets (the user dropped them: AI
+ * writes the emails); its migration 0037 signs the shipped texts "ProperlyPR"
+ * with `{company_phone}` instead of `{rep_name}` and `{rep_phone}`.
  */
 export const emailTemplates = pgTable(
   "email_templates",
@@ -1587,7 +1589,10 @@ export interface AiDraftSources {
  *   length, so it says which transcript it came from even if JustCall later
  *   sends another report for the call (first email only).
  * - `taskId`: the "Send email" step it is for; set null if that task is deleted.
- * - `signedAsId`: whose name and phone the draft is signed with.
+ * - `signedAsId`: whose name and phone the draft was signed with, on drafts
+ *   made before unit 5.2. Since 5.2 (done rule follow-up.md 9b) every draft is
+ *   signed "ProperlyPR" with the company phone, never a rep, so new rows leave
+ *   it null; the column stays for the older rows' history.
  * - `subject`/`body` (ready only), `model`, `stopReason` (Claude's), `failure`
  *   (in words, never the transcript), `retryable`, `attempts`, `claimToken` and
  *   `claimedAt` (the run asking now; a stale claim may be retaken), `draftedAt`.
@@ -1787,6 +1792,29 @@ export const notificationSettings = pgTable(
   (table) => [
     check("notification_settings_one", sql`${table.id} = 'default'`),
     check("notification_settings_digest_minutes", sql`${table.digestMinutes} BETWEEN 0 AND 1439`),
+  ],
+);
+
+/**
+ * Unit 5.2 (migration 0037; done rule follow-up.md 9b): the company's own
+ * settings. One row (`id` = 'default'); with no row, nothing is set.
+ *
+ * - `phone`: the one shared phone number every email the CRM drafts or
+ *   prefills is signed with ("ProperlyPR" and this number, never a rep's name
+ *   or phone), 10 US digits, set by an admin on Settings → "Company phone".
+ *   Null until set: emails are then signed "ProperlyPR" alone.
+ */
+export const companySettings = pgTable(
+  "company_settings",
+  {
+    id: text("id").primaryKey(),
+    phone: text("phone"),
+    updatedById: uuid("updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    check("company_settings_one", sql`${table.id} = 'default'`),
+    check("company_settings_phone_digits", sql`${table.phone} IS NULL OR ${table.phone} ~ '^[0-9]{10}$'`),
   ],
 );
 

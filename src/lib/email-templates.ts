@@ -9,19 +9,35 @@ import { EASTERN, formatTimeIn } from "./time";
  * Settings' editor and the compose panel check with these, and the server
  * (src/server/email-templates.ts) checks again.
  *
- * A template is a row of `email_templates` keyed by `key`. This unit's keys
- * are the follow-up steps that send an email (`follow_up.…`); unit 5.2 adds
- * other keys (and personal snippets) to the same table. The defaults below
- * are also inserted by migration 0029, so the feature works on day one; a
- * key with no row (a database wiped by hand) falls back to them.
+ * A template is a row of `email_templates` keyed by `key`. The keys are the
+ * follow-up steps that send an email (`follow_up.…`). The defaults below are
+ * also inserted by migrations 0029 and 0033 (and rewritten by 0037), so the
+ * feature works on day one; a key with no row (a database wiped by hand)
+ * falls back to them. Unit 5.2 (done rule inbox-templates.md 6) adds no other
+ * templates and no snippets: the AI writes the emails, and these stay as the
+ * fallback when it isn't set up or a draft fails.
  *
- * Placeholders are `{first_name}`, `{organization}`, `{rep_name}`,
- * `{rep_phone}`, `{agreed_time}` and (unit 3.7c) `{meeting_link}`, which
- * the CRM never fills: the rep pastes the link. The compose panel fills them from the
- * lead and the person writing; a value the CRM doesn't have is left in the
- * text as it is (`{rep_phone}`), named above the message, and the step's
+ * Placeholders are `{first_name}`, `{organization}`, `{company_phone}`,
+ * `{agreed_time}` and (unit 3.7c) `{meeting_link}`, which the CRM never
+ * fills: the rep pastes the link. The compose panel fills them from the lead
+ * and the company's settings; a value the CRM doesn't have is left in the
+ * text as it is (`{agreed_time}`), named above the message, and the step's
  * Send waits until it is replaced. Nothing is guessed.
+ *
+ * Unit 5.2 (done rule follow-up.md 9b, "remove rep name theyre all from
+ * properly pr", "ProperlyPR + shared phone"): every email is signed
+ * "ProperlyPR" with the one shared phone an admin sets on Settings → "Company
+ * phone", never with the rep's name or phone. `{rep_name}` and `{rep_phone}`
+ * are gone. The shipped texts end "ProperlyPR" then `{company_phone}` on a
+ * line of its own; while no company phone is set, that line is dropped
+ * (`fillTemplate`), so the email is signed "ProperlyPR" alone with no hole.
+ * `{company_phone}` anywhere else in a line (an admin's own wording) is
+ * treated like any other placeholder with no value: left in, named, and Send
+ * waits.
  */
+
+/** Who every email from the CRM is signed as (done rule follow-up.md 9b). */
+export const SIGN_OFF_NAME = "ProperlyPR";
 
 export const FOLLOW_UP_TEMPLATE_KEYS = [
   "follow_up.email_requested.first",
@@ -92,11 +108,18 @@ export const FOLLOW_UP_TEMPLATE_INFO: Record<FollowUpTemplateKey, { name: string
   },
 };
 
+/** How every shipped template ends (done rule follow-up.md 9b): the company, then its phone on a line of its own. */
+function signed(closing: string): string[] {
+  return [closing, SIGN_OFF_NAME, "{company_phone}"];
+}
+
 /**
- * The templates as they ship (migration 0029 inserts exactly the first five,
- * migration 0033 track 2's five; tests/unit/follow-up-surfaces.test.ts and
- * follow-up-meeting.test.ts check they agree). Plain text, as
- * the compose panel sends it.
+ * The templates as they ship. Migrations 0029 (the first five) and 0033
+ * (track 2's five) inserted the texts signed by the rep; migration 0037
+ * (unit 5.2) rewrites any row still holding that text to exactly these
+ * (tests/unit/migrations.test.ts, follow-up-surfaces.test.ts and
+ * follow-up-meeting.test.ts check they agree). Written as ProperlyPR ("we"),
+ * plain text, as the compose panel sends it.
  */
 export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateText> = {
   "follow_up.email_requested.first": {
@@ -106,27 +129,23 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
       "",
       "Thank you for your interest in ProperlyPR. As promised, here is a short overview: we help organizations like {organization} get their story in front of the right press, from finding the angle to placing it with reporters who cover your field.",
       "",
-      "If there is anything specific you'd like to see, such as examples of our work or pricing, just reply and I'll send it over.",
+      "If there is anything specific you'd like to see, such as examples of our work or pricing, just reply and we'll send it over.",
       "",
-      "I'll give you a call in a couple of days to answer any questions. If it's easier, reply here or call me on {rep_phone}.",
+      "We'll give you a call in a couple of days to answer any questions. If it's easier, just reply here.",
       "",
-      "Best,",
-      "{rep_name}",
-      "ProperlyPR",
+      ...signed("Best,"),
     ].join("\n"),
   },
   "follow_up.email_requested.again": {
-    subject: "Following up on my email to {organization}",
+    subject: "Following up on our email to {organization}",
     body: [
       "Hi {first_name},",
       "",
-      "I tried calling just now to follow up on the information I sent over and missed you.",
+      "We tried calling just now to follow up on the information we sent over and missed you.",
       "",
-      "Did you have a chance to look at it? I'm happy to walk you through it on a short call; just reply with a time that suits you, or call me on {rep_phone}.",
+      "Did you have a chance to look at it? We're happy to walk you through it on a short call; just reply with a time that suits you.",
       "",
-      "Best,",
-      "{rep_name}",
-      "ProperlyPR",
+      ...signed("Best,"),
     ].join("\n"),
   },
   "follow_up.nurture.30": {
@@ -134,13 +153,11 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
     body: [
       "Hi {first_name},",
       "",
-      "It's been about a month since we spoke, so I wanted to check in and see how things are going at {organization}.",
+      "It's been about a month since we spoke, so we wanted to check in and see how things are going at {organization}.",
       "",
-      "If press coverage is on your list for the coming months, I'd be glad to share a few ideas. You can reach me on {rep_phone}.",
+      "If press coverage is on your list for the coming months, we'd be glad to share a few ideas. Just reply here.",
       "",
-      "Best,",
-      "{rep_name}",
-      "ProperlyPR",
+      ...signed("Best,"),
     ].join("\n"),
   },
   "follow_up.nurture.60": {
@@ -148,13 +165,11 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
     body: [
       "Hi {first_name},",
       "",
-      "I hope all is well at {organization}. I'm checking in once more in case your plans have changed since we last spoke.",
+      "We hope all is well at {organization}. We're checking in once more in case your plans have changed since we last spoke.",
       "",
-      "If you'd like to talk about getting {organization} in the news, reply here or call me on {rep_phone}.",
+      "If you'd like to talk about getting {organization} in the news, just reply here.",
       "",
-      "Best,",
-      "{rep_name}",
-      "ProperlyPR",
+      ...signed("Best,"),
     ].join("\n"),
   },
   "follow_up.nurture.90": {
@@ -162,30 +177,26 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
     body: [
       "Hi {first_name},",
       "",
-      "It's been a little while, so I wanted to check in and see what's coming up at {organization}.",
+      "It's been a little while, so we wanted to check in and see what's coming up at {organization}.",
       "",
-      "Whenever press coverage is a priority, I'm happy to help. Reply here or call me on {rep_phone}.",
+      "Whenever press coverage is a priority, we're happy to help. Just reply here.",
       "",
-      "Best,",
-      "{rep_name}",
-      "ProperlyPR",
+      ...signed("Best,"),
     ].join("\n"),
   },
-  // Unit 3.7c: migration 0033 inserts these five.
+  // Unit 3.7c: migration 0033 inserted these five.
   "follow_up.meeting.invite": {
     subject: "Our meeting: {agreed_time}",
     body: [
       "Hi {first_name},",
       "",
-      "Thank you for your time today. As agreed, we'll meet on {agreed_time}. I've sent you a calendar invite with the details.",
+      "Thank you for your time today. As agreed, we'll meet on {agreed_time}. We've sent you a calendar invite with the details.",
       "",
       "In the meeting we'll talk about what {organization} wants to achieve and how we can help get your story in front of the right press.",
       "",
-      "If the time stops working for you, just reply and we'll find another. You can also call me on {rep_phone}.",
+      "If the time stops working for you, just reply and we'll find another.",
       "",
-      "Best,",
-      "{rep_name}",
-      "ProperlyPR",
+      ...signed("Best,"),
     ].join("\n"),
   },
   "follow_up.meeting.confirm": {
@@ -195,11 +206,9 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
       "",
       "A quick note to confirm our meeting on {agreed_time}. The calendar invite has the details.",
       "",
-      "If anything has changed, reply here or call me on {rep_phone} and we'll find a new time.",
+      "If anything has changed, just reply here and we'll find a new time.",
       "",
-      "Looking forward to it,",
-      "{rep_name}",
-      "ProperlyPR",
+      ...signed("Looking forward to it,"),
     ].join("\n"),
   },
   "follow_up.meeting.link": {
@@ -211,11 +220,9 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
       "",
       "{meeting_link}",
       "",
-      "If you need to reach me before then, call me on {rep_phone}.",
+      "If you need to reach us before then, just reply here.",
       "",
-      "Best,",
-      "{rep_name}",
-      "ProperlyPR",
+      ...signed("Best,"),
     ].join("\n"),
   },
   "follow_up.missed_meeting.new_times": {
@@ -223,15 +230,11 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
     body: [
       "Hi {first_name},",
       "",
-      "Sorry we missed each other for our meeting. I know things come up.",
+      "Sorry we missed each other for our meeting. We know things come up.",
       "",
-      "I'd still like to talk about getting {organization} in front of the right press. Could you reply with a day and time that work for you this week or next? I'll send a new invite.",
+      "We'd still like to talk about getting {organization} in front of the right press. Could you reply with a day and time that work for you this week or next? We'll send a new invite.",
       "",
-      "You can also call me on {rep_phone}.",
-      "",
-      "Best,",
-      "{rep_name}",
-      "ProperlyPR",
+      ...signed("Best,"),
     ].join("\n"),
   },
   "follow_up.missed_meeting.day3": {
@@ -239,20 +242,18 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
     body: [
       "Hi {first_name},",
       "",
-      "I wanted to follow up on the meeting we missed. If a conversation about press coverage for {organization} is still of interest, I'd be glad to find a time that suits you; just reply with what works, or call me on {rep_phone}.",
+      "We wanted to follow up on the meeting we missed. If a conversation about press coverage for {organization} is still of interest, we'd be glad to find a time that suits you; just reply with what works.",
       "",
-      "If now isn't the right time, that's fine too. Let me know and I'll check back later.",
+      "If now isn't the right time, that's fine too. Let us know and we'll check back later.",
       "",
-      "Best,",
-      "{rep_name}",
-      "ProperlyPR",
+      ...signed("Best,"),
     ].join("\n"),
   },
 };
 
 // --- Placeholders -------------------------------------------------------------------
 
-export const PLACEHOLDER_NAMES = ["first_name", "organization", "rep_name", "rep_phone", "agreed_time", "meeting_link"] as const;
+export const PLACEHOLDER_NAMES = ["first_name", "organization", "company_phone", "agreed_time", "meeting_link"] as const;
 export type PlaceholderName = (typeof PLACEHOLDER_NAMES)[number];
 
 /** What each placeholder becomes, for the list beside Settings' editor and the compose panel's warning. */
@@ -269,17 +270,13 @@ export const PLACEHOLDERS: Record<PlaceholderName, { token: string; label: strin
     source: "The organization's name.",
     missing: "the lead has no organization name",
   },
-  rep_name: {
-    token: "{rep_name}",
-    label: "Your name",
-    source: "The name of the person writing the email.",
-    missing: "your account has no name",
-  },
-  rep_phone: {
-    token: "{rep_phone}",
-    label: "Your phone",
-    source: "The phone number the person writing has saved on Settings → Your details.",
-    missing: "you haven't saved your phone number on Settings",
+  // Unit 5.2 (done rule follow-up.md 9b): the one shared number, not the rep's.
+  company_phone: {
+    token: "{company_phone}",
+    label: "Company phone",
+    source:
+      "The company phone set on Settings → Company phone. On a line of its own (under ProperlyPR) the line is left out while none is set; anywhere else it must be set or replaced.",
+    missing: "no company phone is set: an admin adds it on Settings → Company phone, or delete it from the text",
   },
   agreed_time: {
     token: "{agreed_time}",
@@ -298,6 +295,8 @@ export const PLACEHOLDERS: Record<PlaceholderName, { token: string; label: strin
 };
 
 const PLACEHOLDER_PATTERN = /\{([a-z_]+)\}/g;
+/** A line that is only the company phone placeholder (the shipped signature's last line). */
+const COMPANY_PHONE_LINE = /^[ \t]*\{company_phone\}[ \t]*$/;
 
 export function isPlaceholderName(value: string): value is PlaceholderName {
   return (PLACEHOLDER_NAMES as readonly string[]).includes(value);
@@ -312,7 +311,10 @@ export interface FilledTemplate extends TemplateText {
 }
 
 function fillText(text: string, values: TemplateValues, missing: Set<PlaceholderName>): string {
-  return text.replace(PLACEHOLDER_PATTERN, (token, name: string) => {
+  // Done rule follow-up.md 9b: with no company phone, the signature's phone line goes, so the email is
+  // signed "ProperlyPR" alone (the line and its line break, nothing else).
+  const lines = values.company_phone?.trim() ? text : text.split("\n").filter((line) => !COMPANY_PHONE_LINE.test(line)).join("\n");
+  return lines.replace(PLACEHOLDER_PATTERN, (token, name: string) => {
     if (!isPlaceholderName(name)) return token;
     const value = values[name]?.trim();
     if (!value) {
@@ -331,7 +333,7 @@ export function fillTemplate(template: TemplateText, values: TemplateValues): Fi
   return { subject, body, missing: PLACEHOLDER_NAMES.filter((name) => missing.has(name)) };
 }
 
-/** The known placeholders still in a draft ("{rep_phone}"), in order, once each. */
+/** The known placeholders still in a draft ("{agreed_time}"), in order, once each. */
 export function unfilledPlaceholders(...texts: string[]): PlaceholderName[] {
   const found = new Set<string>();
   for (const text of texts) for (const match of text.matchAll(PLACEHOLDER_PATTERN)) found.add(match[1]);
@@ -362,20 +364,22 @@ export function formatAgreedForEmail(instant: Date | string, zone: { zone: strin
   return `${day} at ${formatTimeIn(at, id)} ${zone?.label ?? "ET"}`;
 }
 
-/** The values for a lead and the person writing (the server reads them; the browser never chooses them). */
+/**
+ * The values for a lead and the company (the server reads them; the browser
+ * never chooses them). `companyPhone`: 10 digits from Settings → Company
+ * phone, or null. Nothing about the person writing goes in (follow-up.md 9b).
+ */
 export function templateValues(input: {
   personName: string | null;
   organizationName: string | null;
-  repName: string | null;
-  repPhone: string | null;
+  companyPhone: string | null;
   agreedTime: Date | string | null;
   zone: { zone: string; label: string } | null;
 }): TemplateValues {
   return {
     first_name: firstName(input.personName),
     organization: input.organizationName?.trim() || null,
-    rep_name: input.repName?.trim() || null,
-    rep_phone: input.repPhone ? formatPhone(input.repPhone) : null,
+    company_phone: input.companyPhone ? formatPhone(input.companyPhone) : null,
     agreed_time: input.agreedTime ? formatAgreedForEmail(input.agreedTime, input.zone) : null,
     meeting_link: null,
   };
@@ -389,7 +393,8 @@ export type TemplateInputResult = { ok: true; template: TemplateText } | { ok: f
  * Reads a template from Settings: a subject on one line (1 to 200 characters
  * once trimmed), a body (1 to 20,000 characters, line breaks kept), and only
  * the known placeholders (a typo such as `{frist_name}` would otherwise reach
- * a client as typed).
+ * a client as typed; since unit 5.2 `{rep_name}` and `{rep_phone}` are
+ * refused the same way).
  */
 export function parseTemplateInput(input: unknown): TemplateInputResult {
   const raw = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
@@ -402,10 +407,13 @@ export function parseTemplateInput(input: unknown): TemplateInputResult {
   for (const [field, text] of [["subject", subject], ["body", body]] as const) {
     for (const match of text.matchAll(PLACEHOLDER_PATTERN)) {
       if (!isPlaceholderName(match[1])) {
+        const retired = match[1] === "rep_name" || match[1] === "rep_phone";
         return {
           ok: false,
           field,
-          error: `${match[0]} isn't a placeholder the CRM knows. Use ${PLACEHOLDER_NAMES.map((n) => PLACEHOLDERS[n].token).join(", ")}.`,
+          error: retired
+            ? `${match[0]} is no longer used: emails are signed ProperlyPR with {company_phone}, not the rep's name or phone.`
+            : `${match[0]} isn't a placeholder the CRM knows. Use ${PLACEHOLDER_NAMES.map((n) => PLACEHOLDERS[n].token).join(", ")}.`,
         };
       }
     }
@@ -425,11 +433,15 @@ export interface TemplateView extends TemplateText {
   updatedByName: string | null;
 }
 
-// --- Your details ---------------------------------------------------------------------
+// --- Phone numbers on Settings ------------------------------------------------------------
 
 export type PhoneInputResult = { ok: true; phone: string | null } | { ok: false; error: string };
 
-/** "Your phone" on Settings: a US number (10 digits, any punctuation, an optional +1), or empty to clear it. */
+/**
+ * A US phone number from Settings (10 digits, any punctuation, an optional
+ * +1), or empty to clear it. "Your phone" (Your details) and, since unit
+ * 5.2, the company phone (Company phone) both read it this way.
+ */
 export function parseRepPhone(input: unknown): PhoneInputResult {
   if (input === null || input === undefined) return { ok: true, phone: null };
   if (typeof input !== "string") return { ok: false, error: "Enter a phone number." };
@@ -438,3 +450,6 @@ export function parseRepPhone(input: unknown): PhoneInputResult {
   if (!phone) return { ok: false, error: "Enter a US phone number with its area code, like (415) 555-0100." };
   return { ok: true, phone };
 }
+
+/** Settings → Company phone (unit 5.2): the same rule as `parseRepPhone`. */
+export const parseCompanyPhone = parseRepPhone;

@@ -7,8 +7,8 @@ import { isUuid } from "@/lib/lead-query";
 import { leadZone } from "@/lib/lead-zone";
 import { loadAiDraftForStep } from "./ai-draft-follow-up";
 import type { CurrentUser } from "./auth";
-import { loadRepDetails, loadTemplate } from "./email-templates";
-import { displayName } from "./lead-summary";
+import { loadCompanyPhone } from "./company-settings";
+import { loadTemplate } from "./email-templates";
 import type { Tx } from "./leads";
 import { canManageTask, taskStepInfo } from "./tasks";
 
@@ -77,7 +77,8 @@ export async function readEmailStep(
 /**
  * The body for this step (see the module comment: unit 3.7b's seam). Fills
  * the template from the lead (contact's first name, organization, agreed
- * time in the lead's zone) and the person writing (name, saved phone).
+ * time in the lead's zone) and, since unit 5.2 (done rule follow-up.md 9b),
+ * the company phone from Settings; nothing about the person writing.
  *
  * Units 3.7b and 3.7b-2 (done rules follow-up.md 9 and 9a): with `taskId`
  * given, every one of the five email steps may have an AI draft (the first
@@ -124,15 +125,15 @@ async function templateBody(
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
     .where(eq(leads.id, input.leadId))
     .limit(1);
-  const rep = await loadRepDetails(reader, input.user.id);
+  // Unit 5.2 (done rule follow-up.md 9b): signed "ProperlyPR" with the company phone, not the person writing.
+  const companyPhone = await loadCompanyPhone(reader);
   const template = await loadTemplate(reader, input.key);
   const filled = fillTemplate(
     template,
     templateValues({
       personName: lead?.personName ?? null,
       organizationName: lead?.organizationName ?? null,
-      repName: rep?.name ?? displayName({ name: input.user.name, email: input.user.email }),
-      repPhone: rep?.phone ?? null,
+      companyPhone,
       agreedTime: lead?.agreedTime ?? null,
       zone: lead ? leadZone({ mailingAddress: lead.mailingAddress, phone: lead.phone }) : null,
     }),

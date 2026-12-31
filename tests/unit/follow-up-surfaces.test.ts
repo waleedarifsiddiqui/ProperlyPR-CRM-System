@@ -21,6 +21,7 @@ import { NO_FOLLOW_UP_TEXT } from "@/lib/follow-up-view";
 import type { LeadStatus } from "@/lib/status-values";
 import { saveFollowUpTemplateAction, saveMyPhoneAction } from "@/app/actions/email-templates";
 import { getEmailComposeInfo, sendLeadEmail } from "@/server/email";
+import { saveCompanyPhone } from "@/server/company-settings";
 import { getMyDetails, listFollowUpTemplates, resetFollowUpTemplate, saveFollowUpTemplate, saveMyPhone } from "@/server/email-templates";
 import { DoNotCallError, DoNotEmailError, ForbiddenError, InvalidInputError, NotFoundError } from "@/server/errors";
 import { loadLeadFollowUp } from "@/server/follow-up-view";
@@ -172,19 +173,42 @@ describe("templates and placeholders (rule 7)", () => {
     const values = templateValues({
       personName: "  Maria  López ",
       organizationName: "Hillside Elementary",
-      repName: "Sehar",
-      repPhone: null,
+      companyPhone: null,
       agreedTime: null,
       zone: null,
     });
-    const filled = fillTemplate({ subject: "For {organization}", body: "Hi {first_name},\n{rep_name}\n{rep_phone}\n{agreed_time} {unknown}" }, values);
+    const filled = fillTemplate({ subject: "For {organization}", body: "Hi {first_name},\nCall {company_phone}\n{agreed_time} {unknown} {rep_name}" }, values);
     expect(filled.subject).toBe("For Hillside Elementary");
-    expect(filled.body).toBe("Hi Maria,\nSehar\n{rep_phone}\n{agreed_time} {unknown}");
-    expect(filled.missing).toEqual(["rep_phone", "agreed_time"]);
-    expect(unfilledPlaceholders(filled.subject, filled.body)).toEqual(["rep_phone", "agreed_time"]);
-    expect(unfilledMessage(["rep_phone"])).toBe("Replace {rep_phone} before sending: the CRM had nothing to fill it with.");
+    // A retired placeholder ({rep_name}) is no longer known: left as typed, like any unknown one (Settings refuses it).
+    expect(filled.body).toBe("Hi Maria,\nCall {company_phone}\n{agreed_time} {unknown} {rep_name}");
+    expect(filled.missing).toEqual(["company_phone", "agreed_time"]);
+    expect(unfilledPlaceholders(filled.subject, filled.body)).toEqual(["company_phone", "agreed_time"]);
+    expect(unfilledMessage(["company_phone"])).toBe("Replace {company_phone} before sending: the CRM had nothing to fill it with.");
     expect(unfilledMessage([])).toBeNull();
     expect(firstName("   ")).toBeNull();
+  });
+
+  it("signs every email ProperlyPR with the company phone; with none set, the phone line goes and nothing is left to replace (rule 9b)", () => {
+    const body = "Hi {first_name},\n\nThanks.\n\nBest,\nProperlyPR\n{company_phone}";
+    const lead = { personName: "Maria López", organizationName: "Acme", agreedTime: null, zone: null };
+    const withPhone = fillTemplate({ subject: "Hi", body }, templateValues({ ...lead, companyPhone: "2125550199" }));
+    expect(withPhone.body).toBe("Hi Maria,\n\nThanks.\n\nBest,\nProperlyPR\n(212) 555-0199");
+    expect(withPhone.missing).toEqual([]);
+    const without = fillTemplate({ subject: "Hi", body }, templateValues({ ...lead, companyPhone: null }));
+    expect(without.body).toBe("Hi Maria,\n\nThanks.\n\nBest,\nProperlyPR");
+    expect(without.missing).toEqual([]);
+    expect(unfilledPlaceholders(without.subject, without.body)).toEqual([]);
+    // Every shipped template: no rep, signed ProperlyPR with the phone on its own line, which goes cleanly while unset.
+    for (const key of FOLLOW_UP_TEMPLATE_KEYS) {
+      const text = DEFAULT_FOLLOW_UP_TEMPLATES[key];
+      expect(`${text.subject}\n${text.body}`, key).not.toMatch(/rep_name|rep_phone|\bI\b|\bme\b|\bmy\b/);
+      expect(text.body.endsWith("\nProperlyPR\n{company_phone}"), key).toBe(true);
+      const unset = fillTemplate(text, templateValues({ ...lead, companyPhone: null }));
+      expect(unset.body.endsWith("\nProperlyPR"), key).toBe(true);
+      expect(unset.missing.filter((name) => name === "company_phone"), key).toEqual([]);
+      const set = fillTemplate(text, templateValues({ ...lead, companyPhone: "2125550199" }));
+      expect(set.body.endsWith("\nProperlyPR\n(212) 555-0199"), key).toBe(true);
+    }
   });
 
   it("says the agreed time in the lead's zone, Eastern when unknown", () => {
@@ -202,6 +226,14 @@ describe("templates and placeholders (rule 7)", () => {
     expect(parseTemplateInput({ subject: "x".repeat(201), body: "x" })).toMatchObject({ ok: false, field: "subject" });
     expect(parseTemplateInput({ subject: "Hi", body: "  \n " })).toMatchObject({ ok: false, field: "body" });
     expect(parseTemplateInput({ subject: "Hi", body: "Dear {frist_name}" })).toMatchObject({ ok: false, field: "body", error: expect.stringContaining("{frist_name}") });
+    // Unit 5.2 (rule 9b): the rep's name and phone are no longer placeholders.
+    expect(parseTemplateInput({ subject: "Hi", body: "Best,\n{rep_name}" })).toMatchObject({
+      ok: false,
+      field: "body",
+      error: expect.stringContaining("{rep_name} is no longer used"),
+    });
+    expect(parseTemplateInput({ subject: "Call {rep_phone}", body: "x" })).toMatchObject({ ok: false, field: "subject" });
+    expect(parseTemplateInput({ subject: "Hi", body: "Best,\nProperlyPR\n{company_phone}" })).toMatchObject({ ok: true });
     expect(parseTemplateInput(null)).toMatchObject({ ok: false });
   });
 
@@ -246,7 +278,8 @@ describe("templates in email_templates, edited on Settings by admins (rule 7)", 
     await expect(saveFollowUpTemplate("follow_up.nope", { subject: "x", body: "y" })).rejects.toBeInstanceOf(NotFoundError);
     await expect(saveFollowUpTemplate("follow_up.nurture.60", { subject: "x", body: "{oops}" })).rejects.toBeInstanceOf(InvalidInputError);
 
-    const saved = await saveFollowUpTemplate("follow_up.nurture.60", { subject: "Checking in, {organization}", body: "Hi {first_name}, it's {rep_name}." });
+    await expect(saveFollowUpTemplate("follow_up.nurture.60", { subject: "x", body: "Hi, it's {rep_name}." })).rejects.toBeInstanceOf(InvalidInputError);
+    const saved = await saveFollowUpTemplate("follow_up.nurture.60", { subject: "Checking in, {organization}", body: "Hi {first_name}, it's ProperlyPR." });
     expect(saved).toMatchObject({ subject: "Checking in, {organization}", isDefault: false, updatedByName: "Waleed" });
     expect(saved.updatedAt).not.toBeNull();
 
@@ -271,26 +304,41 @@ describe("templates in email_templates, edited on Settings by admins (rule 7)", 
 // --- Compose from a step --------------------------------------------------------------
 
 describe("the compose panel opened from a step (rule 7)", () => {
-  it("starts from the step's template, filled from the lead and the rep; the rep's phone is flagged until saved", async () => {
+  it("starts from the step's template, filled from the lead, signed ProperlyPR with the company phone, never the rep (rule 9b)", async () => {
     const { org, step, lead } = await emailRequestedLead();
+    // The rep's own phone (Your details) is never used for an email.
+    await saveMyPhone("4155550100");
     const info = await getEmailComposeInfo(lead.id, null, step.id);
     expect(info.step).toMatchObject({
       taskId: step.id,
       title: step.title,
       source: "template",
       templateName: expect.any(String),
-      missing: ["rep_phone"],
+      missing: [],
     });
     expect(info.step!.subject).not.toMatch(/\{/);
     expect(info.step!.body).toContain("Hi Maria,");
     expect(info.step!.body).toContain(org.name);
-    expect(info.step!.body).toContain("Sehar");
-    expect(info.step!.body).toContain("{rep_phone}");
+    expect(info.step!.body).not.toContain("Sehar");
+    expect(info.step!.body).not.toContain("555-0100");
+    expect(info.step!.body).not.toMatch(/\{/);
+    // No company phone yet: signed ProperlyPR alone.
+    expect(info.step!.body.endsWith("\n\nBest,\nProperlyPR")).toBe(true);
 
-    await saveMyPhone("4155550100");
-    const again = await getEmailComposeInfo(lead.id, null, step.id);
-    expect(again.step!.missing).toEqual([]);
-    expect(again.step!.body).toContain("(415) 555-0100");
+    session.user = admin;
+    await saveCompanyPhone("(212) 555-0199");
+    session.user = sehar;
+    try {
+      const again = await getEmailComposeInfo(lead.id, null, step.id);
+      expect(again.step!.missing).toEqual([]);
+      expect(again.step!.body.endsWith("\n\nBest,\nProperlyPR\n(212) 555-0199")).toBe(true);
+      expect(again.step!.body).not.toContain("Sehar");
+    } finally {
+      session.user = admin;
+      await saveCompanyPhone("");
+      session.user = sehar;
+      await saveMyPhone("");
+    }
   });
 
   it("uses the template as an admin last saved it", async () => {
@@ -364,7 +412,7 @@ describe("sending from a step (rule 7)", () => {
     const { step, lead } = await emailRequestedLead();
     const before = google.calls.length;
     await expect(
-      sendLeadEmail(lead.id, { subject: "Pricing", body: "Call me on {rep_phone}" }, { step: { taskId: step.id, complete: true } }),
+      sendLeadEmail(lead.id, { subject: "Pricing", body: "Call us on {company_phone}" }, { step: { taskId: step.id, complete: true } }),
     ).rejects.toBeInstanceOf(InvalidInputError);
     expect(google.calls.length).toBe(before);
     expect((await taskRow(step.id)).status).toBe("open");

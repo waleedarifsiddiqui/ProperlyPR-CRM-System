@@ -289,7 +289,9 @@ describe("track 2's templates (rules 7 and 10)", () => {
       expect(FOLLOW_UP_TEMPLATE_INFO[key].name).toEqual(expect.any(String));
       expect(parseTemplateInput(DEFAULT_FOLLOW_UP_TEMPLATES[key])).toEqual({ ok: true, template: DEFAULT_FOLLOW_UP_TEMPLATES[key] });
       expect(DEFAULT_FOLLOW_UP_TEMPLATES[key].body).toContain("{first_name}");
-      expect(DEFAULT_FOLLOW_UP_TEMPLATES[key].body).toContain("{rep_name}");
+      // Unit 5.2 (rule 9b): signed ProperlyPR with the company phone, never the rep.
+      expect(DEFAULT_FOLLOW_UP_TEMPLATES[key].body).toContain("\nProperlyPR\n{company_phone}");
+      expect(DEFAULT_FOLLOW_UP_TEMPLATES[key].body).not.toMatch(/rep_name|rep_phone/);
     }
     // The meeting's own emails name the meeting time; the link email leaves a place for the link.
     for (const key of ["follow_up.meeting.invite", "follow_up.meeting.confirm", "follow_up.meeting.link"] as const) {
@@ -302,8 +304,7 @@ describe("track 2's templates (rules 7 and 10)", () => {
     const values = templateValues({
       personName: "Maria López",
       organizationName: "Acme Press",
-      repName: "Sehar",
-      repPhone: "4155550100",
+      companyPhone: "4155550100",
       agreedTime: new Date("2027-01-05T19:30:00Z"),
       zone: { zone: "America/Chicago", label: "CT" },
     });
@@ -712,7 +713,9 @@ describe("track 2's emails from their steps (rules 7 and 10)", () => {
     expect(info.step!.subject).toBe("Finding a new time for our meeting");
     expect(info.step!.body).toContain("Hi Maria,");
     expect(info.step!.body).toContain(org.name);
-    expect(info.step!.body).toContain("(415) 555-0100");
+    // Unit 5.2 (rule 9b): signed ProperlyPR (no company phone set here), never with the rep's own saved phone.
+    expect(info.step!.body).not.toContain("(415) 555-0100");
+    expect(info.step!.body.endsWith("\nProperlyPR")).toBe(true);
 
     const before = google.sent.length;
     await sendLeadEmail(lead.id, { subject: info.step!.subject, body: info.step!.body }, { step: { taskId: step.id, complete: true } });

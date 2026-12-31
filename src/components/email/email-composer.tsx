@@ -23,6 +23,7 @@ import {
   type EmailSent,
   type SendRefusal,
 } from "@/lib/email";
+import { ANY_EMAIL_INSTRUCTION_MAX } from "@/lib/ai-draft";
 import { PLACEHOLDERS, unfilledMessage, unfilledPlaceholders } from "@/lib/email-templates";
 import type { InstantlyReplyInfo } from "@/lib/instantly-replies";
 import { SHARED_SENDER_EMAIL, SHARED_SENDER_NOT_CONNECTED } from "@/lib/shared-sender";
@@ -85,6 +86,11 @@ import { useToast } from "@/components/workspace/toasts";
  * lead's own path, and saves an address no lead has to "My calls and
  * emails". Always from the shared mailbox; Instantly isn't offered here.
  * "e" (when not typing) opens it.
+ *
+ * Unit 5.2 (done rules inbox-templates.md 5 and follow-up.md 9b): "Draft
+ * with AI" (`AiDraftStrip`) on any email to a lead: the CRM drafts the
+ * subject and message from the lead's history, signed "ProperlyPR", the rep
+ * edits or undoes it, and nothing goes until Send.
  */
 
 export interface ComposeTarget {
@@ -223,6 +229,32 @@ function takeDraft(): SavedDraft | null {
   }
 }
 
+/**
+ * Unit 5.2 (done rule inbox-templates.md 5): "Draft with AI" in a lead's
+ * email. The rep may type what the email is for (or nothing); the CRM drafts
+ * the subject and message from the lead's history (POST
+ * /api/leads/:id/email-draft, src/server/ai-draft-any.ts) and they replace
+ * the panel's text, which Undo puts back. Nothing is sent until Send.
+ */
+interface AiDraftState {
+  /** The instruction row is open. */
+  open: boolean;
+  instruction: string;
+  /** A draft is being asked for (the fields wait, and Send with them). */
+  drafting: boolean;
+  /** Why the last request gave nothing; the panel's text is untouched. */
+  error: string | null;
+  /** While the panel holds a draft asked for here: where it came from (null otherwise). */
+  note: string | null;
+  /** The subject and message the draft replaced, for Undo. */
+  undo: { subject: string; body: string } | null;
+}
+
+const NO_AI: AiDraftState = { open: false, instruction: "", drafting: false, error: null, note: null, undo: null };
+/** The browser gives up a little after the server's own 45 s limit. */
+const AI_DRAFT_CLIENT_TIMEOUT_MS = 60_000;
+const AI_DRAFT_FAILED = "The CRM couldn't draft this email. Your text is as it was: try again, or write it yourself.";
+
 type Phase =
   | { kind: "loading" }
   | { kind: "ready" }
@@ -248,11 +280,13 @@ interface Compose {
   /**
    * Unit 3.7b: from Email requested's first step with an AI draft, which text
    * the panel holds: the draft (it opens with it) or the template the rep
-   * went back to. `confirmSwitch`: switching would replace their edits, so it
-   * asks first.
+   * went back to. `confirmSwitch`: switching (to that text) would replace
+   * their edits, so it asks first.
    */
   stepText: "ai_draft" | "template";
-  confirmSwitch: boolean;
+  confirmSwitch: "ai_draft" | "template" | null;
+  /** Unit 5.2: "Draft with AI" (done rule inbox-templates.md 5). */
+  ai: AiDraftState;
   phase: Phase;
   /** A note from the trip to Google ("hunza.k@properlypr.com is connected…"), good or bad. */
   notice: { text: string; tone: "good" | "bad" } | null;
@@ -340,7 +374,8 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
         body: draft?.body ?? "",
         completeStep: true,
         stepText: draft?.stepText ?? "template",
-        confirmSwitch: false,
+        confirmSwitch: null,
+        ai: NO_AI,
         phase: { kind: "loading" },
         notice,
         minimised: false,
@@ -385,13 +420,16 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
       setCompose((current) => {
         if (!current) return current;
         const keepSender = current.info ? { ...current.info, leadId: "", organizationName: "", toName: null, toEmail: "", blocked: null } : null;
+        // Unit 5.2: a draft asked for (and its Undo) was about the lead it was for.
+        const ai = current.target.leadId !== next.leadId ? NO_AI : current.ai;
         if (next.leadId) {
           // Exactly the record's email from here: the lead's own compose info (why the server would refuse, if it would).
-          return { ...current, target: next, info: null, phase: { kind: "loading" }, notice: null };
+          return { ...current, target: next, info: null, phase: { kind: "loading" }, notice: null, ai };
         }
         return {
           ...current,
           target: next,
+          ai,
           info: keepSender,
           phase: keepSender ? (current.phase.kind === "sending" || current.phase.kind === "connecting" ? current.phase : { kind: "ready" }) : current.phase,
         };
@@ -487,8 +525,89 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
     [toast, update],
   );
 
+  // Unit 5.2 (done rule inbox-templates.md 5): "Draft with AI". A route handler, not a Server Action, so
+  // the half-minute it can take doesn't hold up the tab's other actions; the answer only fills the panel.
+  const aiRequest = useRef<{ controller: AbortController; cancel: () => void } | null>(null);
+  const draftWithAi = useCallback(() => {
+    const current = composeRef.current;
+    const leadId = current?.target.leadId;
+    if (!current || !leadId || current.target.reply || current.ai.drafting || !current.info || current.info.blocked) return;
+    const target = current.target;
+    const controller = new AbortController();
+    let reason: "cancel" | "timeout" | null = null;
+    aiRequest.current?.cancel();
+    aiRequest.current = {
+      controller,
+      cancel: () => {
+        reason = "cancel";
+        controller.abort();
+      },
+    };
+    const timer = window.setTimeout(() => {
+      reason = "timeout";
+      controller.abort();
+    }, AI_DRAFT_CLIENT_TIMEOUT_MS);
+    setCompose((now) => (now && sameTarget(now.target, target) ? { ...now, ai: { ...now.ai, drafting: true, error: null } } : now));
+    void (async () => {
+      let outcome: { ok: true; subject: string; body: string; note: string } | { ok: false; error: string | null };
+      try {
+        const response = await fetch(`/api/leads/${encodeURIComponent(leadId)}/email-draft`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            instruction: current.ai.instruction,
+            replyTo: target.gmailReply?.receivedId ?? null,
+            stepTaskId: target.step?.taskId ?? null,
+          }),
+          signal: controller.signal,
+        });
+        const data = (await response.json().catch(() => ({}))) as { subject?: unknown; body?: unknown; note?: unknown; error?: unknown };
+        outcome =
+          response.ok && typeof data.subject === "string" && typeof data.body === "string"
+            ? { ok: true, subject: data.subject, body: data.body, note: typeof data.note === "string" ? data.note : "" }
+            : { ok: false, error: typeof data.error === "string" ? data.error : AI_DRAFT_FAILED };
+      } catch {
+        outcome = {
+          ok: false,
+          error:
+            reason === "cancel"
+              ? null
+              : reason === "timeout"
+                ? "The draft took too long, so the CRM stopped waiting. Your text is as it was: try again, or write it yourself."
+                : "The draft couldn't be asked for: check your connection. Your text is as it was.",
+        };
+      } finally {
+        window.clearTimeout(timer);
+        if (aiRequest.current?.controller === controller) aiRequest.current = null;
+      }
+      setCompose((now) => {
+        if (!now || !sameTarget(now.target, target)) return now;
+        if (!outcome.ok) return { ...now, ai: { ...now.ai, drafting: false, error: outcome.error, open: outcome.error === null || now.ai.open } };
+        return {
+          ...now,
+          // A reply keeps its "Re: …" subject, so it stays in the thread.
+          subject: target.gmailReply ? now.subject : outcome.subject,
+          body: outcome.body,
+          confirmSwitch: null,
+          phase: now.phase.kind === "error" && now.phase.refusal === "error" ? { kind: "ready" } : now.phase,
+          ai: { open: false, instruction: now.ai.instruction, drafting: false, error: null, note: outcome.note, undo: { subject: now.subject, body: now.body } },
+        };
+      });
+    })();
+  }, []);
+
+  const cancelAiDraft = useCallback(() => aiRequest.current?.cancel(), []);
+
+  const undoAiDraft = useCallback(() => {
+    setCompose((now) => {
+      if (!now?.ai.undo) return now;
+      return { ...now, subject: now.ai.undo.subject, body: now.ai.undo.body, ai: { ...now.ai, note: null, undo: null, error: null } };
+    });
+  }, []);
+
   const send = useCallback(() => {
     const current = composeRef.current;
+    if (current?.ai.drafting) return;
     if (current?.target.reply) {
       if (current.phase.kind !== "sending") sendReply(current);
       return;
@@ -579,7 +698,13 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
             load(compose.target);
           }}
           onUseStep={(offer) => begin({ ...compose.target, step: offer })}
-          onClose={() => setCompose(null)}
+          onAiDraft={draftWithAi}
+          onAiCancel={cancelAiDraft}
+          onAiUndo={undoAiDraft}
+          onClose={() => {
+            aiRequest.current?.cancel();
+            setCompose(null);
+          }}
         />
       ) : pills ? (
         // Unit 2.14: the Email pill is always there; with no draft it starts a new email to anyone.
@@ -707,34 +832,50 @@ function StepStrip({
     // (from the call's transcript, or the lead's calls, emails and replies); the rep can go back to the
     // template (and to the draft again).
     const draft = step.ai?.state === "ready" ? step.ai : null;
-    const onDraft = Boolean(draft) && compose.stepText === "ai_draft";
-    const missing = draft && !onDraft ? (step.template?.missing ?? []) : step.missing;
+    // Unit 5.2: the panel holds a draft the rep asked for with "Draft with AI" (its note is in that strip).
+    const requested = compose.ai.note !== null;
+    const onDraft = !requested && Boolean(draft) && compose.stepText === "ai_draft";
+    // The template's own missing values only while the template is the text; otherwise a placeholder is "still in the text".
+    const missing = requested ? [] : draft && !onDraft ? (step.template?.missing ?? []) : step.missing;
     const edited = compose.subject !== compose.initialSubject || compose.body !== compose.initialBody;
     const switchTo = (to: "ai_draft" | "template") => {
       const text = to === "template" ? step.template : draft;
-      if (!text) return;
+      // Without a step draft, the panel's starting text is the template (`step.subject`/`body`).
+      const chosen = text ?? (to === "template" ? { subject: step.subject, body: step.body } : null);
+      if (!chosen) return;
       onChange({
-        subject: text.subject,
-        body: text.body,
-        initialSubject: text.subject,
-        initialBody: text.body,
+        subject: chosen.subject,
+        body: chosen.body,
+        initialSubject: chosen.subject,
+        initialBody: chosen.body,
         stepText: to,
-        confirmSwitch: false,
+        confirmSwitch: null,
+        ai: { ...compose.ai, note: null, undo: null, error: null },
         // A placeholder refusal was about the text being replaced.
         ...(compose.phase.kind === "error" && compose.phase.refusal === "error" ? { phase: { kind: "ready" } as const } : {}),
       });
     };
-    const askOrSwitch = (to: "ai_draft" | "template") => (edited ? onChange({ confirmSwitch: true }) : switchTo(to));
-    const other = onDraft ? "template" : "ai_draft";
+    const askOrSwitch = (to: "ai_draft" | "template") => (edited ? onChange({ confirmSwitch: to }) : switchTo(to));
+    // What the rep can go back to: the other of the two, or (after a requested draft) the step's draft and its template.
+    const choices: ("ai_draft" | "template")[] = requested ? [...(draft ? (["ai_draft"] as const) : []), "template"] : draft ? [onDraft ? "template" : "ai_draft"] : [];
+    const choiceLabel = (to: "ai_draft" | "template") =>
+      requested ? (to === "template" ? "Use the template instead" : "Use the step's AI draft") : to === "template" ? "Use the template instead" : "Use the AI draft again";
+    const confirmLabel = compose.confirmSwitch === "template" ? "Replace your edits with the template?" : "Replace your edits with the AI draft?";
     return (
-      <div className="border-b border-ruling bg-pad px-3 py-2 text-sm" data-email-step={step.taskId} data-email-step-source={onDraft ? "ai_draft" : "template"}>
+      <div
+        className="border-b border-ruling bg-pad px-3 py-2 text-sm"
+        data-email-step={step.taskId}
+        data-email-step-source={requested ? "requested" : onDraft ? "ai_draft" : "template"}
+      >
         <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
           <span className="rounded-chip border border-ruling bg-sheet px-2 py-0.5 text-xs font-semibold">Follow-up step</span>
           <span className="min-w-0 font-semibold wrap-break-word" data-email-step-title>
             {step.title}
           </span>
         </p>
-        {onDraft && draft ? (
+        {requested ? (
+          <p className="mt-1 text-copy">The message below is the AI draft you asked for. Edit anything before you send; nothing goes until you press Send.</p>
+        ) : onDraft && draft ? (
           <p className="mt-1 wrap-break-word text-carbon" data-email-ai-draft="ready">
             <span className="mr-1.5 rounded-chip border border-ruling bg-sheet px-1.5 py-px text-xs font-semibold">AI draft</span>
             {draft.note} Edit it, or use the template instead; nothing goes until you press Send.
@@ -751,41 +892,35 @@ function StepStrip({
             ) : null}
           </>
         )}
-        {draft && !busy ? (
+        {choices.length && !busy && !compose.ai.drafting ? (
           compose.confirmSwitch ? (
-            <div
-              role="group"
-              aria-label={other === "template" ? "Replace your edits with the template?" : "Replace your edits with the AI draft?"}
-              className="mt-2 flex flex-wrap items-center gap-2"
-              data-email-switch-confirm
-            >
-              <span className="min-w-0 font-semibold wrap-break-word">
-                {other === "template" ? "Replace your edits with the template?" : "Replace your edits with the AI draft?"}
-              </span>
-              <button
-                type="button"
-                onClick={() => onChange({ confirmSwitch: false })}
-                className="min-h-9 rounded-chip px-3 font-semibold hover:bg-wash"
-              >
+            <div role="group" aria-label={confirmLabel} className="mt-2 flex flex-wrap items-center gap-2" data-email-switch-confirm>
+              <span className="min-w-0 font-semibold wrap-break-word">{confirmLabel}</span>
+              <button type="button" onClick={() => onChange({ confirmSwitch: null })} className="min-h-9 rounded-chip px-3 font-semibold hover:bg-wash">
                 Keep editing
               </button>
               <button
                 type="button"
-                onClick={() => switchTo(other)}
+                onClick={() => switchTo(compose.confirmSwitch!)}
                 className="min-h-9 rounded-chip bg-carbon px-3 font-semibold text-sheet hover:opacity-90"
               >
                 Replace
               </button>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => askOrSwitch(other)}
-              className="mt-2 min-h-9 rounded-chip border border-ruling bg-sheet px-3 font-semibold hover:border-copy"
-              data-email-switch={other}
-            >
-              {other === "template" ? "Use the template instead" : "Use the AI draft again"}
-            </button>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {choices.map((to) => (
+                <button
+                  key={to}
+                  type="button"
+                  onClick={() => askOrSwitch(to)}
+                  className="min-h-9 rounded-chip border border-ruling bg-sheet px-3 font-semibold hover:border-copy"
+                  data-email-switch={to}
+                >
+                  {choiceLabel(to)}
+                </button>
+              ))}
+            </div>
           )
         ) : null}
         {left.length ? (
@@ -819,7 +954,8 @@ function StepStrip({
       </p>
     );
   }
-  if (!target.step && info.stepOffer && !dirty && !busy) {
+  // Not while a "Draft with AI" request is out: using the step would start the panel again under it.
+  if (!target.step && info.stepOffer && !dirty && !busy && !compose.ai.drafting) {
     const offer = info.stepOffer;
     return (
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-ruling bg-pad px-3 py-2 text-sm" data-email-step-offer={offer.taskId}>
@@ -839,6 +975,155 @@ function StepStrip({
   return null;
 }
 
+/**
+ * Unit 5.2 (done rule inbox-templates.md 5): "Draft with AI", between the
+ * step strip and the subject, on any email to a lead (the record, the
+ * slide-over, a step, a Reply, the dock once a lead is picked; not an
+ * Instantly reply, which goes through Instantly). Folded, one button. Open,
+ * "What's this email for?" (optional, one line) with Draft and Cancel; Enter
+ * drafts, Escape folds it. Drafting, a status line and Stop; the fields wait.
+ * Then the draft's note ("Drafted from …: check every word before sending")
+ * with Undo (the text it replaced) and "Draft again"; or why it failed, the
+ * text untouched.
+ */
+function AiDraftStrip({
+  compose,
+  busy,
+  onChange,
+  onDraft,
+  onCancel,
+  onUndo,
+}: {
+  compose: Compose;
+  busy: boolean;
+  onChange: (patch: Partial<Compose>) => void;
+  onDraft: () => void;
+  onCancel: () => void;
+  onUndo: () => void;
+}) {
+  const { ai } = compose;
+  const inputId = useId();
+  const hintId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const wasOpen = useRef(ai.open);
+  useEffect(() => {
+    // Into the instruction when the row opens (not while drafting, not on every keystroke).
+    if (ai.open && !wasOpen.current && !ai.drafting) inputRef.current?.focus({ preventScroll: true });
+    wasOpen.current = ai.open;
+  }, [ai.open, ai.drafting]);
+  const setAi = (patch: Partial<AiDraftState>) => onChange({ ai: { ...ai, ...patch } });
+
+  if (ai.drafting) {
+    return (
+      <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-ruling bg-pad px-3 py-2 text-sm" data-email-ai="drafting">
+        <span aria-hidden="true" className="size-2.5 shrink-0 animate-pulse-dot rounded-full bg-focus" />
+        <span className="min-w-0 flex-1 wrap-break-word">
+          Drafting from this lead&apos;s calls, emails, replies and outcomes&hellip; It can take up to a minute.
+        </span>
+        <button type="button" onClick={onCancel} className="min-h-9 rounded-chip px-3 font-semibold hover:bg-wash" data-email-ai-stop>
+          Stop
+        </button>
+      </div>
+    );
+  }
+
+  if (ai.open) {
+    return (
+      <div className="border-b border-ruling bg-pad px-3 py-2 text-sm" data-email-ai="open">
+        {ai.error ? (
+          <p role="alert" className="mb-1 font-semibold wrap-break-word text-stop" data-email-ai-error>
+            {ai.error}
+          </p>
+        ) : null}
+        <label htmlFor={inputId} className="font-semibold">
+          What&apos;s this email for? <span className="font-normal text-copy">(optional)</span>
+        </label>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <input
+            ref={inputRef}
+            id={inputId}
+            value={ai.instruction}
+            onChange={(event) => setAi({ instruction: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.ctrlKey && !event.metaKey) {
+                // Enter drafts (not while the email is being sent, as the Draft button); it never submits the email.
+                event.preventDefault();
+                if (!busy) onDraft();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                setAi({ open: false });
+              }
+            }}
+            maxLength={ANY_EMAIL_INSTRUCTION_MAX}
+            autoComplete="off"
+            enterKeyHint="go"
+            aria-describedby={hintId}
+            placeholder="Like: send our pricing and two examples of school coverage"
+            className="min-h-10 min-w-0 flex-1 basis-52 rounded-chip border border-ruling bg-sheet px-3 text-base placeholder:text-copy"
+            data-email-ai-instruction
+          />
+          <button
+            type="button"
+            onClick={onDraft}
+            disabled={busy}
+            className="min-h-10 rounded-chip bg-carbon px-4 font-semibold text-sheet hover:bg-focus disabled:opacity-50"
+            data-email-ai-go
+          >
+            Draft
+          </button>
+          <button type="button" onClick={() => setAi({ open: false, error: null })} className="min-h-10 rounded-chip px-3 font-semibold hover:bg-wash">
+            Cancel
+          </button>
+        </div>
+        <p id={hintId} className="mt-1 text-xs text-copy">
+          Empty: the natural next email from this lead&apos;s history. The draft replaces the {compose.target.gmailReply ? "message" : "subject and message"}{" "}
+          below (Undo puts {compose.target.gmailReply ? "it" : "them"} back) and is signed ProperlyPR. Nothing is sent until you press Send.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-ruling px-3 py-2 text-sm"
+      data-email-ai={ai.note ? "ready" : ai.error ? "failed" : "idle"}
+    >
+      {ai.error ? (
+        <p role="alert" className="min-w-0 basis-full font-semibold wrap-break-word text-stop" data-email-ai-error>
+          {ai.error}
+        </p>
+      ) : null}
+      {ai.note ? (
+        <p className="min-w-0 flex-1 basis-56 wrap-break-word text-carbon" data-email-ai-note>
+          <span className="mr-1.5 rounded-chip border border-ruling bg-sheet px-1.5 py-px text-xs font-semibold">AI draft</span>
+          {ai.note}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setAi({ open: true, error: null })}
+          disabled={busy}
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-chip border border-ruling bg-sheet px-3 font-semibold hover:border-copy disabled:opacity-50"
+          data-email-ai-open
+        >
+          <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+            <path d="M2.5 13.5 9.8 6.2l1.9 1.9-7.3 7.3H2.5v-1.9Z" />
+            <path d="M12 1.5v3M10.5 3h3M13.5 8.5v2M12.5 9.5h2" strokeLinecap="round" />
+          </svg>
+          {ai.note ? "Draft again" : "Draft with AI"}
+        </button>
+        {ai.note && ai.undo && !busy ? (
+          <button type="button" onClick={onUndo} className="min-h-9 rounded-chip px-3 font-semibold hover:bg-wash" data-email-ai-undo>
+            Undo
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function ComposePanel({
   compose,
   pills,
@@ -848,6 +1133,9 @@ function ComposePanel({
   onConnect,
   onRetryLoad,
   onUseStep,
+  onAiDraft,
+  onAiCancel,
+  onAiUndo,
   onClose,
 }: {
   compose: Compose;
@@ -861,6 +1149,10 @@ function ComposePanel({
   onRetryLoad: () => void;
   /** Unit 3.7a-2: "Use its template" for the lead's open email step. */
   onUseStep: (step: { taskId: string; title: string }) => void;
+  /** Unit 5.2: "Draft with AI": ask, stop asking, put the replaced text back. */
+  onAiDraft: () => void;
+  onAiCancel: () => void;
+  onAiUndo: () => void;
   onClose: () => void;
 }) {
   const titleId = useId();
@@ -871,6 +1163,8 @@ function ComposePanel({
   const { target, info, replyInfo, phase, minimised } = compose;
   const reply = target.reply ?? null;
   const busy = phase.kind === "sending" || phase.kind === "connecting";
+  // Unit 5.2: while a draft is being asked for, the text waits for it (Undo can bring the old text back).
+  const drafting = compose.ai.drafting;
   const loading = phase.kind === "loading" || (phase.kind === "error" && phase.refusal === "load");
   // Unit 2.15: the shared mailbox isn't connected. Nobody can send; only hunza.k gets "Connect".
   const needsGoogle = !reply && Boolean(info && !info.connected);
@@ -1105,6 +1399,11 @@ function ComposePanel({
             <StepStrip compose={compose} busy={busy} dirty={dirty} onChange={onChange} onUseStep={onUseStep} />
           ) : null}
 
+          {/* Unit 5.2 (done rule inbox-templates.md 5): "Draft with AI", for any email to a lead from the shared mailbox. */}
+          {target.leadId && !reply && info && !loading && !blocked ? (
+            <AiDraftStrip compose={compose} busy={busy} onChange={onChange} onDraft={onAiDraft} onCancel={onAiCancel} onUndo={onAiUndo} />
+          ) : null}
+
           <label className="flex min-w-0 items-center gap-3 border-b border-ruling px-3">
             <span className="w-14 shrink-0 text-sm text-copy">Subject</span>
             <input
@@ -1112,7 +1411,7 @@ function ComposePanel({
               value={compose.subject}
               onChange={(event) => onChange({ subject: event.target.value, phase: phase.kind === "error" && phase.refusal === "error" ? { kind: "ready" } : phase })}
               maxLength={SUBJECT_MAX}
-              readOnly={busy}
+              readOnly={busy || drafting}
               disabled={loading || blocked}
               autoComplete="off"
               className="min-h-11 min-w-0 flex-1 bg-transparent py-2 text-base font-semibold outline-none placeholder:font-normal placeholder:text-copy disabled:opacity-60"
@@ -1127,7 +1426,7 @@ function ComposePanel({
               value={compose.body}
               onChange={(event) => onChange({ body: event.target.value, phase: phase.kind === "error" && phase.refusal === "error" ? { kind: "ready" } : phase })}
               maxLength={BODY_MAX}
-              readOnly={busy}
+              readOnly={busy || drafting}
               disabled={loading || blocked}
               rows={10}
               className="min-h-48 w-full flex-1 resize-none bg-transparent px-3 py-3 text-base leading-relaxed outline-none placeholder:text-copy disabled:opacity-60 sm:min-h-56"
@@ -1182,7 +1481,7 @@ function ComposePanel({
             {needsGoogle && !canConnect ? null : (
               <button
                 type="submit"
-                disabled={loading || blocked || busy}
+                disabled={loading || blocked || busy || drafting}
                 data-email-send={needsGoogle ? "connect" : "send"}
                 className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-chip bg-carbon px-4 text-sm font-semibold break-all text-sheet hover:bg-focus disabled:opacity-50"
               >
