@@ -11,6 +11,7 @@ import { PIPELINE_ORDER, STATUS_META, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { describeDue, easternDate, formatShortDate } from "@/lib/time";
 import { TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
+import { TypedDeleteConfirm } from "@/components/trash/typed-delete-confirm";
 import { useTrashActions } from "@/components/trash/use-trash-actions";
 import { useFlashKey, useLiveLeads, useLocalChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
@@ -496,10 +497,12 @@ function BulkBar({
   const [confirmTrash, setConfirmTrash] = useState(false);
   const [exporting, setExporting] = useState(false);
 
-  const applyTrash = () => {
+  // Unit 3.22: more than one lead needs DELETE typed in the box (`typed`), which the server checks
+  // again; one lead keeps the short confirmation, and every move has Undo.
+  const applyTrash = (typed = "") => {
     setBusy(true);
     startTransition(async () => {
-      const done = await trashMany([...new Set(leads.map((l) => l.organizationId))]);
+      const done = await trashMany([...new Set(leads.map((l) => l.organizationId))], typed);
       setBusy(false);
       setConfirmTrash(false);
       if (done) onDone();
@@ -706,13 +709,25 @@ function BulkBar({
       ) : null}
       {pickingDialer ? <DialerCampaignPicker what={count} onPick={applyDialer} onClose={() => setPickingDialer(false)} /> : null}
       {canTrash ? (
-        confirmTrash ? (
+        confirmTrash && leads.length > 1 ? (
+          <TypedDeleteConfirm
+            title={`Move ${count} to Trash?`}
+            names={[...new Map(leads.map((l) => [l.organizationId, l.organizationName])).values()]}
+            detail="They can be restored from Trash."
+            actionLabel={`Move ${count} to Trash`}
+            busyLabel="Moving to Trash"
+            cancelLabel="Keep them"
+            busy={busy}
+            onConfirm={applyTrash}
+            onCancel={() => setConfirmTrash(false)}
+          />
+        ) : confirmTrash ? (
           <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Confirm Move to Trash">
             <span className="text-sm">Move {count} to Trash? They can be restored from Trash.</span>
             <button
               type="button"
               disabled={busy}
-              onClick={applyTrash}
+              onClick={() => applyTrash()}
               className="min-h-10 shrink-0 rounded-chip bg-sheet px-3 text-sm font-semibold text-carbon disabled:opacity-50"
             >
               {busy ? "Moving to Trash" : `Move ${count} to Trash`}

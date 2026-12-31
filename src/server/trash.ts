@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, isNotNull, isNull, or, sql, type SQL } from 
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { leadStatusHistory, leads, organizations, users } from "@/db/schema";
+import { DELETE_WORD, isDeleteConfirmed } from "@/lib/delete-confirm";
 import { isUuid } from "@/lib/lead-query";
 import type { TrashChange, TrashItem, TrashPage } from "@/lib/record-sections";
 import type { LeadStatus } from "@/lib/status-values";
@@ -195,11 +196,25 @@ async function eachOrganization(
   return { done, refused };
 }
 
-/** Moves several organizations to Trash at once. Admins only (reps delete one at a time). */
-export async function trashOrganizations(organizationIds: string[]): Promise<{ trashed: TrashChange[]; refused: Refusal[] }> {
+/**
+ * Moves several organizations to Trash at once. Admins only (reps delete one at a time).
+ *
+ * Unit 3.22 (done rules `docs/done/delete-confirm.md`, rule 1): more than one
+ * organization needs `confirmation` to be exactly "DELETE", what the person
+ * typed in the box; without it nothing is moved. One organization needs no
+ * typing (one tap with Undo, like the record's Move to Trash).
+ */
+export async function trashOrganizations(
+  organizationIds: string[],
+  confirmation?: string,
+): Promise<{ trashed: TrashChange[]; refused: Refusal[] }> {
   const user = await requireUser();
   if (user.role !== "admin") {
     throw new ForbiddenError("Only admins can move several organizations to Trash at once. Open one to move it on its own.");
+  }
+  const many = Array.isArray(organizationIds) ? new Set(organizationIds).size : 0;
+  if (many > 1 && !isDeleteConfirmed(confirmation)) {
+    throw new InvalidInputError(`Type ${DELETE_WORD} to move ${many} organizations to Trash. Nothing was moved.`);
   }
   const db = await getDb();
   const { done, refused } = await eachOrganization(organizationIds, (id) => trashAs(db, user, id));
