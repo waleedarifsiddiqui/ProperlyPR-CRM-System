@@ -11,6 +11,8 @@ import { displayName, summaryQuery, toSummary } from "./lead-summary";
 import {
   leadStateSql,
   obligationDueAt,
+  obligationKind,
+  obligationMeetingAt,
   obligationOwnerId,
   obligationOwnerJoin,
   obligationOwners,
@@ -26,7 +28,12 @@ import { visibleTo } from "./leads";
  * when that is due by the end of the Eastern sales day (late work included,
  * R02), plus the leads in the Never called state (R03's first calls, no due
  * date). Never from the stored cold step (the imported due date, the old
- * "Cold call 2" next step).
+ * "Cold call 2" next step). A booked meeting due by the end of the day is
+ * also listed at its own time, as an agreed time, when the lead's obligation
+ * is one of the meeting's preparation steps (the invite, the day-before
+ * confirmation, the morning call): so the header counts every meeting and a
+ * passed one shows under missed agreed times (R02-C), while the step still
+ * shows under emails or calls.
  *
  * Do-not-call and paused leads (a contact stop: no obligation), leads in
  * Trash and leads in Closed for now (follow-up.md 3) are left out. Scope:
@@ -104,7 +111,19 @@ export async function loadTodayWork(
     whose ? eq(leads.assignedRepId, whose) : undefined,
   );
 
-  const [owedRows, firstCallRows, firstCallTotal] = await Promise.all([
+  const [meetingRows, owedRows, firstCallRows, firstCallTotal] = await Promise.all([
+    summaryQuery(db, now)
+      .where(
+        and(
+          open,
+          sql`${obligationMeetingAt} < ${dayEnd.toISOString()}::timestamptz`,
+          // The meeting itself is the obligation: already in owedRows. A stopped lead owes nothing.
+          sql`${obligationKind} not in ('meeting', 'contact_stop', 'none')`,
+          whose ? eq(leads.assignedRepId, whose) : undefined,
+        ),
+      )
+      .orderBy(asc(obligationMeetingAt), asc(leads.id))
+      .limit(ROW_LIMIT),
     summaryQuery(db, now)
       .where(
         and(
@@ -134,6 +153,24 @@ export async function loadTodayWork(
   ]);
 
   const items: TodayWorkItem[] = [];
+  for (const row of meetingRows) {
+    const lead = toSummary(row);
+    if (!lead.agreedTime || !canViewLead(user, lead.assignedRepId)) continue;
+    items.push({
+      kind: "meeting",
+      taskId: null,
+      owed: "Meeting at the agreed time",
+      dueAt: lead.agreedTime,
+      appointmentAt: null,
+      invite: false,
+      blocker: null,
+      followUp: false,
+      emailStep: null,
+      ownerId: lead.assignedRepId,
+      ownerName: lead.assignedRepName,
+      lead,
+    });
+  }
   for (const row of [...owedRows, ...firstCallRows]) {
     const lead = toSummary(row);
     const obligation = lead.obligation;

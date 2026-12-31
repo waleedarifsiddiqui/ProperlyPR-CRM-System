@@ -34,14 +34,19 @@ import { easternDate } from "@/lib/time";
  *  1. In Trash: nothing.
  *  2. A contact stop (do not call, or an open "phone is a do-not-call lead's"
  *     Review item): nothing may be done; no due time.
- *  3. Else the lead's earliest open task that isn't a custom task (the
- *     follow-up engine's step, or a Call back / Send info / Follow up a
- *     person added), unless a booked meeting (status Meeting booked with its
- *     time) comes first: then the meeting. Its kind: a Meeting booked track's
- *     first step is the invite; any other Send info is an email; a Callback
- *     requested track's first step, or a Call back task outside a track, is
- *     a callback (an agreed time); a Nurture track's step is a check-in; the
+ *  3. Else the lead's open task that isn't a custom task: a follow-up
+ *     engine's step before any task a person added (so a leftover reminder
+ *     can't hide an open email request, R01), earliest first; unless a booked
+ *     meeting (status Meeting booked with its time) comes before it: then the
+ *     meeting. Its kind: a Meeting booked track's first step is the invite;
+ *     any other Send info is an email; only a Callback requested track's
+ *     first step is a callback (an agreed time; a Call back task a person
+ *     added is a follow-up call); a Nurture track's step is a check-in; the
  *     rest are follow-up calls.
+ *
+ * Today also lists a booked meeting at its own time (an agreed time, counted
+ * in the header) when the obligation is one of the meeting's preparation
+ * steps (`obligationMeetingAt`, src/server/today-work.ts).
  *  4. Else nothing owed; a lead in the Never called state owes a first call
  *     with no due date.
  *
@@ -65,7 +70,7 @@ import { easternDate } from "@/lib/time";
 
 const qb = new QueryBuilder();
 
-/** Per lead, its earliest open task that isn't a custom task, with its track. */
+/** Per lead, its open task that isn't a custom task (a follow-up step first, then the earliest), with its track. */
 export const obligationTask = qb
   .selectDistinctOn([tasks.leadId], {
     leadId: sql<string>`${tasks.leadId}`.as("ob_lead_id"),
@@ -82,7 +87,7 @@ export const obligationTask = qb
   .from(tasks)
   .leftJoin(leadTracks, eq(tasks.trackId, leadTracks.id))
   .where(and(eq(tasks.status, "open"), ne(tasks.type, "custom")))
-  .orderBy(asc(tasks.leadId), asc(tasks.dueAt), asc(tasks.id))
+  .orderBy(asc(tasks.leadId), sql`(${tasks.trackId} is null)`, asc(tasks.dueAt), asc(tasks.id))
   .as("ob_task");
 
 /** The obligation task's owner (for their name). */
@@ -99,10 +104,13 @@ const dncPhoneOpen = sql`exists (select 1 from review_items ob_ri where ob_ri.le
 /** A contact stop: do not call, or outreach paused by a do-not-call phone match (unit 2.3c). */
 const stopped = sql`(${leads.doNotCall} or ${dncPhoneOpen})`;
 const meetingAt = sql`(case when ${leads.status} = 'meeting_booked' then ${leads.agreedTime} end)`;
+/** The booked meeting's time (status Meeting booked), whatever the obligation; Today lists it as an agreed time (R02-C). */
+export const obligationMeetingAt = sql<Date | null>`${meetingAt}`;
 const hasTask = sql`(${T.id} is not null)`;
 const useMeeting = sql`(${meetingAt} is not null and (${T.dueAt} is null or ${meetingAt} < ${T.dueAt}))`;
 const inviteTask = sql`(${T.trackKind} = 'meeting' and ${T.trackStep} = 0)`;
-const callbackTask = sql`((${T.trackKind} = 'callback' and ${T.trackStep} = 0) or (${T.trackId} is null and ${T.type} = 'call_back'))`;
+/** An agreed callback: only a Callback requested track's first step (lead-states.md 2), never a reminder a person added. */
+const callbackTask = sql`(${T.trackKind} = 'callback' and ${T.trackStep} = 0)`;
 /** The first open Review item's reason other than the do-not-call phone match (that one is a stop). */
 const reviewItem = sql`(select ob_rv.reason::text from review_items ob_rv where ob_rv.lead_id = ${leads.id} and ob_rv.reason <> 'dnc_phone' and ob_rv.resolved_at is null order by ob_rv.created_at, ob_rv.id limit 1)`;
 const attempted = sql`(exists (select 1 from calls ob_c where ob_c.lead_id = ${leads.id})

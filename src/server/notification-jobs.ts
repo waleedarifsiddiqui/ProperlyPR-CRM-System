@@ -76,7 +76,9 @@ export async function runLeadOverdueJob({ db, now }: NotificationJobContext): Pr
   let toldLeads = 0;
   const told = new Set<string>();
   for (let i = 0; i < MAX_BATCHES; i++) {
-    // The Overdue filter (src/server/leads.ts `filtersFor`, due "overdue"), minus the leads handled before.
+    // A lead whose stored due date (the imported cold step) has passed, minus the leads handled before.
+    // Not Run 2's Overdue filter any more (that reads the shared obligation, src/server/obligation.ts);
+    // this notice (notifications rule 1(c)) is unchanged in Run 2.
     const rows = await db
       .select({ leadId: leads.id, repId: leads.assignedRepId, dueDate: leads.dueDate })
       .from(leads)

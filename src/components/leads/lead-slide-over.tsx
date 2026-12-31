@@ -271,7 +271,8 @@ function LeadRecord({
   // Unit 3.1a: the header's "New task" opens the form in the Tasks section.
   const [taskFormOpen, setTaskFormOpen] = useState(false);
   // Run 4 (slide-over.md rule 1): the full record's "Edit details", here too.
-  const [editing, setEditing] = useState(false);
+  // Run 2 (R01): "email" when Add email opened it, so the cursor goes to the working email.
+  const [editing, setEditing] = useState<boolean | "email">(false);
 
   return (
     <article aria-labelledby="lead-title" className="pb-10">
@@ -334,6 +335,7 @@ function LeadRecord({
           <OrganizationEditForm
             organization={organizationOf(lead)}
             lead={lead}
+            focusField={editing === "email" ? "workingEmail" : undefined}
             onDone={() => {
               setEditing(false);
               onChanged();
@@ -395,7 +397,7 @@ function LeadRecord({
             </Row>
           }
           onSaved={onChanged}
-          onAddEmail={lead.canEdit ? () => setEditing(true) : undefined}
+          onAddEmail={lead.canEdit ? () => setEditing("email") : undefined}
         />
       </section>
 

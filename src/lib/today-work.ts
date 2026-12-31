@@ -140,7 +140,7 @@ export function arrangeTodayWork(
     first_calls: Math.max(firstCallsTotal ?? 0, sections.first_calls.length),
   };
   const overdue = sections.missed.length + sections.emails.filter((r) => r.overdue).length + sections.calls.filter((r) => r.overdue).length;
-  // R02-C: a meeting is never counted as a call; each lead's one row counts once.
+  // R02-C: a meeting is never counted as a call; each agreed time counts once.
   const agreedRows = [...sections.missed, ...sections.upcoming];
   const agreed = {
     callbacks: agreedRows.filter((r) => r.kind === "callback").length,

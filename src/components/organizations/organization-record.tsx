@@ -95,7 +95,8 @@ function ReadyRecord({
   const hidden = useLeadHidden(record.lead?.id ?? "");
   const trashed = useLeadTrashed(record.lead?.id ?? "");
   const flashKey = useFlashKey(record.lead?.id ?? "");
-  const [editing, setEditing] = useState(false);
+  // Run 2 (R01): "email" when Add email opened it, so the cursor goes to the working email.
+  const [editing, setEditing] = useState<boolean | "email">(false);
   const [taskFormOpen, setTaskFormOpen] = useState(false);
   const lost = Boolean(record.lead && !trashed && (hidden || !liveSummary));
   useRememberOrganizationLost(record.organization.id, lost);
@@ -198,7 +199,7 @@ function ReadyRecord({
                         <Row term="Work tab (imported)">{lead.workTab ?? <span className="text-copy">None</span>}</Row>
                       </>
                     }
-                    onAddEmail={record.canEdit ? () => setEditing(true) : undefined}
+                    onAddEmail={record.canEdit ? () => setEditing("email") : undefined}
                   />
                 </div>
                 {/* Unit 3.7a-2: the lead's follow-up track (done rule follow-up.md 5), above its tasks. */}
@@ -228,7 +229,12 @@ function ReadyRecord({
 
           {editing ? (
             <section aria-label="Edit details" className="rounded-panel bg-sheet p-4">
-              <OrganizationEditForm organization={org} lead={lead} onDone={() => setEditing(false)} />
+              <OrganizationEditForm
+                organization={org}
+                lead={lead}
+                focusField={editing === "email" ? "workingEmail" : undefined}
+                onDone={() => setEditing(false)}
+              />
             </section>
           ) : (
             <Details record={record} lead={lead} />
