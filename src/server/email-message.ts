@@ -12,8 +12,10 @@ import { SHARED_SENDER_FROM } from "@/lib/shared-sender";
  * sending mailbox's Sent folder.
  *
  * From is not an input (unit 2.15, docs/done/shared-sender.md rule 1): it is
- * always `ProperlyPR <hunza.k@properlypr.com>` (`SHARED_SENDER_FROM`),
- * whoever writes the email, so no rep's name or address can reach a message.
+ * always `SHARED_SENDER_FROM`, since unit 3.23 (docs/done/sender-identity.md
+ * rule 1) `Hunza Khan <hunza.k@properlypr.com>`, whoever writes the email,
+ * so no rep's name or address can reach a message. The body arrives here
+ * with Hunza's signature already appended (src/server/email.ts, dock.ts).
  *
  * Header injection: names and the subject are put on one line (every
  * control character, CR and LF included, becomes a space) and non-ASCII text
@@ -138,7 +140,8 @@ function threadHeaders(email: OutgoingEmail): string[] {
 export function buildMessage(email: OutgoingEmail): string {
   const body = email.body.replace(/\r\n?/g, "\n").replace(/\n/g, "\r\n");
   const headers = [
-    // Rule 1 of shared-sender.md: always the shared mailbox, as a fixed line (a plain atom name and a plain address).
+    // Rule 1 of shared-sender.md and sender-identity.md: always the shared mailbox as Hunza Khan, a fixed line
+    // (a phrase of plain atoms and a plain address).
     `From: ${SHARED_SENDER_FROM}`,
     `To: ${mailbox(email.toName, email.toEmail)}`,
     `Subject: ${headerText(email.subject)}`,

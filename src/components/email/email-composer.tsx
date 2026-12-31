@@ -52,9 +52,12 @@ import { useToast } from "@/components/workspace/toasts";
  * email, ...). Sending is `sendLeadEmailAction`; the server checks
  * everything again under the lead's lock, so nothing here is the gate.
  *
- * Unit 2.15 (docs/done/shared-sender.md): From is always
- * `ProperlyPR <hunza.k@properlypr.com>`, whoever writes, and can't be
- * changed. While that mailbox isn't connected the status line says
+ * Unit 2.15 (docs/done/shared-sender.md): From is always the shared
+ * mailbox, since unit 3.23 (docs/done/sender-identity.md)
+ * `Hunza Khan <hunza.k@properlypr.com>`, whoever writes, and can't be
+ * changed; his signature (`ComposeInfo.signature`, Settings → Email
+ * signature) shows read-only under the message and the server appends it on
+ * Send. While that mailbox isn't connected the status line says
  * "hunza.k@properlypr.com is not connected" and there is no Send button
  * (rule 3); it follows `mailbox.changed`, so a disconnect on another screen
  * shows at once. Only someone signed in as hunza.k@properlypr.com gets a
@@ -89,8 +92,9 @@ import { useToast } from "@/components/workspace/toasts";
  *
  * Unit 5.2 (done rules inbox-templates.md 5 and follow-up.md 9b): "Draft
  * with AI" (`AiDraftStrip`) on any email to a lead: the CRM drafts the
- * subject and message from the lead's history, signed "ProperlyPR", the rep
- * edits or undoes it, and nothing goes until Send.
+ * subject and message from the lead's history, ending at its closing (the
+ * signature is added on Send, unit 3.23), the rep edits or undoes it, and
+ * nothing goes until Send.
  */
 
 export interface ComposeTarget {
@@ -1078,7 +1082,8 @@ function AiDraftStrip({
         </div>
         <p id={hintId} className="mt-1 text-xs text-copy">
           Empty: the natural next email from this lead&apos;s history. The draft replaces the {compose.target.gmailReply ? "message" : "subject and message"}{" "}
-          below (Undo puts {compose.target.gmailReply ? "it" : "them"} back) and is signed ProperlyPR. Nothing is sent until you press Send.
+          below (Undo puts {compose.target.gmailReply ? "it" : "them"} back) and ends at its closing; the signature below is added on Send. Nothing is
+          sent until you press Send.
         </p>
       </div>
     );
@@ -1316,7 +1321,7 @@ function ComposePanel({
                     </span>
                   </>
                 ) : info ? (
-                  // Unit 2.15: always the shared sender, fixed (not a field); no person's name or address.
+                  // Unit 2.15: always the shared sender, fixed (not a field); since 3.23 as Hunza Khan, never the rep.
                   <>
                     <span className="min-w-0 break-all" data-email-from-line>
                       {info.fromName ? <span className="font-semibold">{info.fromName}</span> : null}{" "}
@@ -1433,6 +1438,17 @@ function ComposePanel({
               placeholder={`Hi${toLabel ? ` ${toLabel.split(" ")[0]}` : ""},`}
             />
           </label>
+
+          {/* Unit 3.23 (done rule sender-identity.md 2): Hunza Khan's signature, which the server appends under the
+              message on Send. Read-only here, so the rep sees what goes out. Not for an Instantly reply (unit 2.9). */}
+          {!reply && info?.signature ? (
+            <div className="shrink-0 border-t border-dashed border-ruling px-3 py-2" data-email-signature>
+              <p className="text-xs text-copy">Signature, added under your message when it&apos;s sent:</p>
+              <p className="mt-0.5 max-h-28 overflow-y-auto text-sm leading-relaxed wrap-break-word whitespace-pre-line text-copy">
+                {info.signature}
+              </p>
+            </div>
+          ) : null}
 
           {compose.confirmDiscard ? (
             <div role="group" aria-label={`Discard this ${what.toLowerCase()}?`} className="flex flex-wrap items-center gap-2 border-t border-ruling bg-pad px-3 py-2 text-sm">

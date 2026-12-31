@@ -25,19 +25,17 @@ import { EASTERN, formatTimeIn } from "./time";
  * Send waits until it is replaced. Nothing is guessed.
  *
  * Unit 5.2 (done rule follow-up.md 9b, "remove rep name theyre all from
- * properly pr", "ProperlyPR + shared phone"): every email is signed
- * "ProperlyPR" with the one shared phone an admin sets on Settings → "Company
- * phone", never with the rep's name or phone. `{rep_name}` and `{rep_phone}`
- * are gone. The shipped texts end "ProperlyPR" then `{company_phone}` on a
- * line of its own; while no company phone is set, that line is dropped
- * (`fillTemplate`), so the email is signed "ProperlyPR" alone with no hole.
- * `{company_phone}` anywhere else in a line (an admin's own wording) is
- * treated like any other placeholder with no value: left in, named, and Send
- * waits.
+ * properly pr"): never the rep's name or phone; `{rep_name}` and
+ * `{rep_phone}` are gone. Unit 3.23 (done rule sender-identity.md 2,
+ * superseding 9b's "ProperlyPR" sign-off): every email ends with Hunza
+ * Khan's signature, appended by the server when it is sent
+ * (src/lib/signature.ts), so the shipped texts end at their closing
+ * ("Best,") with no sign-off of their own. `{company_phone}` stays a
+ * placeholder an admin may use in the text; on a line of its own it is
+ * dropped while no company phone is set (`fillTemplate`), anywhere else in a
+ * line it is treated like any other placeholder with no value: left in,
+ * named, and Send waits.
  */
-
-/** Who every email from the CRM is signed as (done rule follow-up.md 9b). */
-export const SIGN_OFF_NAME = "ProperlyPR";
 
 export const FOLLOW_UP_TEMPLATE_KEYS = [
   "follow_up.email_requested.first",
@@ -108,18 +106,15 @@ export const FOLLOW_UP_TEMPLATE_INFO: Record<FollowUpTemplateKey, { name: string
   },
 };
 
-/** How every shipped template ends (done rule follow-up.md 9b): the company, then its phone on a line of its own. */
-function signed(closing: string): string[] {
-  return [closing, SIGN_OFF_NAME, "{company_phone}"];
-}
-
 /**
  * The templates as they ship. Migrations 0029 (the first five) and 0033
  * (track 2's five) inserted the texts signed by the rep; migration 0037
- * (unit 5.2) rewrites any row still holding that text to exactly these
- * (tests/unit/migrations.test.ts, follow-up-surfaces.test.ts and
- * follow-up-meeting.test.ts check they agree). Written as ProperlyPR ("we"),
- * plain text, as the compose panel sends it.
+ * (unit 5.2) rewrote any row still holding that text to the ProperlyPR-signed
+ * texts, and migration 0040 (unit 3.23) takes that sign-off ("ProperlyPR",
+ * "{company_phone}") off the end, leaving exactly these. Each ends at its
+ * closing ("Best,"): Hunza Khan's signature is appended when the email is
+ * sent (src/lib/signature.ts), so a template never signs itself. Written as
+ * ProperlyPR ("we"), plain text, as the compose panel sends it.
  */
 export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateText> = {
   "follow_up.email_requested.first": {
@@ -133,7 +128,7 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
       "",
       "We'll give you a call in a couple of days to answer any questions. If it's easier, just reply here.",
       "",
-      ...signed("Best,"),
+      "Best,",
     ].join("\n"),
   },
   "follow_up.email_requested.again": {
@@ -145,7 +140,7 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
       "",
       "Did you have a chance to look at it? We're happy to walk you through it on a short call; just reply with a time that suits you.",
       "",
-      ...signed("Best,"),
+      "Best,",
     ].join("\n"),
   },
   "follow_up.nurture.30": {
@@ -157,7 +152,7 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
       "",
       "If press coverage is on your list for the coming months, we'd be glad to share a few ideas. Just reply here.",
       "",
-      ...signed("Best,"),
+      "Best,",
     ].join("\n"),
   },
   "follow_up.nurture.60": {
@@ -169,7 +164,7 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
       "",
       "If you'd like to talk about getting {organization} in the news, just reply here.",
       "",
-      ...signed("Best,"),
+      "Best,",
     ].join("\n"),
   },
   "follow_up.nurture.90": {
@@ -181,7 +176,7 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
       "",
       "Whenever press coverage is a priority, we're happy to help. Just reply here.",
       "",
-      ...signed("Best,"),
+      "Best,",
     ].join("\n"),
   },
   // Unit 3.7c: migration 0033 inserted these five.
@@ -196,7 +191,7 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
       "",
       "If the time stops working for you, just reply and we'll find another.",
       "",
-      ...signed("Best,"),
+      "Best,",
     ].join("\n"),
   },
   "follow_up.meeting.confirm": {
@@ -208,7 +203,7 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
       "",
       "If anything has changed, just reply here and we'll find a new time.",
       "",
-      ...signed("Looking forward to it,"),
+      "Looking forward to it,",
     ].join("\n"),
   },
   "follow_up.meeting.link": {
@@ -222,7 +217,7 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
       "",
       "If you need to reach us before then, just reply here.",
       "",
-      ...signed("Best,"),
+      "Best,",
     ].join("\n"),
   },
   "follow_up.missed_meeting.new_times": {
@@ -234,7 +229,7 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
       "",
       "We'd still like to talk about getting {organization} in front of the right press. Could you reply with a day and time that work for you this week or next? We'll send a new invite.",
       "",
-      ...signed("Best,"),
+      "Best,",
     ].join("\n"),
   },
   "follow_up.missed_meeting.day3": {
@@ -246,7 +241,7 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: Record<FollowUpTemplateKey, TemplateTe
       "",
       "If now isn't the right time, that's fine too. Let us know and we'll check back later.",
       "",
-      ...signed("Best,"),
+      "Best,",
     ].join("\n"),
   },
 };
@@ -270,12 +265,13 @@ export const PLACEHOLDERS: Record<PlaceholderName, { token: string; label: strin
     source: "The organization's name.",
     missing: "the lead has no organization name",
   },
-  // Unit 5.2 (done rule follow-up.md 9b): the one shared number, not the rep's.
+  // Unit 5.2 (done rule follow-up.md 9b): the one shared number, not the rep's. Since unit 3.23 it is in Hunza's
+  // signature, added to every email, so a template needs it only to mention the number in its own words.
   company_phone: {
     token: "{company_phone}",
     label: "Company phone",
     source:
-      "The company phone set on Settings → Company phone. On a line of its own (under ProperlyPR) the line is left out while none is set; anywhere else it must be set or replaced.",
+      "The company phone set on Settings → Company phone (it is already in the signature every email ends with). On a line of its own the line is left out while none is set; anywhere else it must be set or replaced.",
     missing: "no company phone is set: an admin adds it on Settings → Company phone, or delete it from the text",
   },
   agreed_time: {
@@ -295,7 +291,7 @@ export const PLACEHOLDERS: Record<PlaceholderName, { token: string; label: strin
 };
 
 const PLACEHOLDER_PATTERN = /\{([a-z_]+)\}/g;
-/** A line that is only the company phone placeholder (the shipped signature's last line). */
+/** A line that is only the company phone placeholder (unit 5.2's sign-off ended with one; an admin's template may too). */
 const COMPANY_PHONE_LINE = /^[ \t]*\{company_phone\}[ \t]*$/;
 
 export function isPlaceholderName(value: string): value is PlaceholderName {
@@ -311,8 +307,7 @@ export interface FilledTemplate extends TemplateText {
 }
 
 function fillText(text: string, values: TemplateValues, missing: Set<PlaceholderName>): string {
-  // Done rule follow-up.md 9b: with no company phone, the signature's phone line goes, so the email is
-  // signed "ProperlyPR" alone (the line and its line break, nothing else).
+  // With no company phone, a line that is only {company_phone} goes (the line and its line break, nothing else).
   const lines = values.company_phone?.trim() ? text : text.split("\n").filter((line) => !COMPANY_PHONE_LINE.test(line)).join("\n");
   return lines.replace(PLACEHOLDER_PATTERN, (token, name: string) => {
     if (!isPlaceholderName(name)) return token;
@@ -412,7 +407,7 @@ export function parseTemplateInput(input: unknown): TemplateInputResult {
           ok: false,
           field,
           error: retired
-            ? `${match[0]} is no longer used: emails are signed ProperlyPR with {company_phone}, not the rep's name or phone.`
+            ? `${match[0]} is no longer used: every email ends with Hunza Khan's signature (Settings → Email signature), never the rep's name or phone.`
             : `${match[0]} isn't a placeholder the CRM knows. Use ${PLACEHOLDER_NAMES.map((n) => PLACEHOLDERS[n].token).join(", ")}.`,
         };
       }

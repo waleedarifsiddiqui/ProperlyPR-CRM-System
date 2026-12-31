@@ -281,6 +281,13 @@
       "when": 1798747419999,
       "tag": "0039_outcome_rows",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798756821797,
+      "tag": "0040_sender_signature",
+      "breakpoints": true
     }
   ]
 }

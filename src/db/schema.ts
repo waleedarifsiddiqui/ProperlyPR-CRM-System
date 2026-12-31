@@ -1821,18 +1821,30 @@ export const notificationSettings = pgTable(
  *   prefills is signed with ("ProperlyPR" and this number, never a rep's name
  *   or phone), 10 US digits, set by an admin on Settings → "Company phone".
  *   Null until set: emails are then signed "ProperlyPR" alone.
+ * - `signature` (unit 3.23, migration 0040; done rule sender-identity.md 2):
+ *   Hunza Khan's signature, appended to every email the CRM sends, edited by
+ *   an admin on Settings → "Email signature". Plain text, at most 500
+ *   characters; `{company_phone}` in it is the `phone` above. Null until an
+ *   admin saves one: the default in src/lib/signature.ts is used. Since 3.23
+ *   the phone is signed under Hunza's name, not "ProperlyPR" alone.
+ *   `signatureUpdatedAt` / `signatureUpdatedById`: the signature's last save
+ *   (or put-back), kept apart from the phone's `updatedAt` / `updatedById`.
  */
 export const companySettings = pgTable(
   "company_settings",
   {
     id: text("id").primaryKey(),
     phone: text("phone"),
+    signature: text("signature"),
+    signatureUpdatedAt: timestamp("signature_updated_at", { withTimezone: true }),
+    signatureUpdatedById: uuid("signature_updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     updatedById: uuid("updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     ...timestamps,
   },
   (table) => [
     check("company_settings_one", sql`${table.id} = 'default'`),
     check("company_settings_phone_digits", sql`${table.phone} IS NULL OR ${table.phone} ~ '^[0-9]{10}$'`),
+    check("company_settings_signature_length", sql`${table.signature} IS NULL OR char_length(${table.signature}) BETWEEN 1 AND 500`),
   ],
 );
 
