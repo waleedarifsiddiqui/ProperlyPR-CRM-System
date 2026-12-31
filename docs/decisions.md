@@ -206,3 +206,11 @@ Confirmed 2026-12-19 (second batch): bulk restore stays admin-only and reps rest
 ## Step-due notifications and the overdue digest (2026-12-31, user's words)
 
 - Asked "after three days the leads automatically move to their next steps according to the diagram correct? with notifications for the reps to follow up and or it shows up on their dashboard to follow up on?". Answer: steps appear on Today and the bell on their due day; the status moves only on a logged outcome or at the end of a track, never on the calendar. Orchestrator proposed a bell notification at the step's due time and a daily admin digest of overdue steps per rep, in 3.2b; user: "sure". Rule 9 of `docs/done/notifications.md`.
+
+## Board layout committed with the width question open (orchestrator, 2026-12-31, while the user was away)
+
+Standing instruction from the user (2026-12-31): "dont pause the pipeline after 2 fails for now work with your best judgement to fix it til i am back and tell me what went wrong so i can know and maybe do it differently"; "okay going to sleep keep everything running".
+
+What happened: unit 1.2c passed its review gate (PASS WITH NOTES) and meets `docs/done/board-layout.md` as written. Building it showed that rule 1's 160 px minimum per column, with the Parked rail and the app's 15rem sidebar, means the seven default pins only appear as columns in a window about 1816 px wide; on 1366–1680 px laptops the default board is the one-status list with a line telling the person to unpin some statuses (open question 68).
+
+Orchestrator's reading (not the user's words): the rules file is the user's; I did not change it or ask the worker to build around it. I committed the unit on `staging` (`6eaac98`), not to production, and put Q68 first in the report for the user's return. My recommendation to the user: amend rule 1 so that when the window is too narrow for every pin, the rightmost pinned statuses fold into the Parked rail until the rest fit, and the one-status list is only for phones; alternatively lower the minimum column width to about 130 px. Either is a small follow-up unit once the user decides.
