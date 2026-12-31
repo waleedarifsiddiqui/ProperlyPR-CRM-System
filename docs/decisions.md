@@ -293,3 +293,7 @@ Open question 125: `docs/done/inbox-templates.md` rule 6 ("There is no admin tem
 ## Google Sheets joins phase 6 (2026-12-31)
 
 Asked which other Google APIs a future update should add, the user: **"use google sheets for sure"**. Asked what Sheets should do, the user picked all four offered uses — exports go to a Sheet, import leads from a Sheet, a live reporting Sheet, sync with an existing Sheet — and for timing **"With phase 6"**; then: **"along with download csv"**. *Orchestrator's reading:* exports write to a Sheet in addition to the CSV download, never instead of it. Recorded as roadmap unit 6.5. Not decided yet: which existing Sheet the two-way sync covers, and the done rules (to be asked for before 6.5 starts). Google side when it comes up: enable the Google Sheets API and add the `drive.file` scope (lets the CRM create and edit only the Sheets it made).
+
+## Sidebar: "Emails due" link removed (2026-12-31)
+
+The user, looking at the Sales inbox: **"take out emails due on the side bar if you can access it in sales inbox"**. It can (the Emails due tab, `/sales-inbox?tab=due`; `/emails-due` already redirects there). *Orchestrator's reading:* remove the Emails due entry from the sidebar; keep the `/emails-due` redirect so saved links still work; nothing else changes. Built as a small unit (5.1b) right after 5.6, since no two workers run at once. Also answers open question 121.
