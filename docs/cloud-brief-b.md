@@ -4,13 +4,13 @@ Read by cloud worker B (scheduled task "ProperlyPR CRM cloud worker B (on demand
 
 ## Status
 
-Re-run note (2027-01-01 03:35 PKT): the first run of this brief was BLOCKED because the rules file was not yet on `staging`; it is now (commit c6854fb and later). Build normally. If `developer.justcall.io` cannot be fetched from the sandbox, rely on the endpoint already named in the `src/server/justcall-api.ts` comments and the documented `sales_dialer_create_campaign_v21` page, and say so in the report.
+Unit **3.25** is assigned: log the outcome when a CRM call ends — outcome buttons in the dialer dock, JustCall's disposition wins if it arrives first. Base: `staging` at or after `4ccd876` (pull first; use the head you get). Branch `unit/3.25`. Open questions numbered from **250**.
 
-Unit **3.24** is assigned: create a JustCall campaign from the CRM. Base: `staging` at or after `8b80430` (pull first; use the head you get). Branch `unit/3.24`. Open questions numbered from **180**.
+Your run instructions were written when cloud runs could review; they can't (see "Cloud sandbox notes"). Where they say to run the review gate or open a normal PR, this brief wins.
 
 ## Done rules
 
-`docs/done/justcall-campaign-create.md` (all rules; rule 2 first: verify from JustCall's API documentation, with WebFetch, that a sales-dialer campaign can be created through the API, and record the endpoint; if it cannot, stop and report BLOCKED with what the API allows) and `docs/done/all-features.md` (rule 4 waived below) (rule 6 on `docs/guide/` does not apply yet). The export rules of units 2.16/2.17 still apply: `grep -l -i justcall docs/done/*.md`.
+`docs/done/call-outcome-prompt.md` (all rules) and `docs/done/all-features.md` (rule 4 waived below; rule 6 on `docs/guide/` does not apply yet). Rule 1's "does exactly what the status box does" means: reuse Run 4's outcome buttons (`src/components/leads/outcome-buttons.tsx`) and the existing status action; add no second outcome-logging path. Rule 2's "already counted" rule is the engine's existing guard in `src/server/leads.ts` / `src/server/follow-up.ts` — find it and use it, don't re-implement it.
 
 ## Tests: waived by the user (2027-01-01, "no tests at all")
 
@@ -18,24 +18,27 @@ This overrides step 5 of your run instructions and rule 4 of `docs/done/all-feat
 
 ## Read first
 
-- `src/server/justcall-api.ts`, `src/server/justcall-export.ts`, `src/server/outreach.ts`, the fake JustCall used in tests (grep `src/server` and `tests` for "fake" and "justcall"), the bulk "Add to JustCall campaign" box (grep `src/components/leads` for "campaign"), the Sales Dialer page (`src/server/sales-dialer-page.ts`, unit 2.18) and the campaign records of 2.16/2.17.
-- `docs/architecture.md`: grep "JustCall", "2.16", "2.17", "2.18". `docs/known-limits.md`, `docs/deployment.md` (JustCall section).
+- The dock: `src/components/dock/*` (unit 2.14, `docs/architecture.md` "Always-on dock (unit 2.14)"), `src/lib/dock.ts`, `src/components/leads/click-to-call.tsx` (how a CRM call is started and how the dock learns it ended: grep `src/server` and `src/app/api/justcall` for `call.completed`, "disposition", `callEnded`), `src/components/leads/outcome-buttons.tsx` and `src/lib/today-work.ts` (Run 4: the buttons, which outcomes ask for a time), `src/server/leads.ts` `changeStatusAs`, the JustCall webhook handler and its disposition → status mapping, `src/components/calls/lead-calls-panel.tsx` (the lead's timeline rows for calls).
+- `docs/architecture.md`: grep "Always-on dock", "disposition", "outcome buttons", "already counted", "Click to call". Never read it whole. `docs/known-limits.md`.
 
 ## What to build
 
-A "New campaign" choice in the bulk Add to JustCall campaign box: name, confirm, the CRM creates the campaign in JustCall, adds the selected leads with the same skips and result message as today, records the campaign so the Sales Dialer page lists it at once. Fake JustCall supports creation in tests; the real client calls the verified endpoint; errors are reported in the result message, nothing half-done (if creation succeeds and adding fails, say so and keep the campaign record).
+1. When the dock learns that a call made from the CRM has ended, it shows the lead's name, the outcome buttons (No answer, Voicemail, Callback requested [time], Email requested, Meeting booked [time], Not interested, Nurture, Do not call), a one-line note box and Skip; choosing one logs the outcome through the existing status path and closes the prompt.
+2. If JustCall's disposition for that call lands first, the prompt closes and shows the disposition's result; if the rep answers first, a later disposition for the same call logs nothing more (existing guard).
+3. The prompt lives in the dock (never a modal); Skip or the next call dismisses it; a skipped call shows on the lead's timeline as a call with no outcome and a "Log outcome" link that opens the same buttons.
+4. Phone width: fits, no sideways scroll. Update `docs/architecture.md` (a "Call outcome prompt (unit 3.25)" section) and `docs/known-limits.md`.
 
 ## Checks and baselines
 
-`npm run check`: 66 unit files / 1830 tests at the base (more if other units have merged; read the count you get). Playwright about 331 passed / 17 skipped. Known flaky specs: `organization.spec.ts:104`, `dock.spec.ts:389/335/432`, `follow-up.spec.ts:100` (phone), `follow-up-surfaces.spec.ts:99` (phone), `shell.spec.ts:76`, `workspace.spec.ts:410`, `click-to-call.spec.ts:297` (phone).
+Gate: `npm run lint`, `npm run typecheck`, `npm run build`, all exit 0. No tests (waived). Check by hand with the fake JustCall (test routes: start a call, post the webhook that ends it, with and without a disposition) on desktop and phone widths.
 
 ## Out of scope
 
-Select-all across pages (unit 3.17, later); the Sales Dialer page beyond listing the new campaign; the status dropdown (unit 3.7e, in progress locally: don't touch `src/components/leads/lead-record-parts.tsx`, `use-lead-actions.ts`, the status path in `src/server/leads.ts`, `src/server/follow-up.ts`).
+Inbound calls (3.9); calls made inside JustCall's app; the status engine's rules (`src/lib/follow-up.ts`, `src/server/follow-up.ts`, `src/lib/statuses.ts`, the status path in `src/server/leads.ts`: Run 2 is rewriting them locally; only call them); time parsing (3.15, cloud C); contact-stop logic (3.30, cloud D).
 
-## Cloud sandbox notes (learned 2026-12-31)
+## Cloud sandbox notes (learned 2026-12-31 and 2027-01-01)
 
-- `npx playwright install` fails there: the proxy refuses `cdn.playwright.dev`. The sandbox has Chromium build 1243 under `/opt/pw-browsers`; run Playwright with a wrapper config *outside the repo* that imports `playwright.config.ts` and sets `use.launchOptions.executablePath` to that build (absolute `testDir` and `webServer.cwd`). Do not change the repo's config.
-- The full suite with 2 workers runs out of memory (the dev server is SIGKILLed during the 10 MB import test and every later test fails with ECONNREFUSED). Run the two projects separately, or `--workers=1`.
-- `organization.spec.ts:104` fails about 1 run in 3 there on both projects, with or without the unit's changes (known flake).
-- There is no Agent tool in a cloud run: start the review-gate reviewer with `claude -p --agent review-gate` on the review request, read-only tools plus the check commands, and quote its verdict line.
+- `npx playwright install` fails there: the proxy refuses `cdn.playwright.dev`. The sandbox has Chromium build 1243 at `/opt/pw-browsers/chromium-1243/chrome-linux64/chrome`; for a manual run, start `next dev` on port 3100 with the env the `webServer` block in `playwright.config.ts` uses, seed with `POST /api/test/seed`, and drive it with a one-off Playwright script in your scratchpad (not a repo test) using that `executablePath`. Do not change the repo's config.
+- **There is no review in the cloud.** The worker has no Agent tool, and the auto-mode classifier refuses `claude -p --agent review-gate` (two runs were blocked on it). Do not attempt either. Instead, when the gate passes and you have checked the unit by hand: commit on your unit branch with a message starting "<unit> (UNREVIEWED): …", push the branch, and open a **draft** PR to `staging` titled "UNREVIEWED <unit>: <what it does>" whose body is your full report (evidence per done rule, what you saw by hand on desktop and phone widths, files changed, migration number, "tests now out of date", open questions). The orchestrator runs the review gate locally on your branch and fixes or merges from there. Never push `staging` or `master`.
+- If `staging` moves while you build, you may merge `origin/staging` into your branch and resolve; if another migration took your number, renumber yours (SQL file, snapshot, journal) and say so in the PR.
+- `developer.justcall.io`, `help.justcall.io` and `glama.ai` are not reachable from the sandbox.

@@ -4,13 +4,13 @@ Read by cloud worker A (scheduled task "ProperlyPR CRM cloud worker (on demand)"
 
 ## Status
 
-Re-run note (2027-01-01 03:35 PKT): the first run of this brief was BLOCKED because the rules file was not yet on `staging`; it is now (commit c6854fb and later). Build normally.
+Unit **3.17** is assigned: select all leads that match across pages, and bulk actions on the whole selection. Base: `staging` at or after `4ccd876` (pull first; use the head you get). Branch `unit/3.17`. Open questions numbered from **240**.
 
-Unit **3.23** is assigned: every email from "Hunza Khan <hunza.k@properlypr.com>", signed with his name. Base: `staging` at or after `8b80430` (pull first; use the head you get). Branch `unit/3.23`. Open questions numbered from **170**.
+Your run instructions were written when cloud runs could review; they can't (see "Cloud sandbox notes"). Where they say to run the review gate or open a normal PR, this brief wins.
 
 ## Done rules
 
-`docs/done/sender-identity.md` (all rules) and `docs/done/all-features.md` (rule 4 waived below) (rule 6 on `docs/guide/` does not apply yet). It supersedes `docs/done/follow-up.md` 9b for the sender name and signature; 9b's "never the rep's name or phone" still stands. `docs/done/shared-sender.md` (unit 2.15) still applies: the address stays hunza.k@properlypr.com through the one shared Gmail grant.
+`docs/done/select-all.md` (all rules) and `docs/done/all-features.md` (rule 4 waived below; rule 6 on `docs/guide/` does not apply yet). Rule 2's "bulk status changes count as the rep's log of the outcome" means: call the existing status-change path (`changeStatusAs` in `src/server/leads.ts`) per lead; do not add a second way of logging an outcome. Standing decisions: "yes dnc should also block calls and export to justcall" (do-not-call leads are skipped by JustCall/Sales Dialer/Instantly adds and the result says so).
 
 ## Tests: waived by the user (2027-01-01, "no tests at all")
 
@@ -18,27 +18,28 @@ This overrides step 5 of your run instructions and rule 4 of `docs/done/all-feat
 
 ## Read first
 
-- `src/lib/shared-sender.ts` (`SHARED_SENDER_FROM`), `src/server/email-message.ts` (From is fixed there), `src/server/step-email.ts`, `src/server/email-templates.ts`, `src/lib/email-templates.ts` (the sign-off the templates and AI drafts use, unit 5.2: "ProperlyPR" + company phone), the AI draft prompt (grep `src/server` for "ProperlyPR" and "sign"), and the Settings company-phone card (grep `src/components/settings` for "Company phone").
-- Tests that pin the old sender or sign-off: grep `tests` for `ProperlyPR <`, "ProperlyPR" and "signature".
-- `docs/architecture.md`: grep "Shared sender", "5.2", "sign-off". `docs/known-limits.md`.
+- `src/components/leads/smart-table.tsx` (the list, its checkboxes and bulk bar), the bulk-action components it opens (`justcall-export.tsx`, `instantly-campaign.tsx`, `sales-dialer.tsx`), `src/app/actions/leads.ts`, `src/app/actions/trash.ts`, `src/server/leads.ts` (bulk status/assign, `filtersFor`), `src/server/trash.ts` (3.22's typed-DELETE bulk trash), `src/lib/lead-query.ts` (`EXPORT_LIMIT` 10 000, the filter/sort model: the "all matching" selection must be the same query as the list and the CSV), `src/lib/justcall-export.ts` / `src/lib/instantly-campaigns.ts` (200-per-request limits: batch above them).
+- `docs/architecture.md`: grep "smart-table", "Bulk", "EXPORT_LIMIT", "Typed DELETE (unit 3.22)", "Sales Dialer campaigns (unit 2.16)". Never read it whole. `docs/known-limits.md`.
+- Branch `origin/unit/3.24` (under local review, may merge into staging while you work) changes `smart-table.tsx` and `sales-dialer.tsx` (a "New campaign" choice in the Add to Sales Dialer picker). Before you push, merge whichever of `origin/unit/3.24` or `origin/staging` holds those changes into your branch and resolve, so the PR doesn't conflict.
 
 ## What to build
 
-1. Display name "Hunza Khan" on every outgoing email (the From header); the address unchanged.
-2. A signature block appended to every email the CRM sends (compose panel, templates, AI drafts, step emails): name, title, ProperlyPR, company phone (from Settings), website. Admin-editable text on Settings beside the company phone, with a sensible default; the compose panel shows it read-only under the body so the rep sees what goes out. No second signature from templates or AI drafts; never the rep's name or phone.
-3. Update templates, the AI prompt, docs and tests accordingly. No migration if the signature can live in the existing company settings table; otherwise one migration (next number after the highest in `drizzle/`).
+1. Page select-all selects the page; a bar then offers "Select all N matching" (the whole filtered result, same filters and sort as the list) and a number box to select the top N of the current sort, capped at `EXPORT_LIMIT`; the bar always shows the count and has Clear.
+2. Every bulk action (status, assign, JustCall campaign, Instantly, Sales Dialer, Trash with 3.22's typed DELETE above its threshold, CSV) works on the whole selection, batched on the server (keep each provider's per-request limit), with the same confirmations as today, and a result that says changed / skipped and why (do not call, Trash, no phone).
+3. Over a few hundred leads: progress shown, page usable, no request that runs longer than a server action may (batch from the client or run server-side in chunks and poll; your call, say which and why).
+4. Phone and desktop widths, no sideways scroll. Update `docs/architecture.md` (a "Select all (unit 3.17)" section) and `docs/known-limits.md`.
 
 ## Checks and baselines
 
-`npm run check`: 66 unit files / 1830 tests at the base (more if 3.7e has merged; read the count you get at the base). Playwright about 331 passed / 17 skipped at the base. Known flaky specs: `organization.spec.ts:104`, `dock.spec.ts:389/335/432`, `follow-up.spec.ts:100` (phone), `follow-up-surfaces.spec.ts:99` (phone), `shell.spec.ts:76`, `workspace.spec.ts:410`, `click-to-call.spec.ts:297` (phone).
+Gate: `npm run lint`, `npm run typecheck`, `npm run build`, all exit 0. No tests (waived). Check by hand with the fake JustCall/Instantly (test routes) at least: select all matching over more than one page, bulk status, bulk Trash, CSV; a rep and an admin.
 
 ## Out of scope
 
-Per-rep senders; changing the shared Gmail grant; the AI drafting logic beyond the sign-off; the status dropdown (unit 3.7e, in progress locally: don't touch `src/components/leads/lead-record-parts.tsx`, `use-lead-actions.ts`, `src/server/leads.ts` status path, `src/server/follow-up.ts`).
+Changing which bulk actions exist; the status engine (`src/lib/follow-up.ts`, `src/server/follow-up.ts`, `src/lib/statuses.ts`, the status path in `src/server/leads.ts`: Run 2 is rewriting them locally; only call them); time parsing (3.15, cloud C); contact-stop logic (3.30, cloud D); email sender (3.23).
 
-## Cloud sandbox notes (learned 2026-12-31)
+## Cloud sandbox notes (learned 2026-12-31 and 2027-01-01)
 
-- `npx playwright install` fails there: the proxy refuses `cdn.playwright.dev`. The sandbox has Chromium build 1243 under `/opt/pw-browsers`; run Playwright with a wrapper config *outside the repo* that imports `playwright.config.ts` and sets `use.launchOptions.executablePath` to that build (absolute `testDir` and `webServer.cwd`). Do not change the repo's config.
-- The full suite with 2 workers runs out of memory (the dev server is SIGKILLed during the 10 MB import test and every later test fails with ECONNREFUSED). Run the two projects separately, or `--workers=1`.
-- `organization.spec.ts:104` fails about 1 run in 3 there on both projects, with or without the unit's changes (known flake).
-- There is no Agent tool in a cloud run: start the review-gate reviewer with `claude -p --agent review-gate` on the review request, read-only tools plus the check commands, and quote its verdict line.
+- `npx playwright install` fails there: the proxy refuses `cdn.playwright.dev`. The sandbox has Chromium build 1243 at `/opt/pw-browsers/chromium-1243/chrome-linux64/chrome`; for a manual run, start `next dev` on port 3100 with the env the `webServer` block in `playwright.config.ts` uses, seed with `POST /api/test/seed`, and drive it with a one-off Playwright script in your scratchpad (not a repo test) using that `executablePath`. Do not change the repo's config.
+- **There is no review in the cloud.** The worker has no Agent tool, and the auto-mode classifier refuses `claude -p --agent review-gate` (two runs were blocked on it). Do not attempt either. Instead, when the gate passes and you have checked the unit by hand: commit on your unit branch with a message starting "<unit> (UNREVIEWED): …", push the branch, and open a **draft** PR to `staging` titled "UNREVIEWED <unit>: <what it does>" whose body is your full report (evidence per done rule, what you saw by hand on desktop and phone widths, files changed, migration number, "tests now out of date", open questions). The orchestrator runs the review gate locally on your branch and fixes or merges from there. Never push `staging` or `master`.
+- If `staging` moves while you build, you may merge `origin/staging` into your branch and resolve; if another migration took your number, renumber yours (SQL file, snapshot, journal) and say so in the PR.
+- `developer.justcall.io`, `help.justcall.io` and `glama.ai` are not reachable from the sandbox.
