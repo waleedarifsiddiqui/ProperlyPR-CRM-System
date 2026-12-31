@@ -25,6 +25,7 @@ import { SHARED_SENDER_FROM } from "@/lib/shared-sender";
 import { nextEasternMidnight } from "@/lib/time";
 import { requireUser, type CurrentUser } from "./auth";
 import { NotFoundError } from "./errors";
+import { notEmailStopped } from "./contact-stop";
 import { canEditLead } from "./lead-access";
 import { displayName, summaryColumns } from "./lead-summary";
 import { visibleTo } from "./leads";
@@ -414,6 +415,9 @@ export async function loadEmailsDue(
         ne(leads.status, "closed_for_now"),
         isNull(leads.deletedAt),
         isNull(organizations.deletedAt),
+        // R06: Emails due is a work queue: no step on a stopped contact (do not call, paused, or do not
+        // email). The step stays on the lead's record.
+        notEmailStopped(),
         scope === "mine" ? eq(tasks.ownerId, user.id) : ownerFilter ? eq(tasks.ownerId, ownerFilter.id) : undefined,
       ),
     )

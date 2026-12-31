@@ -5,6 +5,7 @@ import { calls, leadEmailMessages, leadEmails, leadStatusHistory, leadTracks, le
 import { isUuid } from "@/lib/lead-query";
 import { newestContact, NURTURE_PAGE_SIZE, NURTURE_UNASSIGNED, type NurtureList, type NurtureQuery, type NurtureRow } from "@/lib/nurture";
 import { requireUser, type CurrentUser } from "./auth";
+import { notContactStopped } from "./contact-stop";
 import { displayName } from "./lead-summary";
 import { visibleTo } from "./leads";
 
@@ -113,6 +114,9 @@ export async function loadNurture(
       and(
         eq(leads.status, "nurture"),
         visibleTo(user),
+        // R06: Nurture check-ins are work, so a stopped contact (do not call, or paused) isn't listed, even
+        // with the status Nurture; it stays on its record, on Do Not Call and in search.
+        notContactStopped(),
         ownerFilter === null
           ? undefined
           : ownerFilter.id === NURTURE_UNASSIGNED
