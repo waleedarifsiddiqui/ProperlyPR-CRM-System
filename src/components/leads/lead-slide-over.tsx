@@ -431,7 +431,7 @@ function LeadRecord({
 
       {/* Unit 2.3: JustCall's calls with this lead, AI notes and transcripts; live. */}
       <div className="mt-6 px-4 sm:px-5">
-        <LeadCallsLoader leadId={lead.id} />
+        <LeadCallsLoader leadId={lead.id} outcomeLead={lead} onLogged={onChanged} />
       </div>
 
       <section aria-labelledby="timeline-title" className="mt-6 px-4 sm:px-5">
