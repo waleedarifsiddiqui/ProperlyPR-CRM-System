@@ -130,9 +130,11 @@ export function describeDialerCreation(creation: DialerCampaignCreation, forAdmi
     ? `, assigned there to ${creation.agentNames.join(", ")}.`
     : ". JustCall didn't say who it is assigned to: check it there before dialing.";
   const mine =
-    !forAdmin && creation.agentNames.length && !creation.assignedToYou
-      ? " It isn't assigned to you in JustCall, so it won't be in your campaign list here: ask an admin to assign it to you there."
-      : "";
+    forAdmin || creation.assignedToYou
+      ? ""
+      : creation.agentNames.length
+        ? " It isn't assigned to you in JustCall, so it won't be in your campaign list here: ask an admin to assign it to you there."
+        : " Until it is assigned to you in JustCall, it won't be in your campaign list here.";
   const record = creation.recordError ? ` ${creation.recordError}` : "";
   return `Created “${creation.name}” in JustCall's Sales Dialer${who}${mine}${record}`;
 }

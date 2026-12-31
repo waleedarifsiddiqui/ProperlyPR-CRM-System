@@ -67,6 +67,7 @@ import {
 import { followUpAfterChangeInTx, publishFollowUp, type FollowUpResult, type OutcomeLog } from "./follow-up";
 import { loadLeadFollowUp } from "./follow-up-view";
 import { loadLeadMeetings } from "./meeting-views";
+import { loadContactStop, notContactStopped } from "./contact-stop";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -134,16 +135,18 @@ function filtersFor(query: LeadQuery, today: string): SQL | undefined {
     );
   }
   switch (query.due) {
+    // R06: the due filters are work queues, so a stopped contact (do not call, or paused by a do-not-call
+    // phone match) is in none of them, whatever its status; search, status and tab filters still find it.
     case "overdue":
       // Same as Today's overdue list: open statuses only, never do-not-call
       // (the flag outlives a later move back to an open status).
-      conditions.push(lt(leads.dueDate, today), notInArray(leads.status, CLOSED), eq(leads.doNotCall, false));
+      conditions.push(lt(leads.dueDate, today), notInArray(leads.status, CLOSED), notContactStopped());
       break;
     case "today":
-      conditions.push(eq(leads.dueDate, today));
+      conditions.push(eq(leads.dueDate, today), notContactStopped());
       break;
     case "week":
-      conditions.push(gte(leads.dueDate, today), lte(leads.dueDate, addDays(today, 6)));
+      conditions.push(gte(leads.dueDate, today), lte(leads.dueDate, addDays(today, 6)), notContactStopped());
       break;
     case "none":
       conditions.push(isNull(leads.dueDate));
@@ -413,6 +416,8 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
   const summary = toSummary(row);
   // Unit 5.6 (done rules meetings.md 2 and 4): the lead's meetings, and whether this person can book one.
   const meetingsView = await loadLeadMeetings(db, user, summary);
+  // R06: who stopped contact with the lead, when and why (the record's one "Contact stopped" state).
+  const contactStop = await loadContactStop(db, summary);
 
   return {
     ...summary,
@@ -445,6 +450,8 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     taskOwnerChoices,
     followUp,
     meetings: meetingsView,
+    contactStop,
+    canClearDoNotCall: user.role === "admin",
   };
 }
 

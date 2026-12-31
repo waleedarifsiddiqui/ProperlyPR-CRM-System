@@ -11,7 +11,7 @@ import { TimeField } from "./follow-up-times";
  * Settings → "Daily digest" (unit 3.2b, done rule notifications.md 9(b);
  * admins only, the page decides and the action checks again): the time of
  * day, US Eastern, that each admin gets one bell notification per person with
- * overdue follow-ups. The time shows what it is in Pakistan today.
+ * overdue follow-ups. The box says it is Eastern.
  */
 export function NotificationDigestCard({ initial }: { initial: number }) {
   const id = useId();

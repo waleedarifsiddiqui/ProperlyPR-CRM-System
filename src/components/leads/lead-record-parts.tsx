@@ -198,7 +198,8 @@ export function LeadTimeline({
 
 /**
  * Unit 3.1a: a task row's headline. The note's first line names the task
- * ("Call back (due Dec 24, 2026 at 11:00 AM PKT)"); any further lines are
+ * ("Call back (due Dec 24, 2026 at 11:00 AM ET)"; rows written before unit
+ * 3.15 say PKT, and are shown as written); any further lines are
  * shown as the note.
  */
 function taskHeadline(entry: TimelineEntry, who: string): { what: string; note: string | null } | null {

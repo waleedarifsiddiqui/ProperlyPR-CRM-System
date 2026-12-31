@@ -4,13 +4,12 @@ import { startTransition, useId, useState } from "react";
 import { saveFollowUpTimesAction } from "@/app/actions/follow-up";
 import { useToast } from "@/components/workspace/toasts";
 import { formatTimeOfDay, parseFollowUpTimes, parseTimeOfDay, timeInputValue, type FollowUpTimes } from "@/lib/follow-up";
-import { easternDate, easternInstant, formatTimeIn, KARACHI } from "@/lib/time";
 
 /**
  * Settings → "Follow-up times" (unit 3.7a-1, done rule follow-up.md 2; admins
  * only, the page decides and the action checks again): the two times of day,
- * US Eastern, that follow-up steps are due at. Each time shows what it is in
- * Pakistan today, where the reps work.
+ * US Eastern, that follow-up steps are due at. Each box says it is Eastern
+ * (unit 3.15: every time is shown and entered in US Eastern).
  */
 export function FollowUpTimesCard({ initial }: { initial: FollowUpTimes }) {
   const id = useId();
@@ -93,7 +92,7 @@ export function FollowUpTimesCard({ initial }: { initial: FollowUpTimes }) {
   );
 }
 
-/** An Eastern time of day with what it is in Karachi today (unit 3.2b's Daily digest card uses it too). */
+/** A US Eastern time of day, said so under the box (unit 3.2b's Daily digest card uses it too). */
 export function TimeField({
   id,
   label,
@@ -107,10 +106,6 @@ export function TimeField({
   onChange: (value: string) => void;
   invalid: boolean;
 }) {
-  const minutes = parseTimeOfDay(value);
-  // What this Eastern time is in Karachi today (Karachi has no daylight saving; Eastern does).
-  const inKarachi =
-    minutes === null ? null : formatTimeIn(easternInstant(easternDate(), Math.floor(minutes / 60), minutes % 60), KARACHI);
   return (
     <div className="min-w-0">
       <label htmlFor={id} className="text-sm font-semibold">
@@ -122,12 +117,12 @@ export function TimeField({
         step={60}
         value={value}
         aria-invalid={invalid}
-        aria-describedby={`${id}-pkt`}
+        aria-describedby={`${id}-zone`}
         onChange={(event) => onChange(event.target.value)}
         className={`mt-1 block min-h-11 w-full min-w-0 rounded-chip border bg-sheet px-3 text-base ${invalid ? "border-stop" : "border-ruling"}`}
       />
-      <p id={`${id}-pkt`} className="mt-1 text-xs text-copy" data-pkt-preview>
-        {inKarachi ? `${inKarachi} PKT today` : "\u00a0"}
+      <p id={`${id}-zone`} className="mt-1 text-xs text-copy" data-zone-hint>
+        US Eastern time (ET), wherever you are.
       </p>
     </div>
   );

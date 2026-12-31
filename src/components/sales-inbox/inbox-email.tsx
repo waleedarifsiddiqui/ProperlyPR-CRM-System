@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from
 import { markInboxEmailReadAction, markInboxEmailUnreadAction } from "@/app/actions/sales-inbox";
 import { senderLine } from "@/lib/mailbox";
 import type { InboxEmailDetail, ThreadMessage } from "@/lib/sales-inbox";
-import { formatPkt } from "@/lib/tasks";
+import { formatEastern } from "@/lib/tasks";
 import { ReplyButton } from "@/components/email/reply-button";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 
@@ -70,7 +70,7 @@ export function InboxEmailPane({ email, backHref }: { email: InboxEmailDetail; b
         From {senderLine(email.fromName, email.fromEmail)}
       </p>
       <p className="mt-0.5 text-sm text-copy">
-        Received <time dateTime={email.receivedAt}>{formatPkt(email.receivedAt)}</time>
+        Received <time dateTime={email.receivedAt}>{formatEastern(email.receivedAt)}</time>
         {email.replyToEmail && email.replyToEmail.toLowerCase() !== email.fromEmail.toLowerCase() ? `. Replies go to ${email.replyToEmail}` : ""}
       </p>
 
@@ -82,7 +82,7 @@ export function InboxEmailPane({ email, backHref }: { email: InboxEmailDetail; b
           <span className="text-copy">{lead.assignedRepName ? `, ${lead.assignedRepName}'s lead` : ", unassigned"}</span>
         </span>
         <span className={email.answered ? "text-carbon" : "font-semibold text-slip"} data-inbox-answered={email.answered ? "true" : "false"}>
-          {email.answered && email.answeredAt ? `Answered ${formatPkt(email.answeredAt)}` : "Not answered yet"}
+          {email.answered && email.answeredAt ? `Answered ${formatEastern(email.answeredAt)}` : "Not answered yet"}
         </span>
       </div>
 
@@ -168,7 +168,7 @@ function ThreadItem({ message }: { message: ThreadMessage }) {
         <span className="font-semibold">
           {message.kind === "received" ? message.from : `Sent by ${message.sentByName ?? "someone"} from the CRM`}
         </span>
-        <span className="text-copy">, {formatPkt(message.at)}</span>
+        <span className="text-copy">, {formatEastern(message.at)}</span>
       </p>
       <p className="text-sm wrap-break-word text-copy">{message.subject || "(no subject)"}</p>
       {message.current ? (

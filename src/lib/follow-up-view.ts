@@ -93,6 +93,12 @@ export type FollowUpView =
 /** The line for a lead with no running track (done rule 5's "plainly"). */
 export const NO_FOLLOW_UP_TEXT = "No follow-up running; log an outcome to start one.";
 
+/** R06: the line for a do-not-call lead, which never gets a follow-up. */
+export const STOPPED_FOLLOW_UP_TEXT = "Contact stopped: no follow-up runs, and logging an outcome won't start one.";
+
+/** R06: the line for a lead paused by a do-not-call phone match (its follow-up waits for the Review item). */
+export const PAUSED_FOLLOW_UP_TEXT = "Contact stopped: outreach is paused, so no follow-up is worked until the Review item is resolved.";
+
 /** "finished", "stopped", "replaced" as the panel says it. */
 export const TRACK_END_VERBS: Record<Exclude<TrackStatus, "active">, string> = {
   finished: "finished",

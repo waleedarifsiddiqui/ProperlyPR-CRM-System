@@ -15,19 +15,19 @@ import {
 import { isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
 import { FollowUpChip, OverdueChip, TASK_SECONDARY_BUTTON, TaskOutreach, useTaskActions } from "@/components/leads/lead-tasks";
 import { RescheduleTask } from "@/components/leads/reschedule-task";
-import { PktDueTime, useLeadZone } from "@/components/time/two-zone";
+import { EasternDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 
 /**
  * Today's Tasks (unit 3.1b; done rule tasks.md 2, "A rep's open tasks show on
  * Today, overdue ones first and marked as such"): the viewer's open tasks,
- * overdue first (red, "Overdue · 2 h"), then due today (Karachi day), then
+ * overdue first (red, "Overdue · 2 h"), then due today (US Eastern day), then
  * the next seven days, with the rest behind "Show all (n)". Admins can switch
  * to everyone's open tasks, grouped by owner (`?tasks=everyone`).
  *
  * Each row: the organization (opens the slide-over), the task, its due time in
- * PKT and the lead's time (`PktDueTime`, rule 7 and lead-time 5), and the
+ * US Eastern and the lead's time (`EasternDueTime`, eastern-times.md 1 and lead-time 5), and the
  * record's own Complete, Call and Email (lead-tasks.tsx). Tasks on a
  * do-not-call, paused or trashed lead say why there is no Call or Email
  * (rule 4). Completing takes the row away at once; the page's server data and
@@ -36,7 +36,7 @@ import { useWorkspace } from "@/components/workspace/workspace-provider";
  * Grouping needs "now". The server's render and the hydrating render use the
  * server's clock (`data.now`), so the HTML matches; the browser's clock takes
  * over right after and ticks every 15 seconds, so a task turns overdue, and
- * the Karachi day turns, without a refresh.
+ * the Eastern day turns, without a refresh.
  *
  * Today streams in its own Suspense boundary and can hydrate after the shell
  * (hydration.spec.ts). Until it has, its buttons have no click handlers and a
@@ -105,7 +105,7 @@ export function TodayTasksSection({
           <p className="text-sm text-copy" data-today-tasks-summary>
             {visible.length === 0
               ? "Nothing open."
-              : `${summary.join(", ")}. Due times in Pakistan time (PKT), with the lead's time under each.`}
+              : `${summary.join(", ")}. Due times in US Eastern time (ET), with the lead's time under each.`}
           </p>
         </div>
         {data.canSeeEveryone && !shownAbove ? <ScopeSwitch everyone={everyone} filtered={Boolean(data.owner)} hydrated={hydrated} /> : null}
@@ -295,11 +295,11 @@ function TodayTaskRow({
         {task.followUp ? <FollowUpChip /> : null}
         {overdue ? <OverdueChip>{` · ${overdueFor(task.dueAt, now)}`}</OverdueChip> : null}
       </p>
-      <PktDueTime
+      <EasternDueTime
         instant={task.dueAt}
         zone={zone}
         className="mt-1 text-[0.9375rem]"
-        pktClassName={overdue ? "font-semibold text-stop" : ""}
+        timeClassName={overdue ? "font-semibold text-stop" : ""}
       />
       {task.canManage ? (
         <div className="flex flex-wrap items-start gap-x-2">

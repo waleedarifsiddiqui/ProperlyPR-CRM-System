@@ -312,7 +312,7 @@ export async function createDialerCampaignAndAdd(
     const same = (await activeCampaigns(client, now, { fresh: true })).find((c) => c.name.toLowerCase() === key);
     if (same) {
       return notCreated(
-        `No campaign was created: JustCall already has an active Sales Dialer campaign called “${same.name}”. Pick it from the list, or choose another name.`,
+        `No campaign was created: JustCall already has an active Sales Dialer campaign called “${same.name}”. Add to that campaign instead, or choose another name.`,
       );
     }
   } catch (error) {
@@ -501,7 +501,7 @@ async function runAdd({
     }
     if (stopped || !campaign) {
       // Unit 3.24: "New campaign" that wasn't created: `stopped` says why once; each lead just says so.
-      skip(id, name, "not_sent", { message: creation && !creation.created ? "The campaign wasn't created." : stopped });
+      skip(id, name, "not_sent", { message: creation && !creation.created ? "no campaign was created." : stopped });
       continue;
     }
     let exported = false;

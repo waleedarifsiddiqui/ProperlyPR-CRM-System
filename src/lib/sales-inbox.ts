@@ -3,7 +3,7 @@ import { isUuid } from "./lead-query";
 import type { EmailAllowed } from "./lead-types";
 import type { OutreachBlock } from "./outreach";
 import { taskOutreachBlock } from "./tasks";
-import { addDays, formatDayIn, formatTimeIn, KARACHI, zoneInstant } from "./time";
+import { addDays, EASTERN, easternInstant, formatDayIn, formatTimeIn } from "./time";
 
 /**
  * The Sales inbox (unit 5.1; done rules docs/done/inbox-templates.md 1–4):
@@ -15,7 +15,7 @@ import { addDays, formatDayIn, formatTimeIn, KARACHI, zoneInstant } from "./time
  * - `q`: search by sender (name or address) and subject.
  * - `unanswered`: only emails with no reply sent in their thread after they arrived.
  * - `rep`: the lead's rep, or "unassigned" (inbox); the step's owner (Emails due, admins).
- * - `from` / `to`: received on these days, Pakistan time (PKT), inclusive.
+ * - `from` / `to`: received on these days, US Eastern time (ET), inclusive.
  * - `email`: the email open beside the list (on a phone, instead of it).
  * - `limit`: how many of the newest matching emails are listed (100 more each time).
  */
@@ -88,20 +88,26 @@ export function hasInboxFilters(query: Pick<InboxQuery, "q" | "unanswered" | "re
 }
 
 /**
- * Received on these days in Pakistan time: from the start of `from` (PKT) to
- * the start of the day after `to` (PKT). Either end may be open.
+ * Received on these days in US Eastern time: from the start of `from` (ET)
+ * to the start of the day after `to` (ET). Either end may be open.
  */
-export function pktDayRange(from: string | null, to: string | null): { start: Date | null; end: Date | null } {
+export function easternDayRange(from: string | null, to: string | null): { start: Date | null; end: Date | null } {
   return {
-    start: from ? zoneInstant(KARACHI, from) : null,
-    end: to ? zoneInstant(KARACHI, addDays(to, 1)) : null,
+    start: from ? easternInstant(from) : null,
+    end: to ? easternInstant(addDays(to, 1)) : null,
   };
 }
 
-/** "Dec 30, 3:05 PM": when an email arrived, in Pakistan time, for the list (the open email has the year and "PKT"). */
-export function formatPktShort(instant: Date | string): string {
+/**
+ * @deprecated Unit 3.15: the date filter is Eastern days now; use
+ * `easternDayRange`. Kept only so the tests now out of date still compile.
+ */
+export const pktDayRange = easternDayRange;
+
+/** "Dec 30, 3:05 PM ET": when an email arrived, in US Eastern time, for the list (the open email has the year too). */
+export function formatEasternShort(instant: Date | string): string {
   const at = new Date(instant);
-  return `${formatDayIn(at, KARACHI)}, ${formatTimeIn(at, KARACHI)}`;
+  return `${formatDayIn(at, EASTERN)}, ${formatTimeIn(at, EASTERN)} ET`;
 }
 
 /** The first line of the sender's words with text, its spaces collapsed, cut to `max` characters. */

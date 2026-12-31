@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 import { attachEmailAction } from "@/app/actions/review";
 import type { EmailReviewView, ReviewItemView } from "@/lib/import-types";
 import { senderLine } from "@/lib/mailbox";
-import { formatPkt } from "@/lib/tasks";
+import { formatEastern } from "@/lib/tasks";
 import { useLocalChanges } from "@/components/workspace/live";
 import { AttachSearch, type RunReviewAction } from "./call-review-item";
 
@@ -58,7 +58,7 @@ export function EmailReviewItem({
         {title}
       </p>
       <p className="mt-0.5 text-xs text-copy">
-        Received {formatPkt(email.receivedAt)}
+        Received {formatEastern(email.receivedAt)}
         {email.replyToEmail && email.replyToEmail !== email.fromEmail ? `. Replies go to ${email.replyToEmail}` : ""}
       </p>
       {email.snippet ? (
