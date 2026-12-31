@@ -20,7 +20,8 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  *         justcallContactId?, instantlyCampaign?: { id, name },
  *         justcallNote? (a timeline row from JustCall; unit 3.1a),
  *         tasks?: { type?, title?, dueAt?, ownerEmail?, createdByEmail? (3.1b), status?: "open" | "done" }[] (unit 3.1a),
- *         followUp?: { kind: "nurture" | "email", step, dueAt? } (a running track and its open step; unit 3.7b-2),
+ *         followUp?: { kind: "nurture" | "email", step, dueAt?, done? } (a running track and its open step; unit 3.7b-2;
+ *                     `done`: that many of the steps before it marked done, unit 3.7d),
  *         dialerCampaigns?: { id, name, addedByEmail?, minutesAgo?, removedReason?, removedMinutesAgo? }[] (rows as 2.16/2.17 write them; unit 2.18),
  *         calls?: { disposition?, minutesAgo?, missed?, callType? }[] (calls JustCall reported on the lead; unit 2.18) }
  */
@@ -150,7 +151,7 @@ export async function POST(request: Request) {
   }
   // Unit 3.7b-2: a running follow-up track whose open step is `step` (e.g. nurture's first check-in), due `dueAt`
   // (default now), for the rep, as the engine would have left it weeks after the outcome.
-  const followUp = body.followUp as { kind?: unknown; step?: unknown; dueAt?: unknown } | undefined;
+  const followUp = body.followUp as { kind?: unknown; step?: unknown; dueAt?: unknown; done?: unknown } | undefined;
   if (followUp && (followUp.kind === "nurture" || followUp.kind === "email") && typeof followUp.step === "number") {
     const def = trackStep(followUp.kind, null, followUp.step);
     if (def) {
@@ -158,6 +159,25 @@ export async function POST(request: Request) {
         .insert(leadTracks)
         .values({ leadId: lead.id, kind: followUp.kind, dayOne: addDays(today, -40), stepIndex: def.index, startedById: repId })
         .returning();
+      // Unit 3.7d: earlier steps already done (the Nurture page counts them as check-ins).
+      const done = typeof followUp.done === "number" ? Math.min(Math.max(0, Math.floor(followUp.done)), def.index) : 0;
+      for (let index = def.index - done; index < def.index; index++) {
+        const earlier = trackStep(followUp.kind, null, index)!;
+        const at = new Date(Date.now() - (def.index - index) * 30 * 86_400_000);
+        await db.insert(tasks).values({
+          leadId: lead.id,
+          organizationId: org.id,
+          ownerId: repId,
+          type: earlier.taskType,
+          title: earlier.title,
+          dueAt: at,
+          status: "done",
+          completedAt: at,
+          completedById: repId,
+          trackId: track.id,
+          trackStep: index,
+        });
+      }
       await db.insert(tasks).values({
         leadId: lead.id,
         organizationId: org.id,

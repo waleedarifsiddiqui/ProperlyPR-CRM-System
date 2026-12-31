@@ -145,8 +145,9 @@ export function getSection(slug: SectionSlug): Section {
 
 /**
  * Sections built so far (phase 1, plus Calls from unit 2.3, the Sales inbox
- * with its Emails due tab from unit 5.1, Meetings from unit 5.6, and the
- * Sales Dialer page from unit 2.18); the rest are placeholders.
+ * with its Emails due tab from unit 5.1, Meetings from unit 5.6, the
+ * Sales Dialer page from unit 2.18, and Nurture from unit 3.7d); the rest
+ * are placeholders.
  */
 export function isBuilt(section: Section): boolean {
   return (
@@ -155,7 +156,8 @@ export function isBuilt(section: Section): boolean {
     section.slug === "calls" ||
     section.slug === "sales-inbox" ||
     section.slug === "meetings" ||
-    section.slug === "sales-dialer"
+    section.slug === "sales-dialer" ||
+    section.slug === "nurture"
   );
 }
 
