@@ -64,6 +64,7 @@ import {
 } from "./tasks";
 import { followUpAfterChangeInTx, publishFollowUp, type FollowUpResult, type OutcomeLog } from "./follow-up";
 import { loadLeadFollowUp } from "./follow-up-view";
+import { loadLeadMeetings } from "./meeting-views";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -352,9 +353,12 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
   const taskOwnerChoices = await loadTaskOwnerChoices(db, user, row.assignedRepId);
   // Unit 3.7a-2 (done rule follow-up.md 5): the running track, or how the last one ended.
   const followUp = await loadLeadFollowUp(db, user, leadId);
+  const summary = toSummary(row);
+  // Unit 5.6 (done rules meetings.md 2 and 4): the lead's meetings, and whether this person can book one.
+  const meetingsView = await loadLeadMeetings(db, user, summary);
 
   return {
-    ...toSummary(row),
+    ...summary,
     ein: row.ein,
     domain: row.domain,
     focusArea: row.focusArea,
@@ -383,6 +387,7 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     canAddTask: canEditLead(user, row.assignedRepId),
     taskOwnerChoices,
     followUp,
+    meetings: meetingsView,
   };
 }
 
@@ -561,8 +566,23 @@ export interface MailboxActor {
   label: string;
 }
 
+/**
+ * Unit 5.6 (docs/done/meetings.md 3): a change made to a meeting in the rep's
+ * own Google Calendar, read back by the meetings job (src/server/meetings-sync.ts).
+ * Its timeline rows have no `changedById`, `source: "calendar"` and
+ * `actorLabel` "Google Calendar". It may only write a `meeting` row and move
+ * the agreed time to the meeting's new time: never the status (a
+ * cancellation is the rep's call), the rep, do not call or do not email.
+ */
+export interface CalendarActor {
+  system: "calendar";
+}
+
 /** An integration acting without a session. */
-export type SystemActor = JustCallActor | N8nActor | InstantlyActor | CrmActor | MailboxActor;
+export type SystemActor = JustCallActor | N8nActor | InstantlyActor | CrmActor | MailboxActor | CalendarActor;
+
+export const CALENDAR_ACTOR: CalendarActor = Object.freeze({ system: "calendar" });
+export const CALENDAR_ACTOR_LABEL = "Google Calendar";
 
 export const JUSTCALL_ACTOR: JustCallActor = Object.freeze({ system: "justcall" });
 export const INSTANTLY_ACTOR: InstantlyActor = Object.freeze({ system: "instantly" });
@@ -593,6 +613,7 @@ export const N8N_LEAD_COLUMNS: ReadonlySet<string> = new Set([
 export function systemActorLabel(actor: SystemActor): string {
   if (actor.system === "crm") return CRM_ACTOR_LABEL;
   if (actor.system === "mailbox") return actor.label;
+  if (actor.system === "calendar") return CALENDAR_ACTOR_LABEL;
   return actor.system === "n8n" ? actor.label : actor.system === "instantly" ? "Instantly" : "JustCall";
 }
 
@@ -793,6 +814,13 @@ export async function applyLeadChangeInTx(
     if (Object.keys(set).length || organizationRep !== undefined) throw new ForbiddenError("An incoming email can't change the lead.");
     if (history && history.kind !== "email_received") throw new ForbiddenError("An incoming email can only add itself to the timeline.");
   }
+  // A meeting changed in Google Calendar (unit 5.6, done rule meetings.md 3): the agreed time and one row, nothing else.
+  if (system && user.system === "calendar") {
+    if (Object.keys(set).some((k) => k !== "agreedTime") || organizationRep !== undefined) {
+      throw new ForbiddenError("Google Calendar can only move the agreed time.");
+    }
+    if (history && history.kind !== "meeting") throw new ForbiddenError("Google Calendar can only record a change to a meeting.");
+  }
   if (!history) return { previousAssignedRepId: lead.assignedRepId, row: null };
 
   // Sticky: nothing clears the do-not-call flag once set (docs/architecture.md),
@@ -904,7 +932,11 @@ export async function applyLeadChangeInTx(
       // N8N can give a do-not-call lead a phone (an empty one, done rule n8n.md 4).
       // Instantly can do neither (refused above); typed for completeness.
       via:
-        (markedNow && row.source === "n8n") || row.source === "instantly" || row.source === "crm" || row.source === "mailbox"
+        (markedNow && row.source === "n8n") ||
+        row.source === "instantly" ||
+        row.source === "crm" ||
+        row.source === "mailbox" ||
+        row.source === "calendar"
           ? "manual"
           : row.source,
       cause: markedNow ? "mark" : "phone_change",
@@ -986,6 +1018,7 @@ export async function writeLeadChange(
   apply: LeadChange,
   {
     alsoTask,
+    inTx,
     ...options
   }: {
     clearDoNotCall?: boolean;
@@ -997,12 +1030,19 @@ export async function writeLeadChange(
      * a note"'s "Also add a task"). If it is refused, nothing is saved.
      */
     alsoTask?: ParsedTask;
+    /**
+     * Unit 5.6: more work in the same transaction, after the change, under
+     * the lead's row lock (a meeting's own row, src/server/meetings.ts). If it
+     * throws, nothing is saved.
+     */
+    inTx?: (tx: Tx) => Promise<void>;
   } = {},
 ): Promise<WriteResult> {
   if (!isUuid(leadId)) throw new NotFoundError();
   const { outcome, task } = await db.transaction(async (tx) => {
     const outcome = await applyLeadChangeInTx(tx, user, leadId, apply, options);
     const task = alsoTask ? await createTaskInTx(tx, user, leadId, alsoTask, { afterLeadChange: Boolean(outcome.row) }) : null;
+    if (inTx) await inTx(tx);
     return { outcome, task };
   });
   const result = await publishAppliedChange(db, user, leadId, outcome);
@@ -1124,6 +1164,7 @@ async function changeStatusAs(
   note: string | null,
   alsoTask?: ParsedTask,
   agreedTime?: Date,
+  inTx?: (tx: Tx) => Promise<void>,
 ): Promise<StatusChangeResult> {
   if (!isLeadStatus(toStatus)) throw new InvalidInputError("Choose one of the listed statuses.");
   // Unit 3.7a-1 (done rule follow-up.md 1): a status change with a note logs
@@ -1163,9 +1204,32 @@ async function changeStatusAs(
         history: { kind: "status_change", fromStatus: lead.status, toStatus, note, source: "manual" },
       };
     },
-    { ...(alsoTask ? { alsoTask } : {}), ...(outcome ? { outcome } : {}) },
+    { ...(alsoTask ? { alsoTask } : {}), ...(outcome ? { outcome } : {}), ...(inTx ? { inTx } : {}) },
   );
   return { lead: result.lead, followUpChanged: Boolean(result.followUpChanged) };
+}
+
+/**
+ * Unit 5.6 (docs/done/meetings.md 2 and 3): the same status change as
+ * "Change status with a note" (`changeLeadStatus`), for the meetings code,
+ * which has already checked the session: booking or moving a meeting logs
+ * Meeting booked with the meeting time as the agreed time, so the 3.7c
+ * Meeting booked follow-up starts (or restarts) exactly as it does from the
+ * status form; answering a cancellation with Missed meeting logs that
+ * outcome. `inTx` writes the meeting's own row in the same transaction.
+ * The note is required: it is what makes the change a logged outcome.
+ */
+export async function changeLeadStatusForMeeting(
+  db: Database,
+  user: CurrentUser,
+  leadId: string,
+  toStatus: LeadStatus,
+  note: string,
+  { agreedTime, inTx }: { agreedTime?: Date; inTx?: (tx: Tx) => Promise<void> } = {},
+): Promise<StatusChangeResult> {
+  const cleaned = cleanNote(note);
+  if (!cleaned) throw new InvalidInputError("A meeting's status change needs a note.");
+  return changeStatusAs(db, user, leadId, toStatus, cleaned, undefined, agreedTime, inTx);
 }
 
 /** The statuses a time is sent with: Callback requested (unit 3.7a-1) and Meeting booked, the meeting's time (unit 3.7c). */

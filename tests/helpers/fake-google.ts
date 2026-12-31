@@ -62,8 +62,21 @@ export interface FakeGoogle extends GoogleClient {
   grants: Grant[];
   consent(
     email: string,
-    options?: { dropScope?: boolean; dropReadScope?: boolean; noRefresh?: boolean; hd?: string | null; aud?: string; verified?: boolean },
+    options?: {
+      dropScope?: boolean;
+      dropReadScope?: boolean;
+      noRefresh?: boolean;
+      hd?: string | null;
+      aud?: string;
+      verified?: boolean;
+      /** Unit 5.6: more scopes granted (the Calendar ones). */
+      extraScopes?: string[];
+    },
   ): string;
+  /** Unit 5.6: the account and scopes behind a live access token, or null (unknown, expired, revoked). */
+  accountOf(accessToken: string): { email: string; scopes: string[] } | null;
+  /** Unit 5.6: takes these scopes away from every grant of the account. */
+  dropScopes(account: string, scopes: string[]): void;
   revokeAll(email: string): void;
   expireAccessTokens(): void;
   failNextSend(error: GoogleApiError): void;
@@ -149,6 +162,7 @@ export function createFakeGoogle(clientId = FAKE_CLIENT_ID): FakeGoogle {
           "https://www.googleapis.com/auth/userinfo.email",
           ...(options.dropScope ? [] : [SEND]),
           ...(options.dropReadScope ? [] : [READ]),
+          ...(options.extraScopes ?? []),
         ],
         noRefresh: options.noRefresh === true,
         hd: options.hd === undefined ? (domain === "gmail.com" ? null : domain) : options.hd,
@@ -184,6 +198,14 @@ export function createFakeGoogle(clientId = FAKE_CLIENT_ID): FakeGoogle {
     },
     dropRead(account) {
       for (const grant of fake.grants) if (grant.email === account.toLowerCase()) grant.scopes = grant.scopes.filter((s) => s !== READ);
+    },
+    accountOf(accessToken) {
+      const entry = access.get(accessToken);
+      if (!entry || entry.expired || entry.grant.revoked) return null;
+      return { email: entry.grant.email, scopes: entry.grant.scopes };
+    },
+    dropScopes(account, scopes) {
+      for (const grant of fake.grants) if (grant.email === account.toLowerCase()) grant.scopes = grant.scopes.filter((s) => !scopes.includes(s));
     },
 
     authorizeUrl(params) {

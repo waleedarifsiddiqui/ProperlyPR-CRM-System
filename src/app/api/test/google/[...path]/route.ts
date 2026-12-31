@@ -12,6 +12,20 @@ import {
   type FakeDelivery,
   type FakeMailbox,
 } from "@/server/fake-gmail-mailbox";
+import {
+  createFakeCalendar,
+  FAKE_API_DISABLED_BODY,
+  fakeAddBusy,
+  fakeCancelInGoogle,
+  fakeDeleteEvent,
+  fakeFreeBusy,
+  fakeGetEvent,
+  fakeInsertEvent,
+  fakeMoveEvent,
+  fakePatchEvent,
+  fakeRespond,
+  type FakeCalendar,
+} from "@/server/fake-google-calendar";
 import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
 
 /**
@@ -48,11 +62,26 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * - GET  /api/test/google/test/state      the messages sent (headers and body decoded), the grants, the
  *                                         requests (no secrets)
  *
+ * Unit 5.6, each person's own primary calendar (src/server/fake-google-calendar.ts), with their own
+ * token (calendar.events for events, calendar.events.freebusy for free/busy; 403 without):
+ *   POST .../calendar/v3/freeBusy, POST .../calendar/v3/calendars/primary/events,
+ *   GET | PATCH | DELETE .../calendar/v3/calendars/primary/events/{id}
+ * and for the tests:
+ * - POST /api/test/google/test/calendar-api   `{ disabled }`: the Calendar API answers 403 accessNotConfigured
+ * - POST /api/test/google/test/calendar/busy  `{ email, start, end }`: something else on their calendar
+ * - POST /api/test/google/test/calendar/move  `{ email, eventId, start, end }`: moved in Google Calendar
+ * - POST /api/test/google/test/calendar/cancel `{ email, eventId }`: deleted in Google Calendar
+ * - POST /api/test/google/test/calendar/respond `{ email, eventId, guest, response }`: a guest answered
+ * - GET  /api/test/google/test/calendar/state?email=  that calendar's events and the emails Google sent
+ * Consent takes `dropCalendarScope` too (Google's calendar boxes unticked).
+ *
  * Everything is kept in memory for the life of the dev server.
  */
 
 const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 const READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+const CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events";
+const CALENDAR_FREEBUSY_SCOPE = "https://www.googleapis.com/auth/calendar.events.freebusy";
 
 interface FakeCode {
   email: string;
@@ -97,6 +126,7 @@ interface FakeConsent {
   deny?: boolean;
   dropScope?: boolean;
   dropReadScope?: boolean;
+  dropCalendarScope?: boolean;
   noRefresh?: boolean;
 }
 
@@ -108,13 +138,23 @@ interface FakeState {
   sent: FakeSent[];
   requests: { method: string; path: string; params: Record<string, string> }[];
   boxes: Record<string, FakeMailbox>;
+  calendars: Record<string, FakeCalendar>;
+  calendarApiDisabled: boolean;
 }
 
 const store = globalThis as unknown as { __fakeGoogle?: FakeState };
 function state(): FakeState {
-  store.__fakeGoogle ??= { codes: {}, grants: [], access: {}, consent: {}, sent: [], requests: [], boxes: {} };
+  store.__fakeGoogle ??= { codes: {}, grants: [], access: {}, consent: {}, sent: [], requests: [], boxes: {}, calendars: {}, calendarApiDisabled: false };
   store.__fakeGoogle.boxes ??= {};
+  store.__fakeGoogle.calendars ??= {};
+  store.__fakeGoogle.calendarApiDisabled ??= false;
   return store.__fakeGoogle;
+}
+
+function calendarOf(s: FakeState, account: string): FakeCalendar {
+  const key = account.toLowerCase();
+  s.calendars[key] ??= createFakeCalendar(key);
+  return s.calendars[key];
 }
 
 function boxOf(s: FakeState, account: string): FakeMailbox {
@@ -215,9 +255,37 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       deny: body.deny === true,
       dropScope: body.dropScope === true,
       dropReadScope: body.dropReadScope === true,
+      dropCalendarScope: body.dropCalendarScope === true,
       noRefresh: body.noRefresh === true,
     };
     return json({ ok: true });
+  }
+  // Unit 5.6: the calendar side for the tests.
+  if (route === "test/calendar-api" && method === "POST") {
+    const body = await readJson(request);
+    s.calendarApiDisabled = body.disabled === true;
+    return json({ ok: true });
+  }
+  if (route.startsWith("test/calendar/") && method === "POST") {
+    const body = await readJson(request);
+    const email = str(body.email);
+    if (!email) return json({ error: "email is required" }, 400);
+    const cal = calendarOf(s, email);
+    const eventId = str(body.eventId) ?? "";
+    const what = route.slice("test/calendar/".length);
+    if (what === "busy" && str(body.start) && str(body.end)) {
+      fakeAddBusy(cal, String(body.start), String(body.end));
+      return json({ ok: true });
+    }
+    if (what === "move" && str(body.start) && str(body.end)) return json({ ok: fakeMoveEvent(cal, eventId, String(body.start), String(body.end)) });
+    if (what === "cancel") return json({ ok: fakeCancelInGoogle(cal, eventId) });
+    if (what === "respond") return json({ ok: fakeRespond(cal, eventId, str(body.guest) ?? "", str(body.response) ?? "accepted") });
+    return json({ error: "unknown calendar test action" }, 400);
+  }
+  if (route === "test/calendar/state" && method === "GET") {
+    const email = new URL(request.url).searchParams.get("email") ?? "";
+    const cal = calendarOf(s, email);
+    return json({ events: cal.events, notices: cal.notices });
   }
   if (route === "test/inbox" && method === "POST") {
     const body = await readJson(request);
@@ -273,7 +341,10 @@ async function handle(request: Request, path: string[]): Promise<Response> {
     }
     const requested = (params.get("scope") ?? "").split(/\s+/).filter(Boolean);
     const scopes = requested.filter(
-      (x) => !(consent.dropScope && x === SEND_SCOPE) && !(consent.dropReadScope && x === READ_SCOPE),
+      (x) =>
+        !(consent.dropScope && x === SEND_SCOPE) &&
+        !(consent.dropReadScope && x === READ_SCOPE) &&
+        !(consent.dropCalendarScope && (x === CALENDAR_EVENTS_SCOPE || x === CALENDAR_FREEBUSY_SCOPE)),
     );
     const code = token();
     s.codes[code] = {
@@ -403,6 +474,54 @@ async function handle(request: Request, path: string[]): Promise<Response> {
     }
   }
 
+  // Unit 5.6: Google Calendar, on the token owner's own primary calendar.
+  if (route.startsWith("calendar/v3/")) {
+    const url = new URL(request.url);
+    s.requests.push({ method, path: route.replace(/events\/[^/]+$/, "events/{id}"), params: {} });
+    const bearer = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+    const access = s.access[bearer];
+    if (!access || access.expiresAt < Date.now() || access.grant.revoked) {
+      return json({ error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" } }, 401);
+    }
+    if (s.calendarApiDisabled) return json(FAKE_API_DISABLED_BODY, 403);
+    const rest = route.slice("calendar/v3/".length);
+    const needed = rest === "freeBusy" ? CALENDAR_FREEBUSY_SCOPE : CALENDAR_EVENTS_SCOPE;
+    if (!access.grant.scopes.includes(needed)) {
+      return json(
+        { error: { code: 403, message: "Request had insufficient authentication scopes.", status: "PERMISSION_DENIED", details: [{ reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT" }] } },
+        403,
+      );
+    }
+    const cal = calendarOf(s, access.grant.email);
+    const q = url.searchParams;
+    const notFound = () => json({ error: { code: 404, message: "Not Found" } }, 404);
+    if (rest === "freeBusy" && method === "POST") {
+      const body = await readJson(request);
+      return json(fakeFreeBusy(cal, { timeMin: String(body.timeMin ?? ""), timeMax: String(body.timeMax ?? "") }));
+    }
+    if (rest === "calendars/primary/events" && method === "POST") {
+      const event = fakeInsertEvent(cal, await readJson(request), { sendUpdates: q.get("sendUpdates"), conferenceDataVersion: q.get("conferenceDataVersion") });
+      return event ? json(event) : json({ error: { code: 400, message: "Bad Request" } }, 400);
+    }
+    const one = /^calendars\/primary\/events\/([^/]+)$/.exec(rest);
+    if (one) {
+      const eventId = decodeURIComponent(one[1]);
+      if (method === "GET") {
+        const event = fakeGetEvent(cal, eventId);
+        return event ? json(event) : notFound();
+      }
+      if (method === "PATCH") {
+        const event = fakePatchEvent(cal, eventId, await readJson(request), q.get("sendUpdates"));
+        return event ? json(event) : notFound();
+      }
+      if (method === "DELETE") {
+        return fakeDeleteEvent(cal, eventId, q.get("sendUpdates")) === "deleted"
+          ? new Response(null, { status: 204 })
+          : json({ error: { code: 410, message: "Resource has been deleted" } }, 410);
+      }
+    }
+  }
+
   return json({ error: { code: 404, message: `No fake for ${method} ${route}` } }, 404);
 }
 
@@ -413,5 +532,15 @@ export async function GET(request: Request, context: Context) {
 }
 
 export async function POST(request: Request, context: Context) {
+  return handle(request, (await context.params).path);
+}
+
+/** Unit 5.6: Google Calendar's `events.patch`. */
+export async function PATCH(request: Request, context: Context) {
+  return handle(request, (await context.params).path);
+}
+
+/** Unit 5.6: Google Calendar's `events.delete`. */
+export async function DELETE(request: Request, context: Context) {
   return handle(request, (await context.params).path);
 }
