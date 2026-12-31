@@ -1,6 +1,6 @@
 import type { FollowUpTemplateKey } from "./email-templates";
 import { OUTREACH_BLOCK_TEXT, type OutreachBlock } from "./outreach";
-import { addDays, dateIn, formatDayIn, formatTimeIn, KARACHI, zoneInstant, zoneParts } from "./time";
+import { addDays, easternDate, easternInstant, easternParts, formatDayIn, formatTimeIn, EASTERN } from "./time";
 
 /**
  * Tasks and reminders (unit 3.1a; done rules `docs/done/tasks.md`). Pure and
@@ -9,10 +9,13 @@ import { addDays, dateIn, formatDayIn, formatTimeIn, KARACHI, zoneInstant, zoneP
  * the check that counts. Unit 3.1b's Today list and bell reuse the same
  * predicates (`isTaskOverdue`, `isTaskDueToday`) so every screen agrees.
  *
- * Time (rule 7, "use PKT"): a due time is entered as Pakistan wall-clock time
- * (Asia/Karachi, "YYYY-MM-DDTHH:mm" from a datetime-local input), stored as
- * an instant in UTC, and shown in PKT first, then the lead's own time.
- * Overdue means the instant has passed; "due today" is the Karachi calendar day.
+ * Time (unit 3.15, done rules `docs/done/eastern-times.md` 1 and 2, which
+ * replace tasks.md 7's PKT): a due time is entered as US Eastern wall-clock
+ * time (America/New_York, "YYYY-MM-DDTHH:mm" from a datetime-local input),
+ * read as Eastern on the server whatever the browser's or the server's zone,
+ * stored as an instant in UTC, and shown in Eastern first, then the lead's
+ * own time. Overdue means the instant has passed; "due today" is the Eastern
+ * calendar day.
  */
 
 export const TASK_TYPES = ["call_back", "send_info", "follow_up", "custom"] as const;
@@ -117,19 +120,19 @@ export interface TaskOwnerChoice {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-/** An instant as Karachi wall-clock "YYYY-MM-DDTHH:mm" (the datetime-local input's value). */
-export function pktInputValue(instant: Date | string): string {
-  const p = zoneParts(new Date(instant), KARACHI);
+/** An instant as Eastern wall-clock "YYYY-MM-DDTHH:mm" (the datetime-local input's value). */
+export function easternTaskInputValue(instant: Date | string): string {
+  const p = easternParts(new Date(instant));
   return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`;
 }
 
 const INPUT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})$/;
 
 /**
- * "YYYY-MM-DDTHH:mm" read as Pakistan time; null when it isn't a real date
+ * "YYYY-MM-DDTHH:mm" read as US Eastern time; null when it isn't a real date
  * and time (Feb 30, 25:00, text).
  */
-export function parsePktInput(value: string): Date | null {
+export function parseEasternInput(value: string): Date | null {
   const match = INPUT_PATTERN.exec(value.trim());
   if (!match) return null;
   const [y, m, d, h, min] = match.slice(1).map(Number);
@@ -137,34 +140,44 @@ export function parsePktInput(value: string): Date | null {
   const date = `${match[1]}-${match[2]}-${match[3]}`;
   const check = new Date(Date.UTC(y, m - 1, d));
   if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return null;
-  return zoneInstant(KARACHI, date, h, min);
+  return easternInstant(date, h, min);
 }
 
-/** The Karachi calendar date of an instant, YYYY-MM-DD. */
-export function pktDate(instant: Date | string): string {
-  return dateIn(instant, KARACHI);
-}
-
-/** "Dec 24, 2026, 11:00 AM PKT": a due time on screens (PKT first, rule 7). */
-export function formatPkt(instant: Date | string): string {
+/** "Dec 24, 2026, 11:00 AM ET": a moment on screens (a due time, when something happened). */
+export function formatEastern(instant: Date | string): string {
   const at = new Date(instant);
-  return `${formatDayIn(at, KARACHI)}, ${zoneParts(at, KARACHI).year}, ${formatTimeIn(at, KARACHI)} PKT`;
+  return `${formatDayIn(at, EASTERN)}, ${easternParts(at).year}, ${formatTimeIn(at, EASTERN)} ET`;
 }
 
-/** "Dec 24, 2026 at 11:00 AM PKT": a due time inside a sentence (the timeline). */
-export function formatPktInSentence(instant: Date | string): string {
+/** "Dec 24, 2026 at 11:00 AM ET": a due time inside a sentence (the timeline). */
+export function formatEasternInSentence(instant: Date | string): string {
   const at = new Date(instant);
-  return `${formatDayIn(at, KARACHI)}, ${zoneParts(at, KARACHI).year} at ${formatTimeIn(at, KARACHI)} PKT`;
+  return `${formatDayIn(at, EASTERN)}, ${easternParts(at).year} at ${formatTimeIn(at, EASTERN)} ET`;
 }
+
+/*
+ * @deprecated The pre-3.15 names. Since unit 3.15 they read and show US
+ * Eastern, like the functions they point to; nothing is in PKT any more. Kept
+ * only so the tests now out of date still compile (tests were waived for this
+ * batch); remove them when those tests are repaired.
+ */
+/** @deprecated Use `easternTaskInputValue` (Eastern since unit 3.15). */
+export const pktInputValue = easternTaskInputValue;
+/** @deprecated Use `parseEasternInput` (Eastern since unit 3.15). */
+export const parsePktInput = parseEasternInput;
+/** @deprecated Use `formatEastern` (Eastern since unit 3.15). */
+export const formatPkt = formatEastern;
+/** @deprecated Use `formatEasternInSentence` (Eastern since unit 3.15). */
+export const formatPktInSentence = formatEasternInSentence;
 
 /** Overdue: still open and its due instant has passed (an instant comparison, not a calendar one). */
 export function isTaskOverdue(task: { status: TaskStatus; dueAt: string | Date }, now: Date): boolean {
   return task.status === "open" && new Date(task.dueAt).getTime() < now.getTime();
 }
 
-/** Due today: still open and its due instant falls on today's Karachi calendar day (rule 7, PKT). */
+/** Due today: still open and its due instant falls on today's US Eastern calendar day. */
 export function isTaskDueToday(task: { status: TaskStatus; dueAt: string | Date }, now: Date): boolean {
-  return task.status === "open" && pktDate(task.dueAt) === pktDate(now);
+  return task.status === "open" && easternDate(new Date(task.dueAt)) === easternDate(now);
 }
 
 /** Open tasks soonest first (overdue ones are the soonest), then by when they were added. */
@@ -186,16 +199,16 @@ export const QUICK_DUE_LABELS: Record<QuickDue, string> = {
 };
 
 /**
- * The form's quick choices as PKT input values: an hour from now (to the
- * minute), or 10:00 AM PKT tomorrow, in three days or in seven.
+ * The form's quick choices as Eastern input values: an hour from now (to the
+ * minute), or 10:00 AM ET tomorrow, in three days or in seven.
  */
 export function quickDueValue(choice: QuickDue, now: Date): string {
-  if (choice === "in_1_hour") return pktInputValue(new Date(Math.floor(now.getTime() / 60_000) * 60_000 + 3_600_000));
+  if (choice === "in_1_hour") return easternTaskInputValue(new Date(Math.floor(now.getTime() / 60_000) * 60_000 + 3_600_000));
   const days = choice === "tomorrow_10" ? 1 : choice === "in_3_days" ? 3 : 7;
-  return `${addDays(pktDate(now), days)}T10:00`;
+  return `${addDays(easternDate(now), days)}T10:00`;
 }
 
-/** The form's default due time: tomorrow at 10:00 AM PKT. */
+/** The form's default due time: tomorrow at 10:00 AM ET. */
 export function defaultDueValue(now: Date): string {
   return quickDueValue("tomorrow_10", now);
 }
@@ -209,7 +222,7 @@ export interface TaskInput {
   type: string;
   title?: string;
   note?: string;
-  /** Pakistan wall-clock "YYYY-MM-DDTHH:mm". */
+  /** US Eastern wall-clock "YYYY-MM-DDTHH:mm". */
   due: string;
   ownerId?: string | null;
 }
@@ -229,7 +242,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Reads a task from the form. The title is the type's label unless the type
- * is Custom, which needs one; the due time is required and read as PKT.
+ * is Custom, which needs one; the due time is required and read as US Eastern.
  */
 export function parseTaskInput(input: unknown): ParsedTaskResult {
   if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, field: null, error: "Nothing to save." };
@@ -252,10 +265,10 @@ export function parseTaskInput(input: unknown): ParsedTaskResult {
   const note = ((raw.note as string | null | undefined) ?? "").trim();
   if (note.length > TASK_NOTE_MAX) return { ok: false, field: "note", error: `The note can be up to ${TASK_NOTE_MAX} characters.` };
   if (typeof raw.due !== "string" || !raw.due.trim()) {
-    return { ok: false, field: "due", error: "Choose when it is due (Pakistan time, PKT)." };
+    return { ok: false, field: "due", error: "Choose when it is due (US Eastern time, ET)." };
   }
-  const dueAt = parsePktInput(raw.due);
-  if (!dueAt) return { ok: false, field: "due", error: "The due time must be a date and a time in Pakistan time (PKT), like 2026-12-24 11:00." };
+  const dueAt = parseEasternInput(raw.due);
+  if (!dueAt) return { ok: false, field: "due", error: "The due time must be a date and a time in US Eastern time (ET), like 2026-12-24 11:00." };
   let ownerId: string | undefined;
   if (raw.ownerId !== undefined && raw.ownerId !== null && raw.ownerId !== "") {
     if (typeof raw.ownerId !== "string" || !UUID.test(raw.ownerId)) return { ok: false, field: "owner", error: "Choose who the task is for." };
@@ -274,7 +287,7 @@ export interface TaskFormValues {
 }
 
 /**
- * A new task's starting values: Call back, due tomorrow at 10:00 AM PKT. On a
+ * A new task's starting values: Call back, due tomorrow at 10:00 AM ET. On a
  * do-not-call lead only a Custom task is possible, so it starts as one.
  */
 export function newTaskValues(now: Date, { doNotCall = false }: { doNotCall?: boolean } = {}): TaskFormValues {
@@ -286,7 +299,7 @@ export function taskFormValues(task: Pick<TaskView, "type" | "title" | "dueAt" |
   return {
     type: task.type,
     title: task.type === "custom" ? task.title : "",
-    due: pktInputValue(task.dueAt),
+    due: easternTaskInputValue(task.dueAt),
     note: task.note ?? "",
     ownerId: task.ownerId ?? "",
   };
@@ -329,9 +342,9 @@ export function taskOutreachBlock(lead: { outreachBlock: OutreachBlock | null; d
 
 // --- Timeline -------------------------------------------------------------------
 
-/** "Call back (due Dec 24, 2026 at 11:00 AM PKT)": how the timeline names a task. */
+/** "Call back (due Dec 24, 2026 at 11:00 AM ET)": how the timeline names a task. */
 export function describeTaskForTimeline(task: { title: string; dueAt: Date | string }): string {
-  return `${task.title} (due ${formatPktInSentence(task.dueAt)})`;
+  return `${task.title} (due ${formatEasternInSentence(task.dueAt)})`;
 }
 
 /** "Cancelled 2 open tasks: the lead is do not call" (one timeline row for all of them). */

@@ -7,7 +7,7 @@ import { MeetingCard } from "./lead-meetings";
 /**
  * Today's "Your meetings" (unit 5.6; docs/done/meetings.md 4): the meetings
  * the person booked that start on today's US Eastern day, each in the lead's
- * time and PKT with its Meet link, and any of theirs cancelled in Google
+ * time and US Eastern with its Meet link, and any of theirs cancelled in Google
  * Calendar that still need an answer. Refreshes with the page.
  */
 export function TodayMeetings({ meetings }: { meetings: MeetingView[] }) {

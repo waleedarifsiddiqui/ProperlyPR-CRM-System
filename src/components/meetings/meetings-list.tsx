@@ -12,7 +12,7 @@ import { MeetingCard } from "./lead-meetings";
  * The Meetings page's list (unit 5.6; docs/done/meetings.md 4): two tabs,
  * Upcoming and Past, in the URL (`?tab=past`); admins can narrow it to one
  * person (`?organizer=<id>`). Meetings are grouped by their US Eastern day
- * (as Today is); each shows the lead's time and PKT, the Meet link, and what
+ * (as Today is); each shows US Eastern and the lead's time, the Meet link, and what
  * can be done with it (Reschedule, Cancel, Log outcome, the question for a
  * meeting cancelled in Google Calendar).
  */

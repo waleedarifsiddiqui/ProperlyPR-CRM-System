@@ -6,7 +6,7 @@ import { useMailboxChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
 import { READ_NEEDS_RECONNECT, type InboxReadView, type SharedMailboxView } from "@/lib/email";
 import { SHARED_SENDER_NOT_CONNECTED, SHARED_SENDER_WHO_CONNECTS } from "@/lib/shared-sender";
-import { formatPkt } from "@/lib/tasks";
+import { formatEastern } from "@/lib/tasks";
 import { formatEasternMoment } from "@/lib/time";
 
 /**
@@ -155,13 +155,13 @@ export function SharedMailboxCard({ initial }: { initial: SharedMailboxView }) {
 
 /**
  * Unit 5.4 (docs/done/email-replies.md rules 1, 2 and 7): whether the CRM
- * reads replies from the shared mailbox, when it last checked (PKT), and the
+ * reads replies from the shared mailbox, when it last checked (ET), and the
  * last error. Without the read permission (connected before 5.4, or Google's
  * box unticked) or after Google stopped allowing it, sending still works and
  * this says reading needs hunza.k to connect again; hunza.k gets the button.
  */
 function InboxReading({ reading, email, canConnect }: { reading: InboxReadView; email: string; canConnect: boolean }) {
-  const checked = reading.lastCheckedAt ? `Inbox last checked ${formatPkt(reading.lastCheckedAt)}.` : "Inbox not checked yet.";
+  const checked = reading.lastCheckedAt ? `Inbox last checked ${formatEastern(reading.lastCheckedAt)}.` : "Inbox not checked yet.";
   const reconnect = canConnect ? (
     <a
       href="/api/gmail/connect?returnTo=%2Fsettings"

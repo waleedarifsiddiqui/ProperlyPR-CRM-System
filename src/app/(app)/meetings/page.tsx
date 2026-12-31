@@ -45,8 +45,8 @@ async function MeetingsContent({ searchParams }: Pick<PageProps<"/meetings">, "s
         title={section.label}
         description={
           admin
-            ? "Meetings booked from the CRM on each person's Google Calendar, in the lead's time and Pakistan time (PKT). Log how each went once it is over."
-            : "Meetings you booked from the CRM on your Google Calendar, in the lead's time and Pakistan time (PKT). Log how each went once it is over."
+            ? "Meetings booked from the CRM on each person's Google Calendar, in the lead's time and US Eastern time (ET). Log how each went once it is over."
+            : "Meetings you booked from the CRM on your Google Calendar, in the lead's time and US Eastern time (ET). Log how each went once it is over."
         }
       />
       <div className="flex flex-wrap items-end gap-x-4">

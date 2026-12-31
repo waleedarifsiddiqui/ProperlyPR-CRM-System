@@ -21,8 +21,8 @@ export const metadata: Metadata = {
 
 function description(admin: boolean): string {
   return admin
-    ? `Replies to ${SHARED_SENDER_EMAIL} on every lead, newest first, and the follow-up emails due today. Times are Pakistan time (PKT).`
-    : `Replies to ${SHARED_SENDER_EMAIL} on your leads and unassigned leads, newest first, and your follow-up emails due today. Times are Pakistan time (PKT).`;
+    ? `Replies to ${SHARED_SENDER_EMAIL} on every lead, newest first, and the follow-up emails due today. Times are US Eastern (ET).`
+    : `Replies to ${SHARED_SENDER_EMAIL} on your leads and unassigned leads, newest first, and your follow-up emails due today. Times are US Eastern (ET).`;
 }
 
 /**

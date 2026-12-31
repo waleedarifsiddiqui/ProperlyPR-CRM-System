@@ -51,7 +51,7 @@ import type { Tx } from "./leads";
  * (`FOR UPDATE`, the order every lead writer uses: lead, then the task), so a
  * task can't be added to a lead in the moment it is being marked do not
  * call, and writes one `lead_status_history` row ("Task completed by Sehar:
- * Call back (due Dec 24, 2026 at 11:00 AM PKT)", rule 2).
+ * Call back (due Dec 24, 2026 at 11:00 AM ET)", rule 2).
  *
  * Tasks never touch the lead row (rule 3): not its status, rep, do not call,
  * `version` or `updatedAt`. After the commit they publish `task.changed`
@@ -492,7 +492,7 @@ export async function updateTask(taskId: string, input: unknown): Promise<TaskVi
 /**
  * Marks an open task done (rule 2): who and when are kept on the task, and
  * the timeline says "Task completed by Sehar: Call back (due Dec 24, 2026 at
- * 11:00 AM PKT)", dated when it was completed. Allowed on a do-not-call,
+ * 11:00 AM ET)", dated when it was completed. Allowed on a do-not-call,
  * paused or trashed lead (rule 4 only stops calling and emailing from it).
  */
 export async function completeTask(taskId: string): Promise<TaskView> {

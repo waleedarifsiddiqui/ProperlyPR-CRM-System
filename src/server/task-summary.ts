@@ -6,14 +6,13 @@ import { isUuid } from "@/lib/lead-query";
 import { outreachBlock } from "@/lib/outreach";
 import {
   NOTIFICATION_ITEM_LIMIT,
-  nextKarachiMidnight,
   TODAY_TASK_LIMIT,
   type NotificationItem,
   type NotificationSummary,
   type TodayTask,
   type TodayTasks,
 } from "@/lib/task-summary";
-import { pktDate } from "@/lib/tasks";
+import { easternDate, nextEasternMidnight } from "@/lib/time";
 import { requireUser } from "@/server/auth";
 import { InvalidInputError } from "./errors";
 import { publishTasksSeen } from "./events";
@@ -30,11 +29,11 @@ import { completers, creators, owners, taskColumns, taskStepInfo, toView } from 
  *
  * The bell (`loadNotificationSummary`): one query on the viewer's open tasks
  * (the `(owner_id, status, due_at)` index) returns the panel's rows and, with
- * window counts, the exact numbers: overdue, due later today (Karachi day)
+ * window counts, the exact numbers: overdue, due later today (US Eastern day)
  * and new (given to them by someone else after `users.tasks_seen_at`). The
  * live stream (src/app/api/events/route.ts) sends it when it opens and after
  * every change to the viewer's tasks; `GET /api/tasks/summary` answers the
- * browser's own recount at Karachi midnight.
+ * browser's own recount at Eastern midnight.
  *
  * Only the owner's tasks count: a rep's bell is their own work, and an
  * admin's bell is theirs too (everyone's tasks are on Today, for admins).
@@ -77,13 +76,13 @@ const iso = (value: Date | string) => new Date(value).toISOString();
 
 /**
  * The bell for one person, as of `now`. Rows: their open tasks that are
- * overdue, due today (Karachi) or new, new ones first, then soonest due, at
+ * overdue, due today (US Eastern) or new, new ones first, then soonest due, at
  * most `NOTIFICATION_ITEM_LIMIT`; the counts are exact whatever the limit.
  * No session here (the live stream calls it for the person it serves); the
  * caller passes the signed-in viewer.
  */
 export async function loadNotificationSummary(reader: Reader, viewer: Viewer, now: Date = new Date()): Promise<NotificationSummary> {
-  const endOfToday = nextKarachiMidnight(now);
+  const endOfToday = nextEasternMidnight(now);
   const isNew = isNewSql(viewer.id);
   const nowSql = sql`${now.toISOString()}::timestamptz`;
   const rows = await reader
@@ -169,7 +168,7 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
   });
   return {
     at: now.toISOString(),
-    day: pktDate(now),
+    day: easternDate(now),
     counts: {
       overdue: first?.overdue ?? 0,
       dueToday: first?.dueToday ?? 0,

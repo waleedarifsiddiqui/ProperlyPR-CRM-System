@@ -65,7 +65,12 @@ export function easternInstant(date: string, hour = 0, minute = 0): Date {
   return zoneInstant(EASTERN, date, hour, minute);
 }
 
-/** Pakistan (unit 3.1a, done rule tasks.md 7): task due times are entered and shown in it. UTC+5, no daylight saving. */
+/**
+ * @deprecated Pakistan (UTC+5, no daylight saving). Unit 3.1a entered and
+ * showed task due times in it; since unit 3.15 (done rules
+ * `docs/done/eastern-times.md`) nothing is shown or read in PKT. Kept only so
+ * the tests now out of date still compile.
+ */
 export const KARACHI = "Asia/Karachi";
 
 const zonePartsFormatters = new Map<string, Intl.DateTimeFormat>([[EASTERN, partsFormatter]]);

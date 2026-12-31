@@ -1,6 +1,6 @@
 import { leadZone, zoneLabel, type LeadZone } from "./lead-zone";
 import type { LeadStatus } from "./status-values";
-import { addDays, dateIn, EASTERN, formatDayIn, formatTimeIn, formatWeekdayIn, KARACHI, zoneInstant } from "./time";
+import { addDays, dateIn, EASTERN, formatDayIn, formatTimeIn, formatWeekdayIn, zoneInstant } from "./time";
 
 /**
  * Meetings (unit 5.6; done rules docs/done/meetings.md 1–6). The pure parts,
@@ -304,15 +304,31 @@ export function formatMeetingInZone(instant: string | Date, zone: string, label?
   return `${formatWeekdayIn(instant, zone)}, ${formatDayIn(instant, zone)}, ${formatTimeIn(instant, zone)} ${label ?? zoneLabel(zone, instant)}`;
 }
 
-/** "Mon, Jan 5, 8:00 PM PKT". */
-export function formatMeetingPkt(instant: string | Date): string {
-  return `${formatWeekdayIn(instant, KARACHI)}, ${formatDayIn(instant, KARACHI)}, ${formatTimeIn(instant, KARACHI)} PKT`;
+/** "Mon, Jan 5, 11:00 AM–11:30 AM ET": a meeting's start and end in a zone, with its label. */
+export function formatMeetingRange(start: string | Date, end: string | Date, zone: string, label: string): string {
+  return `${formatWeekdayIn(start, zone)}, ${formatDayIn(start, zone)}, ${formatTimeIn(start, zone)}–${formatTimeIn(end, zone)} ${label}`;
 }
 
-/** For the timeline: "Mon, Jan 5, 10:00 AM CT (8:00 PM PKT)"; with an unknown zone, ET. */
+/**
+ * Whether the lead's known zone shows the same wall-clock time as Eastern at
+ * that instant (a lead in New York, Miami, Atlanta): then the lead's half
+ * adds nothing and is left out.
+ */
+export function sameAsEastern(instant: string | Date, zone: string): boolean {
+  return dateIn(instant, zone) === dateIn(instant, EASTERN) && formatTimeIn(instant, zone) === formatTimeIn(instant, EASTERN);
+}
+
+/**
+ * For the timeline, US Eastern first (unit 3.15): "Mon, Jan 5, 11:00 AM ET
+ * (10:00 AM CT for the lead)"; just the Eastern time when the lead is on
+ * Eastern time or their zone isn't known.
+ */
 export function meetingWhenText(instant: string | Date, lead: { mailingAddress: string | null; phone: string | null }): string {
-  const { zone, known } = meetingZone(lead);
-  return `${formatMeetingInZone(instant, zone, known ? undefined : "ET")} (${formatTimeIn(instant, KARACHI)} PKT)`;
+  const { known } = meetingZone(lead);
+  const eastern = formatMeetingInZone(instant, EASTERN, "ET");
+  if (!known || sameAsEastern(instant, known.zone)) return eastern;
+  const otherDay = dateIn(instant, known.zone) !== dateIn(instant, EASTERN);
+  return `${eastern} (${otherDay ? `${formatDayIn(instant, known.zone)}, ` : ""}${formatTimeIn(instant, known.zone)} ${zoneLabel(known.zone, instant)} for the lead)`;
 }
 
 /** The statuses the cancellation question offers besides Missed meeting (rule 3; "Cancelled" isn't a status). */

@@ -24,9 +24,9 @@ import { useLeadActions } from "./use-lead-actions";
  * same way through the same Server Action (`updateLeadWorkAction` →
  * `updateLeadWork` in src/server/leads.ts, which checks the person again).
  *
- * Unit 3.0: the agreed time shows in the lead's zone first, then the
- * viewer's (`TwoZoneTime`). It is still entered as Eastern; the form says so,
- * and shows what the typed time is for the lead and for the viewer.
+ * Unit 3.15: the agreed time shows in US Eastern first, then the lead's own
+ * time (`TwoZoneTime`). It is entered as Eastern and read as Eastern on the
+ * server; the form says so, and shows what the typed time is for the lead.
  *
  * `before` and `after` are extra rows each screen shows around these four
  * (the rep, "Do not call", "Status in CSV").
@@ -62,7 +62,7 @@ export function LeadWork({
 }) {
   const [editing, setEditing] = useState(false);
   const today = easternDate();
-  // Unit 3.0: the agreed time in the lead's zone first, then the viewer's.
+  // Unit 3.15: the agreed time in US Eastern first, then the lead's own time.
   const zone = useLeadZone(lead);
 
   return (

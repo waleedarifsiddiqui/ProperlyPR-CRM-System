@@ -3,10 +3,10 @@
 import { useId } from "react";
 import { NO_FOLLOW_UP_TEXT, TRACK_END_VERBS, type FollowUpStepView, type FollowUpView } from "@/lib/follow-up-view";
 import type { LeadZone } from "@/lib/lead-zone";
-import { formatPkt, isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
+import { formatEastern, isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
 import { formatLongDate } from "@/lib/time";
 import { EmailButton } from "@/components/email/email-button";
-import { PktDueTime, TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
+import { EasternDueTime, TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
 import { CallButton } from "./click-to-call";
 import { OverdueChip, type TaskLead } from "./lead-tasks";
@@ -20,13 +20,13 @@ import { StatusLamp, StatusTag } from "./status";
  *
  * - A running track: its name, Day 1 (US Eastern) and who started it, then
  *   its steps on a rail, in order: the ones done (who, when), the one that is
- *   due (due time in PKT and the lead's own time, overdue in red, with Call
+ *   due (due time in US Eastern and the lead's own time, overdue in red, with Call
  *   and, for an email step, "Email from template" for its owner and admins),
  *   the ones to come (their day), and how the track ends, down to the status
  *   the lead moves to. Nurture never ends, so it shows the open check-in and
  *   the next one, and counts the earlier ones. Unit 3.7c: the Meeting booked
- *   track shows the meeting time (the lead's agreed time, in the lead's time
- *   and the viewer's), or says plainly that none is saved.
+ *   track shows the meeting time (the lead's agreed time, in US Eastern and
+ *   the lead's time), or says plainly that none is saved.
  * - No track running: "No follow-up running; log an outcome to start one",
  *   and how the last track ended, if there was one (`lead_tracks`).
  *
@@ -53,7 +53,7 @@ export function LeadFollowUp({ lead, heading }: { lead: FollowUpLead; heading: R
           <div className="mt-1 text-sm leading-relaxed text-copy" data-follow-up-ended={view.status}>
             <p>
               Last follow-up: <span className="font-semibold text-carbon">{view.track.label}</span>, {TRACK_END_VERBS[view.status]}
-              {view.endedAt ? ` ${formatPkt(view.endedAt)}` : ""}.
+              {view.endedAt ? ` ${formatEastern(view.endedAt)}` : ""}.
             </p>
             {view.endReason || view.endStatus ? (
               <p>
@@ -186,7 +186,7 @@ function StepItem({
       {step.state === "done" ? (
         <p className="mt-0.5 text-sm text-copy">
           Done{step.completedByName ? ` by ${step.completedByName}` : ""}
-          {step.completedAt ? `, ${formatPkt(step.completedAt)}` : ""}
+          {step.completedAt ? `, ${formatEastern(step.completedAt)}` : ""}
         </p>
       ) : step.state === "skipped" ? (
         <p className="mt-0.5 text-sm text-copy">Passed without being completed.</p>
@@ -197,7 +197,7 @@ function StepItem({
       ) : null}
       {step.state === "open" && step.dueAt ? (
         <>
-          <PktDueTime instant={step.dueAt} zone={zone} className="mt-1 text-[0.9375rem]" pktClassName={overdue ? "font-semibold text-stop" : ""} />
+          <EasternDueTime instant={step.dueAt} zone={zone} className="mt-1 text-[0.9375rem]" timeClassName={overdue ? "font-semibold text-stop" : ""} />
           <p className="mt-0.5 text-sm text-copy">For {step.ownerName ?? "nobody (account removed)"}</p>
           {step.aiDraft && !blocked ? <AiDraftLine draft={step.aiDraft} /> : null}
           {step.canManage ? (

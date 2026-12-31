@@ -9,13 +9,13 @@ import { EmailButton } from "@/components/email/email-button";
 import { FollowUpChip } from "@/components/leads/follow-up-chip";
 import { FilterMenu } from "@/components/leads/filter-bar";
 import { OverdueChip } from "@/components/leads/lead-tasks";
-import { PktDueTime, useLeadZone } from "@/components/time/two-zone";
+import { EasternDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 
 /**
  * "Emails due" (unit 5.1; done rule inbox-templates.md 3): the follow-up
- * steps that send an email, due today (Pakistan day) or overdue, most overdue
+ * steps that send an email, due today (US Eastern day) or overdue, most overdue
  * first. Reps see their own; admins everyone's, with a rep filter. Each row
  * opens the compose panel from the step (`EmailButton` with the step: its
  * template, or the AI draft when one is ready), and sending from there
@@ -48,7 +48,7 @@ export function EmailsDueList({ data, team }: { data: EmailsDue; team: TeamMembe
           <p className="text-sm text-copy" data-emails-due-summary>
             {data.items.length === 0
               ? "Nothing due today."
-              : `${[overdue.length ? `${overdue.length} overdue` : null, today.length ? `${today.length} due later today` : null].filter(Boolean).join(", ")}. Due times in Pakistan time (PKT), with the lead's time under each.`}
+              : `${[overdue.length ? `${overdue.length} overdue` : null, today.length ? `${today.length} due later today` : null].filter(Boolean).join(", ")}. Due times in US Eastern time (ET), with the lead's time under each.`}
           </p>
         </div>
         {everyone ? (
@@ -145,7 +145,7 @@ function DueRow({ item, now, everyone, hydrated }: { item: DueItem; now: Date; e
         <FollowUpChip />
         {overdue ? <OverdueChip>{` · ${overdueFor(item.dueAt, now)}`}</OverdueChip> : null}
       </p>
-      <PktDueTime instant={item.dueAt} zone={zone} className="mt-1 text-[0.9375rem]" pktClassName={overdue ? "font-semibold text-stop" : ""} />
+      <EasternDueTime instant={item.dueAt} zone={zone} className="mt-1 text-[0.9375rem]" timeClassName={overdue ? "font-semibold text-stop" : ""} />
       {item.blocked ? (
         <p className="mt-2 text-sm font-semibold text-stop" data-due-blocked>
           {item.blocked}

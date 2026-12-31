@@ -11,8 +11,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { ClientEvent, LeadSummary } from "@/lib/lead-types";
-import { isNewerSummary, nextKarachiMidnight, type NotificationSummary } from "@/lib/task-summary";
-import { pktDate } from "@/lib/tasks";
+import { isNewerSummary, type NotificationSummary } from "@/lib/task-summary";
+import { easternDate, nextEasternMidnight } from "@/lib/time";
 
 /**
  * Live updates in the browser (done rule 1).
@@ -250,7 +250,7 @@ export class LeadStore {
   }
 
   /**
-   * A bell summary from the stream, the summary route (Karachi midnight) or
+   * A bell summary from the stream, the summary route (Eastern midnight) or
    * the "seen" action. The newest count wins, so a slow reply can't put an
    * old number back.
    */
@@ -421,9 +421,9 @@ async function recountBell(store: LeadStore): Promise<NotificationSummary | null
 }
 
 /**
- * Unit 3.1b: "due today" is the Karachi calendar day, which turns at
- * Karachi midnight without any event. A timer recounts the bell just after
- * it; a tab coming back into view on a new Karachi day (a sleeping laptop's
+ * Unit 3.1b: "due today" is the US Eastern calendar day (unit 3.15), which
+ * turns at Eastern midnight without any event. A timer recounts the bell just
+ * after it; a tab coming back into view on a new Eastern day (a sleeping laptop's
  * timers are late) recounts at once. If the server's clock is still on the
  * old day, it tries again a little later.
  */
@@ -436,14 +436,14 @@ function useBellDayTurn(store: LeadStore) {
     const recount = async (attempt = 0) => {
       const summary = await recountBell(store);
       if (stopped || attempt >= 3) return;
-      if (summary && summary.day !== pktDate(new Date())) {
+      if (summary && summary.day !== easternDate(new Date())) {
         retry = setTimeout(() => void recount(attempt + 1), 20_000);
       }
     };
     const schedule = () => {
       if (timer) clearTimeout(timer);
       const now = new Date();
-      const wait = nextKarachiMidnight(now).getTime() - now.getTime() + 1000;
+      const wait = nextEasternMidnight(now).getTime() - now.getTime() + 1000;
       timer = setTimeout(() => {
         void recount();
         schedule();
@@ -452,7 +452,7 @@ function useBellDayTurn(store: LeadStore) {
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
       const summary = store.taskSummary;
-      if (summary && summary.day !== pktDate(new Date())) void recount();
+      if (summary && summary.day !== easternDate(new Date())) void recount();
       schedule();
     };
 

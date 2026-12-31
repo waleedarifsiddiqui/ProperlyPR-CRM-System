@@ -52,7 +52,7 @@ import { crmPublicUrl } from "./public-url";
  *   (`freebusy.query` on their primary calendar) and offers free slots on the
  *   lead's next ten working days, 9 AM to 5 PM in the lead's zone (Eastern
  *   when the lead's zone isn't known, said so on screen); the screen shows
- *   each in the lead's time and PKT. `bookMeeting` checks the pick is still
+ *   each in US Eastern and the lead's time. `bookMeeting` checks the pick is still
  *   free, creates the event on the rep's calendar (the lead's person as guest,
  *   any extra guests, a Google Meet link, the organization in the title, the
  *   CRM link in the description) and lets Google send the invite

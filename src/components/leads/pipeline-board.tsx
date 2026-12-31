@@ -615,7 +615,7 @@ function CardBody({
       {lead.personName ? <p className="mt-0.5 truncate text-copy">{lead.personName}</p> : null}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         {lead.doNotCall ? <DoNotCallMark /> : lead.phone ? <span className="tabular-nums">{formatPhone(lead.phone)}</span> : null}
-        {/* Unit 3.0: the lead's zone first, the viewer's muted after it. */}
+        {/* Unit 3.15: US Eastern first, the lead's time muted after it. */}
         {agreedToday ? <TwoZoneTime instant={lead.agreedTime!} zone={zone} leadClassName="font-semibold" /> : null}
         {lead.dueDate && !agreedToday ? (
           <span className={overdue ? "font-semibold text-stop" : "text-copy"}>{describeDue(lead.dueDate, today)}</span>

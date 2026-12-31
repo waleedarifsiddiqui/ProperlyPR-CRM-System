@@ -357,7 +357,7 @@ function EmptyState({ filtered, onClear }: { filtered: boolean; onClear: () => v
 
 /**
  * The Date chip: calls from one Eastern date to another (either end may be
- * open). Unit 5.1's Sales inbox uses it too, for Pakistan dates (`hint`).
+ * open). Unit 5.1's Sales inbox uses it too, with its own `hint`.
  */
 export function DateFilter({
   from,

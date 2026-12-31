@@ -8,7 +8,7 @@ import {
   checkInsText,
   CONTACT_LABELS,
   daysAgoText,
-  formatPktDay,
+  formatEasternDayWithYear,
   NURTURE_MAX,
   NURTURE_PAGE_SIZE,
   NURTURE_UNASSIGNED,
@@ -20,7 +20,7 @@ import { overdueFor } from "@/lib/task-summary";
 import { FilterMenu } from "@/components/leads/filter-bar";
 import { OverdueChip } from "@/components/leads/lead-tasks";
 import { DoNotCallMark } from "@/components/leads/status";
-import { PktDueTime, useLeadZone } from "@/components/time/two-zone";
+import { EasternDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 
@@ -29,7 +29,7 @@ import { useWorkspace } from "@/components/workspace/workspace-provider";
  * in Nurture the person may see, soonest check-in first. Each row: the
  * organization (opens the lead's slide-over, which fills the screen on a
  * phone, as on the Interested leads list and the Sales inbox) and "Full
- * record", the person, the owner, the last contact, the next check-in (PKT,
+ * record", the person, the owner, the last contact, the next check-in (ET,
  * with the lead's time under it; overdue in red with the Overdue chip, as
  * Today shows overdue steps) and how many check-ins are done. Admins filter
  * by owner. Nothing here changes a lead: check-ins are done, and statuses
@@ -192,7 +192,7 @@ function NurtureLeadRow({ row, now, hydrated }: { row: NurtureRow; now: Date; hy
         <span className="text-copy md:hidden">Last contact: </span>
         {lastContact ? (
           <span className="md:block">
-            <span className="md:block">{formatPktDay(lastContact.at)}</span>
+            <span className="md:block">{formatEasternDayWithYear(lastContact.at)}</span>
             <span className="text-sm text-copy md:block">
               <span className="md:hidden"> · </span>
               {CONTACT_LABELS[lastContact.kind]}, {daysAgoText(lastContact.at, now)}
@@ -212,7 +212,7 @@ function NurtureLeadRow({ row, now, hydrated }: { row: NurtureRow; now: Date; hy
               </span>
               {overdue ? <OverdueChip>{` · ${overdueFor(nextCheckIn.dueAt, now)}`}</OverdueChip> : null}
             </span>
-            <PktDueTime instant={nextCheckIn.dueAt} zone={zone} className="mt-0.5" pktClassName={overdue ? "font-semibold text-stop" : ""} />
+            <EasternDueTime instant={nextCheckIn.dueAt} zone={zone} className="mt-0.5" timeClassName={overdue ? "font-semibold text-stop" : ""} />
           </>
         ) : (
           <span className="block text-copy" data-nurture-step="none">
