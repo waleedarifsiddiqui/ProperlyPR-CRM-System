@@ -232,3 +232,9 @@ Orchestrator's reading: rule 9 (3.7b, email 1 from the call transcript) stands; 
 Asked for the R2 setup steps, then "give me a rundown why cloudfare is a good choice? or why not do railway since we already have the accoubt". Shown the comparison (R2: separate failure domain and bill, longer durability record, per-bucket tokens; Railway: one account and bill, same price, private-only, young and built on Tigris, access suspended if the plan's credit runs out), the user said: **"go with railway for now"**.
 
 Orchestrator's reading: rule 1 of `docs/done/files.md` now names a Railway Storage Bucket in the CRM's own project; rule 7 follows. The variable names are generic S3 ones (`S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, optional `S3_REGION`) — the orchestrator's choice, so "for now" can become R2 or anything S3-compatible later without a code change. The earlier offer of a cheaper provider comparison stands if the user wants it revisited.
+
+## Twilio is going; SMS unit 3.8 moved up (user, 2026-12-31)
+
+The user: **"we will be replacing trillio"** (Twilio). Asked what Twilio does for them today (rep texts only or automated texts; a shared inbound number; anything beyond SMS; 10DLC status) — not yet answered. Then "can u send sms on justcall?" → yes, via JustCall's SMS API, built by unit 3.8; offered to move 3.8 to right after 3.2b; the user: **"sure"**.
+
+Orchestrator's reading: build order is now 1.2d → 3.7c → 2.17 → 3.2b → **3.8** → 3.3 → 3.4 → 3.5 → 3.6 → 3.9 → 3.10 → 3.11. `docs/done/sms.md` is unchanged (rule 6 "nothing automatic" and rule 7 "no shared number" stand until the user answers the Twilio questions). The user was told US A2P 10DLC registration of the JustCall numbers is theirs to start now so texting delivers when 3.8 ships.
