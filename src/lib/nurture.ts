@@ -63,9 +63,10 @@ export function nurtureHref(query: Partial<NurtureQuery>): string {
  *   shared mailbox (`received_emails`);
  * - `instantly_email`: an email of the lead's Instantly conversation, either
  *   way (`lead_email_messages`);
- * - `outcome`: an outcome logged on the lead, i.e. a status change with a
- *   note by a person or by JustCall's disposition (`lead_status_history`,
- *   `status_change` with a note, source manual or justcall).
+ * - `outcome`: an outcome logged on the lead, i.e. a person's status change
+ *   (note or not, since unit 3.7e: follow-up.md 1a; not the toast's Undo) or
+ *   JustCall's disposition (`lead_status_history`, `status_change` rows with
+ *   `logs_outcome`, set where the change passed the follow-up an outcome).
  */
 export type ContactKind = "call" | "email_sent" | "email_received" | "instantly_email" | "outcome";
 

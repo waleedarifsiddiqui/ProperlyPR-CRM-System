@@ -1,6 +1,7 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { toCsv } from "../../src/lib/csv";
 import { expectNoHorizontalOverflow, signInAs, signInAsAdmin } from "./helpers/auth";
+import { chooseStatus } from "./helpers/status";
 
 /**
  * The organization record (unit 1.5), on a phone and on a desktop (done rule
@@ -111,7 +112,8 @@ test("a status change on the record saves with its history, and a change made el
   const status = page.getByRole("combobox", { name: "Status" });
   await expect(status).toHaveValue("new");
   await waitForLive(page);
-  await status.selectOption("voicemail");
+  // Unit 3.7e: the select opens the note box with Voicemail chosen; Save (no note) changes it.
+  await chooseStatus(page, "voicemail");
   await expect(toasts(page)).toContainText(`Moved ${lead.name} to Voicemail.`);
   await expect(page.getByRole("list", { name: "Timeline" })).toContainText(/moved it from New to\s*Voicemail/);
   await markDocument(page);
@@ -122,7 +124,7 @@ test("a status change on the record saves with its history, and a change made el
     await signInAsAdmin(otherPage);
     await otherPage.goto(`/organizations?q=${encodeURIComponent(lead.name)}`);
     await otherPage.getByRole("button", { name: lead.name, exact: true }).click();
-    await otherPage.getByRole("dialog", { name: lead.name }).getByRole("combobox", { name: "Status" }).selectOption("interested");
+    await chooseStatus(otherPage.getByRole("dialog", { name: lead.name }), "interested");
     await expect(toasts(otherPage)).toContainText(`Moved ${lead.name} to Interested.`);
   } finally {
     await other.close();
@@ -336,7 +338,7 @@ test("a CSV import that assigns an existing lead removes it from another rep's o
     // A live change first, so the rep's screen holds its own copy of the lead.
     await page.goto(`/organizations?q=${encodeURIComponent(name)}`);
     await page.getByRole("button", { name, exact: true }).click();
-    await page.getByRole("dialog", { name }).getByRole("combobox", { name: "Status" }).selectOption("voicemail");
+    await chooseStatus(page.getByRole("dialog", { name }), "voicemail");
     await expect(toasts(page)).toContainText(`Moved ${name} to Voicemail.`);
     await expect(board.locator(`section[data-column="voicemail"] [data-lead-card="${leadId}"]`)).toBeAttached();
 

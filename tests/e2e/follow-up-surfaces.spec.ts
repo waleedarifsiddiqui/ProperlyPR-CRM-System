@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from "@playwrigh
 import { expectNoHorizontalOverflow, signInAs, signInAsAdmin } from "./helpers/auth";
 import { COMPANY_PHONE } from "./helpers/company-phone";
 import { fakeGoogleState, SHARED_EMAIL } from "./helpers/shared-mailbox";
+import { chooseStatus, statusSelect } from "./helpers/status";
 
 /**
  * The follow-up system's surfaces (unit 3.7a-2; done rules
@@ -183,12 +184,10 @@ test("the record and slide-over show the follow-up; Email from template on its p
   await expect(page.getByRole("heading", { level: 1, name: lead.name })).toBeVisible();
   // Hydrated and subscribed first: a select changed before hydration is lost.
   await expect(page.locator('[data-live-state="live"]').first()).toBeAttached();
-  const status = page.getByRole("combobox", { name: "Status" });
-  await expect(async () => {
-    await status.selectOption("interested", { timeout: 2_000 });
-    await expect(panel.locator('[data-lead-follow-up="ended"]')).toBeVisible({ timeout: 3_000 });
-  }).toPass({ timeout: 20_000 });
-  await expect(status).toHaveValue("interested");
+  // Unit 3.7e: the Status select opens the note box with Interested chosen; Save changes it (no note needed).
+  await chooseStatus(page, "interested");
+  await expect(panel.locator('[data-lead-follow-up="ended"]')).toBeVisible();
+  await expect(statusSelect(page)).toHaveValue("interested");
   await expect(panel.locator('[data-follow-up-ended="stopped"]')).toContainText("Last follow-up: Email requested, stopped");
 });
 

@@ -785,7 +785,7 @@ describe("migrations on a fresh PGlite database", () => {
       entries: { tag: string }[];
     };
     const tags = journal.entries.map((e) => e.tag);
-    expect(tags.at(-1)).toBe("0038_meetings");
+    expect(tags).toContain("0038_meetings");
     const run = async (client: PGlite, tag: string) => {
       const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
       for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
@@ -838,6 +838,51 @@ describe("migrations on a fresh PGlite database", () => {
       expect((await client.query<{ n: number }>(`select count(*)::int as n from calendar_connections`)).rows).toEqual([{ n: 0 }]);
       await client.exec(`delete from leads where id = '${LEAD}'`);
       expect((await client.query<{ n: number }>(`select count(*)::int as n from meetings`)).rows).toEqual([{ n: 0 }]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("0039 (unit 3.7e) marks the status rows that logged an outcome under the earlier rules, and nothing else", async () => {
+    const journal = JSON.parse(readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const tags = journal.entries.map((e) => e.tag);
+    expect(tags.at(-1)).toBe("0039_outcome_rows");
+    const run = async (client: PGlite, tag: string) => {
+      const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
+      for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
+    };
+    const client = new PGlite();
+    const ORG = "00000000-0000-4000-8000-0000000000d9";
+    const LEAD = "00000000-0000-4000-8000-0000000000e9";
+    try {
+      for (const tag of tags.slice(0, tags.indexOf("0039_outcome_rows"))) await run(client, tag);
+      await client.exec(`
+        insert into organizations (id, name) values ('${ORG}', 'Org 39');
+        insert into leads (id, organization_id, status) values ('${LEAD}', '${ORG}', 'nurture');
+        insert into lead_status_history (lead_id, kind, from_status, to_status, source, note) values
+          ('${LEAD}', 'status_change', null, 'new', 'manual', 'Added by hand'),
+          ('${LEAD}', 'status_change', 'new', 'no_answer', 'manual', 'Rang out'),
+          ('${LEAD}', 'status_change', 'no_answer', 'interested', 'manual', null),
+          ('${LEAD}', 'status_change', 'interested', 'nurture', 'manual', '   '),
+          ('${LEAD}', 'status_change', 'nurture', 'voicemail', 'justcall', null),
+          ('${LEAD}', 'status_change', 'voicemail', 'email_requested', 'instantly', 'Replied'),
+          ('${LEAD}', 'track_ended', 'email_requested', 'nurture', 'crm', 'Moved to Nurture.'),
+          ('${LEAD}', 'note', 'nurture', 'nurture', 'manual', 'A note');
+      `);
+      await run(client, "0039_outcome_rows");
+      const marked = await client.query<{ to_status: string; source: string }>(
+        `select to_status, source from lead_status_history where logs_outcome order by to_status`,
+      );
+      // A person's change with a note, and JustCall's change; not the first row, a blank note, Instantly, the CRM or a note.
+      expect(marked.rows).toEqual([
+        { to_status: "no_answer", source: "manual" },
+        { to_status: "voicemail", source: "justcall" },
+      ]);
+      // New rows default to false.
+      await client.exec(`insert into lead_status_history (lead_id, from_status, to_status) values ('${LEAD}', 'nurture', 'interested')`);
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from lead_status_history where logs_outcome`)).rows).toEqual([{ n: 2 }]);
     } finally {
       await client.close();
     }

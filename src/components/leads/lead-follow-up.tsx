@@ -68,7 +68,7 @@ export function LeadFollowUp({ lead, heading }: { lead: FollowUpLead; heading: R
           </div>
         ) : (
           <p className="mt-1 text-sm text-copy">
-            Log a call&apos;s outcome with &ldquo;Change status with a note&rdquo;, or set its disposition in JustCall.
+            Choose the call&apos;s outcome in Status (a note is optional), or set its disposition in JustCall.
           </p>
         )}
       </div>

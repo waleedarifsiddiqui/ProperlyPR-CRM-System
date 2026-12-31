@@ -728,10 +728,12 @@ export async function applyLeadChangeInTx(
     [CALL_CLAIM]?: CallClaim;
     /**
      * Unit 3.7a-1 (done rule follow-up.md 1): this change logs a call outcome
-     * (a status change with a note, `changeLeadStatus`; or a JustCall
-     * disposition, src/server/justcall.ts), so the follow-up engine starts,
-     * advances or replaces the lead's track. Without it a change can still
-     * stop the track (a yes, do not call, Trash, Closed for now, Missed
+     * (since unit 3.7e, rule 1a: any person's status change, note or not,
+     * `changeStatusAs`, except Undo; or a JustCall disposition,
+     * src/server/justcall.ts), so the follow-up engine starts, advances or
+     * replaces the lead's track. Without it (imports, Instantly, the
+     * calendar, the CRM's own moves, Undo) a change can still stop the track
+     * (a yes, do not call, Trash, Closed for now, Meeting booked, Missed
      * meeting) and hand its open step to a new rep.
      */
     outcome?: OutcomeLog;
@@ -859,6 +861,8 @@ export async function applyLeadChangeInTx(
       leadId,
       changedById: system ? null : user.id,
       marksDoNotCall: !lead.doNotCall && doNotCall,
+      // Unit 3.7e: the status change that logged a call outcome (the Nurture page's "Outcome logged").
+      logsOutcome: Boolean(options.outcome) && history.kind === "status_change",
     })
     .returning();
   // Unit 3.2a (done rule notifications.md 1(a)): a lead given to someone by
@@ -1156,20 +1160,42 @@ function cleanNote(note: string | null | undefined): string | null {
   return trimmed;
 }
 
+/**
+ * How a person's status change was made (unit 3.7e, done rules follow-up.md
+ * 1a and 1b). Every one of them counts as that person's log of the outcome,
+ * note or not, except Undo:
+ *  - `log`: the record's and slide-over's "Change status with a note" (which
+ *    the Status field opens), the board's Move to and its drag. An outcome
+ *    that matters to the follow-up may be logged again with the status the
+ *    lead already has, with or without a note ("Sehar logged No answer again").
+ *  - `bulk`: a list's bulk change. A lead that already has the status isn't
+ *    changed, so nothing is logged on it (no row, no follow-up).
+ *  - `undo`: the toast's Undo, which puts the status back after a change that
+ *    didn't touch the follow-up (the toast offers no Undo otherwise). It logs
+ *    no outcome: putting a status back is not a call's result, and logging it
+ *    would move the track on (No answer put back would count as another try).
+ */
+type StatusChangeHow = "log" | "bulk" | "undo";
+
 async function changeStatusAs(
   db: Database,
   user: CurrentUser,
   leadId: string,
   toStatus: LeadStatus,
   note: string | null,
-  alsoTask?: ParsedTask,
-  agreedTime?: Date,
-  inTx?: (tx: Tx) => Promise<void>,
+  {
+    how,
+    alsoTask,
+    agreedTime,
+    inTx,
+  }: { how: StatusChangeHow; alsoTask?: ParsedTask; agreedTime?: Date; inTx?: (tx: Tx) => Promise<void> },
 ): Promise<StatusChangeResult> {
   if (!isLeadStatus(toStatus)) throw new InvalidInputError("Choose one of the listed statuses.");
-  // Unit 3.7a-1 (done rule follow-up.md 1): a status change with a note logs
-  // the call's outcome, so the follow-up engine sets the lead's next step.
-  const outcome: OutcomeLog | undefined = note ? { at: new Date(), byUserId: user.id } : undefined;
+  // Unit 3.7e (done rule follow-up.md 1a; was 3.7a-1's "with a note"): a
+  // person's status change logs the outcome, note or not, so the follow-up
+  // engine starts, advances, replaces or stops the lead's track. Integrations,
+  // imports and the CRM's own moves never come through here.
+  const outcome: OutcomeLog | undefined = how === "undo" ? undefined : { at: new Date(), byUserId: user.id };
   // Callback requested carries the agreed time (rule 8); unit 3.7c: Meeting booked carries the meeting time.
   const withTime = carriesAgreedTime(toStatus) && agreedTime ? { agreedTime } : {};
   const result = await writeLeadChange(
@@ -1178,17 +1204,18 @@ async function changeStatusAs(
     leadId,
     (lead) => {
       if (lead.status === toStatus) {
-        // The status it already has: nothing to change. A note sent with it is
-        // kept as a plain note, not a "moved it from X to X" entry.
-        if (!note) return { set: {}, history: null };
-        // Unit 3.7a-1: except an outcome logged again ("No answer" on the Day 3
-        // call): one row that says so, "Sehar logged No answer again".
-        if (REPEATABLE_OUTCOMES.has(toStatus)) {
+        // Unit 3.7a-1: an outcome logged again ("No answer" on the Day 3
+        // call): one row that says so, "Sehar logged No answer again". Unit
+        // 3.7e (rule 1a): from "Change status with a note", note or not.
+        if (REPEATABLE_OUTCOMES.has(toStatus) && (note || how === "log")) {
           return {
             set: { ...withTime },
             history: { kind: "status_change", fromStatus: lead.status, toStatus, note, source: "manual" },
           };
         }
+        // Otherwise the status it already has: nothing to change. A note sent
+        // with it is kept as a plain note, not a "moved it from X to X" entry.
+        if (!note) return { set: {}, history: null };
         return {
           set: {},
           history: { kind: "note", fromStatus: lead.status, toStatus: lead.status, note, source: "manual" },
@@ -1217,7 +1244,8 @@ async function changeStatusAs(
  * Meeting booked follow-up starts (or restarts) exactly as it does from the
  * status form; answering a cancellation with Missed meeting logs that
  * outcome. `inTx` writes the meeting's own row in the same transaction.
- * The note is required: it is what makes the change a logged outcome.
+ * The note is required: it says on the timeline what happened to the meeting
+ * (since unit 3.7e any person's status change logs the outcome, note or not).
  */
 export async function changeLeadStatusForMeeting(
   db: Database,
@@ -1229,7 +1257,7 @@ export async function changeLeadStatusForMeeting(
 ): Promise<StatusChangeResult> {
   const cleaned = cleanNote(note);
   if (!cleaned) throw new InvalidInputError("A meeting's status change needs a note.");
-  return changeStatusAs(db, user, leadId, toStatus, cleaned, undefined, agreedTime, inTx);
+  return changeStatusAs(db, user, leadId, toStatus, cleaned, { how: "log", agreedTime, inTx });
 }
 
 /** The statuses a time is sent with: Callback requested (unit 3.7a-1) and Meeting booked, the meeting's time (unit 3.7c). */
@@ -1270,15 +1298,18 @@ function parseCallbackTime(toStatus: LeadStatus, value: unknown): Date | undefin
  * the same transaction, after the change; a task that is refused refuses the
  * whole change. The task itself changes nothing on the lead.
  *
- * Unit 3.7a-1 (done rules follow-up.md 1 and 8): with a note, the change logs
- * a call outcome and the follow-up engine sets the next step; an outcome that
- * means something to the follow-up (No answer, Voicemail, Callback requested,
- * Email requested, Not interested, Nurture) may be logged again with the
- * status it already has. Callback requested takes `agreedTime` (Eastern),
- * saved as the lead's agreed time; without one (the board's Move to) the
- * callback's first step is due now. Unit 3.7c: Meeting booked and Missed
- * meeting may be logged again too, and Meeting booked takes `agreedTime` as
- * the meeting time (a new one reschedules the Meeting booked follow-up).
+ * Unit 3.7a-1 (done rules follow-up.md 1 and 8), changed by unit 3.7e (rule
+ * 1a): the change logs the outcome, with a note or without one, and the
+ * follow-up engine starts, advances, replaces or stops the track; an outcome
+ * that means something to the follow-up (No answer, Voicemail, Callback
+ * requested, Email requested, Not interested, Nurture) may be logged again
+ * with the status it already has, note or not. Callback requested takes
+ * `agreedTime` (Eastern), saved as the lead's agreed time; without one (the
+ * board's Move to) the callback's first step is due now. Unit 3.7c: Meeting
+ * booked and Missed meeting may be logged again too, and Meeting booked takes
+ * `agreedTime` as the meeting time (a new one reschedules the Meeting booked
+ * follow-up). `undo`: the toast's Undo putting the status back, which logs
+ * nothing (`StatusChangeHow`).
  */
 export async function changeLeadStatus(
   leadId: string,
@@ -1286,8 +1317,9 @@ export async function changeLeadStatus(
   note?: string | null,
   task?: TaskInput | null,
   agreedTime?: string | null,
+  options?: { undo?: boolean } | null,
 ): Promise<LeadSummary> {
-  return (await changeLeadStatusReporting(leadId, toStatus, note, task, agreedTime)).lead;
+  return (await changeLeadStatusReporting(leadId, toStatus, note, task, agreedTime, options)).lead;
 }
 
 /**
@@ -1301,15 +1333,25 @@ export async function changeLeadStatusReporting(
   note?: string | null,
   task?: TaskInput | null,
   agreedTime?: string | null,
+  options?: { undo?: boolean } | null,
 ): Promise<StatusChangeResult> {
   const user = await requireUser();
   const db = await getDb();
   const alsoTask = task ? parseTaskOrThrow(task) : undefined;
   const cleaned = cleanNote(note);
-  return changeStatusAs(db, user, leadId, toStatus, cleaned, alsoTask, parseCallbackTime(toStatus, agreedTime));
+  return changeStatusAs(db, user, leadId, toStatus, cleaned, {
+    how: options?.undo === true ? "undo" : "log",
+    alsoTask,
+    agreedTime: parseCallbackTime(toStatus, agreedTime),
+  });
 }
 
-/** Changes the status of several leads; each is checked on its own. */
+/**
+ * Changes the status of several leads; each is checked on its own. Unit 3.7e
+ * (done rule follow-up.md 1a): each change is the person's log of the outcome,
+ * so it starts, replaces or stops that lead's follow-up as the record's would;
+ * a lead that already has the status is left as it is.
+ */
 export async function bulkChangeLeadStatus(
   leadIds: string[],
   toStatus: LeadStatus,
@@ -1322,7 +1364,7 @@ export async function bulkChangeLeadStatus(
   const refused: { leadId: string; reason: string }[] = [];
   for (const leadId of new Set(leadIds)) {
     try {
-      changed.push((await changeStatusAs(db, user, leadId, toStatus, null)).lead);
+      changed.push((await changeStatusAs(db, user, leadId, toStatus, null, { how: "bulk" })).lead);
     } catch (error) {
       if (error instanceof ForbiddenError || error instanceof NotFoundError) {
         refused.push({ leadId, reason: error.message });

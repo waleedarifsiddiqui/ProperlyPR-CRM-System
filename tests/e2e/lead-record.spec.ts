@@ -263,7 +263,8 @@ test("a status change with a note is one timeline entry", async ({ page }, testI
   await expectNoHorizontalOverflow(page);
   // The current status isn't offered.
   await expect(form.getByLabel("New status").locator('option[value="new"]')).toHaveCount(0);
-  await form.getByRole("button", { name: "Save status and note" }).click();
+  // No note yet: the button says it saves the status (unit 3.7e: the note is optional).
+  await form.getByRole("button", { name: "Save status", exact: true }).click();
   await expect(form.getByRole("alert")).toHaveText("Choose the new status.");
 
   const note = `Wants a proposal by Friday ${letters(6)}`;

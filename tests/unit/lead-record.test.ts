@@ -378,11 +378,13 @@ describe("a status change with a note", () => {
     expect(detail.timeline[0]).toMatchObject({ kind: "status_change", toStatus: "interested", note: "Wants a proposal by Friday" });
   });
 
-  it("without a note behaves as before", async () => {
+  it("without a note writes the status row with no note (and, unit 3.7e, still logs the outcome)", async () => {
     const { lead } = await makeLead();
     await changeLeadStatus(lead.id, "voicemail");
-    const [entry] = await historyOf(lead.id);
-    expect(entry).toMatchObject({ kind: "status_change", toStatus: "voicemail", note: null });
+    const history = await historyOf(lead.id);
+    expect(history.find((h) => h.source === "manual")).toMatchObject({ kind: "status_change", toStatus: "voicemail", note: null });
+    // Done rule follow-up.md 1a: the follow-up starts as it would with a note.
+    expect(history[0]).toMatchObject({ kind: "track_started", source: "crm" });
   });
 
   // Unit 3.7a: a call outcome logged again (No answer, Voicemail, ...) is a logged attempt that

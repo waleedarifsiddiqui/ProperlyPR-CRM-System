@@ -411,11 +411,11 @@ describe("No answer track (rules 1, 2, 3 and 6)", () => {
     expect(events.some((e) => e.type === "task.changed")).toBe(true);
   });
 
-  it("a status chosen without a note logs no outcome, so no track starts", async () => {
+  it("unit 3.7e (rule 1a): a status chosen without a note logs the outcome too, so the track starts", async () => {
     const lead = await makeLead(sehar.id);
     await changeLeadStatus(lead.id, "no_answer");
-    expect(await tracksOf(lead.id)).toHaveLength(0);
-    expect(await stepsOf(lead.id)).toHaveLength(0);
+    expect(await active(lead.id)).toMatchObject({ kind: "no_answer", startedById: sehar.id });
+    expect((await openSteps(lead.id)).map((s) => s.title)).toEqual(["No answer: Day 3 call, new time of day"]);
   });
 
   it("another missed call before the step's day keeps the step; on its day it is the step's outcome; the third ends in Closed for now", async () => {
@@ -478,9 +478,14 @@ describe("No answer track (rules 1, 2, 3 and 6)", () => {
     expect((await changeLeadStatusReporting(lead.id, "requested_more_info", "Wants a one-pager")).followUpChanged).toBe(false);
     // A plain select that stops the track changed it too.
     expect((await changeLeadStatusReporting(lead.id, "interested")).followUpChanged).toBe(true);
+    // Unit 3.7e: a plain select of an outcome starts its track, so it changed the follow-up too…
     const other = await makeLead(sehar.id);
     const plain = await changeLeadStatusReporting(other.id, "voicemail");
-    expect(plain).toMatchObject({ followUpChanged: false, lead: { id: other.id, status: "voicemail" } });
+    expect(plain).toMatchObject({ followUpChanged: true, lead: { id: other.id, status: "voicemail" } });
+    // …while a status with no follow-up doesn't, and nor does Undo putting the status back.
+    const neutral = await makeLead(sehar.id);
+    expect((await changeLeadStatusReporting(neutral.id, "requested_more_info")).followUpChanged).toBe(false);
+    expect((await changeLeadStatusReporting(neutral.id, "new", null, null, null, { undo: true })).followUpChanged).toBe(false);
 
     // A step for nobody (an unassigned lead whose JustCall agent isn't a CRM user): stopping its track still counts.
     const nobody = await makeLead(sehar.id);
@@ -661,11 +666,18 @@ describe("ending and replacing a track (rule 3)", () => {
     return { lead, step };
   }
 
-  it.each(["interested", "meeting_booked", "closed_for_now", "missed_meeting"] as const)(
-    "%s, set by any path (even without a note), stops it and cancels the open step with a row",
-    async (status) => {
+  // Unit 3.7e: Meeting booked and Missed meeting set by a person start their own track (follow-up-status-log.test.ts);
+  // set without a logged outcome (Instantly, or here Undo) they only stop it.
+  it.each([
+    ["interested", false],
+    ["closed_for_now", false],
+    ["meeting_booked", true],
+    ["missed_meeting", true],
+  ] as const)(
+    "%s, set by any path (even without a note or an outcome), stops it and cancels the open step with a row",
+    async (status, withoutOutcome) => {
       const { lead, step } = await onTrack();
-      await changeLeadStatus(lead.id, status);
+      await changeLeadStatus(lead.id, status, null, null, null, withoutOutcome ? { undo: true } : null);
       expect((await tracksOf(lead.id))[0]).toMatchObject({ status: "stopped" });
       expect((await stepsOf(lead.id)).find((s) => s.id === step.id)).toMatchObject({ status: "cancelled", cancelReason: "follow_up_stopped" });
       const end = (await trackRows(lead.id)).at(-1)!;

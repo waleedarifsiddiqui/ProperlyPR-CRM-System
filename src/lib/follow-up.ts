@@ -117,12 +117,13 @@ export function outcomeClass(status: LeadStatus): OutcomeClass {
 
 /**
  * A status that stops the lead's track whatever path sets it (rule 3): a
- * status change by hand with or without a note, the board, a bulk change,
- * JustCall or Instantly. Do not call and Trash stop it too (the engine checks
- * the flag and `deletedAt`). Unit 3.7c: Meeting booked and Missed meeting
- * logged as an outcome (with a note, or a JustCall disposition) end the
- * running track by starting their own instead; set without one (the board's
- * Move to with no note, a bulk change, Instantly) they only stop it.
+ * person's status change (the record, the slide-over, the board, a bulk
+ * change), JustCall or Instantly. Do not call and Trash stop it too (the
+ * engine checks the flag and `deletedAt`). Unit 3.7c: Meeting booked and
+ * Missed meeting logged as an outcome end the running track by starting their
+ * own instead. Unit 3.7e (rule 1a): every person's status change is a logged
+ * outcome, note or not (Undo aside), so from a person they start their track;
+ * set without an outcome (Instantly's "Meeting booked", Undo) they only stop it.
  */
 export const TRACK_STOP_STATUSES: ReadonlySet<LeadStatus> = new Set([
   "interested",
@@ -132,7 +133,7 @@ export const TRACK_STOP_STATUSES: ReadonlySet<LeadStatus> = new Set([
   "missed_meeting",
 ]);
 
-/** The statuses whose outcome, logged again with a note, means something for the track ("No answer (again)"). */
+/** The statuses whose outcome, logged again (unit 3.7e: with or without a note), means something for the track ("No answer (again)"). */
 export const REPEATABLE_OUTCOMES: ReadonlySet<LeadStatus> = new Set([
   "no_answer",
   "voicemail",
@@ -739,25 +740,25 @@ export function parseFollowUpTimes(input: unknown): FollowUpTimesResult {
 
 /**
  * A line under "Change status with a note"'s status: what saving it does to
- * the follow-up, so a rep knows the note is what logs the outcome. Null for a
+ * the follow-up, with or without a note (unit 3.7e, done rule 1a). Null for a
  * status that does nothing to it.
  */
 export function followUpHint(status: LeadStatus): string | null {
   switch (outcomeClass(status)) {
     case "missed":
-      return "With a note, this logs the call: it starts the No answer follow-up, or moves the current follow-up to its next step.";
+      return "Saving this logs the call: it starts the No answer follow-up, or moves the current follow-up to its next step.";
     case "callback":
-      return "With a note, this starts the Callback requested follow-up: a call at the agreed time, then Day 3 and Day 6 if it doesn't connect.";
+      return "Saving this starts the Callback requested follow-up: a call at the agreed time, then Day 3 and Day 6 if it doesn't connect.";
     case "email":
-      return "With a note, this starts the Email requested follow-up: send the email within 15 minutes, then a Day 3 call.";
+      return "Saving this starts the Email requested follow-up: send the email within 15 minutes, then a Day 3 call.";
     case "not_interested":
-      return "With a note, this moves the lead to Nurture, with a first check-in after 90 days.";
+      return "Saving this moves the lead to Nurture, with a first check-in after 90 days.";
     case "nurture":
-      return "With a note, this starts Nurture: call and email after 30 days, after 60 days, then every 90 days.";
+      return "Saving this starts Nurture: call and email after 30 days, after 60 days, then every 90 days.";
     case "meeting":
-      return "With a note, this starts the Meeting booked follow-up: the invite and an email within 15 minutes, an email the day before, then a call and the link the morning of. Without a note it only stops the current follow-up.";
+      return "Saving this starts the Meeting booked follow-up: the invite and an email within 15 minutes, an email the day before, then a call and the link the morning of.";
     case "missed_meeting":
-      return "With a note, this starts the Missed meeting follow-up: a call after 5 minutes, an email with new times after 15, a call the next day, a Day 3 email and a Day 7 final call, then Nurture. Without a note it only stops the current follow-up.";
+      return "Saving this starts the Missed meeting follow-up: a call after 5 minutes, an email with new times after 15, a call the next day, a Day 3 email and a Day 7 final call, then Nurture.";
     case "stop":
       return "This stops the lead's follow-up and cancels its open step.";
     default:

@@ -542,6 +542,16 @@ export const leadStatusHistory = pgTable(
      * named by `source`).
      */
     actorLabel: text("actor_label"),
+    /**
+     * Unit 3.7e (migration `0039`, done rule follow-up.md 1a): true on a
+     * `status_change` row whose change logged a call outcome for the
+     * follow-up: a person's status change, note or not (not the toast's Undo),
+     * or a JustCall disposition (`applyLeadChangeInTx`'s `outcome`). The
+     * Nurture page's "Outcome logged" last contact reads it. Rows from before
+     * 0039 were backfilled with what logged an outcome then: a person's status
+     * change with a note, and JustCall's status changes.
+     */
+    logsOutcome: boolean("logs_outcome").notNull().default(false),
     ...timestamps,
   },
   (table) => [

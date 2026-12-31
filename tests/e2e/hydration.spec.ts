@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 import { expectNoHorizontalOverflow, signInAsAdmin } from "./helpers/auth";
+import { chooseStatus } from "./helpers/status";
 
 /**
  * Hydration of Today and the pipeline board (unit 1.8).
@@ -85,7 +86,7 @@ async function teammateMovesToInterested(other: BrowserContext, lead: { leadId: 
   await signInAsAdmin(page);
   await page.goto(`/organizations?q=${encodeURIComponent(lead.name)}&lead=${lead.leadId}`);
   const sheet = page.getByRole("dialog", { name: lead.name });
-  await sheet.getByRole("combobox", { name: "Status" }).selectOption("interested");
+  await chooseStatus(sheet, "interested");
   await expect(page.getByRole("region", { name: "Notifications" })).toContainText(`Moved ${lead.name} to Interested.`);
 }
 

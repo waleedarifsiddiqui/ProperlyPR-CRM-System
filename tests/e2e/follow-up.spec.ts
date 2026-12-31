@@ -1,5 +1,6 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { expectNoHorizontalOverflow, signInAs, signInAsAdmin } from "./helpers/auth";
+import { chooseStatus } from "./helpers/status";
 
 /**
  * The follow-up track engine (unit 3.7a-1; done rules docs/done/follow-up.md
@@ -78,20 +79,17 @@ test("No answer with a note starts the follow-up: the CRM's row, the Day 3 step,
   const tasks = page.locator("[data-lead-tasks]");
   await expect(tasks.locator("[data-task-title]", { hasText: "No answer: Day 3 call, new time of day" })).toBeVisible();
 
-  // Logged again (a second try the same day): one more row, the same single step.
+  // Logged again (a second try the same day), the note optional since unit 3.7e: one more row, the same single step.
   await page.getByRole("button", { name: "Change status with a note" }).click();
   await expect(form.getByLabel("New status").locator('option[value="no_answer"]')).toHaveText("No answer (again)");
   await form.getByLabel("New status").selectOption("no_answer");
-  await form.getByRole("button", { name: "Save status and note" }).click();
-  await expect(form.getByRole("alert")).toHaveText("Add a note to log No answer again.");
-  await form.getByLabel("Note with the change").fill("Tried again after lunch");
-  await form.getByRole("button", { name: "Save status and note" }).click();
+  await form.getByRole("button", { name: "Save status", exact: true }).click();
   await expect(toasts(page)).toContainText(`Logged No answer again on ${lead.name}.`);
-  await expect(timeline.filter({ hasText: "Tried again after lunch" })).toContainText(/logged\s*No answer\s*again/);
+  await expect(timeline.filter({ hasText: /logged\s*No answer\s*again/ })).toHaveCount(1);
   await expect(tasks.locator('[data-task-status="open"] [data-task-title]')).toHaveText(["No answer: Day 3 call, new time of day"]);
 
   // Interested stops it: the step is cancelled with a row.
-  await page.getByRole("combobox", { name: "Status" }).selectOption("interested");
+  await chooseStatus(page, "interested");
   await expect(timeline.filter({ hasText: "CRM (automatic): No answer follow-up stopped: the lead is now Interested." })).toHaveCount(1);
   await expect(tasks.locator('[data-task-status="open"]')).toHaveCount(0);
   await expectNoHorizontalOverflow(page);

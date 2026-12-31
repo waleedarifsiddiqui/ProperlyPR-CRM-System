@@ -529,7 +529,7 @@ describe("the Meeting booked track (rule 10)", () => {
     await expect(getEmailComposeInfo(lead.id, null, view.steps[0].taskId)).rejects.toBeInstanceOf(NotFoundError);
   });
 
-  it("replaces the running track (a yes): its open step is cancelled with a row; set without a note it only stops it", async () => {
+  it("replaces the running track (a yes): its open step is cancelled with a row; set without an outcome it only stops it", async () => {
     const { lead } = await makeLead();
     await changeLeadStatus(lead.id, "no_answer", "Rang out");
     const old = await openStep(lead.id);
@@ -540,11 +540,21 @@ describe("the Meeting booked track (rule 10)", () => {
     expect((await stepsOf(lead.id)).find((t) => t.id === old.id)).toMatchObject({ status: "cancelled", cancelReason: "follow_up_replaced" });
     expect((await trackRows(lead.id)).some((r) => r.note?.startsWith("No answer follow-up replaced by the Meeting booked follow-up."))).toBe(true);
 
+    // Unit 3.7e (rule 1a): the board's Move to with no note is the person's log, so it replaces the track too.
     const { lead: board } = await makeLead();
     await changeLeadStatus(board.id, "no_answer", "Rang out");
     await changeLeadStatus(board.id, "meeting_booked");
-    expect((await tracksOf(board.id)).map((t) => [t.kind, t.status])).toEqual([["no_answer", "stopped"]]);
-    expect(await openStep(board.id)).toBeUndefined();
+    expect((await tracksOf(board.id)).map((t) => [t.kind, t.status])).toEqual([
+      ["no_answer", "replaced"],
+      ["meeting", "active"],
+    ]);
+
+    // Set without a logged outcome (Undo here; Instantly in follow-up-status-log.test.ts) it only stops it.
+    const { lead: quiet } = await makeLead();
+    await changeLeadStatus(quiet.id, "no_answer", "Rang out");
+    await changeLeadStatus(quiet.id, "meeting_booked", null, null, null, { undo: true });
+    expect((await tracksOf(quiet.id)).map((t) => [t.kind, t.status])).toEqual([["no_answer", "stopped"]]);
+    expect(await openStep(quiet.id)).toBeUndefined();
   });
 
   it("logged again: the same meeting keeps the track; a new time reschedules it; a missed call keeps it", async () => {
@@ -661,7 +671,7 @@ describe("the Missed meeting track (rule 10)", () => {
     expect(await openStep(yes.id)).toBeUndefined();
   });
 
-  it("logged twice for one missed meeting (the CRM and JustCall) keeps one track; without a note no track starts", async () => {
+  it("logged twice for one missed meeting (the CRM and JustCall) keeps one track; unit 3.7e: without a note it starts too", async () => {
     const { lead } = await makeLead();
     await changeLeadStatus(lead.id, "missed_meeting", "No show");
     const step = await openStep(lead.id);
@@ -671,7 +681,7 @@ describe("the Missed meeting track (rule 10)", () => {
 
     const { lead: quiet } = await makeLead();
     await changeLeadStatus(quiet.id, "missed_meeting");
-    expect(await tracksOf(quiet.id)).toHaveLength(0);
+    expect((await tracksOf(quiet.id)).map((t) => [t.kind, t.status])).toEqual([["missed_meeting", "active"]]);
   });
 });
 

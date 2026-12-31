@@ -327,7 +327,8 @@ describe("live update events", () => {
     const unsubscribe = subscribeToEvents((e) => events.push(e));
     try {
       const lead = await leadOf(sehar.id);
-      const target = lead.status === "meeting_booked" ? "voicemail" : "meeting_booked";
+      // A status with no follow-up (unit 3.7e: an outcome status would also start a track and publish its step).
+      const target = lead.status === "requested_more_info" ? "not_connected" : "requested_more_info";
       await changeLeadStatus(lead.id, target);
       expect(events).toHaveLength(1);
       expect(events[0]).toMatchObject({
@@ -357,7 +358,8 @@ describe("live update events", () => {
     const unsubscribe = subscribeToEvents((e) => events.push(e));
     try {
       const lead = await leadOf(eman.id);
-      await changeLeadStatus(lead.id, lead.status === "voicemail" ? "no_answer" : "voicemail");
+      // A status with no follow-up, so the change is the only event (unit 3.7e).
+      await changeLeadStatus(lead.id, lead.status === "requested_more_info" ? "not_connected" : "requested_more_info");
       const event = events[0];
       expect(eventForViewer(event, { id: admin.id, role: "admin" })?.type).toBe("lead.changed");
       expect(eventForViewer(event, { id: eman.id, role: "rep" })?.type).toBe("lead.changed");

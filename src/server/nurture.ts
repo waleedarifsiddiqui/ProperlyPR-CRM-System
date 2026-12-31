@@ -100,8 +100,7 @@ export async function loadNurture(
         select max(${leadStatusHistory.createdAt}) from ${leadStatusHistory}
         where ${leadStatusHistory.leadId} = ${leads.id}
           and ${leadStatusHistory.kind} = 'status_change'
-          and ${leadStatusHistory.source} in ('manual', 'justcall')
-          and ${leadStatusHistory.note} is not null and btrim(${leadStatusHistory.note}) <> ''
+          and ${leadStatusHistory.logsOutcome}
       )`,
       total: sql<number>`count(*) over ()`.mapWith(Number),
     })

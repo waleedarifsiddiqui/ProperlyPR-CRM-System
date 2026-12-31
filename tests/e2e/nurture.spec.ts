@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { KARACHI } from "../../src/lib/time";
 import { E2E_ADMIN_EMAIL, expectNoHorizontalOverflow, signInAs } from "./helpers/auth";
+import { chooseStatus, statusSelect } from "./helpers/status";
 
 /**
  * The Nurture page (unit 3.7d, docs/done/nurture.md 1–4 and all-features.md 3
@@ -9,8 +10,8 @@ import { E2E_ADMIN_EMAIL, expectNoHorizontalOverflow, signInAs } from "./helpers
  * - A rep: their leads in Nurture, soonest check-in first (an overdue one
  *   first, red with the Overdue chip, then a later one, then one with no
  *   check-in running); another rep's lead and a lead in another status are
- *   not listed; the check-ins done; a lead logged Nurture with a note on its
- *   record in another tab appears without a reload, with its 30-day
+ *   not listed; the check-ins done; a lead logged Nurture (no note, unit
+ *   3.7e) on its record in another tab appears without a reload, with its 30-day
  *   check-in and the outcome as its last contact; a row opens the lead's
  *   slide-over (the whole screen on a phone); nothing on the page changes a
  *   lead (no status control, no Complete).
@@ -129,7 +130,8 @@ test("a rep's Nurture page: their leads soonest check-in first, overdue in red, 
   await expect(second.locator("[data-task-overdue]")).toHaveCount(0);
   await expect(second.locator("[data-nurture-step]")).toHaveText("Nurture: Call and email after 30 days");
   await expect(second.locator("[data-nurture-check-ins]")).toHaveText("None yet");
-  await expect(rowFor(page, none).locator('[data-nurture-step="none"]')).toContainText("None running");
+  // Unit 3.7e (follow-up.md 1a): logging Nurture starts the check-ins, note or not, so the line asks for no note.
+  await expect(rowFor(page, none).locator('[data-nurture-step="none"]')).toHaveText("None running: log Nurture on the lead to start the check-ins.");
   await expectFits(page, isMobile);
 
   // Rule 3: nothing on the page changes a lead: each row's only button opens it; no status field, no Complete.
@@ -138,18 +140,14 @@ test("a rep's Nurture page: their leads soonest check-in first, overdue in red, 
   await expect(list.getByRole("button", { name: /Complete|Change status|Move/ })).toHaveCount(0);
   for (const r of await rows(page, tag).all()) await expect(r.getByRole("button")).toHaveCount(1);
 
-  // Live: the lead is logged Nurture with a note on its record in another tab; the engine starts its check-ins and it appears here.
+  // Live: the lead is logged Nurture on its record in another tab, from the Status select and with no note
+  // (unit 3.7e, follow-up.md 1a and 1b); the engine starts its check-ins and it appears here, the outcome its last contact.
   const record = await page.context().newPage();
   await record.goto(`/organizations/${interested.organizationId}`);
   await expect(record.getByRole("heading", { level: 1, name: interested.name })).toBeVisible();
   await waitForLive(record);
-  await record.getByRole("button", { name: "Change status with a note" }).click();
-  const form = record.getByRole("form", { name: "Change status with a note" });
-  await form.getByLabel("New status").selectOption("nurture");
-  await form.getByLabel("Note with the change").fill("Bad timing, budget opens in spring");
-  await form.getByRole("button", { name: "Save status and note" }).click();
-  await expect(form).toHaveCount(0);
-  await expect(record.getByRole("combobox", { name: "Status" })).toHaveValue("nurture");
+  await chooseStatus(record, "nurture");
+  await expect(statusSelect(record)).toHaveValue("nurture");
   await record.close();
 
   const moved = rowFor(page, interested);

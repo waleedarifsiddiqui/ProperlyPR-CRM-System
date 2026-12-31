@@ -12,6 +12,7 @@ import {
 } from "@/app/actions/leads";
 import type { ActionResult, LeadSummary } from "@/lib/lead-types";
 import type { LeadWorkField } from "@/lib/lead-work";
+import { REPEATABLE_OUTCOMES } from "@/lib/follow-up";
 import { statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import type { TaskInput } from "@/lib/tasks";
@@ -38,9 +39,13 @@ export function useLeadActions() {
       options: { note?: string; isUndo?: boolean; task?: TaskInput; agreedTime?: string } = {},
     ): Promise<LeadSummary | null> {
       const note = options.note?.trim() || undefined;
-      if (lead.status === to && !note && !options.task) return null;
+      // Unit 3.7e (done rule follow-up.md 1a): an outcome that matters to the follow-up may be logged
+      // again with the status the lead already has, note or not ("No answer (again)").
+      const logsAgain = !options.isUndo && REPEATABLE_OUTCOMES.has(to);
+      if (lead.status === to && !note && !options.task && !logsAgain) return null;
       local.begin(lead.id);
-      const result = await changeStatusAction(lead.id, to, note, options.task, options.agreedTime);
+      // Undo puts the status back and logs no outcome; every other change logs one (rule 1a).
+      const result = await changeStatusAction(lead.id, to, note, options.task, options.agreedTime, options.isUndo === true);
       if (!result.ok) {
         toast({ message: result.error, tone: "error" });
         return null;

@@ -367,7 +367,7 @@ describe("the last contact (rule 1)", () => {
     const at = (leadId: string) => listNurture().then((list) => row(list, leadId)!.lastContact);
 
     const logged = ago(50);
-    await history(lead.id, { note: "Not now, call in spring", changedById: sehar.id, createdAt: logged });
+    await history(lead.id, { note: "Not now, call in spring", changedById: sehar.id, logsOutcome: true, createdAt: logged });
     expect(await at(lead.id)).toEqual({ kind: "outcome", at: logged.toISOString() });
 
     await db().insert(calls).values({ source: "justcall", justcallCallId: `nu${++callIds}`, direction: "outgoing", leadId: lead.id, matchStatus: "matched", startedAt: ago(40) });
@@ -388,26 +388,51 @@ describe("the last contact (rule 1)", () => {
     expect((await at(lead.id))?.kind).toBe("email_received");
   });
 
-  it("leaves out what isn't contact: a status change without a note, the CRM's own rows, imports, notes, auto-replies", async () => {
+  it("leaves out what isn't contact: a status change that logged no outcome (Undo, Instantly), the CRM's own rows, imports, notes, auto-replies", async () => {
     const { lead } = await makeLead({ repId: sehar.id });
+    // Unit 3.7e: a status row counts by whether its change logged an outcome (`logs_outcome`), not by its note.
     await history(lead.id, { note: null, changedById: sehar.id, createdAt: ago(5) });
-    await history(lead.id, { note: "   ", changedById: sehar.id, createdAt: ago(5) });
+    await history(lead.id, { note: "Put back by Undo", changedById: sehar.id, createdAt: ago(5) });
+    await history(lead.id, { note: "Replied: not now", source: "instantly", actorLabel: "Instantly", createdAt: ago(5) });
     await history(lead.id, { note: "CRM (automatic): Nurture follow-up started.", kind: "track_started", source: "crm", createdAt: ago(4) });
     await history(lead.id, { note: "Imported", source: "import", createdAt: ago(3) });
     await history(lead.id, { note: "Left a sticky note", kind: "note", changedById: sehar.id, createdAt: ago(2) });
     await db().insert(leadEmailMessages).values({ leadId: lead.id, direction: "in", source: "instantly", messageAt: ago(1), isAutoReply: true });
     expect(row(await listNurture(), lead.id)!.lastContact).toBeNull();
 
-    // A JustCall disposition with its note is an outcome; so is a person's, even after their account was removed.
+    // A JustCall disposition is an outcome, note or not; so is a person's, even after their account was removed.
     const disposition = ago(9);
-    await history(lead.id, { note: "Disposition: Nurture", source: "justcall", createdAt: disposition });
+    await history(lead.id, { note: null, source: "justcall", logsOutcome: true, createdAt: disposition });
     expect(row(await listNurture(), lead.id)!.lastContact).toEqual({ kind: "outcome", at: disposition.toISOString() });
     const removed = ago(8);
-    await history(lead.id, { note: "Still not ready", changedById: null, source: "manual", createdAt: removed });
+    await history(lead.id, { note: null, changedById: null, source: "manual", logsOutcome: true, createdAt: removed });
     expect(row(await listNurture(), lead.id)!.lastContact).toEqual({ kind: "outcome", at: removed.toISOString() });
     // A call that never started (only its created time) still counts, at that time.
     await db().insert(calls).values({ source: "justcall", justcallCallId: `nu${++callIds}`, leadId: lead.id, matchStatus: "matched" });
     expect(row(await listNurture(), lead.id)!.lastContact?.kind).toBe("call");
+  });
+});
+
+describe("the last contact through the real status paths (unit 3.7e, follow-up.md 1a)", () => {
+  it("Nurture chosen with no note is the outcome logged; Undo putting Nurture back is not", async () => {
+    session.user = sehar;
+    const { lead } = await makeLead({ repId: sehar.id, status: "interested" });
+    await changeLeadStatus(lead.id, "nurture");
+    const [logged] = await db()
+      .select()
+      .from(leadStatusHistory)
+      .where(and(eq(leadStatusHistory.leadId, lead.id), eq(leadStatusHistory.toStatus, "nurture"), eq(leadStatusHistory.kind, "status_change")));
+    expect(logged).toMatchObject({ note: null, source: "manual", logsOutcome: true });
+    expect(row(await listNurture(), lead.id)!.lastContact).toEqual({ kind: "outcome", at: logged.createdAt.toISOString() });
+    // The check-ins started too (rule 1a), so the page has its next check-in.
+    expect(row(await listNurture(), lead.id)!.nextCheckIn?.title).toBe("Nurture: Call and email after 30 days");
+
+    // A lead put back in Nurture by Undo (here: no track, so nothing changed) has no outcome logged.
+    const { lead: undone } = await makeLead({ repId: sehar.id, status: "requested_more_info" });
+    await changeLeadStatus(undone.id, "nurture", null, null, null, { undo: true });
+    const r = row(await listNurture(), undone.id)!;
+    expect(r.lastContact).toBeNull();
+    expect(r.nextCheckIn).toBeNull();
   });
 });
 

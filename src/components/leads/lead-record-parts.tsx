@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useId, useOptimistic, useRef, useState } from "react";
+import { startTransition, useEffect, useId, useOptimistic, useRef, useState } from "react";
 import { parseEmailSentNote } from "@/lib/email";
 import { parseInstantlyReplyNote } from "@/lib/instantly-replies";
 import { parseReceivedEmailNote, receivedEmailHeadline } from "@/lib/mailbox";
@@ -57,8 +57,13 @@ function asksForAgreedTime(status: LeadStatus | ""): boolean {
 }
 
 /**
- * The status select. Changes save at once (with a toast and Undo); the select
- * shows the new status while saving and rolls back if the change is refused.
+ * The status select. Unit 3.7e (done rule follow-up.md 1b): picking a status
+ * changes nothing by itself; it opens "Change status with a note" with that
+ * status chosen, and Save there changes it (note optional), writes the
+ * timeline row and logs the outcome for the follow-up (rule 1a). Cancel puts
+ * the box away and the select still shows the lead's status (it is a
+ * controlled select that only follows a saved change). While saving, the
+ * select shows the new status and rolls back if the change is refused.
  *
  * Below it (unit 1.6): "Change status with a note", which saves the new status
  * and a note as one timeline entry, and "Mark do not call", which asks first
@@ -75,8 +80,16 @@ export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onCha
   const confirmed = saved && saved.version > lead.version ? saved.status : lead.status;
   const [status, setOptimisticStatus] = useOptimistic(confirmed);
   const [panel, setPanel] = useState<"none" | "note" | "dnc">("none");
-  // Unit 3.7a-1: the status the note form opens with (Callback requested chosen in the select asks for its time).
+  // The status the note form opens with: the one picked in the select (unit 3.7e), none from the button.
   const [preset, setPreset] = useState<LeadStatus | "">("");
+  // Unit 3.7e: the select is disabled while the box it opened is up, so focus goes back to it when the box closes.
+  const selectRef = useRef<HTMLSelectElement>(null);
+  const refocusSelect = useRef(false);
+  useEffect(() => {
+    if (panel !== "none" || !refocusSelect.current) return;
+    refocusSelect.current = false;
+    selectRef.current?.focus();
+  }, [panel]);
 
   /** Runs a status change with the optimistic select; resolves to whether it saved. */
   function run(to: LeadStatus, save: () => Promise<LeadSummary | null>): Promise<boolean> {
@@ -104,19 +117,21 @@ export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onCha
       <div className="mt-2 flex items-center gap-2">
         <StatusLamp status={status} className="size-3" />
         <select
+          ref={selectRef}
           id={id}
           value={status}
           disabled={!lead.canEdit || panel !== "none"}
           onChange={(event) => {
+            // Unit 3.7e (done rule follow-up.md 1b): the pick opens the note box with it chosen; nothing
+            // is saved until Save there. Callback requested still asks for the agreed time there (rule 8),
+            // Meeting booked for the meeting time (unit 3.7c, rule 10).
             const to = event.target.value as LeadStatus;
-            if (asksForAgreedTime(to)) {
-              // Callback requested carries the agreed time (done rule follow-up.md 8), Meeting booked the
-              // meeting time (unit 3.7c, rule 10): ask for it with the note.
-              setPreset(to);
-              setPanel("note");
-              return;
-            }
-            void run(to, () => changeStatus(current, to));
+            // A pick made before the page hydrated can reach here after React has put the select back to
+            // the saved status: that is no pick, so no box (the rep picks again).
+            if (to === status) return;
+            setPreset(to);
+            refocusSelect.current = true;
+            setPanel("note");
           }}
           className="min-h-11 w-full rounded-chip border border-ruling bg-sheet px-3 text-base font-semibold disabled:opacity-60"
         >
@@ -135,6 +150,7 @@ export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onCha
             type="button"
             onClick={() => {
               setPreset("");
+              refocusSelect.current = false;
               setPanel("note");
             }}
             data-status-action="note"
@@ -175,7 +191,9 @@ export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onCha
 
 /**
  * The new status and a note, saved together: the timeline shows the note as
- * part of the status change, not as a separate note.
+ * part of the status change, not as a separate note. Unit 3.7e (done rules
+ * follow-up.md 1a and 1b): the note is optional; saving logs the outcome for
+ * the follow-up either way, including an outcome logged again ("(again)").
  */
 function StatusWithNoteForm({
   current,
@@ -185,7 +203,7 @@ function StatusWithNoteForm({
   onCancel,
 }: {
   current: LeadStatus;
-  /** Unit 3.7a-1: the status to start with (Callback requested, chosen in the select). */
+  /** The status to start with: the one picked in the Status select (unit 3.7e), which gets the focus. */
   preset?: LeadStatus | "";
   lead: TaskRowLead;
   onSave: (to: LeadStatus, note: string, task?: TaskInput, agreedTime?: string) => Promise<void>;
@@ -193,6 +211,11 @@ function StatusWithNoteForm({
 }) {
   const id = useId();
   const [to, setTo] = useState<LeadStatus | "">(preset);
+  // Opened from the Status select (now disabled behind it), the box takes the focus on its own status.
+  const statusRef = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    if (preset) statusRef.current?.focus();
+  }, [preset]);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -217,10 +240,6 @@ function StatusWithNoteForm({
     }
     if (asksForTime && !agreed.trim()) {
       setProblem(isMeeting ? "Enter the meeting time (US Eastern)." : "Enter the time you agreed to call back (US Eastern).");
-      return;
-    }
-    if (to === current && !note.trim()) {
-      setProblem(`Add a note to log ${statusLabel(to)} again.`);
       return;
     }
     if (task) {
@@ -251,6 +270,7 @@ function StatusWithNoteForm({
           New status
         </label>
         <select
+          ref={statusRef}
           id={`${id}-status`}
           value={to}
           onChange={(event) => setTo(event.target.value as LeadStatus | "")}
@@ -293,7 +313,7 @@ function StatusWithNoteForm({
       ) : null}
       <div>
         <label htmlFor={`${id}-note`} className="text-sm font-semibold">
-          Note with the change
+          Note with the change (optional)
         </label>
         <textarea
           id={`${id}-note`}
@@ -318,7 +338,7 @@ function StatusWithNoteForm({
           disabled={busy}
           className="min-h-11 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet disabled:opacity-60"
         >
-          {busy ? "Saving" : task ? "Save status, note and task" : "Save status and note"}
+          {busy ? "Saving" : saveLabel(Boolean(note.trim()), Boolean(task))}
         </button>
         <button
           type="button"
@@ -331,6 +351,14 @@ function StatusWithNoteForm({
       </div>
     </form>
   );
+}
+
+/** The box's Save button says what it saves: the status, and the note and the task when there are. */
+function saveLabel(withNote: boolean, withTask: boolean): string {
+  if (withNote && withTask) return "Save status, note and task";
+  if (withNote) return "Save status and note";
+  if (withTask) return "Save status and task";
+  return "Save status";
 }
 
 /**

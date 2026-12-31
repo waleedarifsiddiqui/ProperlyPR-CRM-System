@@ -615,9 +615,14 @@ describe("organizations already in the CRM", () => {
       .from(leadStatusHistory)
       .where(eq(leadStatusHistory.leadId, after.lead.id))
       .orderBy(asc(leadStatusHistory.createdAt));
-    expect(history.at(-1)).toMatchObject({ kind: "note", source: "import", fromStatus: "voicemail", toStatus: "voicemail" });
-    expect(history.at(-1)?.note).toContain("Filled in: contact name, phone");
-    expect(history.at(-1)?.note).toContain("Marked do not call");
+    // Unit 3.7e: Voicemail chosen by a person started the No answer follow-up; the file's do not call
+    // stopped it (the CRM's row comes after the import's).
+    const imported = history.filter((h) => h.source === "import").at(-1);
+    expect(imported).toMatchObject({ kind: "note", source: "import", fromStatus: "voicemail", toStatus: "voicemail" });
+    expect(imported?.note).toContain("Filled in: contact name, phone");
+    expect(imported?.note).toContain("Marked do not call");
+    expect(history.at(-1)).toMatchObject({ kind: "track_ended", source: "crm" });
+    expect(history.at(-1)?.note).toMatch(/^No answer follow-up stopped: the lead is do not call\./);
     // The missing-phone item from the first import is still open (a person resolves it), and no new one was added.
     expect((await itemsFor(after.lead.id)).map((i) => i.reason)).toEqual(["missing_phone"]);
   });

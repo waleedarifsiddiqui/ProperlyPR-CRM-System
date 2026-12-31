@@ -216,7 +216,7 @@ function NurtureLeadRow({ row, now, hydrated }: { row: NurtureRow; now: Date; hy
           </>
         ) : (
           <span className="block text-copy" data-nurture-step="none">
-            None running: log Nurture with a note on the lead to start the check-ins.
+            None running: log Nurture on the lead to start the check-ins.
           </span>
         )}
       </td>
@@ -244,7 +244,7 @@ function EmptyState({ filtered, onClear }: { filtered: boolean; onClear: () => v
         <>
           <p className="text-base font-semibold">No leads in Nurture</p>
           <p className="mt-1 text-sm text-copy">
-            A lead comes here when someone logs Nurture or Not interested on it with a note, or when its follow-up ends in Nurture. Its
+            A lead comes here when someone logs Nurture or Not interested on it, or when its follow-up ends in Nurture. Its
             check-ins then show here, soonest first.
           </p>
         </>

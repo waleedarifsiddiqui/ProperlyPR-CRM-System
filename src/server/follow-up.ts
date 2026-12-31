@@ -38,12 +38,13 @@ import type { Tx } from "./leads";
  * lock on the lead, so a track can never disagree with the lead:
  *
  *  - `followUpAfterChangeInTx`, from `applyLeadChangeInTx` (leads.ts), the one
- *    path every lead change takes: a logged outcome (a status change with a
- *    note, or a JustCall disposition; the caller passes `outcome`) starts,
- *    advances or replaces the track; a yes, do not call, Closed for now or
- *    Trash, by any path, stops it; a new rep takes over the open step. Unit
- *    3.7c: Meeting booked and Missed meeting logged as an outcome replace the
- *    track with their own (track 2); set any other way they stop it.
+ *    path every lead change takes: a logged outcome (unit 3.7e, rule 1a: any
+ *    person's status change, note or not, except Undo; or a JustCall
+ *    disposition; the caller passes `outcome`) starts, advances or replaces
+ *    the track; a yes, do not call, Closed for now or Trash, by any path,
+ *    stops it; a new rep takes over the open step. Unit 3.7c: Meeting booked
+ *    and Missed meeting logged as an outcome replace the track with their own
+ *    (track 2); set any other way (Instantly, Undo) they stop it.
  *  - `followUpStepCompletedInTx` and `followUpStepDeletedInTx`, from
  *    `completeTask` and `deleteTask` (tasks.ts): completing the open step by
  *    hand sets the next one (as if the call went unanswered; an email step is
@@ -464,7 +465,7 @@ export async function followUpAfterChangeInTx(
   input: {
     leadId: string;
     before: LeadRow;
-    /** A logged outcome (status change with a note, or a JustCall disposition), else undefined. */
+    /** A logged outcome (a person's status change, note or not, Undo aside; or a JustCall disposition), else undefined. */
     outcome?: OutcomeLog;
     /** The person who made the change (null for an integration): a step moved to a new rep is from them. */
     actorUserId: string | null;

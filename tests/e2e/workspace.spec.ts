@@ -1,5 +1,6 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { expectNoHorizontalOverflow, signInAs, signInAsAdmin } from "./helpers/auth";
+import { chooseStatus, statusSelect } from "./helpers/status";
 
 /**
  * The dynamic workspace (unit 1.2b): live updates across screens, the
@@ -92,7 +93,7 @@ test.describe("done rule 1: status changes show on other screens without refresh
       await page.goto(search);
       await page.getByRole("button", { name: lead.name, exact: true }).click();
       const sheet = page.getByRole("dialog", { name: lead.name });
-      await sheet.getByRole("combobox", { name: "Status" }).selectOption("interested");
+      await chooseStatus(sheet, "interested");
       await expect(toasts(page)).toContainText(`Moved ${lead.name} to Interested.`);
 
       // Both of the other person's screens update without a reload.
@@ -212,7 +213,7 @@ test("the slide-over changes the status, adds a note and keeps both after a relo
   const sheet = page.getByRole("dialog", { name: lead.name });
   await expect(page).toHaveURL(new RegExp(`lead=${lead.leadId}`));
   await expectNoHorizontalOverflow(page);
-  await sheet.getByRole("combobox", { name: "Status" }).selectOption("requested_more_info");
+  await chooseStatus(sheet, "requested_more_info");
   await expect(toasts(page)).toContainText(`Moved ${lead.name} to Requested more info.`);
   await expect(sheet.getByRole("list", { name: "Timeline" })).toContainText(/moved it from New to\s*Requested more info/);
 
@@ -244,13 +245,14 @@ test("Undo in the toast puts the status back", async ({ page }, testInfo) => {
   await page.goto(`/organizations?q=${encodeURIComponent(lead.name)}`);
   await page.getByRole("button", { name: lead.name, exact: true }).click();
   const sheet = page.getByRole("dialog", { name: lead.name });
-  await sheet.getByRole("combobox", { name: "Status" }).selectOption("voicemail");
+  // A status with no follow-up (unit 3.7e: an outcome would start one, and then there is no Undo).
+  await chooseStatus(sheet, "requested_more_info");
   // The toast shows above the open slide-over, and its Undo can be clicked.
-  await expect(toasts(page)).toContainText(`Moved ${lead.name} to Voicemail.`);
+  await expect(toasts(page)).toContainText(`Moved ${lead.name} to Requested more info.`);
   await toasts(page).getByRole("button", { name: "Undo" }).click();
   await expect(toasts(page)).toContainText(`Moved ${lead.name} back to New.`);
-  await expect(sheet.getByRole("combobox", { name: "Status" })).toHaveValue("new");
-  await expect(sheet.getByRole("list", { name: "Timeline" })).toContainText(/moved it from Voicemail to\s*New/);
+  await expect(statusSelect(sheet)).toHaveValue("new");
+  await expect(sheet.getByRole("list", { name: "Timeline" })).toContainText(/moved it from Requested more info to\s*New/);
 });
 
 test("the command palette finds an organization and opens it", async ({ page, isMobile }, testInfo) => {
@@ -346,7 +348,7 @@ test("a do-not-call lead has no call or email links and is left out of downloads
   await expect(page.locator('meta[name="format-detection"]')).toHaveAttribute("content", /telephone=no/);
 
   // Moving it back to another status keeps it do-not-call.
-  await sheet.getByRole("combobox", { name: "Status" }).selectOption("interested");
+  await chooseStatus(sheet, "interested");
   await expect(toasts(page)).toContainText("It stays do-not-call.");
   await expect(sheet.getByRole("note", { name: "Do not call" })).toBeVisible();
   await expect(sheet.locator('a[href^="tel:"], [data-click-to-call]')).toHaveCount(0);

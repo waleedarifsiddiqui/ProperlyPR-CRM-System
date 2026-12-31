@@ -49,6 +49,8 @@ async function run<T>(work: () => Promise<T>): Promise<ActionResult<T>> {
  * `task`: unit 3.1a's "Also add a task", saved in the same transaction (or nothing is).
  * `agreedTime`: unit 3.7a-1, the time agreed with Callback requested (Eastern "YYYY-MM-DDTHH:mm");
  * unit 3.7c, the meeting time with Meeting booked.
+ * `undo`: the toast's Undo putting the status back, which logs no outcome (unit 3.7e; every other
+ * status change by a person logs one, note or not: done rule follow-up.md 1a).
  * Returns the lead and whether the follow-up changed (unit 3.7a-1: then the toast offers no Undo).
  */
 export async function changeStatusAction(
@@ -57,8 +59,9 @@ export async function changeStatusAction(
   note?: string,
   task?: TaskInput,
   agreedTime?: string,
+  undo?: boolean,
 ): Promise<ActionResult<StatusChangeResult>> {
-  return run(() => changeLeadStatusReporting(leadId, toStatus, note, task, agreedTime));
+  return run(() => changeLeadStatusReporting(leadId, toStatus, note, task, agreedTime, { undo: undo === true }));
 }
 
 export async function bulkChangeStatusAction(
