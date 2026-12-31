@@ -4,11 +4,17 @@ Read by cloud worker B (scheduled task "ProperlyPR CRM cloud worker B (on demand
 
 ## Status
 
-Unit **3.24** is assigned: create a JustCall campaign from the CRM. Base: `staging` at or after `e182886` (pull first; use the head you get). Branch `unit/3.24`. Open questions numbered from **180**.
+Re-run note (2027-01-01 03:35 PKT): the first run of this brief was BLOCKED because the rules file was not yet on `staging`; it is now (commit c6854fb and later). Build normally. If `developer.justcall.io` cannot be fetched from the sandbox, rely on the endpoint already named in the `src/server/justcall-api.ts` comments and the documented `sales_dialer_create_campaign_v21` page, and say so in the report.
+
+Unit **3.24** is assigned: create a JustCall campaign from the CRM. Base: `staging` at or after `8b80430` (pull first; use the head you get). Branch `unit/3.24`. Open questions numbered from **180**.
 
 ## Done rules
 
-`docs/done/justcall-campaign-create.md` (all rules; rule 2 first: verify from JustCall's API documentation, with WebFetch, that a sales-dialer campaign can be created through the API, and record the endpoint; if it cannot, stop and report BLOCKED with what the API allows) and `docs/done/all-features.md` (rule 6 on `docs/guide/` does not apply yet). The export rules of units 2.16/2.17 still apply: `grep -l -i justcall docs/done/*.md`.
+`docs/done/justcall-campaign-create.md` (all rules; rule 2 first: verify from JustCall's API documentation, with WebFetch, that a sales-dialer campaign can be created through the API, and record the endpoint; if it cannot, stop and report BLOCKED with what the API allows) and `docs/done/all-features.md` (rule 4 waived below) (rule 6 on `docs/guide/` does not apply yet). The export rules of units 2.16/2.17 still apply: `grep -l -i justcall docs/done/*.md`.
+
+## Tests: waived by the user (2027-01-01, "no tests at all")
+
+This overrides step 5 of your run instructions and rule 4 of `docs/done/all-features.md` (see `docs/decisions.md`, "Tests waived for the demo-fix batch"). Write no new tests, update none, run none: no Playwright, no `npm test`. Your gate before the review is `npm run lint`, the typecheck (`npx tsc --noEmit` or the project script) and `npm run build`, all passing. Prove each rule by reading the code path and, if you can, by running the app once by hand (describe what you saw); report each as "built, not tested". The review-gate review still happens on the diff; tell the reviewer tests were waived so it judges code and rules, not coverage. Existing tests your change breaks are left in place and listed in your report under "tests now out of date".
 
 ## Read first
 
