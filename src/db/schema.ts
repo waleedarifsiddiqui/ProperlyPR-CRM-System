@@ -1817,10 +1817,10 @@ export const notificationSettings = pgTable(
  * Unit 5.2 (migration 0037; done rule follow-up.md 9b): the company's own
  * settings. One row (`id` = 'default'); with no row, nothing is set.
  *
- * - `phone`: the one shared phone number every email the CRM drafts or
- *   prefills is signed with ("ProperlyPR" and this number, never a rep's name
- *   or phone), 10 US digits, set by an admin on Settings → "Company phone".
- *   Null until set: emails are then signed "ProperlyPR" alone.
+ * - `phone`: the one shared phone number (never a rep's), 10 US digits, set
+ *   by an admin on Settings → "Company phone". Since unit 3.23 it is the
+ *   `{company_phone}` in Hunza Khan's signature below. Null until set: the
+ *   signature then leaves its phone line out.
  * - `signature` (unit 3.23, migration 0040; done rule sender-identity.md 2):
  *   Hunza Khan's signature, appended to every email the CRM sends, edited by
  *   an admin on Settings → "Email signature". Plain text, at most 500
