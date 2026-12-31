@@ -305,3 +305,7 @@ The user, on the orchestrator's gap list: **"sales dialer is after nurture, have
 - The five meeting emails keep their templates; an AI prefilled draft for them is unit 3.13, after phase 3 is complete (open question 95 answered this way).
 - The Help page (3.12) stays at the end of phase 3 and includes the back-fill of guide pages for everything built before it; it is a priority before shipping, i.e. phase 4 does not start, and no launch release is cut, until 3.12 is done.
 - Not decided: a "small fixes" sweep of the known-limits "later" rows, and the Settings "send a test email" button; both stay unqueued until the user says.
+
+## Workers stay on Opus (2026-12-31)
+
+Asked "can i have sonnet agents building in the cloud?", the orchestrator laid out Sonnet for small units and a cloud trial on 5.1b. The user: **"okay stay on opus"**. Every feature-worker keeps running on Opus 5.5 with no model override. Building in the cloud was not taken up; workers stay local and one at a time unless the user says otherwise.
