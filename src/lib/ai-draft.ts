@@ -296,7 +296,7 @@ export function isSignedByRep(draft: { signedAsId: string | null }): boolean {
 }
 
 export const OUTDATED_DRAFT_NOTE =
-  "This step's AI draft was made before emails were signed ProperlyPR and carries a rep's name, so the email starts from the template. Draft with AI writes a new one.";
+  "This step's AI draft was signed with a rep's name (made before emails stopped naming the rep), so the email starts from the template. Draft with AI writes a new one.";
 
 /** "Drafted from the call on Dec 31, 2026, 2:05 PM ET: check it before sending." */
 export function readyNote(callStartedAt: string | null): string {
