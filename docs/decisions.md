@@ -341,3 +341,7 @@ The user supplied a second-walkthrough prompt (five runs, cases R01–R10, H0, S
 ## Run 0 not run (2027-01-01)
 
 The user: **"dont start run 0 since we have our own system"**. The second walkthrough's runs use the repository's existing test harness (PGlite, fakes, fixtures route, Playwright) rather than building the frozen-clock harness Run 0 describes; a check that cannot be run as written is reported as blocked. Order becomes: 3.7e lands → Run 4 → Run 2 → Run 1 → Run 3.
+
+## Tests waived for the demo-fix batch (2027-01-01)
+
+The user, asked whether to build without tests to reach a 6 pm deadline, decided: **"no tests at all"**. *Orchestrator's application, open to correction:* from Run 4 on, workers write no new tests, update none and run none; the gate before review is lint, typecheck and build; each R check is reported as "built, not tested" with what the worker saw running the app by hand; the review gate still runs on the diff; existing tests a change breaks are left in place and listed as "tests now out of date" for a later repair unit; the orchestrator's own verification is lint, typecheck and build. Rule 4 of `docs/done/all-features.md` ("has tests") is suspended for this batch, not deleted; 3.7e, 3.23 and 3.24 were built with tests before this decision. The full suite is expected to go red as behaviour changes; restoring it is a unit to queue after the batch.

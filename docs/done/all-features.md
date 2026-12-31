@@ -12,3 +12,7 @@ Set by the user. These apply to every feature and every unit of the ProperlyPR C
 
 5. "dnc should also block calls and export to justcall" (added 2026-12-19)
 6. **The Help page stays current** (added 2026-12-31 with unit 3.12, `docs/done/help.md` rule 6; the user approved the draft rules: "this works"; orchestrator's wording). From unit 3.12 on, every unit that changes what a rep or admin sees updates the Help pages it affects (`docs/guide/`) before it is done. Units built before 3.12 are covered by 3.12 itself.
+
+## Rule 4 suspended for the demo-fix batch (2027-01-01)
+
+The user: **"no tests at all"** (for the units and runs built from Run 4 on, towards the 2027-01-01 6 pm deadline). Rule 4 is not deleted; it resumes when the user says. The orchestrator's application is recorded in `docs/decisions.md`.
