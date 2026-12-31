@@ -309,3 +309,7 @@ The user, on the orchestrator's gap list: **"sales dialer is after nurture, have
 ## Workers stay on Opus (2026-12-31)
 
 Asked "can i have sonnet agents building in the cloud?", the orchestrator laid out Sonnet for small units and a cloud trial on 5.1b. The user: **"okay stay on opus"**. Every feature-worker keeps running on Opus 5.5 with no model override. Building in the cloud was not taken up; workers stay local and one at a time unless the user says otherwise.
+
+## Cloud worker set up as an on-demand cloud scheduled task (2026-12-31)
+
+The user: **"set up a cloud session for this repo"**, then chose "Build the unit in docs/cloud-brief.md" and "None" for connectors. The orchestrator created the claude.ai cloud scheduled task **"ProperlyPR CRM cloud worker (on demand)"** (`trig_01TiY3e9zNNncKpq5dj1dt64`, https://claude.ai/code/routines/trig_01TiY3e9zNNncKpq5dj1dt64): disabled (its cron never matters), fired by the orchestrator on demand; model claude-opus-5-5 ("okay stay on opus"); no connectors; repo checked out fresh each run. Each run reads `docs/cloud-brief.md` on `staging`, builds that one unit under the committed feature-worker and review-gate definitions, runs all checks including Playwright in its sandbox, pushes `unit/<id>` and opens a PR to `staging`; the orchestrator verifies and merges. It never pushes `staging` or `master`. An earlier attempt at the Agent tool's remote isolation fell back to a local worktree, so that route is not used.
