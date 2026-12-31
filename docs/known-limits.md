@@ -178,6 +178,10 @@ Same-instant races (two people acting on the same number within the same second)
 | Meetings (5.6): after "Rescheduled" is logged on a meeting still in progress, a new meeting for the lead can be booked only once the old one's time is over (one upcoming meeting per lead). An outcome can be changed later ("Change outcome"); the job stops reading a meeting once any outcome is logged. | 5.6 |
 | Meetings (5.6): the record's Meetings section is on the full record only, not the slide-over. Meetings booked outside the CRM (straight in Google Calendar) aren't known to it. | 5.6 |
 | Meetings (5.6): connecting refuses without revoking anything at Google (with incremental authorization the token stands for the account's whole grant, which can carry hunza.k's mailbox permission), so after a refused connect Google may keep listing the CRM for that account until the person removes it at myaccount.google.com/permissions. Disconnect for hunza.k@properlypr.com only forgets the CRM's copy, for the same reason. | 5.6 |
+| Select all (3.17): a selection across pages is the list as it was when it was made (ids kept in the browser); a lead that starts matching afterwards isn't in it, and one that stops matching (another rep changed it) is still acted on, with every check run again for each lead. | 3.17 |
+| Select all (3.17): a bulk run is driven by the open tab; closing or reloading it (the page asks first) stops the run after the batch in flight. The leads already done stay done; the rest are untouched. Moving to another page of the app lets it finish. | 3.17 |
+| Select all (3.17): New campaign across batches assumes JustCall lists a just-created, still empty campaign as active (status "Remaining"), as the fake does; if it doesn't, the batches after the first stop with "That Sales Dialer campaign isn't active in JustCall any more" and the result says how many weren't reached. Not verified against the real API. | 3.17 |
+| Select all (3.17): the result panels list at most 100 skipped leads by name; the counts by reason above the list cover every one. | 3.17 |
 
 ## UI and layout
 
