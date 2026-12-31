@@ -225,6 +225,13 @@
       "when": 1798685697986,
       "tag": "0031_ai_email_drafts",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798692515638,
+      "tag": "0032_ai_drafts_follow_up",
+      "breakpoints": true
     }
   ]
 }

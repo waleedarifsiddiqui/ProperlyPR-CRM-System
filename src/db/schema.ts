@@ -1022,7 +1022,8 @@ export const sharedMailbox = pgTable(
  * Gmail's ids for replies later (unit 2.9 and after). `sentById` is the rep
  * who wrote and sent it; since unit 2.15 `fromEmail` is always the shared
  * mailbox (hunza.k@properlypr.com; rows from before keep the rep's address).
- * The body isn't kept: the copy is in the sending mailbox's Sent folder.
+ * Until unit 3.7b-2 the body wasn't kept (the copy is in the sending
+ * mailbox's Sent folder); since migration 0032 it is (`bodyText`).
  */
 export const leadEmails = pgTable(
   "lead_emails",
@@ -1040,6 +1041,13 @@ export const leadEmails = pgTable(
     gmailMessageId: text("gmail_message_id").notNull(),
     gmailThreadId: text("gmail_thread_id"),
     sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * Unit 3.7b-2 (migration `0032`): the text as sent (at most 20,000
+     * characters, the compose panel's limit), so a later AI draft for the lead
+     * knows what earlier emails already said (done rule follow-up.md 9a).
+     * Null for emails sent before 0032: only their subject is known.
+     */
+    bodyText: text("body_text"),
     ...timestamps,
   },
   (table) => [
@@ -1504,19 +1512,46 @@ export const AI_DRAFT_STATUSES = ["drafting", "ready", "failed"] as const;
 export type AiDraftStatus = (typeof AI_DRAFT_STATUSES)[number];
 
 /**
- * The follow-up email the CRM drafted with the Claude API from a JustCall
- * call's transcript (done rule `docs/done/follow-up.md` 9), kept on the lead.
- * One row per call: the unique `call_id` is what makes a transcript drafted at
- * most once, whichever instance or run gets there first (the row is claimed
- * before Claude is asked).
+ * What a follow-up step's draft (unit 3.7b-2) was made from, newest first:
+ * the calls whose transcripts were sent (with the `ai_report_at` and length
+ * of each transcript), the emails sent from the CRM and the replies received.
+ * Ids and times only; the text stays in `calls`, `lead_emails` and
+ * `received_emails`.
+ */
+export interface AiDraftSources {
+  calls: { id: string; startedAt: string | null; transcriptAt: string | null; lines: number }[];
+  sent: { id: string; sentAt: string; withText: boolean }[];
+  replies: { id: string; receivedAt: string }[];
+}
+
+/**
+ * The follow-up emails the CRM drafted with the Claude API, kept on the lead
+ * (done rules `docs/done/follow-up.md` 9 and 9a). Two kinds of row:
+ *
+ * **Email requested's first email (unit 3.7b, rule 9):** `templateKey`
+ * `follow_up.email_requested.first`, `callId` set. One row per call: the
+ * unique `call_id` is what makes a transcript drafted at most once, whichever
+ * instance or run gets there first (the row is claimed before Claude is
+ * asked). `generation` is always 1 and `sources` null.
+ *
+ * **The other four emails (unit 3.7b-2, rule 9a):** the second Email
+ * requested email and the nurture check-ins, `callId` null (a draft made from
+ * several calls, emails and replies), `sources` saying what it came from.
+ * One row per step and `generation` (unique where `call_id` is null): the
+ * first draft is generation 1; when a new transcript or reply reaches the lead
+ * while the step is open, the CRM drafts it again as the next generation (at
+ * most 3), keeping the earlier rows. `sourcesCheckedAt`: up to when the job
+ * has looked for new material for this row.
+ *
+ * A check constraint ties the two: a row has a call exactly when it is the
+ * first email's.
  *
  * - `leadId`: the lead it is for (cascade: only `npm run db:wipe` erases leads).
  * - `callId`: the call whose transcript it came from; `transcriptAt` the
  *   `calls.ai_report_at` of the transcript used and `transcriptLines` its
  *   length, so it says which transcript it came from even if JustCall later
- *   sends another report for the call.
- * - `taskId`: the "Send email" step (Email requested's first email) it is for;
- *   set null if that task is deleted.
+ *   sends another report for the call (first email only).
+ * - `taskId`: the "Send email" step it is for; set null if that task is deleted.
  * - `signedAsId`: whose name and phone the draft is signed with.
  * - `subject`/`body` (ready only), `model`, `stopReason` (Claude's), `failure`
  *   (in words, never the transcript), `retryable`, `attempts`, `claimToken` and
@@ -1529,10 +1564,13 @@ export const aiEmailDrafts = pgTable(
     leadId: uuid("lead_id")
       .notNull()
       .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
-    callId: uuid("call_id")
-      .notNull()
-      .references((): AnyPgColumn => calls.id, { onDelete: "cascade" }),
+    callId: uuid("call_id").references((): AnyPgColumn => calls.id, { onDelete: "cascade" }),
     taskId: uuid("task_id").references((): AnyPgColumn => tasks.id, { onDelete: "set null" }),
+    /** Unit 3.7b-2: the step's template key (which of the five emails); existing rows are the first email's. */
+    templateKey: text("template_key").notNull().default("follow_up.email_requested.first"),
+    generation: integer("generation").notNull().default(1),
+    sources: jsonb("sources").$type<AiDraftSources>(),
+    sourcesCheckedAt: timestamp("sources_checked_at", { withTimezone: true }),
     transcriptAt: timestamp("transcript_at", { withTimezone: true }),
     transcriptLines: integer("transcript_lines").notNull().default(0),
     status: text("status").$type<AiDraftStatus>().notNull().default("drafting"),
@@ -1551,9 +1589,17 @@ export const aiEmailDrafts = pgTable(
   },
   (table) => [
     uniqueIndex("ai_email_drafts_call").on(table.callId),
+    // Unit 3.7b-2: one row per follow-up step and generation (the claim that makes each drafted once).
+    uniqueIndex("ai_email_drafts_step_generation").on(table.taskId, table.generation).where(sql`${table.callId} IS NULL`),
     index("ai_email_drafts_task_idx").on(table.taskId),
     index("ai_email_drafts_lead_idx").on(table.leadId),
     check("ai_email_drafts_status_known", sql`${table.status} IN ('drafting', 'ready', 'failed')`),
+    check(
+      "ai_email_drafts_template_key_known",
+      sql`${table.templateKey} IN ('follow_up.email_requested.first', 'follow_up.email_requested.again', 'follow_up.nurture.30', 'follow_up.nurture.60', 'follow_up.nurture.90')`,
+    ),
+    check("ai_email_drafts_call_for_first", sql`(${table.templateKey} = 'follow_up.email_requested.first') = (${table.callId} IS NOT NULL)`),
+    check("ai_email_drafts_generation", sql`${table.generation} BETWEEN 1 AND 3`),
     check(
       "ai_email_drafts_ready_text",
       sql`${table.status} <> 'ready' OR (${table.subject} IS NOT NULL AND ${table.body} IS NOT NULL AND length(btrim(${table.subject})) BETWEEN 1 AND 200 AND length(btrim(${table.body})) BETWEEN 1 AND 20000)`,

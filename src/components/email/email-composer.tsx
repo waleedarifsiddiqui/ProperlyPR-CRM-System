@@ -703,8 +703,9 @@ function StepStrip({
   if (target.step && info.step) {
     const step = info.step;
     const left = unfilledPlaceholders(compose.subject, compose.body);
-    // Unit 3.7b (done rule follow-up.md 9): Email requested's first email may open with the AI draft from
-    // the call's transcript; the rep can go back to the template (and to the draft again).
+    // Units 3.7b and 3.7b-2 (done rules follow-up.md 9 and 9a): an email step may open with the CRM's AI draft
+    // (from the call's transcript, or the lead's calls, emails and replies); the rep can go back to the
+    // template (and to the draft again).
     const draft = step.ai?.state === "ready" ? step.ai : null;
     const onDraft = Boolean(draft) && compose.stepText === "ai_draft";
     const missing = draft && !onDraft ? (step.template?.missing ?? []) : step.missing;

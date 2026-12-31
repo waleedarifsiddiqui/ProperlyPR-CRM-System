@@ -198,10 +198,9 @@ function StepItem({
 }
 
 /**
- * Unit 3.7b (done rule follow-up.md 9, "the step says so"): on Email
- * requested's first email, whether the email is drafted from the call's
- * transcript (a ready draft gets the "AI draft" chip) or starts from the
- * template, and why.
+ * Units 3.7b and 3.7b-2 (done rules follow-up.md 9 and 9a, "the step says
+ * so"): on an open email step, whether the email is drafted by the CRM (a
+ * ready draft gets the "AI draft" chip) or starts from the template, and why.
  */
 function AiDraftLine({ draft }: { draft: NonNullable<FollowUpStepView["aiDraft"]> }) {
   const ready = draft.state === "ready";

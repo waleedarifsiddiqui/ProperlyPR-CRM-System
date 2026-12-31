@@ -5,7 +5,7 @@ import { fillTemplate, FOLLOW_UP_TEMPLATE_INFO, templateValues, type FollowUpTem
 import type { StepComposeInfo } from "@/lib/email";
 import { isUuid } from "@/lib/lead-query";
 import { leadZone } from "@/lib/lead-zone";
-import { AI_DRAFT_TEMPLATE_KEY, loadStepAiDraft } from "./ai-draft";
+import { loadAiDraftForStep } from "./ai-draft-follow-up";
 import type { CurrentUser } from "./auth";
 import { loadRepDetails, loadTemplate } from "./email-templates";
 import { displayName } from "./lead-summary";
@@ -25,9 +25,11 @@ import { canManageTask, taskStepInfo } from "./tasks";
  * - `stepEmailBody`: **the body for this step**: the step's template with
  *   the placeholders filled, or, since unit 3.7b (done rule 9), for Email
  *   requested's first email the AI draft from the call's transcript when
- *   there is one (`source: "ai_draft"`, src/server/ai-draft.ts). The send
- *   path doesn't change: a draft is sent as the rep edited it, through the
- *   same checks.
+ *   there is one (`source: "ai_draft"`, src/server/ai-draft.ts), and since
+ *   unit 3.7b-2 (rule 9a) for the other four emails the AI draft from the
+ *   lead's transcripts, emails and replies (src/server/ai-draft-follow-up.ts).
+ *   The send path doesn't change: a draft is sent as the rep edited it,
+ *   through the same checks.
  * - `openEmailStepOffer`: a compose opened without a step (the record's
  *   Email, the dock) on a lead whose open step is an email the person may
  *   send, so the panel can offer that step's template.
@@ -77,20 +79,22 @@ export async function readEmailStep(
  * the template from the lead (contact's first name, organization, agreed
  * time in the lead's zone) and the person writing (name, saved phone).
  *
- * Unit 3.7b (done rule follow-up.md 9): for Email requested's first email
- * (`taskId` given, key `follow_up.email_requested.first`), the AI draft from
- * the call's transcript when there is one (`source: "ai_draft"`, with the
- * filled template beside it so the rep can go back to it), and otherwise the
- * template with `ai` saying why (no transcript, no call, drafting, failed,
- * not set up). Every other step is exactly as before.
+ * Units 3.7b and 3.7b-2 (done rules follow-up.md 9 and 9a): with `taskId`
+ * given, every one of the five email steps may have an AI draft (the first
+ * email from its call's transcript, the other four from the lead's
+ * transcripts, emails and replies). When it is ready: `source: "ai_draft"`,
+ * with the filled template beside it so the rep can go back to it;
+ * otherwise the template, with `ai` saying why (no transcript, no call,
+ * drafted the day before it's due, drafting, failed, not set up).
  */
 export async function stepEmailBody(
   reader: Reader,
   input: { leadId: string; key: FollowUpTemplateKey; user: Pick<CurrentUser, "id" | "name" | "email">; taskId?: string },
 ): Promise<Pick<StepComposeInfo, "source" | "subject" | "body" | "missing" | "templateName" | "template" | "ai">> {
   const fromTemplate = await templateBody(reader, input);
-  if (input.key !== AI_DRAFT_TEMPLATE_KEY || !input.taskId) return fromTemplate;
-  const ai = await loadStepAiDraft(reader, { taskId: input.taskId, leadId: input.leadId });
+  if (!input.taskId) return fromTemplate;
+  const ai = await loadAiDraftForStep(reader, { taskId: input.taskId, leadId: input.leadId, key: input.key });
+  if (!ai) return fromTemplate;
   if (ai.state !== "ready") return { ...fromTemplate, ai };
   return {
     source: "ai_draft",
@@ -152,10 +156,9 @@ export async function openEmailStepOffer(
   for (const row of rows) {
     const step = taskStepInfo(row.task, row.kind, row.variant);
     if (!step?.templateKey || !canManageTask(user, row.task.ownerId)) continue;
-    // Unit 3.7b: say so when opening the step will bring its AI draft rather than the template.
+    // Units 3.7b and 3.7b-2: say so when opening the step will bring its AI draft rather than the template.
     // The same lookup as the compose panel's (it also finds a draft still tied to an earlier step from the same call).
-    const aiDraft =
-      step.templateKey === AI_DRAFT_TEMPLATE_KEY && (await loadStepAiDraft(reader, { taskId: row.task.id, leadId })).state === "ready";
+    const aiDraft = (await loadAiDraftForStep(reader, { taskId: row.task.id, leadId, key: step.templateKey }))?.state === "ready";
     return { taskId: row.task.id, title: row.task.title, aiDraft };
   }
   return null;

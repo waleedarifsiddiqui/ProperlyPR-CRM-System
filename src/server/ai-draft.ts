@@ -70,6 +70,13 @@ import { areTestRoutesEnabled } from "./test-routes";
  * **Nothing is sent.** The draft only fills the step's compose panel
  * (`loadStepAiDraft`, through src/server/step-email.ts); the rep edits it or
  * goes back to the template, and presses Send.
+ *
+ * **The other four follow-up emails** (unit 3.7b-2, done rule 9a: the second
+ * Email requested email and the nurture check-ins) are drafted by the same
+ * job from the lead's transcripts, emails and replies, in
+ * src/server/ai-draft-follow-up.ts, with this module's client, checks and
+ * `askClaudeAndStore`. This module's own functions handle only the first
+ * email (rows with a `call_id`).
  */
 
 type Reader = Database | Tx;
@@ -158,6 +165,9 @@ export function currentAiDraftClient(): AiDraftClient | null {
   return clientFactory();
 }
 
+/** One Messages request, as the CRM sends it. */
+export type DraftRequest = Anthropic.MessageCreateParamsNonStreaming;
+
 /** The request the CRM sends for one draft (exported so a test can read it whole). */
 export function draftRequest(input: Parameters<typeof draftUserMessage>[0]): Anthropic.MessageCreateParamsNonStreaming {
   return {
@@ -238,11 +248,13 @@ function hasTranscript(call: CallRow | null): call is CallRow & { aiTranscript: 
 
 type DraftRow = typeof aiEmailDrafts.$inferSelect;
 
-function isStaleClaim(row: Pick<DraftRow, "status" | "claimedAt">, now: Date): boolean {
+/** A claim left by a run that died (shared with the follow-up steps' drafts, src/server/ai-draft-follow-up.ts). */
+export function isStaleClaim(row: Pick<DraftRow, "status" | "claimedAt">, now: Date): boolean {
   return row.status === "drafting" && (!row.claimedAt || now.getTime() - row.claimedAt.getTime() >= STALE_CLAIM_MS);
 }
 
-function willRetry(row: Pick<DraftRow, "status" | "retryable" | "attempts" | "claimedAt">, now: Date): boolean {
+/** Whether a later run takes the row again: a failure Anthropic caused, or a dead run's claim, under `MAX_ATTEMPTS`. */
+export function willRetry(row: Pick<DraftRow, "status" | "retryable" | "attempts" | "claimedAt">, now: Date): boolean {
   if (row.attempts >= MAX_ATTEMPTS) return false;
   return (row.status === "failed" && row.retryable) || isStaleClaim(row, now);
 }
@@ -293,7 +305,7 @@ export async function loadStepAiDraft(
   return { state: "drafting", note: DRAFTING_NOTE };
 }
 
-function isReady(draft: DraftRow): draft is DraftRow & { subject: string; body: string } {
+export function isReady(draft: DraftRow): draft is DraftRow & { subject: string; body: string } {
   return draft.status === "ready" && Boolean(draft.subject) && Boolean(draft.body);
 }
 
@@ -381,7 +393,7 @@ async function openFirstEmailSteps(db: Database, now: Date) {
 }
 
 /** Whether the CRM may email this lead now (the send path's own checks); nothing is drafted for one it may not. */
-async function mayEmail(db: Reader, leadId: string): Promise<{ ok: true; lead: LeadFacts } | { ok: false }> {
+export async function mayEmail(db: Reader, leadId: string): Promise<{ ok: true; lead: LeadFacts } | { ok: false }> {
   try {
     await assertEmailAllowed(db, leadId);
     const [lead] = await db
@@ -556,56 +568,8 @@ export async function runAiDrafts(deps: Deps): Promise<AiDraftRunResult> {
       transcript: call.aiTranscript.map((line) => ({ speaker: line.speaker, text: line.text })),
     });
 
-    // Outside any transaction: nothing is locked while Anthropic answers.
-    let outcome: { ok: true; subject: string; body: string; stopReason: string | null; model: string } | { ok: false; failure: DraftFailure; stopReason: string | null };
-    try {
-      const answer = await client.createMessage(request);
-      const parsed = parseDraftAnswer(answer);
-      outcome = parsed.ok
-        ? { ok: true, ...parsed.draft, stopReason: answer.stop_reason, model: answer.model ?? AI_DRAFT_MODEL }
-        : { ok: false, failure: parsed.failure, stopReason: answer.stop_reason };
-    } catch (error) {
-      outcome = { ok: false, failure: classifyApiError(error), stopReason: null };
-      // The error's kind only: never the transcript, the prompt or Anthropic's text.
-      log.warn(
-        `AI draft: the Claude API request failed for draft ${claimed.id} (${outcome.failure}${error instanceof APIError && error.status ? `, HTTP ${error.status}` : ""}).`,
-      );
-    }
-
-    const mine = and(eq(aiEmailDrafts.id, claimed.id), eq(aiEmailDrafts.claimToken, claimed.token!));
-    const finishedAt = now();
-    if (outcome.ok) {
-      await db
-        .update(aiEmailDrafts)
-        .set({
-          status: "ready",
-          subject: outcome.subject,
-          body: outcome.body,
-          model: outcome.model,
-          stopReason: outcome.stopReason,
-          failure: null,
-          retryable: false,
-          claimToken: null,
-          draftedAt: finishedAt,
-          updatedAt: finishedAt,
-        })
-        .where(mine);
-      result.drafted++;
-    } else {
-      if (outcome.stopReason) log.warn(`AI draft: no usable draft for draft ${claimed.id} (${outcome.failure}, stop reason ${outcome.stopReason}).`);
-      await db
-        .update(aiEmailDrafts)
-        .set({
-          status: "failed",
-          failure: outcome.failure,
-          stopReason: outcome.stopReason,
-          retryable: RETRYABLE_FAILURES.has(outcome.failure),
-          claimToken: null,
-          updatedAt: finishedAt,
-        })
-        .where(mine);
-      result.failed++;
-    }
+    if ((await askClaudeAndStore(db, client, request, { id: claimed.id, token: claimed.token! }, { now, log })) === "ready") result.drafted++;
+    else result.failed++;
     publishDraftChange(step.leadId, allowed.lead.assignedRepId, step.ownerId);
   }
   const parts = [`${result.drafted} drafted`, result.failed ? `${result.failed} failed` : null, result.waiting ? `${result.waiting} waiting for a transcript` : null, result.blocked ? `${result.blocked} not emailable` : null];
@@ -614,11 +578,78 @@ export async function runAiDrafts(deps: Deps): Promise<AiDraftRunResult> {
 }
 
 /**
+ * Asks Claude for a claimed draft and writes the answer to its row, only
+ * while the claim is still this run's (`id` and `claim_token`). Outside any
+ * transaction: nothing is locked while Anthropic answers. Only a finished
+ * turn with a usable subject and body is `ready`; anything else is `failed`
+ * with why (retried later only when Anthropic caused it). Failures are logged
+ * as the draft's id, the kind and the HTTP status: never the prompt, the
+ * transcript or Anthropic's text. Shared by the first email (above) and the
+ * other four (src/server/ai-draft-follow-up.ts).
+ */
+export async function askClaudeAndStore(
+  db: Database,
+  client: AiDraftClient,
+  request: Anthropic.MessageCreateParamsNonStreaming,
+  claimed: { id: string; token: string },
+  { now, log }: { now: () => Date; log: Pick<Console, "warn"> },
+): Promise<"ready" | "failed"> {
+  let outcome: { ok: true; subject: string; body: string; stopReason: string | null; model: string } | { ok: false; failure: DraftFailure; stopReason: string | null };
+  try {
+    const answer = await client.createMessage(request);
+    const parsed = parseDraftAnswer(answer);
+    outcome = parsed.ok
+      ? { ok: true, ...parsed.draft, stopReason: answer.stop_reason, model: answer.model ?? AI_DRAFT_MODEL }
+      : { ok: false, failure: parsed.failure, stopReason: answer.stop_reason };
+  } catch (error) {
+    outcome = { ok: false, failure: classifyApiError(error), stopReason: null };
+    // The error's kind only: never the transcript, the prompt or Anthropic's text.
+    log.warn(
+      `AI draft: the Claude API request failed for draft ${claimed.id} (${outcome.failure}${error instanceof APIError && error.status ? `, HTTP ${error.status}` : ""}).`,
+    );
+  }
+
+  const mine = and(eq(aiEmailDrafts.id, claimed.id), eq(aiEmailDrafts.claimToken, claimed.token));
+  const finishedAt = now();
+  if (outcome.ok) {
+    await db
+      .update(aiEmailDrafts)
+      .set({
+        status: "ready",
+        subject: outcome.subject,
+        body: outcome.body,
+        model: outcome.model,
+        stopReason: outcome.stopReason,
+        failure: null,
+        retryable: false,
+        claimToken: null,
+        draftedAt: finishedAt,
+        updatedAt: finishedAt,
+      })
+      .where(mine);
+    return "ready";
+  }
+  if (outcome.stopReason) log.warn(`AI draft: no usable draft for draft ${claimed.id} (${outcome.failure}, stop reason ${outcome.stopReason}).`);
+  await db
+    .update(aiEmailDrafts)
+    .set({
+      status: "failed",
+      failure: outcome.failure,
+      stopReason: outcome.stopReason,
+      retryable: RETRYABLE_FAILURES.has(outcome.failure),
+      claimToken: null,
+      updatedAt: finishedAt,
+    })
+    .where(mine);
+  return "failed";
+}
+
+/**
  * Open records and slide-overs refresh (their Follow-up panel says the draft
  * is ready) through the tasks' own event: the step's owner and whoever may
  * see the lead. Nothing about the draft travels in it.
  */
-function publishDraftChange(leadId: string, leadAssignedRepId: string | null, ownerId: string | null) {
+export function publishDraftChange(leadId: string, leadAssignedRepId: string | null, ownerId: string | null) {
   try {
     publishTaskChange({ leadId, leadAssignedRepId, ownerIds: ownerId ? [ownerId] : [] });
   } catch (error) {

@@ -767,7 +767,7 @@ describe("drafting: when, and how often", () => {
 
 // --- The compose panel and the Follow-up panel ----------------------------------------------------
 
-describe("the compose panel gets the draft for Email requested's first email only, for the people who may use it", () => {
+describe("the compose panel gets the first email's draft for that step only, for the people who may use it", () => {
   it("another rep can't read a lead's draft; an admin can; the Follow-up panel never carries its text", async () => {
     const claude = createFakeClaude();
     setAiDraftClientForTests(() => claude);
@@ -795,13 +795,18 @@ describe("the compose panel gets the draft for Email requested's first email onl
     expect(crossed.stepNotice).toBe(STEP_GONE);
   });
 
-  it("the second email of Email requested and nurture check-ins keep the template, with nothing about AI", async () => {
+  // Unit 3.7b-2 (done rule 9a) replaced this test's old expectation ("keep the template, with nothing about
+  // AI"): those steps now have drafts of their own (tests/unit/ai-draft-follow-up.test.ts). What stays
+  // true from 3.7b: the first email's draft from its call is never shown for them, and runAiDrafts (the
+  // first emails' part of the job) doesn't draft them.
+  it("the second email of Email requested and nurture check-ins never get the first email's draft from its call", async () => {
     const claude = createFakeClaude();
     setAiDraftClientForTests(() => claude);
     const { lead } = await makeLead();
     const first = await emailRequested(lead.id);
     await addCall(lead.id);
     await runAiDrafts({ db: db(), client: claude });
+    expect(claude.requests).toHaveLength(1);
     // Send the first email, then the Day 3 call goes unanswered: the "email again" step.
     session.user = sehar;
     await completeTask(first.id);
@@ -812,17 +817,19 @@ describe("the compose panel gets the draft for Email requested's first email onl
     const [again] = await openSteps(lead.id);
     expect(again.title).toBe("Email requested: Email again, right after the missed call");
     const info = await compose(lead.id, again.id);
-    expect(info.step).toMatchObject({ source: "template" });
-    expect(info.step!.ai).toBeUndefined();
+    expect(info.step).toMatchObject({ source: "template", ai: { state: "drafting" } });
+    expect(info.step!.body).not.toContain(DEFAULT_DRAFT.body);
     expect(info.step!.template).toBeUndefined();
+    await runAiDrafts({ db: db(), client: claude });
+    expect(claude.requests).toHaveLength(1);
+    expect((await draftsFor(lead.id)).map((d) => d.taskId)).toEqual([first.id]);
 
     const nurture = await makeLead();
     session.user = sehar;
     await changeLeadStatus(nurture.lead.id, "nurture", "Not now");
     const [check] = await openSteps(nurture.lead.id);
     const nurtureInfo = await compose(nurture.lead.id, check.id);
-    expect(nurtureInfo.step).toMatchObject({ source: "template" });
-    expect(nurtureInfo.step!.ai).toBeUndefined();
+    expect(nurtureInfo.step).toMatchObject({ source: "template", ai: { state: "no_call" } });
   });
 
   it("a {placeholder} left in a draft still blocks Send, and sending the edited draft completes the step", async () => {

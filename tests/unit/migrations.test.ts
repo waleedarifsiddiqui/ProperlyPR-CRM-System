@@ -450,6 +450,66 @@ describe("migrations on a fresh PGlite database", () => {
     }
   });
 
+  it("0032 (unit 3.7b-2) applies on a database with a first-email draft and a sent email: both kept, step drafts allowed without a call", async () => {
+    const journal = JSON.parse(readFileSync(path.join(process.cwd(), "drizzle", "meta", "_journal.json"), "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const tags = journal.entries.map((e) => e.tag);
+    expect(tags).toContain("0032_ai_drafts_follow_up");
+    const run = async (client: PGlite, tag: string) => {
+      const text = readFileSync(path.join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
+      for (const statement of text.split("--> statement-breakpoint")) if (statement.trim()) await client.exec(statement);
+    };
+    const client = new PGlite();
+    const USER = "00000000-0000-4000-8000-0000000000c7";
+    const ORG = "00000000-0000-4000-8000-0000000000d7";
+    const LEAD = "00000000-0000-4000-8000-0000000000e7";
+    const CALL = "00000000-0000-4000-8000-0000000000f8";
+    const TASK = "00000000-0000-4000-8000-0000000000a7";
+    const STEP = "00000000-0000-4000-8000-0000000000a8";
+    const DRAFT = "00000000-0000-4000-8000-0000000000b7";
+    try {
+      for (const tag of tags.slice(0, tags.indexOf("0032_ai_drafts_follow_up"))) await run(client, tag);
+      await client.exec(`
+        insert into users (id, email, role, status) values ('${USER}', 'rep32@properlypr.com', 'rep', 'approved');
+        insert into organizations (id, name) values ('${ORG}', 'Org 32');
+        insert into leads (id, organization_id, status) values ('${LEAD}', '${ORG}', 'nurture');
+        insert into calls (id, source, justcall_call_id, lead_id, match_status) values ('${CALL}', 'justcall', '3201', '${LEAD}', 'matched');
+        insert into tasks (id, lead_id, organization_id, owner_id, type, title, due_at) values ('${TASK}', '${LEAD}', '${ORG}', '${USER}', 'send_info', 'Email requested: Send the email within 15 min', now());
+        insert into tasks (id, lead_id, organization_id, owner_id, type, title, due_at) values ('${STEP}', '${LEAD}', '${ORG}', '${USER}', 'follow_up', 'Nurture: Call and email after 30 days', now());
+        insert into ai_email_drafts (id, lead_id, call_id, task_id, status, subject, body) values ('${DRAFT}', '${LEAD}', '${CALL}', '${TASK}', 'ready', 'Hello', 'Hi there');
+        insert into lead_emails (lead_id, from_email, to_email, subject, gmail_message_id) values ('${LEAD}', 'hunza.k@properlypr.com', 'a@example.org', 'Sent before', 'gm-32');
+      `);
+      await run(client, "0032_ai_drafts_follow_up");
+      // The 3.7b draft is kept as the first email's, generation 1; the earlier email has no kept text.
+      const [kept] = (
+        await client.query<{ template_key: string; generation: number; call_id: string; sources: unknown }>(
+          `select template_key, generation, call_id, sources from ai_email_drafts where id = '${DRAFT}'`,
+        )
+      ).rows;
+      expect(kept).toEqual({ template_key: "follow_up.email_requested.first", generation: 1, call_id: CALL, sources: null });
+      expect((await client.query<{ body_text: string | null }>(`select body_text from lead_emails`)).rows).toEqual([{ body_text: null }]);
+      // A follow-up step's draft has no call and is one per step and generation.
+      await client.exec(
+        `insert into ai_email_drafts (lead_id, task_id, template_key, generation, sources) values ('${LEAD}', '${STEP}', 'follow_up.nurture.30', 1, '{"calls":[],"sent":[],"replies":[]}')`,
+      );
+      await expect(client.exec(`insert into ai_email_drafts (lead_id, task_id, template_key, generation) values ('${LEAD}', '${STEP}', 'follow_up.nurture.30', 1)`)).rejects.toThrow();
+      await client.exec(`insert into ai_email_drafts (lead_id, task_id, template_key, generation) values ('${LEAD}', '${STEP}', 'follow_up.nurture.30', 2)`);
+      await expect(client.exec(`insert into ai_email_drafts (lead_id, task_id, template_key, generation) values ('${LEAD}', '${STEP}', 'follow_up.nurture.30', 4)`)).rejects.toThrow();
+      // The first email's draft needs its call; the others never have one; only the five keys.
+      await expect(client.exec(`insert into ai_email_drafts (lead_id, task_id) values ('${LEAD}', '${TASK}')`)).rejects.toThrow();
+      await expect(client.exec(`insert into ai_email_drafts (lead_id, call_id, task_id, template_key) values ('${LEAD}', '${CALL}', '${STEP}', 'follow_up.nurture.60')`)).rejects.toThrow();
+      await expect(client.exec(`insert into ai_email_drafts (lead_id, task_id, template_key) values ('${LEAD}', '${STEP}', 'follow_up.other')`)).rejects.toThrow();
+      // Still one draft per call for the first email.
+      await expect(client.exec(`insert into ai_email_drafts (lead_id, call_id) values ('${LEAD}', '${CALL}')`)).rejects.toThrow();
+      // Erasing the lead (db:wipe) removes them all.
+      await client.exec(`delete from leads where id = '${LEAD}'`);
+      expect((await client.query<{ n: number }>(`select count(*)::int as n from ai_email_drafts`)).rows[0].n).toBe(0);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("rejects a role or status outside the allowed values", async () => {
     await expect(
       db().execute(sql`insert into users (email, role) values ('x1@properlypr.com', 'owner')`),

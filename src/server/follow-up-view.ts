@@ -12,7 +12,8 @@ import {
   type TrackVariant,
 } from "@/lib/follow-up";
 import type { FollowUpStepView, FollowUpTrackSummary, FollowUpView } from "@/lib/follow-up-view";
-import { AI_DRAFT_TEMPLATE_KEY, loadStepAiDraft } from "./ai-draft";
+import type { FollowUpTemplateKey } from "@/lib/email-templates";
+import { loadAiDraftForStep } from "./ai-draft-follow-up";
 import type { CurrentUser } from "./auth";
 import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
@@ -112,10 +113,8 @@ export async function loadLeadFollowUp(reader: Reader, viewer: Pick<CurrentUser,
       ownerName: state === "open" && r?.ownerEmail ? displayName({ name: r.ownerName, email: r.ownerEmail }) : null,
       canManage: state === "open" && t ? canManageTask(viewer, t.ownerId) : false,
       templateKey: def.templateKey,
-      // Unit 3.7b: the open first email of Email requested says whether it is drafted from the call.
-      ...(state === "open" && t && def.templateKey === AI_DRAFT_TEMPLATE_KEY
-        ? { aiDraft: await aiDraftLine(reader, t.id, leadId) }
-        : {}),
+      // Units 3.7b and 3.7b-2: an open email step says whether its email is drafted by the CRM, or why not.
+      ...(state === "open" && t && def.templateKey ? await aiDraftLine(reader, t.id, leadId, def.templateKey) : {}),
     });
   }
   return {
@@ -128,8 +127,8 @@ export async function loadLeadFollowUp(reader: Reader, viewer: Pick<CurrentUser,
   };
 }
 
-/** Unit 3.7b: the AI draft's state and sentence for the step (never the draft's text). */
-async function aiDraftLine(reader: Reader, taskId: string, leadId: string): Promise<NonNullable<FollowUpStepView["aiDraft"]>> {
-  const ai = await loadStepAiDraft(reader, { taskId, leadId });
-  return { state: ai.state, note: ai.note };
+/** Units 3.7b and 3.7b-2: the AI draft's state and sentence for the step (never the draft's text); nothing for a step without one. */
+async function aiDraftLine(reader: Reader, taskId: string, leadId: string, key: FollowUpTemplateKey): Promise<Pick<FollowUpStepView, "aiDraft">> {
+  const ai = await loadAiDraftForStep(reader, { taskId, leadId, key });
+  return ai ? { aiDraft: { state: ai.state, note: ai.note } } : {};
 }

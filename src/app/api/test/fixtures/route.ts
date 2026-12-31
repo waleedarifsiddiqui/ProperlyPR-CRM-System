@@ -1,11 +1,12 @@
 import { eq } from "drizzle-orm";
 import { connection } from "next/server";
 import { getDb } from "@/db/client";
-import { leadCampaigns, leadStatusHistory, leads, organizations, reviewItems, tasks, users } from "@/db/schema";
+import { leadCampaigns, leadStatusHistory, leads, leadTracks, organizations, reviewItems, tasks, users } from "@/db/schema";
+import { trackStep } from "@/lib/follow-up";
 import { isTaskType, TASK_TYPE_LABELS } from "@/lib/tasks";
 import { REVIEW_REASON_LABELS, type ReviewReason } from "@/lib/import-types";
 import { isLeadStatus } from "@/lib/statuses";
-import { easternDate, easternInstant } from "@/lib/time";
+import { addDays, easternDate, easternInstant } from "@/lib/time";
 import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
 
 /**
@@ -18,7 +19,8 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  *         doNotCall?, doNotEmail?, emailAllowed?: "yes" | "no" | "unknown", review?: { reason, details? },
  *         justcallContactId?, instantlyCampaign?: { id, name },
  *         justcallNote? (a timeline row from JustCall; unit 3.1a),
- *         tasks?: { type?, title?, dueAt?, ownerEmail?, createdByEmail? (3.1b), status?: "open" | "done" }[] (unit 3.1a) }
+ *         tasks?: { type?, title?, dueAt?, ownerEmail?, createdByEmail? (3.1b), status?: "open" | "done" }[] (unit 3.1a),
+ *         followUp?: { kind: "nurture" | "email", step, dueAt? } (a running track and its open step; unit 3.7b-2) }
  */
 export async function POST(request: Request) {
   await connection();
@@ -139,6 +141,29 @@ export async function POST(request: Request) {
         dueAt: typeof raw.dueAt === "string" ? new Date(raw.dueAt) : new Date(Date.now() + 86_400_000),
         status: raw.status === "done" ? "done" : "open",
         ...(raw.status === "done" ? { completedAt: new Date(), completedById: owner?.id ?? null } : {}),
+      });
+    }
+  }
+  // Unit 3.7b-2: a running follow-up track whose open step is `step` (e.g. nurture's first check-in), due `dueAt`
+  // (default now), for the rep, as the engine would have left it weeks after the outcome.
+  const followUp = body.followUp as { kind?: unknown; step?: unknown; dueAt?: unknown } | undefined;
+  if (followUp && (followUp.kind === "nurture" || followUp.kind === "email") && typeof followUp.step === "number") {
+    const def = trackStep(followUp.kind, null, followUp.step);
+    if (def) {
+      const [track] = await db
+        .insert(leadTracks)
+        .values({ leadId: lead.id, kind: followUp.kind, dayOne: addDays(today, -40), stepIndex: def.index, startedById: repId })
+        .returning();
+      await db.insert(tasks).values({
+        leadId: lead.id,
+        organizationId: org.id,
+        ownerId: repId,
+        type: def.taskType,
+        title: def.title,
+        note: def.note,
+        dueAt: typeof followUp.dueAt === "string" ? new Date(followUp.dueAt) : new Date(),
+        trackId: track.id,
+        trackStep: def.index,
       });
     }
   }

@@ -383,6 +383,8 @@ export async function sendLeadEmail(
         fromEmail: SHARED_SENDER_EMAIL,
         toEmail,
         subject,
+        // Unit 3.7b-2: the text as sent, so a later AI draft for the lead doesn't repeat it (done rule follow-up.md 9a).
+        bodyText: body,
         gmailMessageId: sent.id,
         gmailThreadId: sent.threadId,
         sentAt,

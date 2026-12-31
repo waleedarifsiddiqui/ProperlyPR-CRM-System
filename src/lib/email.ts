@@ -82,9 +82,10 @@ export interface StepComposeInfo {
   title: string;
   /**
    * Where the text the panel starts with came from. "template": the step's
-   * template (Settings). "ai_draft" (unit 3.7b, done rule follow-up.md 9):
-   * the email the CRM drafted from the call's JustCall transcript, for
-   * Email requested's first email only.
+   * template (Settings). "ai_draft" (units 3.7b and 3.7b-2, done rules
+   * follow-up.md 9 and 9a): the email the CRM drafted, from the call's
+   * JustCall transcript for Email requested's first email, from the lead's
+   * transcripts, emails and replies for the other four.
    */
   source: "template" | "ai_draft";
   /** The template's name on Settings ("The email they asked for"). */
@@ -99,10 +100,10 @@ export interface StepComposeInfo {
    */
   template?: { subject: string; body: string; missing: PlaceholderName[] } | null;
   /**
-   * Unit 3.7b: on Email requested's first email, the AI draft (when `ready`)
-   * or why the email starts from the template (no transcript yet, no call,
-   * drafting, failed, AI drafting not set up), in words. Absent on every
-   * other step.
+   * Units 3.7b and 3.7b-2: on any of the five email steps, the AI draft
+   * (when `ready`) or why the email starts from the template (no transcript
+   * yet, no call, drafted the day before it's due, drafting, failed, AI
+   * drafting not set up), in words.
    */
   ai?: StepAiDraft | null;
 }
