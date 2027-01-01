@@ -207,7 +207,7 @@ interface StepBase {
   template?: FollowUpTemplateKey;
 }
 
-const SEND_HINT = "Use Email from template: it opens the email filled in from this step's template, to edit and send. Sending it from there completes this step; nothing is sent automatically.";
+const SEND_HINT = "Use Write email: it opens the email filled in from this step's template, to edit and send. Sending it from there completes this step; nothing is sent automatically.";
 
 const TRACK_STEPS: Record<Exclude<TrackKind, "nurture">, readonly StepBase[]> = {
   no_answer: [
@@ -249,7 +249,7 @@ const TRACK_STEPS: Record<Exclude<TrackKind, "nurture">, readonly StepBase[]> = 
       action: "email",
       timing: { at: "soon", minutes: 15 },
       name: "Send the email within 15 min",
-      note: "They asked for an email. Use Email from template: it opens the email filled in from this step's template, to edit and send. Sending it from there completes this step; nothing is sent automatically.",
+      note: "They asked for an email. Use Write email: it opens the email filled in from this step's template (or its AI draft, once one is ready), to edit and send. Sending it from there completes this step; nothing is sent automatically.",
     },
     {
       action: "call",
@@ -261,7 +261,7 @@ const TRACK_STEPS: Record<Exclude<TrackKind, "nurture">, readonly StepBase[]> = 
       action: "email",
       timing: { at: "now" },
       name: "Email again, right after the missed call",
-      note: "The Day 3 call didn't connect. Email them again now. Use Email from template: sending it from there completes this step; nothing is sent automatically.",
+      note: "The Day 3 call didn't connect. Email them again now. Use Write email: sending it from there completes this step; nothing is sent automatically.",
     },
     {
       action: "call",
@@ -291,7 +291,7 @@ const TRACK_STEPS: Record<Exclude<TrackKind, "nurture">, readonly StepBase[]> = 
       action: "call_email",
       timing: { at: "meeting", when: "morning" },
       name: "Call, then email the link, the morning of",
-      note: "The meeting is today. Call to remind them, then email the meeting link (Email from template fills in the email; paste the link from your calendar invite). Sending it from there completes this step, or complete it by hand. Nothing is sent automatically.",
+      note: "The meeting is today. Call to remind them, then email the meeting link (Write email fills in the email; paste the link from your calendar invite). Sending it from there completes this step, or complete it by hand. Nothing is sent automatically.",
       template: "follow_up.meeting.link",
     },
   ],
@@ -363,7 +363,7 @@ function nurtureStep(variant: TrackVariant, index: number): StepBase {
     action: "call_email",
     timing: { at: "day", day: nurtureDay(variant, index), slot: "default" },
     name,
-    note: "They talked to us but aren't ready. Call and email to check in (Email from template fills in the email). Log the call's outcome, send the email from this step, or complete it by hand; the next check-in follows. It goes on until they say yes or ask us to stop.",
+    note: "They talked to us but aren't ready. Call and email to check in (Write email fills in the email from the template or its AI draft). Log the call's outcome, send the email from this step, or complete it by hand; the next check-in follows. It goes on until they say yes or ask us to stop.",
   };
 }
 

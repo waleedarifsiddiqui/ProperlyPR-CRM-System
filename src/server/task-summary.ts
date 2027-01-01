@@ -22,6 +22,7 @@ import { canEditLead, canViewLead, type Viewer } from "./lead-access";
 import { displayName, summaryColumns } from "./lead-summary";
 import type { Tx } from "./leads";
 import { loadLeadNotifications } from "./notifications";
+import { aiDraftReadySql } from "./ai-draft-ready";
 import { completers, creators, owners, taskColumns, taskStepInfo, toView } from "./tasks";
 
 /**
@@ -113,6 +114,10 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
       doNotEmail: leads.doNotEmail,
       doNotCall: leads.doNotCall,
       dncPhoneReviewOpen: summaryColumns.dncPhoneReviewOpen,
+      // Unit 3.26: the row's Call, "No answer" and the AI draft chip (done rules sales-small-fixes.md 1, 4 and 6).
+      leadStatus: leads.status,
+      phone: leads.phone,
+      aiDraftReady: aiDraftReadySql(),
       overdue: sql<number>`count(*) filter (where not ${isNew} and ${tasks.dueAt} < ${nowSql}) over ()`.mapWith(Number),
       dueToday: sql<number>`count(*) filter (where not ${isNew} and ${tasks.dueAt} >= ${nowSql}) over ()`.mapWith(Number),
       assigned: sql<number>`count(*) filter (where ${isNew}) over ()`.mapWith(Number),
@@ -143,7 +148,7 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
   const items: NotificationItem[] = rows.map((r) => {
     const canOpen = !r.leadDeletedAt && !r.orgDeletedAt && canViewLead(viewer, r.leadRepId);
     const step = taskStepInfo({ trackId: r.trackId, trackStep: r.trackStep }, r.trackKind, r.trackVariant);
-    // "Email from template" on the bell's row: an email step on a lead this person may email now
+    // "Write email" (unit 3.26; was "Email from template") on the bell's row: an email step on a lead this person may email now
     // (the Email button's own rule, so the row never offers what the record wouldn't; the server checks again).
     const emailable =
       canOpen &&
@@ -153,6 +158,8 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
       !r.dncPhoneReviewOpen &&
       !r.doNotEmail &&
       r.emailAllowed !== "no";
+    // Unit 3.26: the person may log an outcome on (and call) the lead from the row, as from Today's.
+    const canEdit = canOpen && canEditLead(viewer, r.leadRepId);
     return {
       kind: "task",
       id: r.id,
@@ -167,8 +174,13 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
       followUp: r.trackId !== null,
       emailStep:
         step?.templateKey && emailable
-          ? { toName: r.personName?.trim() || null, toEmail: r.workingEmail!.trim() }
+          ? { toName: r.personName?.trim() || null, toEmail: r.workingEmail!.trim(), aiDraftReady: Boolean(r.aiDraftReady) }
           : null,
+      callStep: step?.action === "call",
+      canEdit,
+      leadStatus: canEdit ? r.leadStatus : null,
+      phone: canEdit ? r.phone : null,
+      outreachBlock: canEdit ? outreachBlock({ doNotCall: Boolean(r.doNotCall), dncPhoneReviewOpen: Boolean(r.dncPhoneReviewOpen) }) : null,
     };
   });
   return {
@@ -259,6 +271,9 @@ export async function getTodayTasks({
         dncPhoneReviewOpen: summaryColumns.dncPhoneReviewOpen,
         mailingAddress: summaryColumns.mailingAddress,
         assignedRepId: summaryColumns.assignedRepId,
+        // Unit 3.26: "They answered" opens the outcome buttons on the row (done rule sales-small-fixes.md 1).
+        status: summaryColumns.status,
+        version: summaryColumns.version,
         deletedAt: leads.deletedAt,
         orgDeletedAt: organizations.deletedAt,
       },
@@ -304,6 +319,8 @@ export async function getTodayTasks({
         outreachBlock: outreachBlock({ doNotCall: Boolean(l.doNotCall), dncPhoneReviewOpen: Boolean(l.dncPhoneReviewOpen) }),
         mailingAddress: sees ? (l.mailingAddress ?? null) : null,
         assignedRepId: sees ? (l.assignedRepId ?? null) : null,
+        status: sees ? l.status : undefined,
+        version: sees ? (l.version ?? 1) : undefined,
         inTrash,
         canOpen: !inTrash && sees,
       },

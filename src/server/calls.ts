@@ -19,12 +19,14 @@ import {
 } from "@/lib/calls";
 import { toCsv } from "@/lib/csv";
 import { dispositionRule } from "@/lib/justcall-dispositions";
+import { outreachBlock } from "@/lib/outreach";
 import { EXPORT_LIMIT, isUuid, phoneSearchDigits } from "@/lib/lead-query";
 import { addDays, easternInstant, formatEasternCsv } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { loadLoggedOutcomes } from "./call-outcome";
 import { NotFoundError } from "./errors";
 import { canViewLead } from "./lead-access";
+import { contactStoppedSql } from "./contact-stop";
 import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
 
@@ -187,6 +189,9 @@ const rowColumns = {
   leadRepId: leads.assignedRepId,
   personName: leads.personName,
   leadDoNotCall: leads.doNotCall,
+  // Unit 3.26: the row's Call icon (the lead's own phone; hidden for a stopped contact, R06's `contactStoppedSql`).
+  leadPhone: leads.phone,
+  leadContactStopped: contactStoppedSql(),
   leadDeletedAt: leads.deletedAt,
   organizationId: organizations.id,
   organizationName: organizations.name,
@@ -238,6 +243,8 @@ function organizationOf(user: CurrentUser, row: Row): CallOrganization {
     personName: row.personName,
     doNotCall: Boolean(row.leadDoNotCall),
     inTrash: Boolean(row.leadDeletedAt || row.organizationDeletedAt),
+    phone: row.leadPhone ?? null,
+    outreachBlock: outreachBlock({ doNotCall: Boolean(row.leadDoNotCall), dncPhoneReviewOpen: Boolean(row.leadContactStopped) }),
   };
 }
 

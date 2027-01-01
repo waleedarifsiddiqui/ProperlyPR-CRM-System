@@ -1,11 +1,12 @@
-import { and, asc, count, eq, notInArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { leads, organizations, users } from "@/db/schema";
+import { leads, organizations, tasks, users } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
 import { salesDayBounds, type ObligationKind } from "@/lib/obligation";
 import { arrangeTodayWork, FIRST_CALLS_SHOWN, type TodayWork, type TodayWorkItem, type TodayWorkKind } from "@/lib/today-work";
 import { RESTING_STATUSES } from "@/lib/statuses";
 import { easternDate } from "@/lib/time";
+import { aiDraftReadySql } from "./ai-draft-ready";
 import { requireUser, type CurrentUser } from "./auth";
 import { notContactStopped } from "./contact-stop";
 import { canViewLead } from "./lead-access";
@@ -214,6 +215,18 @@ export async function loadTodayWork(
       ownerName: obligation.ownerName,
       lead,
     });
+  }
+
+  // Unit 3.26 (done rule sales-small-fixes.md 6): the "AI draft ready" chip beside each email step's Write email,
+  // read for the listed steps in one query (`aiDraftReadySql`, src/server/ai-draft-ready.ts).
+  const emailSteps = items.flatMap((item) => (item.emailStep ? [item.emailStep] : []));
+  if (emailSteps.length) {
+    const ready = await db
+      .select({ id: tasks.id, ready: aiDraftReadySql() })
+      .from(tasks)
+      .where(inArray(tasks.id, [...new Set(emailSteps.map((s) => s.taskId))]));
+    const readyIds = new Set(ready.filter((r) => r.ready).map((r) => r.id));
+    for (const step of emailSteps) step.aiDraftReady = readyIds.has(step.taskId);
   }
 
   const arranged = arrangeTodayWork(items, now, { firstCallsTotal: firstCallTotal[0]?.n ?? 0 });
