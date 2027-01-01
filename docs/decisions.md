@@ -381,3 +381,5 @@ By 13:00 PKT on 2027-01-01 every unit with done rules that could be built withou
 - 2027-01-01 3.35c: the lead panel (slide-over) gets its own first-run tour (user: "there should be a tour for when you click on an org and the sidebar opens up"). Rule 11 of docs/done/first-run-tours.md; 3.35 had skipped the panel on purpose.
 
 - 2027-01-01 3.35d/3.35e: every remaining screen and window gets a tour (user: "all of them and have a cloud worker build it"): Import, New organization, Emails due, the email composer, the dialer dock, Merge duplicates, a Ctrl K / Menu step on Today; drill-down pages show the parent's tour. Rule 12 of docs/done/first-run-tours.md. Cloud lanes D (pages) and A (overlays, after 3.35c).
+
+- 2027-01-01 Phase 8 (user pasted the full assignment "ProperlyPR CRM remaining fixes and workflow tests"): saved verbatim as docs/done/rep-workflow-fixes.md; built as units 8.1-8.7 in the brief's order. Tests are on for these units (the brief asks for them); the "no tests at all" waiver stays only for the tour units. Deployment and provider traffic stay outside these units, as the brief says.

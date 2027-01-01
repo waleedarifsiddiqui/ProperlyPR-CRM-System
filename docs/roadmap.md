@@ -159,6 +159,18 @@ Runs after phases 3 to 6 are built and the team has been using the app.
 | 7.1 | Codebase audit (was 5.7; user 2026-12-30: "do audit after the app is built"): a fresh reviewer audits security (sign-in, permissions, token handling, webhooks, secrets) and the choke points (lead writes, review items, removals, email sending, the scheduler) and test honesty; findings to the user as a ranked list, fixes planned as units | todo |
 | 7.2 | Design pass (was 5.8; user 2026-12-30: "per unit now and then a design pass once all is built"): with the `frontend-design` skill, review the whole app's visual system (typography, spacing, colour, empty states, phone layout) against a direction the user chooses, delivered as reviewed diffs; done rules to be approved first. The per-unit use of the skill from 3.7a on continues meanwhile | todo |
 
+## Phase 8: A rep's day, remaining fixes (added 2027-01-01 from the user's pasted assignment; rules and all 25 named checks in `docs/done/rep-workflow-fixes.md`; tests on for these units)
+
+| # | Unit | Status |
+| --- | --- | --- |
+| 8.1 | Today: every overdue obligation (two labelled counts, overdue work above goals, counts and rows updated together); checks 1A-1D | todo |
+| 8.2 | The 38 unscheduled leads: My leads needing a decision on Today and in Organizations, reasons, Schedule / Assign / Close with reason, Save and next, read-only preview; checks 2A-2F | todo |
+| 8.3 | Blocked emails: one explanation and action across Today, Sales inbox, panel, tasks, Meetings; checks 3A-3C | todo |
+| 8.4 | Meetings: labels, deadlines and recovery matched to the calendar; checks 4A-4C | todo |
+| 8.5 | Email-reset case verified and fixed; checks 5A-5C | todo |
+| 8.6 | Suppression beyond the visible stopped state; checks 6A-6C | todo |
+| 8.7 | Return-to-results path; checks 7A-7C | todo |
+
 ## Later
 
 Lead scoring / AI prioritisation, web forms for inbound leads, custom fields and custom statuses, native mobile app with push, power/predictive dialer (JustCall provides these; the CRM would only export lists).
