@@ -304,7 +304,7 @@ export const historyKind = pgEnum("history_kind", [
   // outcome logged (held, no-show, rescheduled), or a cancellation answered. The note's first line says what.
   // Booking and rescheduling from the CRM are status changes to Meeting booked (with the meeting time).
   "meeting",
-  // Unit 3.6 (migration `0047`; done rules files.md 4 and 5): a person added a file to the lead or removed one.
+  // Unit 3.6 (migration `0048`; done rules files.md 4 and 5): a person added a file to the lead or removed one.
   // The note is the file's display name ("proposal.pdf"); `lead_files` has the rest.
   "file_added",
   "file_removed",
@@ -1765,7 +1765,16 @@ export const aiEmailDrafts = pgTable(
  * past-due notice) and adds `step_due` (rule 9(a)) and `overdue_digest`
  * (rule 9(b)).
  */
-export const NOTIFICATION_KINDS = ["lead_assigned", "review_item", "lead_overdue", "email_reply", "step_due", "overdue_digest"] as const;
+export const NOTIFICATION_KINDS = [
+  "lead_assigned",
+  "review_item",
+  "lead_overdue",
+  "email_reply",
+  "step_due",
+  "overdue_digest",
+  // Unit 3.5 (docs/done/comments.md rule 3): "<author> mentioned you on <organization>"; `commentId` is the comment.
+  "mention",
+] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 /**
@@ -1832,9 +1841,13 @@ export const notifications = pgTable(
     subjectUserId: uuid("subject_user_id").references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
     forDay: date("for_day", { mode: "string" }),
     details: jsonb("details").$type<NotificationDetails>(),
+    /** Unit 3.5 (migration 0047): the comment a `mention` is about (set null if the row is ever erased). */
+    commentId: uuid("comment_id").references((): AnyPgColumn => leadComments.id, { onDelete: "set null" }),
     ...timestamps,
   },
   (table) => [
+    // Unit 3.5 (comments.md rule 3): one `mention` per person per comment, whatever edits add them again.
+    uniqueIndex("notifications_mention_once").on(table.userId, table.commentId).where(sql`${table.kind} = 'mention'`),
     index("notifications_user_unread_idx").on(table.userId, table.readAt, table.createdAt),
     index("notifications_read_at_idx").on(table.readAt),
     uniqueIndex("notifications_lead_overdue_once").on(table.leadId).where(sql`${table.kind} = 'lead_overdue'`),
@@ -1846,7 +1859,7 @@ export const notifications = pgTable(
     // Unit 3.2b adds `step_due` and `overdue_digest`.
     check(
       "notifications_kind_known",
-      sql`${table.kind} IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply', 'step_due', 'overdue_digest')`,
+      sql`${table.kind} IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply', 'step_due', 'overdue_digest', 'mention')`,
     ),
     check(
       "notifications_digest_fields",
@@ -2146,7 +2159,7 @@ export const meetings = pgTable(
 );
 
 /**
- * Unit 3.6 (migration 0047; done rules `docs/done/files.md`): a file on a
+ * Unit 3.6 (migration 0048; done rules `docs/done/files.md`): a file on a
  * lead. The bytes are in the storage driver (src/server/file-storage.ts: the
  * private S3 bucket, or `.data/files/` without the S3 variables) under
  * `storageKey` (`leads/<leadId>/<fileId>`, never any user text); this row is
@@ -2193,6 +2206,51 @@ export const leadFiles = pgTable(
 );
 
 export type LeadFile = typeof leadFiles.$inferSelect;
+
+// --- Comments with @mentions (unit 3.5; docs/architecture.md, "Comments and mentions (unit 3.5)") ---
+
+/**
+ * Unit 3.5 (migration 0047; done rules `docs/done/comments.md`): comments on
+ * a lead, shown on its timeline. A comment never changes the lead (rule 6):
+ * nothing here touches `leads`, and writing one doesn't bump its `version`.
+ *
+ * - `body`: plain text as written, line breaks kept (`\n`), each mention a
+ *   `<@user-uuid>` token (src/lib/comments.ts). CHECK 1..2000 characters
+ *   (`COMMENT_MAX_LENGTH`).
+ * - `mentions`: the ids in the body's tokens, once each (at most 20, CHECK).
+ *   While the comment isn't removed, each of them may open the lead
+ *   read-only (rule 4; `mentionAccess` in src/server/comments.ts).
+ * - `authorId`: who wrote it (set null if that user is removed; shown as
+ *   "Former user"). Only the author edits it (`editedAt`).
+ * - `deletedAt` / `deletedById`: removed by its author or an admin (soft
+ *   delete; the timeline shows "comment removed", and its mentions no longer
+ *   give access).
+ */
+export const leadComments = pgTable(
+  "lead_comments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    authorId: uuid("author_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    body: text("body").notNull(),
+    mentions: uuid("mentions").array().notNull().default(sql`'{}'::uuid[]`),
+    editedAt: timestamp("edited_at", { withTimezone: true }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    deletedById: uuid("deleted_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    index("lead_comments_lead_idx").on(table.leadId, table.createdAt),
+    // Rule 4's question ("does a live comment on this lead mention this person?") reads the mentions array.
+    index("lead_comments_mentions_idx").using("gin", table.mentions).where(sql`${table.deletedAt} IS NULL`),
+    check("lead_comments_body_length", sql`char_length(${table.body}) BETWEEN 1 AND 2000`),
+    check("lead_comments_mentions_max", sql`cardinality(${table.mentions}) <= 20`),
+  ],
+);
+
+export type LeadComment = typeof leadComments.$inferSelect;
 export type CompanyCalendar = typeof companyCalendar.$inferSelect;
 export type Meeting = typeof meetings.$inferSelect;
 export type ReceivedEmailRead = typeof receivedEmailReads.$inferSelect;
