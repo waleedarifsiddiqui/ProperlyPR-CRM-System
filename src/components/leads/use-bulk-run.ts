@@ -5,11 +5,13 @@ import { chunk } from "@/lib/bulk-selection";
 
 /**
  * Runs a bulk action over a big selection in batches from this tab (unit
- * 3.17, done rule select-all.md 3): one Server Action per batch, one after the
- * other, so no request runs longer than one batch takes and the page stays
- * usable between them. The progress (what, how many done, of how many) is
- * state for the bulk bar; Stop ends the run after the batch in flight. While a
- * run is going, leaving or reloading the page asks first.
+ * 3.17, done rule select-all.md 3): one `POST /api/leads/bulk` request per
+ * batch (`bulkRequest`), one after the other, so no request runs longer than
+ * one batch takes; plain requests, not Server Actions, so the tab's paging and
+ * links aren't queued behind them and the page stays usable meanwhile. The
+ * progress (what, how many done, of how many) is state for the bulk bar; Stop
+ * ends the run after the batch in flight. While a run is going, leaving or
+ * reloading the page asks first.
  *
  * `work` gets each batch and returns null to go on, or `{ stop, reached }` to
  * end the run: `stop` says why, `reached` whether this batch itself was done

@@ -9,8 +9,9 @@ import { EXPORT_LIMIT } from "./lead-query";
  * selection, how big actions are cut into batches, and how the batches'
  * results add up. The selection itself is resolved on the server
  * (`selectLeadIds` in src/server/leads.ts, the list's own query); each batch
- * goes through the bulk action's existing Server Action, which checks every
- * lead again (role, Trash, do not call).
+ * goes to `POST /api/leads/bulk`, which calls the same server function as the
+ * bulk action's Server Action, and that checks every lead again (role, Trash,
+ * do not call).
  */
 
 /** The most one selection holds: the export limit the CRM already has (Download CSV). */
