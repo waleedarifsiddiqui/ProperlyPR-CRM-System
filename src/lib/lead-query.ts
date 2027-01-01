@@ -1,4 +1,5 @@
 import type { LeadSummary } from "./lead-types";
+import { isOpenInForecast } from "./forecast";
 import { DUE_FILTERS, dueMatches, isLeadState, obligationOf, type DueFilter, type LeadState } from "./obligation";
 import { isChoosableStatus, RESTING_STATUSES } from "./statuses";
 import { TAG_FILTER_MAX } from "./tags";
@@ -65,6 +66,18 @@ export interface LeadQuery {
    * Optional so older callers still type-check; missing means off.
    */
   hasDeal?: boolean;
+  /**
+   * Unit 4.4 (the Forecast's links): `?deal=none`, only leads without a deal
+   * value; `?forecast=open`, only leads the forecast counts as open
+   * (`isOpenInForecast`: not closed, not do-not-call, not Won); `?closeFrom=`
+   * and `?closeTo=` (YYYY-MM-DD, inclusive), the expected close date's range;
+   * `?close=none`, no expected close date. Optional; missing means off.
+   */
+  noDeal?: boolean;
+  openInForecast?: boolean;
+  closeFrom?: string | null;
+  closeTo?: string | null;
+  closeNone?: boolean;
   sort: SortKey;
   dir: "asc" | "desc";
   page: number;
@@ -79,6 +92,11 @@ export const EMPTY_QUERY: LeadQuery = {
   batch: null,
   tags: [],
   hasDeal: false,
+  noDeal: false,
+  openInForecast: false,
+  closeFrom: null,
+  closeTo: null,
+  closeNone: false,
   sort: "due",
   dir: "asc",
   page: 1,
@@ -106,6 +124,14 @@ export function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID.test(value);
 }
 
+/** Unit 4.4: a real calendar date written YYYY-MM-DD (the expected close date filters). */
+function calendarDate(value: string | undefined): string | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const [y, m, d] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d ? value : null;
+}
+
 export function parseLeadQuery(source: ParamSource): LeadQuery {
   const q = (getAll(source, "q")[0] ?? "").trim().slice(0, 100);
   const statuses = [...new Set(splitValues(getAll(source, "status")).filter(isChoosableStatus))];
@@ -118,7 +144,13 @@ export function parseLeadQuery(source: ParamSource): LeadQuery {
   const batchRaw = getAll(source, "batch")[0];
   const batch = isUuid(batchRaw) ? batchRaw.toLowerCase() : null;
   const tags = [...new Set(splitValues(getAll(source, "tag")).filter(isUuid).map((t) => t.toLowerCase()))].slice(0, TAG_FILTER_MAX);
-  const hasDeal = getAll(source, "deal")[0] === "1";
+  const dealRaw = getAll(source, "deal")[0];
+  const hasDeal = dealRaw === "1";
+  const noDeal = dealRaw === "none";
+  const openInForecast = getAll(source, "forecast")[0] === "open";
+  const closeNone = getAll(source, "close")[0] === "none";
+  const closeFrom = closeNone ? null : calendarDate(getAll(source, "closeFrom")[0]);
+  const closeTo = closeNone ? null : calendarDate(getAll(source, "closeTo")[0]);
   const sortRaw = getAll(source, "sort")[0];
   const sort = (SORT_KEYS as readonly string[]).includes(sortRaw ?? "")
     ? (sortRaw as SortKey)
@@ -126,7 +158,7 @@ export function parseLeadQuery(source: ParamSource): LeadQuery {
   const dir = getAll(source, "dir")[0] === "desc" ? "desc" : "asc";
   const pageNumber = Number.parseInt(getAll(source, "page")[0] ?? "1", 10);
   const page = Number.isFinite(pageNumber) && pageNumber > 0 ? Math.min(pageNumber, 10_000) : 1;
-  return { q, statuses, states, reps, due, batch, tags, hasDeal, sort, dir, page };
+  return { q, statuses, states, reps, due, batch, tags, hasDeal, noDeal, openInForecast, closeFrom, closeTo, closeNone, sort, dir, page };
 }
 
 /** The URL form of a query; defaults are left out so URLs stay short. */
@@ -140,6 +172,13 @@ export function leadQueryToParams(query: Partial<LeadQuery>): URLSearchParams {
   if (query.batch) params.set("batch", query.batch);
   if (query.tags?.length) params.set("tag", query.tags.join(","));
   if (query.hasDeal) params.set("deal", "1");
+  else if (query.noDeal) params.set("deal", "none");
+  if (query.openInForecast) params.set("forecast", "open");
+  if (query.closeNone) params.set("close", "none");
+  else {
+    if (query.closeFrom) params.set("closeFrom", query.closeFrom);
+    if (query.closeTo) params.set("closeTo", query.closeTo);
+  }
   if (query.sort && query.sort !== EMPTY_QUERY.sort) params.set("sort", query.sort);
   if (query.dir && query.dir !== EMPTY_QUERY.dir) params.set("dir", query.dir);
   if (query.page && query.page > 1) params.set("page", String(query.page));
@@ -184,7 +223,7 @@ export function matchesQuery(
     // Not read since Run 2 (the obligation's due time is): accepted so callers passing a whole summary still fit.
     | "dueDate"
   > &
-    Partial<Pick<LeadSummary, "outreachBlock" | "tags" | "dealValueCents">>,
+    Partial<Pick<LeadSummary, "outreachBlock" | "tags" | "dealValueCents" | "expectedCloseDate">>,
   query: LeadQuery,
   today: string,
   /** R02: Overdue compares the obligation's deadline with this instant (the device's date never matters). */
@@ -206,6 +245,14 @@ export function matchesQuery(
   if (query.tags?.length && lead.tags && !lead.tags.some((t) => query.tags!.includes(t.id))) return false;
   // Unit 4.1: "Has deal value".
   if (query.hasDeal && typeof lead.dealValueCents !== "number") return false;
+  // Unit 4.4: the Forecast's filters (as `filtersFor` in src/server/leads.ts).
+  if (query.noDeal && !query.hasDeal && typeof lead.dealValueCents === "number") return false;
+  if (query.openInForecast && !isOpenInForecast(lead)) return false;
+  if (query.closeNone && lead.expectedCloseDate) return false;
+  if (!query.closeNone && (query.closeFrom || query.closeTo)) {
+    const close = lead.expectedCloseDate ?? null;
+    if (!close || (query.closeFrom && close < query.closeFrom) || (query.closeTo && close > query.closeTo)) return false;
+  }
   const obligation = obligationOf(lead);
   if (query.states.length && !query.states.includes(obligation.state)) return false;
   if (query.reps.length) {
@@ -232,6 +279,11 @@ export function hasFilters(query: LeadQuery): boolean {
       query.due ||
       query.batch ||
       query.tags?.length ||
-      query.hasDeal,
+      query.hasDeal ||
+      query.noDeal ||
+      query.openInForecast ||
+      query.closeFrom ||
+      query.closeTo ||
+      query.closeNone,
   );
 }
