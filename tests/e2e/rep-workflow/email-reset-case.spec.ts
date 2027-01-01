@@ -72,6 +72,7 @@ test("5A: an email request survives a status change to New and a transfer A → 
   test.setTimeout(240_000);
   const tag = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const pages: Page[] = [];
+  let leadId: string | null = null;
 
   try {
     // The default test clock first; this is a deadline test, so each step below overrides it explicitly.
@@ -80,6 +81,7 @@ test("5A: an email request survives a status change to New and a transfer A → 
     const made = await request.post("/api/test/email-reset", { data: { tag } });
     expect(made.ok(), await made.text()).toBe(true);
     const s = (await made.json()) as Scenario;
+    leadId = s.leadId;
     expect(s.dueAt).toBe(DUE_AT);
     const name = s.organizationName;
 
@@ -214,5 +216,7 @@ test("5A: an email request survives a status change to New and a transfer A → 
     await expect(everyoneRow.locator("[data-today-owner]")).toHaveText(`Owner: ${s.repB.name}`);
   } finally {
     for (const page of pages) await page.context().close();
+    // The request is still open: out of the way of the next walkthrough's team-wide counts (same server).
+    if (leadId) expect((await request.post("/api/test/email-reset", { data: { trash: leadId } })).ok()).toBe(true);
   }
 });

@@ -1,6 +1,8 @@
+import { and, eq } from "drizzle-orm";
 import { connection } from "next/server";
 import { getDb } from "@/db/client";
-import { users } from "@/db/schema";
+import { leads, organizations, tasks, users } from "@/db/schema";
+import { isUuid } from "@/lib/lead-query";
 import { seedEmailResetScenario } from "@/server/email-reset-scenario";
 import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
 
@@ -14,11 +16,29 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * Body: { tag } (letters, digits and dashes; names the people and the
  * organization, so each test run has its own). Answers the fixture's ids and
  * the three sign-in addresses.
+ *
+ * Body { trash: leadId } puts a fixture's lead and organization in Trash and
+ * cancels its open step when the test is done, so its still-open request
+ * doesn't count in the next walkthrough's team-wide numbers (the rep-workflow
+ * specs share one server).
  */
 export async function POST(request: Request) {
   await connection();
   if (!areTestRoutesEnabled()) return testRouteNotFound();
-  const body = (await request.json().catch(() => ({}))) as { tag?: unknown };
+  const body = (await request.json().catch(() => ({}))) as { tag?: unknown; trash?: unknown };
+  if (body.trash !== undefined) {
+    if (typeof body.trash !== "string" || !isUuid(body.trash)) return Response.json({ error: "trash must be a lead id" }, { status: 400 });
+    const db = await getDb();
+    const [lead] = await db.update(leads).set({ deletedAt: new Date() }).where(eq(leads.id, body.trash)).returning({ organizationId: leads.organizationId });
+    if (!lead) return Response.json({ error: "no such lead" }, { status: 404 });
+    await db.update(organizations).set({ deletedAt: new Date() }).where(eq(organizations.id, lead.organizationId));
+    // Its open step too, so no task count (Today's overdue tasks, the bell) still holds it.
+    await db
+      .update(tasks)
+      .set({ status: "cancelled", cancelledAt: new Date(), cancelReason: "lead_trashed", updatedAt: new Date() })
+      .where(and(eq(tasks.leadId, body.trash), eq(tasks.status, "open")));
+    return Response.json({ trashed: body.trash });
+  }
   const tag = typeof body.tag === "string" ? body.tag.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 40) : "";
   if (!tag) return Response.json({ error: "tag is required" }, { status: 400 });
 
