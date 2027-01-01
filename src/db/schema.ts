@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { SHARED_SENDER_EMAIL } from "../lib/shared-sender";
 import { LEAD_STATUSES, type LeadStatus } from "../lib/status-values";
+import type { GoalMetric, GoalScope } from "../lib/goal-values";
 import {
   bigint,
   boolean,
@@ -2334,6 +2335,73 @@ export const meetings = pgTable(
     check("meetings_calendar_known", sql`${table.calendar} IN ('company', 'rep')`),
   ],
 );
+
+/**
+ * Unit 4.5a (migration 0053; done rules docs/done/reporting.md 11–13): the
+ * quotas an admin sets on Settings → "Goals and quotas", per rep and for the
+ * team, with their history. A row is never edited or deleted by the app: a
+ * change inserts a new row with the date it applies from
+ * (`effectiveFrom`, an Eastern calendar date), so a past day, week or month
+ * reads with the goal that applied then (`goalAt` in src/lib/goals.ts,
+ * `goalFor` in src/server/goals.ts: the row with the latest `effectiveFrom`
+ * on or before the date, then the latest `createdAt`, so two changes on the
+ * same day leave the second one in force).
+ *
+ * - `scope` 'team' has no `userId`; 'rep' names the rep.
+ * - `metric`: one of `GOAL_METRICS` (src/lib/goal-values.ts).
+ * - `target`: a whole number (revenue in whole US dollars). Null: the goal
+ *   was removed from that date ("No goal").
+ * - `setById`: the admin who set it. Deleting the rep deletes their goals; a
+ *   merge of two accounts moves them like every other reference.
+ */
+export const goals = pgTable(
+  "goals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    scope: text("scope").$type<GoalScope>().notNull(),
+    userId: uuid("user_id").references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    metric: text("metric").$type<GoalMetric>().notNull(),
+    target: integer("target"),
+    effectiveFrom: date("effective_from", { mode: "string" }).notNull(),
+    setById: uuid("set_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("goals_lookup_idx").on(table.metric, table.scope, table.userId, table.effectiveFrom),
+    check("goals_scope_known", sql`${table.scope} IN ('team', 'rep')`),
+    check(
+      "goals_metric_known",
+      sql`${table.metric} IN ('calls_per_day', 'meetings_per_week', 'deals_won_per_month', 'revenue_per_month')`,
+    ),
+    check("goals_scope_user", sql`(${table.scope} = 'team') = (${table.userId} IS NULL)`),
+    check("goals_target_positive", sql`${table.target} IS NULL OR ${table.target} > 0`),
+  ],
+);
+
+/**
+ * Unit 4.5a (migration 0053; reporting.md 13, "admins pick the default"): the
+ * leaderboard's default metric, one row (id 'default'), set on Settings →
+ * "Goals and quotas". No row: calls per day. Kept apart from
+ * `company_settings`, whose `updatedAt` is the company phone's "last saved".
+ */
+export const goalSettings = pgTable(
+  "goal_settings",
+  {
+    id: text("id").primaryKey(),
+    leaderboardMetric: text("leaderboard_metric").$type<GoalMetric>().notNull().default("calls_per_day"),
+    updatedById: uuid("updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    check("goal_settings_one", sql`${table.id} = 'default'`),
+    check(
+      "goal_settings_metric_known",
+      sql`${table.leaderboardMetric} IN ('calls_per_day', 'meetings_per_week', 'deals_won_per_month', 'revenue_per_month')`,
+    ),
+  ],
+);
+
+export type Goal = typeof goals.$inferSelect;
 
 // --- Comments with @mentions (unit 3.5; docs/architecture.md, "Comments and mentions (unit 3.5)") ---
 

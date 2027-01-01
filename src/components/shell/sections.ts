@@ -25,6 +25,7 @@ const GROUP_OF: Record<string, SectionGroup> = {
   interested: "work",
   calls: "outreach",
   "sales-analytics": "outreach",
+  leaderboard: "outreach",
   "sales-dialer": "outreach",
   "sales-inbox": "outreach",
   meetings: "outreach",
@@ -72,6 +73,13 @@ const list = [
     label: "Sales Analytics",
     description: "Call volumes and outcomes by rep and by period.",
     phase: 3,
+  },
+  {
+    // Unit 4.5a (reporting.md 13): built, next to the reporting placeholders.
+    slug: "leaderboard",
+    label: "Leaderboard",
+    description: "Who is ahead today, this week and this month, one goal at a time. Reps see their own rank and the team average.",
+    phase: 4,
   },
   {
     slug: "sales-dialer",
@@ -146,7 +154,8 @@ export function getSection(slug: SectionSlug): Section {
 /**
  * Sections built so far (phase 1, plus Calls from unit 2.3, the Sales inbox
  * with its Emails due tab from unit 5.1, Meetings from unit 5.6, the
- * Sales Dialer page from unit 2.18, and Nurture from unit 3.7d); the rest
+ * Sales Dialer page from unit 2.18, Nurture from unit 3.7d and the
+ * Leaderboard from unit 4.5a); the rest
  * are placeholders.
  */
 export function isBuilt(section: Section): boolean {
@@ -159,7 +168,8 @@ export function isBuilt(section: Section): boolean {
     section.slug === "sales-dialer" ||
     section.slug === "nurture" ||
     section.slug === "forecast" ||
-    section.slug === "sales-analytics"
+    section.slug === "sales-analytics" ||
+    section.slug === "leaderboard"
   );
 }
 

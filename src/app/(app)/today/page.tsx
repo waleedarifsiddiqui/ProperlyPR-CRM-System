@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { ListSkeleton, PageBody } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
+import { PacePanel } from "@/components/goals/pace-panel";
 import { TodayView } from "@/components/today/today-view";
 import { requireUser } from "@/server/auth";
+import { getTodayPace } from "@/server/goals";
 import { getTodayChanges } from "@/server/leads";
 import { getTodayMeetings } from "@/server/meetings";
 import { getTodayTasks } from "@/server/task-summary";
@@ -38,7 +40,7 @@ async function TodayContent({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
   const everyone = admin && params.tasks === "everyone";
   const owner = typeof params.owner === "string" ? params.owner : null;
-  const [work, pending, tasks, meetings, changes] = await Promise.all([
+  const [work, pending, tasks, meetings, changes, pace] = await Promise.all([
     todayWork({ everyone, ownerId: owner }),
     admin ? getPendingUserCount() : null,
     getTodayTasks({ everyone, owner }),
@@ -46,6 +48,8 @@ async function TodayContent({ searchParams }: { searchParams: SearchParams }) {
     getTodayMeetings(),
     // "Changed today" left the rep's Today; an admin sees the team's in the Everyone view.
     everyone ? getTodayChanges() : null,
+    // Unit 4.5a: the rep's pace and streak, or the team goal for an admin.
+    getTodayPace(),
   ]);
   return (
     <TodayView
@@ -55,6 +59,7 @@ async function TodayContent({ searchParams }: { searchParams: SearchParams }) {
       viewerId={user.id}
       meetings={meetings}
       changes={changes}
+      pace={<PacePanel view={pace} />}
     />
   );
 }
