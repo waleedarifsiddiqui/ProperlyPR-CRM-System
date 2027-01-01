@@ -263,7 +263,9 @@ function OpenTask({
       ) : null}
       {task.canManage ? (
         <>
-          <TaskOutreach lead={lead} blocked={blocked} onCalled={onChanged} task={task} />
+          {/* Unit 3.5 (comments.md rule 4): no Call or Email for someone who may not change the lead (a rep who
+              sees it only through a mention and owns a task on it); the server refuses both anyway. */}
+          {lead.canEdit !== false ? <TaskOutreach lead={lead} blocked={blocked} onCalled={onChanged} task={task} /> : null}
           {mode === "delete" ? (
             <div role="group" aria-label="Delete this task?" className="mt-2 rounded-panel border border-stop bg-sheet p-3">
               <p className="text-sm">Delete this task? The timeline keeps a line saying it was deleted.</p>
@@ -291,7 +293,9 @@ function OpenTask({
           ) : (
             <div className="mt-2 flex flex-wrap items-center gap-2" data-task-actions>
               {/* Unit 3.26 (sales-small-fixes.md 1): a call step asks whether they answered; other tasks keep Complete. */}
-              {isCallStep(task) && lead.status ? (
+              {/* Unit 3.5: not for someone who may not change the lead (a rep who sees it only through a mention and
+                  owns a step on it): "No answer" would change its status, which the server refuses; they keep Complete. */}
+              {isCallStep(task) && lead.status && lead.canEdit !== false ? (
                 <CallStepChoices
                   lead={{ ...lead, status: lead.status }}
                   answered="inline"
@@ -323,9 +327,10 @@ function OpenTask({
                   Delete
                 </button>
               ) : null}
-              {/* Unit 3.21 (reschedule-step.md 1): a day and a time in Eastern, one tap to save. */}
-              {/* Unit 5.5a: a paused step is resumed first (the server refuses the move too). */}
-              {task.paused ? null : <RescheduleTask task={task} zone={zone} disabled={busy} onChanged={onChanged} />}
+              {/* Unit 3.21 (reschedule-step.md 1): a day and a time in Eastern, one tap to save. Unit 3.5: not for
+                  someone who may not change the lead (the server refuses it). Unit 5.5a: nor on a paused step, which is
+                  resumed first (the server refuses the move too). */}
+              {lead.canEdit !== false && !task.paused ? <RescheduleTask task={task} zone={zone} disabled={busy} onChanged={onChanged} /> : null}
             </div>
           )}
         </>

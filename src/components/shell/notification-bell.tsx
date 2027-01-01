@@ -97,7 +97,8 @@ export function NotificationBell({ className = "" }: { className?: string }) {
   const openNotification = (notification: LeadNotification) => {
     if (!notification.read) markRead(notification.id);
     close();
-    if (notification.leadId) openLead(notification.leadId);
+    // Unit 3.5: a mention is a link to the record, scrolled to the comment; it navigates by itself.
+    if (notification.leadId && !notification.href) openLead(notification.leadId);
   };
 
   // Close if this bell is unmounted, or hidden because the window crossed the
@@ -331,6 +332,11 @@ function NotificationList({
               ) : n.digest ? (
                 // Unit 3.2b (rule 9(b)): an admin's digest line opens Today filtered to the rep.
                 <Link href={n.digest.href} onClick={() => onOpen(n)} aria-label={`${label} Open it on Today.`} className={rowClass}>
+                  {body}
+                </Link>
+              ) : n.href && n.canOpen ? (
+                // Unit 3.5 (comments.md rule 3): a mention opens the record scrolled to the comment.
+                <Link href={n.href} onClick={() => onOpen(n)} aria-label={`${label} Open the comment.`} className={rowClass}>
                   {body}
                 </Link>
               ) : n.canOpen ? (

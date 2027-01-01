@@ -24,9 +24,13 @@ import { formatShortDate } from "./time";
  *   theirs reached its due time (rule 9(a)); `overdue_digest`, for admins,
  *   once a day per rep with overdue follow-up steps (rule 9(b)). The digest
  *   has no lead (`digest` set) and opens Today filtered to that rep.
+ * - `mention` (unit 3.5, docs/done/comments.md rule 3): someone mentioned the
+ *   person in a comment on a lead. It opens the organization record scrolled
+ *   to the comment (`href`), while the person may see the lead (normally, or
+ *   through that mention: rule 4).
  */
 
-export type LeadNotificationKind = "lead_assigned" | "review_item" | "email_reply" | "lead_overdue" | "step_due" | "overdue_digest";
+export type LeadNotificationKind = "lead_assigned" | "review_item" | "email_reply" | "lead_overdue" | "step_due" | "overdue_digest" | "mention";
 
 /** Unit 3.2b: an admin's digest line about one rep (rule 9(b)). */
 export interface DigestNotice {
@@ -44,7 +48,7 @@ export interface DigestNotice {
  * Why a notification doesn't open its lead (rule 2: it still shows, and says
  * so): the lead (or its organization) is in Trash, or it is now another rep's.
  */
-export type NotificationBlock = "trash" | "another_rep";
+export type NotificationBlock = "trash" | "another_rep" | "comment_removed";
 
 /** One notification, as the bell shows it. */
 export interface LeadNotification {
@@ -77,6 +81,8 @@ export interface LeadNotification {
   digest?: DigestNotice | null;
   /** Unit 5.5a, `email_reply`: the reply paused the lead's follow-up. */
   followUpPaused?: boolean;
+  /** Unit 3.5, `mention`: the record scrolled to the comment (`commentHref`); null when it can't be opened. */
+  href?: string | null;
 }
 
 /** The person's notifications for the bell. */
@@ -124,7 +130,7 @@ export function todayForRepHref(repId: string, you: boolean): string {
 }
 
 type TitleFields = Pick<LeadNotification, "kind" | "reviewReason"> &
-  Partial<Pick<LeadNotification, "actorName" | "stepName" | "digest" | "followUpPaused">>;
+  Partial<Pick<LeadNotification, "actorName" | "stepName" | "digest" | "leadName" | "followUpPaused">>;
 
 /**
  * What happened, in a few words: "Lead assigned to you", "Review item: Email
@@ -133,6 +139,8 @@ type TitleFields = Pick<LeadNotification, "kind" | "reviewReason"> &
  */
 export function notificationTitle(n: TitleFields): string {
   if (n.kind === "lead_assigned") return "Lead assigned to you";
+  // Unit 3.5 (comments.md rule 3): "<author> mentioned you on <organization>".
+  if (n.kind === "mention") return `${n.actorName ?? "Someone"} mentioned you on ${n.leadName ?? "a lead"}`;
   // Unit 5.4 (email-replies.md rule 4): the sender's name (or address).
   // Unit 5.5a (cadences.md 2): "Jane Doe replied, follow-up paused" when the reply paused the follow-up.
   if (n.kind === "email_reply") return n.followUpPaused ? replyPausedTitle(n.actorName ?? null) : replyNotificationTitle(n.actorName ?? null);
@@ -163,6 +171,8 @@ export function notificationByline(
   if (n.kind === "lead_overdue") return n.dueDate ? `Was due ${formatShortDate(n.dueDate)} · ${when}` : when;
   if (n.kind === "overdue_digest") return `Daily digest · ${when}`;
   if (n.kind === "step_due") return when;
+  // Unit 3.5: the title names the author already.
+  if (n.kind === "mention") return `Comment · ${when}`;
   return n.actorName ? `By ${n.actorName} · ${when}` : when;
 }
 
@@ -170,7 +180,11 @@ export function notificationByline(
  * The row's second line: the organization, the call ("Your call to (415)
  * 555-0100"), or (unit 3.2b) where a digest line opens ("Ali's tasks on Today").
  */
-export function notificationSubject(n: Pick<LeadNotification, "leadName" | "call"> & { digest?: DigestNotice | null }): string {
+export function notificationSubject(
+  n: Pick<LeadNotification, "leadName" | "call"> & { digest?: DigestNotice | null; kind?: LeadNotificationKind },
+): string {
+  // Unit 3.5: the title names the organization already; this says where it opens.
+  if (n.kind === "mention") return "The comment on the lead's timeline";
   if (n.digest) return n.digest.you ? "Your tasks on Today" : `${n.digest.repName}'s tasks on Today`;
   return n.leadName ?? n.call?.label ?? "";
 }
@@ -192,5 +206,6 @@ export function reviewItemHref(reason: ReviewReason, itemId: string): string {
 
 /** Rule 2: what a notification that can't open its lead says instead. */
 export function notificationBlockedText(blocked: NotificationBlock): string {
+  if (blocked === "comment_removed") return "The comment was removed, so this lead can't be opened.";
   return blocked === "trash" ? "This lead is in Trash, so it can't be opened." : "This lead is now another rep's, so it can't be opened.";
 }
