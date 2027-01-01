@@ -77,7 +77,8 @@ export class ZipWriter {
 
   private async write(chunk: Buffer): Promise<void> {
     this.offset += chunk.length;
-    if (this.offset > ZIP32_MAX) throw new ZipTooLargeError();
+    // 0xFFFFFFFF itself is the Zip64 marker, so it is already too large.
+    if (this.offset >= ZIP32_MAX) throw new ZipTooLargeError();
     if (!this.out.write(chunk)) {
       await new Promise<void>((resolve, reject) => {
         const onDrain = () => {

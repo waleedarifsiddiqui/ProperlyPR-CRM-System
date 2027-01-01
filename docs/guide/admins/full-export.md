@@ -23,7 +23,7 @@ A full export is a copy of everything in the CRM as spreadsheet files: one CSV f
 
 ## If something went wrong
 
-- **Start export** is greyed out? An export is already running, perhaps started by another admin. Only one runs at a time; wait for it to finish.
+- The button is greyed out and says **Export running…**? An export is already running, perhaps started by another admin. Only one runs at a time; wait for it to finish.
 - The export shows **Failed:** with a reason? Press **Start export** to try again. "The export stopped before it finished" means the server restarted during it.
 - A link in **files.csv** says it has expired or isn't valid? The 10 minutes have passed, or another admin opened it. Open the lead in the CRM and download the file there.
 - Reps don't see **Full export**. Only admins can start or download one.
