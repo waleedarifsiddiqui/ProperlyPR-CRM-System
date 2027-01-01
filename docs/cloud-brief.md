@@ -4,45 +4,27 @@ Read by cloud worker A. The orchestrator rewrites this file before each run.
 
 ## Status
 
-A documentation task, no code: **the open-questions decision list**. `docs/open-questions-phase3.md` holds ~250 numbered questions left by reviewers and merge workers since 2026-12-31, most never answered. Turn them into one short document the product owner can decide from in an hour. Branch `unit/run-oq-decisions`.
+Unit **8.2: turn the 38 unscheduled leads into a list a rep can work** — section 2 of `docs/done/rep-workflow-fixes.md` (implementation points 1–6, checks **2A–2F**). Branch `unit/8.2` from `origin/staging` at eff18ea or newer; PR to `staging`; never push `staging` or `master`. Open questions: number from **1000**.
 
-Staging is at **f3fdb2e** (today: 4.2, 3.13, 3.11, 3.33, 3.34, 3.10, 4.3b, 6.5 and 4.6 all landed; migrations through `0069_call_scores`, journal 70). Base your branch on `origin/staging` at that commit or newer. Open a PR to `staging`; never push `staging` or `master`. Read `AGENTS.md` first. Search `docs/architecture.md` with Grep; never read it whole.
+Read `docs/cloud-brief-phase8.md` first: it holds the rules shared by every Phase 8 lane (tests on, the fixed clock, conflict habits, the sandbox recipes, the PR shape). This file only adds what is specific to 8.2.
 
-Your run instructions were written when cloud runs could review; see "Cloud sandbox notes" for what to do instead. Where they disagree with this brief, this brief wins.
+## What already exists (read before designing)
 
-## Done rules
+- Overview → "Leads without a next step": `src/lib/overview.ts`, `src/server/overview.ts`, `src/components/overview/follow-up-block.tsx`; the list it opens is the Organizations table with a filter from `src/lib/lead-query.ts` (`noNextStep` or similar — grep "no next step") rendered by `src/components/leads/filter-bar.tsx`, `smart-table.tsx`, `saved-views.tsx` (saved views are how a "shareable filter" is stored today; reuse them).
+- What counts as an obligation: `src/lib/obligation.ts`, `src/server/obligation.ts`, `src/server/next-step.ts`, `src/server/follow-up.ts`, `src/lib/follow-up.ts`; "Never called" / first calls: `src/server/call-audience.ts`, `src/server/sales-dialer*.ts`; the Review queue with the unmatched calls: `src/server/review.ts`, `src/server/call-review.ts`.
+- Scheduling a follow-up, assigning, closing with a reason: `src/components/leads/lead-follow-up.tsx`, `reschedule-task.tsx`, `outcome-buttons.tsx`, `use-lead-actions.ts`, `src/app/actions/*` (grep "assign", "outcome"); the outcome rules in `src/lib/call-outcome.ts` and `docs/done/*` (grep "Not interested", "Nurture").
+- Today: `src/components/today/today-view.tsx` (8.1 is reworking it now — add "My leads needing a decision" as a **new component file** and mount it with one line), `src/server/today-work.ts`.
+- Keyboard order / "Save and next": `src/components/workspace/lead-sequence.tsx`, `lead-focus.ts`, `src/lib/lead-sequence.ts`.
+- Time zones and the lead's local time: `src/lib/time.ts`, `src/lib/lead-zone.ts`.
+- `docs/architecture.md`: grep "No next step", "Overview", "saved view", "Never called".
 
-No feature rules apply (no code changes). `docs/done/help.md` does not apply either. Write for the product owner: plain words, no code terms, every question a single line.
+## Notes for this unit
 
-## Tests: waived by the user (2027-01-01, "no tests at all")
-
-This overrides step 5 of your run instructions and rule 4 of `docs/done/all-features.md` (see `docs/decisions.md`, "Tests waived for the demo-fix batch"). Write no new tests, update none, run none: no Playwright, no `npm test`. Your gate before the review is `npm run lint`, the typecheck (`npx tsc --noEmit` or the project script) and `npm run build`, all passing. Prove each rule by reading the code path and, if you can, by running the app once by hand (describe what you saw); report each as "built, not tested". The review-gate review still happens on the diff; tell the reviewer tests were waived so it judges code and rules, not coverage. Existing tests your change breaks are left in place and listed in your report under "tests now out of date".
-
-## Read first
-
-- `docs/open-questions-phase3.md` whole (it is the input), `docs/roadmap.md` (which unit each question belongs to and whether the unit shipped), `docs/decisions.md` (decisions already taken — a question that one of them answers is closed, cite it), `docs/known-limits.md` (a question already recorded as a known limit is "confirm as built").
-
-## What to build
-
-Write `docs/open-questions-decisions.md`:
-1. A first section "Decide now" with the questions that change what a rep or admin sees or what leaves the CRM (data sent to Google, Anthropic, JustCall, the API): each as one line "<number>. <question in plain words> — Recommended: <answer>, because <one reason>". Group by area (Calls and coaching, Contacts, Sources, Sheets and exports, Follow-up and drafts, Overview and analytics, Audit and API, Help and layout). Put the ones with the biggest effect first inside each group.
-2. A second section "Confirm as built" for questions where the reviewer asked "keep?" about a sensible default: one line each, the same shape, grouped the same way.
-3. A third section "Already answered" listing numbers closed by `docs/decisions.md` or by a later unit, with the decision cited.
-4. A fourth section "Duplicates" pairing questions that ask the same thing (keep one number as the main).
-5. At the top, a count per section and the total, and the staging commit you read.
-Do not edit `docs/open-questions-phase3.md` itself. Do not answer on the user's behalf anywhere else.
-
-## Checks and baselines
-
-`npm run build` is not needed (no code), but run `npm run lint` once to be sure nothing else changed. Check every number from the source file appears exactly once across the four sections. Review per the sandbox notes: the reviewer checks completeness (every number placed once) and that every "Recommended" line has a reason.
+- The 49-row fixture (38 / 3 / 2 / 2 / 1 / 3) plus 13 controls is a **new named seed scenario**, deterministic, with the IDs the report quotes. Assign 20 of the 38 to rep A and 18 to rep B as 2A says.
+- "Previously called · Nothing scheduled" is a reason a lead shows in the list, derived from call history, not a new lead status. Nothing in this unit changes a lead's status, schedules anything, or dials anything on its own (Working rules and point 6).
+- Point 6's read-only preview can be a saved view plus a counted group on the dashboard; say in the PR which route or view a manager uses.
+- 8.3 (blocked emails), 8.5 (email-reset) and 8.6 (suppression) are being built at the same time and touch `obligation.ts`, `follow-up.ts` and the lead panel. Keep your edits there to additions in a marked block; if you need a new helper, put it in `src/lib/decision-list.ts` / `src/server/decision-list.ts` (or similar new files).
 
 ## Out of scope
 
-Any code change; any change to the questions file, the roadmap, decisions or known limits; deciding anything — recommendations only.
-
-## Cloud sandbox notes (learned 2026-12-31 and 2027-01-01)
-
-- `npx playwright install` fails there: the proxy refuses `cdn.playwright.dev`. The sandbox has Chromium build 1243 at `/opt/pw-browsers/chromium-1243/chrome-linux64/chrome`; for a manual run, start `next dev` on port 3100 with the env the `webServer` block in `playwright.config.ts` uses, seed with `POST /api/test/seed`, and drive it with a one-off Playwright script in your scratchpad (not a repo test) using that `executablePath`. Do not change the repo's config.
-- **Review in the cloud: try once, with a narrowed tool list.** The worker has no Agent tool. One cloud run (D, unit 3.30) started the reviewer successfully with `claude -p --agent review-gate --allowedTools "Read" "Glob" "Grep" "WebFetch" "WebSearch" "Bash(git diff:*)" "Bash(npm run lint:*)" "Bash(npm run typecheck:*)" "Bash(npm run build:*)" < review-request.md` (read-only tools plus the gate commands, nothing broader); runs that asked for an unrestricted `Bash` were refused by the auto-mode classifier as "Undermining Oversight". Try the narrowed form once, in the background, and wait for it. If it is refused, do NOT retry it in another shape: when the gate passes and you have checked the unit by hand, commit on your unit branch with a message starting "<unit> (UNREVIEWED): …", push the branch, and open a **draft** PR to `staging` titled "UNREVIEWED <unit>: <what it does>" whose body is your full report (evidence per done rule, what you saw by hand on desktop and phone widths, files changed, migration number, "tests now out of date", open questions). The orchestrator runs the review gate locally on your branch. If the review did run, act on its verdict as your instructions say and open a normal PR. Never push `staging` or `master`.
-- If `staging` moves while you build, you may merge `origin/staging` into your branch and resolve; if another migration took your number, renumber yours (SQL file, snapshot, journal) and say so in the PR.
-- `developer.justcall.io`, `help.justcall.io` and `glama.ai` are not reachable from the sandbox.
+Sections 1 and 3–7. Any write to live data. Changing Today's overdue header (8.1). Provider traffic.
