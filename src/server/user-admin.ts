@@ -496,6 +496,10 @@ export async function addUserEmail(userId: string, email: string): Promise<AddEm
     if (owner?.id === subject.id) {
       throw new InvalidInputError(`${address} is already one of ${nameOf(subject)}'s sign-in emails.`);
     }
+    // Your own address: the merge would be refused (nobody merges their own account), so don't offer it.
+    if (owner?.id === actor.id) {
+      throw new InvalidInputError(`${address} is your own sign-in email, so it can't be added to ${nameOf(subject)}.`);
+    }
     if (owner) return { owner };
     await tx.insert(userEmails).values({ userId: subject.id, email: address, addedById: actor.id });
     await record(tx, actor, subject, "email_added", { email: address });
@@ -520,8 +524,7 @@ export async function removeUserEmail(userId: string, email: string): Promise<Ad
     if (!extras.includes(address)) {
       throw new InvalidInputError(`${address} isn't one of ${nameOf(subject)}'s sign-in emails any more. Reload the page to see the latest.`);
     }
-    // Their primary email always stays, so this is never their last; checked anyway.
-    if (extras.length + 1 <= 1) throw new InvalidInputError(`${nameOf(subject)} needs at least one sign-in email.`);
+    // Their primary email always stays (refused above), so removing an extra one never leaves them without one.
     await tx.delete(userEmails).where(and(eq(userEmails.userId, subject.id), eq(userEmails.email, address)));
     await record(tx, actor, subject, "email_removed", { email: address });
     return rowOf(tx, subject, actor.id);
