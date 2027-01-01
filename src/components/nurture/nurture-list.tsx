@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useSyncExternalStore, useTransition } from "react";
 import type { TeamMember } from "@/lib/lead-types";
+import { formatPhone } from "@/lib/phone";
 import {
   checkInsText,
   CONTACT_LABELS,
@@ -17,6 +18,7 @@ import {
   type NurtureRow,
 } from "@/lib/nurture";
 import { overdueFor } from "@/lib/task-summary";
+import { CallButton } from "@/components/leads/click-to-call";
 import { FilterMenu } from "@/components/leads/filter-bar";
 import { StateTag } from "@/components/leads/obligation-parts";
 import { OverdueChip } from "@/components/leads/lead-tasks";
@@ -173,14 +175,23 @@ function NurtureLeadRow({ row, now, hydrated }: { row: NurtureRow; now: Date; hy
         >
           {lead.organizationName}
         </button>
-        <p className="text-sm text-copy wrap-break-word">
-          {lead.personName ?? "No contact name"}
-          {lead.doNotCall ? (
-            <span className="ml-2 align-middle">
-              <DoNotCallMark />
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-copy">
+          <span className="min-w-0 wrap-break-word">{lead.personName ?? "No contact name"}</span>
+          {/* Run 2 (lead-states.md 2): the do-not-call mark, else the lead's state, as on every list. */}
+          {lead.doNotCall ? <DoNotCallMark /> : lead.state ? <StateTag state={lead.state} className="align-middle" /> : null}
+          {!lead.doNotCall && lead.phone ? (
+            // Unit 3.26 (sales-small-fixes.md 5): the number, and Call from the row (none for a paused lead).
+            <span className="inline-flex items-center gap-2">
+              <span className="text-carbon tabular-nums" data-contact="phone">
+                {formatPhone(lead.phone)}
+              </span>
+              <span inert={!hydrated} className="contents">
+                <CallButton
+                  lead={{ id: lead.id, organizationName: lead.organizationName, phone: lead.phone, outreachBlock: lead.outreachBlock ?? null }}
+                  variant="icon"
+                />
+              </span>
             </span>
-          ) : lead.state ? (
-            <StateTag state={lead.state} className="ml-2 align-middle" />
           ) : null}
         </p>
         {/* Run 4, R10: the row opens the lead in the slide-over only; no "Full record" link. */}

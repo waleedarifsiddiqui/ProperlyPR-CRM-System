@@ -32,6 +32,7 @@ import {
   type ThreadMessage,
 } from "@/lib/sales-inbox";
 import { SHARED_SENDER_FROM } from "@/lib/shared-sender";
+import { aiDraftReadySql } from "./ai-draft-ready";
 import { requireUser, type CurrentUser } from "./auth";
 import { NotFoundError } from "./errors";
 import { notEmailStopped } from "./contact-stop";
@@ -417,6 +418,8 @@ export async function loadEmailsDue(
       doNotCall: leads.doNotCall,
       dncPhoneReviewOpen: summaryColumns.dncPhoneReviewOpen,
       assignedRepId: leads.assignedRepId,
+      // Unit 3.26 (done rule sales-small-fixes.md 6): the "AI draft ready" chip, for the obligation's task.
+      aiDraftReady: aiDraftReadySql(T.id, leads.id),
     })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
@@ -471,6 +474,7 @@ export async function loadEmailsDue(
       ownerName: r.ownerEmail ? displayName({ name: r.ownerName, email: r.ownerEmail }) : null,
       lead,
       blocked: emailStepBlock(lead),
+      aiDraftReady: Boolean(r.aiDraftReady),
     });
   }
   return { scope, owner: ownerFilter, now: now.toISOString(), items, truncated: rows.length > EMAILS_DUE_LIMIT };
