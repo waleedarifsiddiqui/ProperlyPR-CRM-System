@@ -20,6 +20,7 @@ import {
   SHARED_SENDER_WHO_CONNECTS,
 } from "@/lib/shared-sender";
 import { requireUser, type CurrentUser } from "./auth";
+import { audit } from "./audit";
 import { ForbiddenError } from "./errors";
 import { publishMailboxChanged } from "./events";
 import {
@@ -293,10 +294,19 @@ export async function finishGmailConnect(
     updatedAt: at,
   };
   try {
-    await db
-      .insert(sharedMailbox)
-      .values({ googleEmail: SHARED_SENDER_EMAIL, ...values })
-      .onConflictDoUpdate({ target: sharedMailbox.googleEmail, set: values });
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(sharedMailbox)
+        .values({ googleEmail: SHARED_SENDER_EMAIL, ...values })
+        .onConflictDoUpdate({ target: sharedMailbox.googleEmail, set: values });
+      // Unit 6.3: who connected it and with which permissions; never the tokens.
+      await audit(tx, {
+        actor: user,
+        action: "settings.mailbox_connected",
+        target: { type: "settings", id: "shared_mailbox", label: `Shared mailbox (${SHARED_SENDER_EMAIL})` },
+        after: { googleEmail: SHARED_SENDER_EMAIL, scope: grant.scope, connectedAt: at },
+      });
+    });
   } catch (error) {
     // Only the error's name: a database error's message can carry the query's parameters.
     console.error("Gmail connect: saving the connection failed", error instanceof Error ? error.name : "error");
@@ -351,7 +361,19 @@ export async function disconnectSharedMailbox(deps: Deps = {}): Promise<{ wasCon
   const user = await requireUser();
   if (!isSharedSenderPerson(user)) throw new ForbiddenError(`Only ${SHARED_SENDER_EMAIL} can disconnect the CRM's mailbox.`);
   const db = await getDb();
-  const [row] = await db.delete(sharedMailbox).returning();
+  const row = await db.transaction(async (tx) => {
+    const [gone] = await tx.delete(sharedMailbox).returning();
+    // Unit 6.3: a permanent delete keeps the row as `before`, without its tokens (dropped by name).
+    if (gone) {
+      await audit(tx, {
+        actor: user,
+        action: "settings.mailbox_disconnected",
+        target: { type: "settings", id: "shared_mailbox", label: `Shared mailbox (${SHARED_SENDER_EMAIL})` },
+        before: { googleEmail: gone.googleEmail, scope: gone.scope, connectedAt: gone.connectedAt, connectedById: gone.connectedById, lastSentAt: gone.lastSentAt },
+      });
+    }
+    return gone;
+  });
   if (!row) return { wasConnected: false, revoked: true };
   publishMailboxChanged({ connected: false });
   const client = deps.client === undefined ? currentGoogleClient() : deps.client;
@@ -443,7 +465,23 @@ export async function sharedAccessToken(
  */
 export async function forgetSharedMailbox(db: Database, mailboxId: string | null): Promise<void> {
   if (!mailboxId) return;
-  const deleted = await db.delete(sharedMailbox).where(eq(sharedMailbox.id, mailboxId)).returning({ id: sharedMailbox.id });
+  const deleted = await db.transaction(async (tx) => {
+    const gone = await tx
+      .delete(sharedMailbox)
+      .where(eq(sharedMailbox.id, mailboxId))
+      .returning({ id: sharedMailbox.id, googleEmail: sharedMailbox.googleEmail, scope: sharedMailbox.scope, connectedAt: sharedMailbox.connectedAt });
+    // Unit 6.3: the CRM forgot a permission Google refused (no person did it).
+    for (const g of gone) {
+      await audit(tx, {
+        actor: { system: "mailbox" },
+        action: "settings.mailbox_disconnected",
+        target: { type: "settings", id: "shared_mailbox", label: `Shared mailbox (${SHARED_SENDER_EMAIL})` },
+        before: { googleEmail: g.googleEmail, scope: g.scope, connectedAt: g.connectedAt },
+        details: { reason: "Google no longer accepts the permission" },
+      });
+    }
+    return gone;
+  });
   if (deleted.length) publishMailboxChanged({ connected: false });
 }
 

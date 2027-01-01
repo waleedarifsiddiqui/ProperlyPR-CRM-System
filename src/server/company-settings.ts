@@ -3,7 +3,8 @@ import { getDb, type Database } from "@/db/client";
 import { companySettings, users } from "@/db/schema";
 import { parseCompanyPhone } from "@/lib/email-templates";
 import { DEFAULT_SIGNATURE, fillSignature, parseSignatureInput } from "@/lib/signature";
-import { requireAdmin } from "./auth";
+import { requireAdmin, type CurrentUser } from "./auth";
+import { audit, auditDiff } from "./audit";
 import { InvalidInputError } from "./errors";
 import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
@@ -129,15 +130,29 @@ export async function getEmailSignature(): Promise<EmailSignatureView> {
   return signatureView(await getDb());
 }
 
-async function writeSignature(signature: string | null, userId: string): Promise<EmailSignatureView> {
+async function writeSignature(signature: string | null, user: CurrentUser): Promise<EmailSignatureView> {
   const db = await getDb();
   // The signature's own "last saved"; the phone's `updatedAt` / `updatedById` are left as they are.
   // (`updatedAt` is kept explicitly: Drizzle's `$onUpdate` would otherwise move it on the upsert.)
-  const values = { signature, signatureUpdatedById: userId, signatureUpdatedAt: new Date() };
-  await db
-    .insert(companySettings)
-    .values({ id: "default", ...values })
-    .onConflictDoUpdate({ target: companySettings.id, set: { ...values, updatedAt: sql`${companySettings.updatedAt}` } });
+  const values = { signature, signatureUpdatedById: user.id, signatureUpdatedAt: new Date() };
+  await db.transaction(async (tx) => {
+    const [before] = await tx.select({ signature: companySettings.signature }).from(companySettings).where(eq(companySettings.id, "default")).for("update").limit(1);
+    await tx
+      .insert(companySettings)
+      .values({ id: "default", ...values })
+      .onConflictDoUpdate({ target: companySettings.id, set: { ...values, updatedAt: sql`${companySettings.updatedAt}` } });
+    // Unit 6.3: the signature as it was and as it is (null: the default).
+    const changes = auditDiff({ signature: before?.signature ?? null }, { signature });
+    if (changes) {
+      await audit(tx, {
+        actor: user,
+        action: "settings.signature_changed",
+        target: { type: "settings", id: "email_signature", label: "Email signature" },
+        ...changes,
+        details: signature === null ? { reset: true } : null,
+      });
+    }
+  });
   return signatureView(db);
 }
 
@@ -146,13 +161,13 @@ export async function saveEmailSignature(input: unknown): Promise<EmailSignature
   const user = await requireAdmin();
   const parsed = parseSignatureInput(input);
   if (!parsed.ok) throw new InvalidInputError(parsed.error);
-  return writeSignature(parsed.signature, user.id);
+  return writeSignature(parsed.signature, user);
 }
 
 /** Puts back the default signature (admins). */
 export async function resetEmailSignature(): Promise<EmailSignatureView> {
   const user = await requireAdmin();
-  return writeSignature(null, user.id);
+  return writeSignature(null, user);
 }
 
 /** Settings' "Company phone" card (admins). */
@@ -168,9 +183,21 @@ export async function saveCompanyPhone(input: unknown): Promise<CompanyPhoneView
   if (!parsed.ok) throw new InvalidInputError(parsed.error);
   const db = await getDb();
   const values = { phone: parsed.phone, updatedById: user.id, updatedAt: new Date() };
-  await db
-    .insert(companySettings)
-    .values({ id: "default", ...values })
-    .onConflictDoUpdate({ target: companySettings.id, set: values });
+  await db.transaction(async (tx) => {
+    const [before] = await tx.select({ phone: companySettings.phone }).from(companySettings).where(eq(companySettings.id, "default")).for("update").limit(1);
+    await tx
+      .insert(companySettings)
+      .values({ id: "default", ...values })
+      .onConflictDoUpdate({ target: companySettings.id, set: values });
+    const changes = auditDiff({ phone: before?.phone ?? null }, { phone: parsed.phone });
+    if (changes) {
+      await audit(tx, {
+        actor: user,
+        action: "settings.company_phone_changed",
+        target: { type: "settings", id: "company_phone", label: "Company phone" },
+        ...changes,
+      });
+    }
+  });
   return view(db);
 }

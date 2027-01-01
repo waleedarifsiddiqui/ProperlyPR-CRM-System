@@ -1,7 +1,7 @@
 /**
  * Lead source and attribution (unit 4.3b; done rules docs/done/lead-source.md
  * 1-4). Where a lead came from, as `leads.source` stores it (text with a
- * CHECK, migration `0060_lead_source`), the words the screens use for each,
+ * CHECK, migration `0064_lead_source`), the words the screens use for each,
  * and the rules for the hand-add choice and an admin's correction. Pure and
  * safe in the browser; src/server/lead-source.ts writes it.
  *

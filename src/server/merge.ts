@@ -26,6 +26,7 @@ import {
   tags,
   tasks,
   users,
+  workflowRuleRuns,
 } from "@/db/schema";
 import { orderedPair, readSignals } from "@/lib/duplicates";
 import { isUuid } from "@/lib/lead-query";
@@ -51,6 +52,7 @@ import { requireUser, type CurrentUser } from "@/server/auth";
 import { ConflictError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { checkForDuplicates, lockDuplicatePair } from "./duplicates";
 import { CANCEL_REASON_TRACK_STOPPED, CONTACT_STOPPED_REASON } from "./follow-up";
+import { audit, auditDiff } from "./audit";
 import { addNotified, applyLeadChangeInTx, displayName, publishAppliedChange, type AppliedLeadChange, type Tx } from "./leads";
 import { queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import { cancelOutreachTasksInTx, publishTaskChange } from "./tasks";
@@ -400,6 +402,9 @@ async function mergeInTx(tx: Tx, user: CurrentUser, itemId: string, survivorId: 
     }
     await tx.update(meetings).set({ leadId: to, updatedAt: at }).where(inArray(meetings.leadId, otherLeadIds));
     await tx.update(aiEmailDrafts).set({ leadId: to, updatedAt: at }).where(inArray(aiEmailDrafts.leadId, otherLeadIds));
+    // Batch 6 merge (unit 6.1): a workflow rule's runs follow the timeline rows they are keyed by (moved above), so a
+    // rule's "Runs" list opens the survivor. The unique (rule, timeline row) pair can't collide: the rows are distinct.
+    await tx.update(workflowRuleRuns).set({ leadId: to, updatedAt: at }).where(inArray(workflowRuleRuns.leadId, otherLeadIds));
 
     // Follow-up tracks: one running per lead. The survivor's own running track is kept; otherwise the
     // other's first running one carries on. Any other running track is stopped and its open step cancelled.
@@ -707,6 +712,27 @@ async function mergeInTx(tx: Tx, user: CurrentUser, itemId: string, survivorId: 
       updatedAt: at,
     })
     .where(eq(reviewItems.id, itemId));
+  // Unit 6.3 (done rule platform.md 7): a merge writes a row on both records. The survivor's own fields
+  // that were filled in (its lead's have their own row, above), and the other going to Trash.
+  const survivorChanges6 = auditDiff(survivor as unknown as Record<string, unknown>, orgSet as Record<string, unknown>);
+  await audit(tx, [
+    {
+      actor: user,
+      action: "organization.merged",
+      target: { type: "organization", id: survivorId, label: survivor.name },
+      before: survivorChanges6?.before ?? null,
+      after: survivorChanges6?.after ?? null,
+      details: { kept: true, mergedOrganizationId: otherId, mergedName: other.name, filledFields: filled, moved, reviewItemId: itemId },
+    },
+    {
+      actor: user,
+      action: "organization.merged",
+      target: { type: "organization", id: otherId, label: other.name },
+      before: { deletedAt: null },
+      after: { deletedAt: at },
+      details: { kept: false, survivorOrganizationId: survivorId, survivorName: survivor.name, reviewItemId: itemId },
+    },
+  ]);
   // The other organization's other open pair items: it no longer exists outside Trash. The survivor is
   // compared again below, so a pair that still holds is raised for the survivor instead.
   await tx

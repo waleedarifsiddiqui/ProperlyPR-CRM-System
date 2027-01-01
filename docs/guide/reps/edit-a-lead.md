@@ -26,5 +26,5 @@ Keep the lead's phone, email and contact right, so the CRM can call and email th
 - "Phone must be a 10-digit US number." The CRM only takes US numbers, like (609) 555-0100. Check the digits.
 - You can't press **Edit details**? The lead belongs to another rep. Only they or an admin can change it.
 - You want to give the lead to someone else? Only admins and reps with permission to assign can. Ask an admin.
-- The **Source** is wrong? Ask an admin to correct it. **CSV import** without a file name means an admin imported it: only admins and the person who imported a file see its name.
+- The **Source** is wrong? Ask an admin to correct it. **CSV import**, **N8N** or **Campaign import** without a name means someone else imported it: only admins and the person who imported a file see its name.
 - Outreach got paused after you changed the phone? See [Sort out a Review item](sort-out-review.md).

@@ -165,7 +165,10 @@ export type TimelineKind =
   | "comment"
   // Unit 3.6: a person added a file to the lead or removed one; the note is the file's display name.
   | "file_added"
-  | "file_removed";
+  | "file_removed"
+  // Unit 6.1: a workflow rule acted on the lead (notified someone, created a task, added or removed a tag); by
+  // "Workflow rules", the note names the rule and the action ("Rule “Hot leads” added tag Hot").
+  | "workflow_rule";
 
 /**
  * Where a timeline entry came from. `instantly` (unit 2.7): Instantly.ai's

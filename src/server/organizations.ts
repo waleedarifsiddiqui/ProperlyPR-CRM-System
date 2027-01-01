@@ -18,6 +18,7 @@ import {
 import type { CreateOrganizationBrowserResult, CreateOrganizationResult, DuplicateMatch, DuplicateReason } from "@/lib/record-sections";
 import type { LeadStatus } from "@/lib/status-values";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { audit, auditDiff } from "./audit";
 import { assertCallCanBeSortedOut, attachCallToNewLeadInTx, publishAttachedCall } from "./call-review";
 import { promotedEmailNote } from "@/lib/promote-email";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
@@ -40,6 +41,7 @@ import { queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import { missingPhoneReview, sharedPhoneReview, type ReviewPlan } from "./record-checks";
 import { reviewItemsForOrganization } from "./review";
 import { canRestoreOrganization } from "./trash";
+import { webhookLeadsCreatedInTx } from "./webhooks";
 
 /**
  * Organizations as such (one row per organization, whatever number of leads
@@ -354,6 +356,18 @@ async function editOrganizationInTx(
       .update(organizations)
       .set({ ...(orgSet as Partial<typeof organizations.$inferInsert>), updatedAt: new Date() })
       .where(eq(organizations.id, organizationId));
+    // Unit 6.3: the organization's own fields that changed (the lead's go with its change below).
+    const changes = auditDiff(org as unknown as Record<string, unknown>, orgSet);
+    if (changes) {
+      await audit(tx, {
+        actor: user,
+        action: "organization.edited",
+        target: { type: "organization", id: organizationId, label: typeof orgSet.name === "string" ? orgSet.name : org.name },
+        before: changes.before,
+        after: changes.after,
+        details: lead ? { leadId: lead.id } : null,
+      });
+    }
   }
   if (!lead) {
     // Unit 3.4a (duplicates.md 1): every hand save is compared with the other organizations.
@@ -774,18 +788,19 @@ export async function createOrganization(
       .insert(organizations)
       .values({ ...(org as Partial<typeof organizations.$inferInsert>), name, assignedRepId: repId })
       .returning({ id: organizations.id });
+    // Unit 4.3b (done rules lead-source.md 1 and 2): added by hand ("from call" when made from a call on
+    // Review, either way), or a referral with who referred it; set by the person adding it.
+    const newSource = leadSourceColumns(
+      howCame.source,
+      howCame.source === "referral" ? howCame.detail : fromCallId ? FROM_CALL_DETAIL : null,
+      user.id,
+    );
     const [newLead] = await insertLeads(tx, {
       ...(lead as Partial<typeof leads.$inferInsert>),
       organizationId: row.id,
       status: "new",
       assignedRepId: repId,
-      // Unit 4.3b (done rules lead-source.md 1 and 2): added by hand ("from call" when made from a call on
-      // Review, either way), or a referral with who referred it; set by the person adding it.
-      ...leadSourceColumns(
-        howCame.source,
-        howCame.source === "referral" ? howCame.detail : fromCallId ? FROM_CALL_DETAIL : null,
-        user.id,
-      ),
+      ...newSource,
     }).returning({ id: leads.id });
     const [history] = await tx
       .insert(leadStatusHistory)
@@ -803,6 +818,23 @@ export async function createOrganization(
         ...(fromCallId ? { createdAt: sql<Date>`now() - interval '1 millisecond'` } : {}),
       })
       .returning();
+    // Unit 6.3 (done rule platform.md 7): the organization and its lead, as added (no "before").
+    await audit(tx, [
+      {
+        actor: user,
+        action: "organization.created",
+        target: { type: "organization", id: row.id, label: name },
+        after: { ...org, name, assignedRepId: repId },
+        details: fromCallId ? { fromCallId, leadId: newLead.id } : { leadId: newLead.id },
+      },
+      {
+        actor: user,
+        action: "lead.created",
+        target: { type: "lead", id: newLead.id, label: name },
+        after: { ...lead, status: "new", assignedRepId: repId, ...newSource },
+        details: { organizationId: row.id, timelineEntryId: history.id },
+      },
+    ]);
     // Unit 3.2a (done rule notifications.md 1(a)): added for someone else, they are told.
     const notified = await notifyLeadsAssignedInTx(tx, [{ leadId: newLead.id, repId, previousRepId: null }], user.id);
     // The import's checks; the items say it was added by hand, by whom and when.
@@ -839,6 +871,8 @@ export async function createOrganization(
     const byRules = repId === null ? await assignNewLeadsByRulesInTx(tx, [newLead.id], user) : null;
     if (byRules) notified.push(...byRules.notified);
     const ruleRep = byRules?.assigned[0] ?? null;
+    // Unit 6.2 (done rule platform.md 6): last, so the payload has the rep the rules gave it.
+    await webhookLeadsCreatedInTx(tx, [newLead.id]);
     return {
       organizationId: row.id,
       leadId: newLead.id,

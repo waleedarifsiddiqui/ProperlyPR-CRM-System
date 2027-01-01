@@ -8,7 +8,7 @@ import { leads } from "./schema";
  * row type makes `source` required, and ESLint refuses `.insert(leads)`
  * anywhere else in src/ (eslint.config.mjs). The column's default
  * ('unknown') only placed the rows that existed when it was added
- * (migration `0060_lead_source`, with its backfill).
+ * (migration `0064_lead_source`, with its backfill).
  *
  * Callers and what they pass (src/lib/lead-source.ts lists the values): the
  * CSV import and N8N (src/server/imports.ts, `writePlan`), the Sales Dialer

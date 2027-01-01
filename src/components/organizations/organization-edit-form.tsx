@@ -297,7 +297,8 @@ function SourceFieldset({
               <select
                 id={`${id}-kind`}
                 value={value.source}
-                onChange={(e) => onChange({ ...value, source: e.target.value })}
+                // A new kind of source starts with an empty detail, so an old file name can't stay attached to it.
+                onChange={(e) => onChange({ source: e.target.value, detail: e.target.value === value.source ? value.detail : "" })}
                 className={control}
               >
                 {LEAD_SOURCES.map((s) => (

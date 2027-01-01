@@ -10,6 +10,7 @@ import {
   stubClaimsFor,
   type GoogleClaims,
 } from "./sign-in-policy";
+import { audit } from "./audit";
 import { publishUsersChanged } from "./events";
 import { countPendingUsers, findOrCreateUserFromGoogle, findUserByAnyEmail } from "./users";
 
@@ -117,11 +118,58 @@ export function buildAuthConfig({
         }
 
         const db = await getDb();
-        const result = await findOrCreateUserFromGoogle(db, claims, {
-          initialAdminEmails: parseAdminEmails(env.INITIAL_ADMIN_EMAILS),
+        const provider = account.provider === "google" ? "google" : "test";
+        // Unit 6.3 (done rule platform.md 7, "sign-ins"): every attempt that reaches the check is a row,
+        // written in the same transaction as the user row it creates or updates.
+        const { result, refusal } = await db.transaction(async (tx) => {
+          const result = await findOrCreateUserFromGoogle(tx, claims, {
+            initialAdminEmails: parseAdminEmails(env.INITIAL_ADMIN_EMAILS),
+          });
+          if (!result.ok) {
+            const attempted = typeof claims.email === "string" ? claims.email.trim().toLowerCase().slice(0, 320) : "";
+            await audit(tx, {
+              actor: { system: "sign_in", label: attempted || null },
+              action: "sign_in_refused",
+              target: { type: "session", label: attempted || "unknown account" },
+              details: { reason: result.reason, provider },
+              source: "sign_in",
+            });
+            return { result, refusal: REFUSED };
+          }
+          const label = result.user.name?.trim() ? `${result.user.name.trim()} (${result.user.email})` : result.user.email;
+          if (result.user.status === "disabled") {
+            await audit(tx, {
+              actor: result.user,
+              action: "sign_in_refused",
+              target: { type: "user", id: result.user.id, label },
+              details: { reason: "disabled", provider },
+              source: "sign_in",
+            });
+            return { result, refusal: DISABLED };
+          }
+          await audit(tx, [
+            ...(result.created
+              ? [
+                  {
+                    actor: result.user,
+                    action: "user.signed_up" as const,
+                    target: { type: "user" as const, id: result.user.id, label },
+                    after: { email: result.user.email, role: result.user.role, status: result.user.status },
+                    source: "sign_in" as const,
+                  },
+                ]
+              : []),
+            {
+              actor: result.user,
+              action: "sign_in",
+              target: { type: "user", id: result.user.id, label },
+              details: { provider, status: result.user.status, role: result.user.role },
+              source: "sign_in",
+            },
+          ]);
+          return { result, refusal: null };
         });
-        if (!result.ok) return REFUSED;
-        if (result.user.status === "disabled") return DISABLED;
+        if (refusal || !result.ok) return refusal ?? REFUSED;
         if (result.created && result.user.status === "pending") {
           // A new sign-up: admins' "waiting for approval" badges go up live.
           publishUsersChanged({ pendingCount: await countPendingUsers(db), subjectId: result.user.id });

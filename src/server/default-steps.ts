@@ -12,6 +12,7 @@ import { CRM_ACTOR_LABEL } from "@/lib/outreach-removals";
 import { statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { describeTaskForTimeline } from "@/lib/tasks";
+import { auditTaskInTx } from "./audit-lead";
 import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
 
@@ -98,6 +99,12 @@ async function completeSteps(run: DefaultStepRun, lead: LeadRow, steps: TaskRow[
       .where(eq(tasks.id, step.id));
     if (step.ownerId) run.ownerIds.add(step.ownerId);
     await writeRow(run, lead, "task_completed", `${describeTaskForTimeline(step)}\nCompleted by: ${why}.`);
+    // Unit 6.3: the CRM completed the default step (the person's outcome is the lead's own row).
+    await auditTaskInTx(run.tx, { system: "follow_up" }, "task.completed", lead, step, {
+      before: { status: "open" },
+      after: { status: "done", completedAt: run.now },
+      details: { defaultStep: step.defaultStep, why },
+    });
   }
 }
 
@@ -106,7 +113,7 @@ async function createStep(run: DefaultStepRun, lead: LeadRow, kind: DefaultStepK
   const def = DEFAULT_STEPS[kind];
   const ownerId = lead.assignedRepId ?? fallbackOwnerId;
   const dueAt = defaultStepDueAt(kind, at, run.times, run.now);
-  await run.tx.insert(tasks).values({
+  const [created] = await run.tx.insert(tasks).values({
     leadId: lead.id,
     organizationId: lead.organizationId,
     ownerId,
@@ -120,8 +127,11 @@ async function createStep(run: DefaultStepRun, lead: LeadRow, kind: DefaultStepK
     dueAt,
     status: "open",
     defaultStep: kind,
-  });
+  }).returning({ id: tasks.id });
   if (ownerId) run.ownerIds.add(ownerId);
+  await auditTaskInTx(run.tx, { system: "follow_up" }, "task.created", lead, { id: created.id, title: def.title }, {
+    after: { type: def.taskType, title: def.title, dueAt, ownerId, defaultStep: kind },
+  });
   const [owner] = ownerId
     ? await run.tx.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, ownerId)).limit(1)
     : [];
@@ -173,6 +183,10 @@ export async function cancelDefaultStepsForTrashInTx(run: DefaultStepRun, lead: 
       .set({ status: "cancelled", cancelledAt: run.now, cancelReason: CANCEL_REASON_TRASHED, updatedAt: run.now })
       .where(eq(tasks.id, step.id));
     if (step.ownerId) run.ownerIds.add(step.ownerId);
+    await auditTaskInTx(run.tx, { system: "follow_up" }, "task.cancelled", lead, step, {
+      before: { status: "open" },
+      after: { status: "cancelled", cancelReason: CANCEL_REASON_TRASHED },
+    });
   }
   await writeRow(
     run,
@@ -192,6 +206,11 @@ export async function moveDefaultStepsToRepInTx(run: DefaultStepRun, lead: LeadR
       .update(tasks)
       .set({ ownerId: lead.assignedRepId, assignedById: actorUserId, assignedAt: sql<Date>`now()`, updatedAt: run.now })
       .where(eq(tasks.id, step.id));
+    await auditTaskInTx(run.tx, { system: "follow_up" }, "task.edited", lead, step, {
+      before: { ownerId: step.ownerId },
+      after: { ownerId: lead.assignedRepId },
+      details: { why: "the lead has a new rep" },
+    });
     if (step.ownerId) run.ownerIds.add(step.ownerId);
     run.ownerIds.add(lead.assignedRepId);
   }
