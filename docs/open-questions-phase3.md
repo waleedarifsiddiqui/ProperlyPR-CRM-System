@@ -559,6 +559,20 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 878. 4.3b: should 4.2's Overview show the pipeline by source, or carry a source filter into its links? Not built.
 879. 4.3b merge: a 6.1 rule condition on source is out of scope; do you want one?
 880. 4.3b merge: 0067's leads_source_check CHECK now runs before the backfill UPDATEs (drizzle-kit's order); the backfills only write allowed values and both migrate runs passed. Acceptable?
+880. 4.6: coaching is visible to the call's agent and admins only. Should the lead's assigned rep also see coaching on calls another rep made to their lead?
+881. 4.6: JustCall's own aiSummary/aiScore ("AI notes from JustCall") stay separate, so a call shows two summaries. Hide one?
+882. 4.6: only calls whose transcript arrived within 7 days of the job seeing them are scored, so the release doesn't send old calls to Anthropic. Back-fill older transcripts, and how far back?
+883. 4.6: no re-scoring: a newer JustCall report for the same call isn't re-scored, there's no "score again", and a call that failed three times stays failed. Wanted?
+884. 4.6: the talk share relies on Claude naming which transcript speaker is the rep. Acceptable, or should the CRM use a rule (the first speaker on outgoing calls)?
+885. 4.6: the timeline line appears only for calls started from the CRM (the only calls with a "Call started" row); other calls show coaching in the Calls panel and list only. Enough?
+886. 4.6: besides phone numbers and emails, the lead's contact names and organization name are redacted before sending (stricter than the AI drafts). Keep?
+887. 4.6: Sales Analytics' Coaching group counts scored calls made or taken, incoming included; the Calls group counts outgoing only. Align?
+888. 4.6 merge: `call_scores.sent` holds only bookkeeping about what was sent (not the transcript) and stays in the zip and Sheet exports. Confirm.
+889. 4.6 merge: rule 1's "talk/listen ratio" is computed by the CRM from timings (or words) once Claude names the rep's speaker. Acceptable reading of the rule?
+890. 4.6 merge: scoring writes no audit row, under the AI-cache exception used for drafts. Confirm the exception covers call scores.
+891. 4.6 merge: not yet checked against the real Anthropic API: that the structured-output schema is accepted live and that max_tokens 4000 is enough on long calls. Worth one call on staging.
+892. 4.6 merge: scoring runs on calls to do-not-call leads too (it contacts nobody). Should DNC leads' transcripts stay out of Anthropic altogether?
+893. 4.6 merge (3.10's area): the Calls CSV's "number is a do-not-call lead" check compares only leads.phone, not the other contacts' phones; several-contacts rule 6 says DNC covers every contact. Fix in a follow-up?
 
 ## C. Real-world checks (staging or production)
 
