@@ -7,6 +7,7 @@ import {
   type CallOutcomeCheck,
   type LoggedOutcome,
 } from "@/lib/call-outcome";
+import { parseInboundSince } from "@/lib/inbound-call";
 import { dispositionRule } from "@/lib/justcall-dispositions";
 import { isUuid } from "@/lib/lead-query";
 import { requireUser } from "@/server/auth";
@@ -75,8 +76,21 @@ export async function loadLoggedOutcomes(db: Database, leadId: string, since: Da
  *  - else an outcome a person logged on the lead after that "Call started" row
  *    (another screen got there first);
  *  - else null: the prompt stays open.
+ *
+ * Unit 3.9 (docs/done/inbound-calls.md rule 5): an answered incoming call
+ * taken in the dock has no "Call started" row, so the caller card passes
+ * `inboundSince`, the server's clock when it looked the caller up while the
+ * call rang (`parseInboundSince`: at most 12 hours old, else ignored). Then
+ * that instant stands in for the "Call started" row above, and the fallback
+ * call is the lead's newest **answered incoming** call (direction
+ * `incoming`, not missed) instead of its newest outgoing one; everything else
+ * is as above. Without `inboundSince` nothing changes.
  */
-export async function getCallOutcome(leadId: string, callSid: string | null): Promise<CallOutcomeCheck> {
+export async function getCallOutcome(
+  leadId: string,
+  callSid: string | null,
+  inboundSince: string | null = null,
+): Promise<CallOutcomeCheck> {
   const user = await requireUser();
   if (typeof leadId !== "string" || !isUuid(leadId)) throw new NotFoundError();
   const db = await getDb();
@@ -97,13 +111,17 @@ export async function getCallOutcome(leadId: string, callSid: string | null): Pr
     canEdit: canEditLead(user, summary.assignedRepId),
   };
 
-  // When this person last started a call to the lead from the CRM (src/server/click-to-call.ts).
-  const [started] = await db
-    .select({ at: leadStatusHistory.createdAt })
-    .from(leadStatusHistory)
-    .where(and(eq(leadStatusHistory.leadId, leadId), eq(leadStatusHistory.kind, "justcall_call"), eq(leadStatusHistory.changedById, user.id)))
-    .orderBy(desc(leadStatusHistory.createdAt))
-    .limit(1);
+  // When this person last started a call to the lead from the CRM (src/server/click-to-call.ts);
+  // unit 3.9: for an incoming call, when the caller card looked the number up.
+  const inbound = parseInboundSince(inboundSince);
+  const [started] = inbound
+    ? [{ at: inbound }]
+    : await db
+        .select({ at: leadStatusHistory.createdAt })
+        .from(leadStatusHistory)
+        .where(and(eq(leadStatusHistory.leadId, leadId), eq(leadStatusHistory.kind, "justcall_call"), eq(leadStatusHistory.changedById, user.id)))
+        .orderBy(desc(leadStatusHistory.createdAt))
+        .limit(1);
   const startedAt = started?.at ?? null;
 
   const sid = typeof callSid === "string" && callSid.trim() && callSid.length <= CALL_SID_MAX ? callSid.trim() : null;
@@ -118,7 +136,9 @@ export async function getCallOutcome(leadId: string, callSid: string | null): Pr
       .where(
         and(
           eq(calls.leadId, leadId),
-          or(eq(calls.direction, "outgoing"), isNull(calls.direction)),
+          inbound
+            ? and(eq(calls.direction, "incoming"), eq(calls.missed, false))
+            : or(eq(calls.direction, "outgoing"), isNull(calls.direction)),
           gt(sql`coalesce(${calls.startedAt}, ${calls.createdAt})`, new Date(startedAt.getTime() - CALL_MATCH_SLACK_MS)),
           // First heard of (JustCall's webhook, this server's clock) after the Call click (same clock):
           // the previous call, redialled within the slack, is not this call.

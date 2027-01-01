@@ -143,6 +143,13 @@ export interface CallPrompt {
   /** When the dialer reported the call ringing (this browser's clock). */
   ringingAt: number;
   result: string | null;
+  /**
+   * Unit 3.9: an answered incoming call's outcome, offered from the caller
+   * card (src/components/dock/inbound-call-card.tsx): the server's clock when
+   * the card looked the caller up, sent as `since` to the outcome check
+   * (src/server/call-outcome.ts). Absent for a call made from the CRM.
+   */
+  inboundSince?: string;
 }
 
 export interface DockState {
@@ -179,7 +186,9 @@ export type DockAction =
   // Unit 3.25: the outcome prompt. `prompt-resolved`: JustCall's disposition (or another screen) logged
   // the outcome first, so the buttons close and `result` shows; `prompt-closed`: answered, skipped or dismissed.
   | { type: "prompt-resolved"; callSid: string; leadId: string; result: string }
-  | { type: "prompt-closed"; callSid: string; leadId: string };
+  | { type: "prompt-closed"; callSid: string; leadId: string }
+  // Unit 3.9: the caller card offers the outcome prompt for an answered incoming call that ended, on its lead.
+  | { type: "inbound-prompt"; callSid: string; leadId: string; label: string; since: string };
 
 /** The last ten digits of a number, however it is written ("+1 (609) 520-0900" → "6095200900"). */
 export function tenDigits(value: string): string {
@@ -279,6 +288,15 @@ export function dockReducer(state: DockState, action: DockAction): DockState {
         : state;
     case "prompt-closed":
       return isPrompt(state.prompt, action) ? { ...state, prompt: null } : state;
+    case "inbound-prompt": {
+      const call = state.call;
+      if (!call || call.direction !== "inbound" || call.phase !== "ended" || call.answeredAt === null || call.callSid !== action.callSid) {
+        return state;
+      }
+      if (isPrompt(state.prompt, action)) return state;
+      const { leadId, label, since } = action;
+      return { ...state, prompt: { leadId, label, callSid: call.callSid, ringingAt: call.ringingAt, result: null, inboundSince: since } };
+    }
   }
 }
 

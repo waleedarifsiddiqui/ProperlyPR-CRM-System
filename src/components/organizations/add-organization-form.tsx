@@ -39,6 +39,7 @@ export function AddOrganizationForm({
   canAssign,
   team,
   fromCall = null,
+  phone: initialPhone = null,
 }: {
   userId: string;
   canAssign: boolean;
@@ -49,6 +50,8 @@ export function AddOrganizationForm({
    * call to the new lead (the server checks the person may sort it out).
    */
   fromCall?: { reason: "unmatched_call" | "multi_match_call"; call: CallReviewView } | null;
+  /** Unit 3.9: ten digits to fill the phone in with (the dock's caller card, "Create lead from this call"). */
+  phone?: string | null;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -56,7 +59,7 @@ export function AddOrganizationForm({
   const formId = useId();
   const [values, setValues] = useState<OrganizationFormValues>(() => {
     const empty = emptyOrganizationForm();
-    const phone = fromCall?.call.phone;
+    const phone = fromCall?.call.phone ?? initialPhone;
     return phone && /^\d{10}$/.test(phone) ? { ...empty, phone: formatPhone(phone) } : empty;
   });
   // Unassigned by default (user decision 2026-12-19, unit 2.3c).

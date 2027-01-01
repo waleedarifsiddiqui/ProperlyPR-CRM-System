@@ -33,6 +33,10 @@ import { useCallChanges, useLeadChanges } from "@/components/workspace/live";
  * Rule 3: Skip closes it and logs nothing (the call stays on the lead's Calls
  * panel with "No outcome" and "Log outcome"); the next call closes it too
  * (the dock's reducer).
+ *
+ * Unit 3.9: also offered from the caller card for an answered incoming call
+ * once it has ended (`prompt.inboundSince`, sent as `since`, so the server
+ * reads the call as an incoming one; src/server/call-outcome.ts).
  */
 type Load = { state: "loading" } | { state: "ready"; check: CallOutcomeCheck } | { state: "gone" } | { state: "error" };
 
@@ -59,11 +63,15 @@ export function CallOutcomePrompt({
     resolvedRef.current = onResolved;
   });
 
-  const { leadId, callSid } = prompt;
+  const { leadId, callSid, inboundSince } = prompt;
 
   useEffect(() => {
     let current = true;
-    const query = callSid ? `?sid=${encodeURIComponent(callSid)}` : "";
+    // Unit 3.9: an answered incoming call's prompt (from the caller card) also sends its anchor.
+    const params = new URLSearchParams();
+    if (callSid) params.set("sid", callSid);
+    if (inboundSince) params.set("since", inboundSince);
+    const query = params.size ? `?${params}` : "";
     fetch(`/api/leads/${encodeURIComponent(leadId)}/call-outcome${query}`, { cache: "no-store" })
       .then(async (response) => {
         if (response.status === 404) return { state: "gone" } as const;
@@ -87,7 +95,7 @@ export function CallOutcomePrompt({
     return () => {
       current = false;
     };
-  }, [leadId, callSid, reload]);
+  }, [leadId, callSid, inboundSince, reload]);
 
   useEffect(() => {
     const timer = setInterval(() => setReload((n) => n + 1), CALL_PROMPT_RECHECK_MS);

@@ -316,6 +316,13 @@
       "when": 1798762064850,
       "tag": "0044_company_calendar",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1798772298102,
+      "tag": "0045_inbound_call_picks",
+      "breakpoints": true
     }
   ]
 }
