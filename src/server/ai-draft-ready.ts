@@ -1,5 +1,5 @@
-import { sql, type SQL } from "drizzle-orm";
-import { aiEmailDrafts, tasks } from "@/db/schema";
+import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { aiEmailDrafts } from "@/db/schema";
 
 /**
  * Unit 3.26 (done rule sales-small-fixes.md 6, "AI draft readiness is visible
@@ -16,25 +16,32 @@ import { aiEmailDrafts, tasks } from "@/db/schema";
  * the other four emails' drafts (`call_id` null) count when any generation is
  * ready, since the newest ready one is shown even while a newer one is made.
  *
- * Reads the outer query's `tasks` table as it is (not an alias), as every
- * caller selects from it. Uses the `ai_email_drafts_task_idx` index.
+ * By default it reads the outer query's `tasks` table as it is (not an
+ * alias); a query built on another source of the task (Run 2's
+ * `obligationTask` subquery, Emails due) passes its task id and lead id.
+ * Uses the `ai_email_drafts_task_idx` index.
  */
 
-export function aiDraftReadySql(): SQL<boolean> {
+/** `"tasks"."id"` and `"tasks"."lead_id"`, always qualified: Drizzle leaves a single-table select's columns unqualified, which inside the subquery below would name the drafts' own columns. */
+const TASK_ID = sql`"tasks"."id"`;
+const TASK_LEAD_ID = sql`"tasks"."lead_id"`;
+
+export function aiDraftReadySql(taskId: SQLWrapper = TASK_ID, leadId: SQLWrapper = TASK_LEAD_ID): SQL<boolean> {
+  // The drafts table under its own aliases, so nothing here depends on how the outer query names its columns.
   return sql<boolean>`exists (
-    select 1 from ${aiEmailDrafts}
-    where ${aiEmailDrafts.taskId} = ${tasks.id}
-      and ${aiEmailDrafts.leadId} = ${tasks.leadId}
-      and ${aiEmailDrafts.status} = 'ready'
-      and coalesce(${aiEmailDrafts.subject}, '') <> ''
-      and coalesce(${aiEmailDrafts.body}, '') <> ''
-      and ${aiEmailDrafts.signedAsId} is null
+    select 1 from ${aiEmailDrafts} as ready_draft
+    where ready_draft.task_id = ${taskId}
+      and ready_draft.lead_id = ${leadId}
+      and ready_draft.status = 'ready'
+      and coalesce(ready_draft.subject, '') <> ''
+      and coalesce(ready_draft.body, '') <> ''
+      and ready_draft.signed_as_id is null
       and (
-        ${aiEmailDrafts.callId} is null
-        or ${aiEmailDrafts.id} = (
+        ready_draft.call_id is null
+        or ready_draft.id = (
           select latest_call_draft.id from ${aiEmailDrafts} as latest_call_draft
-          where latest_call_draft.task_id = ${tasks.id}
-            and latest_call_draft.lead_id = ${tasks.leadId}
+          where latest_call_draft.task_id = ${taskId}
+            and latest_call_draft.lead_id = ${leadId}
             and latest_call_draft.call_id is not null
           order by latest_call_draft.updated_at desc
           limit 1

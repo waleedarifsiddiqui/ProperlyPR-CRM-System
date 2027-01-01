@@ -20,6 +20,7 @@ import {
 import { overdueFor } from "@/lib/task-summary";
 import { CallButton } from "@/components/leads/click-to-call";
 import { FilterMenu } from "@/components/leads/filter-bar";
+import { StateTag } from "@/components/leads/obligation-parts";
 import { OverdueChip } from "@/components/leads/lead-tasks";
 import { DoNotCallMark } from "@/components/leads/status";
 import { EasternDueTime, useLeadZone } from "@/components/time/two-zone";
@@ -191,6 +192,8 @@ function NurtureLeadRow({ row, now, hydrated }: { row: NurtureRow; now: Date; hy
                 />
               </span>
             </span>
+          ) : lead.state ? (
+            <StateTag state={lead.state} className="ml-2 align-middle" />
           ) : null}
         </p>
         {/* Run 4, R10: the row opens the lead in the slide-over only; no "Full record" link. */}

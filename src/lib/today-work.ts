@@ -1,5 +1,5 @@
 import type { LeadSummary } from "./lead-types";
-import { easternDate, formatEasternTime, formatShortDate } from "./time";
+import { describeDueAt, type ObligationBlocker } from "./obligation";
 
 /**
  * Run 4, R09 (done rules second-walkthrough-runs.md R09, today-sections.md 2):
@@ -12,8 +12,8 @@ import { easternDate, formatEasternTime, formatShortDate } from "./time";
  * this file sorts them into sections, so the page, the sidebar's overdue
  * count and the unit tests agree. Pure and safe in the browser.
  *
- * Run 2 will grow `todayWork` into the shared obligation function (the "one
- * source for what is next" rule); these sections are its first reader.
+ * Run 2: each row is now the lead's current obligation (src/server/obligation.ts,
+ * the "one source for what is next" rule), the same one every list shows.
  */
 
 export const TODAY_SECTIONS = ["missed", "upcoming", "emails", "calls", "first_calls"] as const;
@@ -39,6 +39,15 @@ export interface TodayWorkItem {
   owed: string;
   /** When it is due (ISO instant); null for a first call, which has no due time. */
   dueAt: string | null;
+  /**
+   * Run 2 (R02): the meeting this row's deadline is for (an invite due today
+   * for a meeting tomorrow), shown apart from the deadline; null otherwise.
+   */
+  appointmentAt: string | null;
+  /** Run 2: the deadline is a meeting invitation's ("Invite due"), not an appointment. */
+  invite: boolean;
+  /** Run 2 (R01): the email can't be sent yet (no working email, or do not email); the row offers the repair. */
+  blocker: ObligationBlocker | null;
   /** A step of a follow-up track (the row is marked "Follow-up"). */
   followUp: boolean;
   /**
@@ -75,6 +84,8 @@ export interface TodayWork {
   counts: Record<TodaySection, number>;
   /** Everything past its time: missed agreed times, and emails and calls past due (today-sections.md 2). */
   overdue: number;
+  /** Run 2 (R02-C): the agreed times in the header, callbacks and meetings counted apart. */
+  agreed: { callbacks: number; meetings: number };
 }
 
 /** First calls listed at most (the heading counts them all). */
@@ -112,7 +123,7 @@ export function arrangeTodayWork(
   items: readonly TodayWorkItem[],
   now: Date,
   { firstCallsTotal }: { firstCallsTotal?: number } = {},
-): Pick<TodayWork, "sections" | "counts" | "overdue"> {
+): Pick<TodayWork, "sections" | "counts" | "overdue" | "agreed"> {
   const sections: Record<TodaySection, TodayWorkRow[]> = { missed: [], upcoming: [], emails: [], calls: [], first_calls: [] };
   const seen = new Set<string>();
   for (const item of items) {
@@ -132,7 +143,13 @@ export function arrangeTodayWork(
     first_calls: Math.max(firstCallsTotal ?? 0, sections.first_calls.length),
   };
   const overdue = sections.missed.length + sections.emails.filter((r) => r.overdue).length + sections.calls.filter((r) => r.overdue).length;
-  return { sections, counts, overdue };
+  // R02-C: a meeting is never counted as a call; each agreed time counts once.
+  const agreedRows = [...sections.missed, ...sections.upcoming];
+  const agreed = {
+    callbacks: agreedRows.filter((r) => r.kind === "callback").length,
+    meetings: agreedRows.filter((r) => r.kind === "meeting").length,
+  };
+  return { sections, counts, overdue, agreed };
 }
 
 /** The rows in the order the page shows them (section by section), for focus and Previous / Next. */
@@ -141,18 +158,8 @@ export function todayRowsInOrder(work: Pick<TodayWork, "sections">): TodayWorkRo
 }
 
 /**
- * When a row is due, in Eastern: "2:30 PM ET" today, "Dec 30, 2:30 PM ET"
- * on another day; and how late it is ("58 min late", "2 h late", "3 days late").
+ * When a row is due, in Eastern, and how late it is: the shared rule's words
+ * (`describeDueAt`, src/lib/obligation.ts), so Today, the lists and the panel
+ * say "2:31 PM ET · 58 minutes late" the same way (R02-A).
  */
-export function describeTodayDue(dueAt: string, now: Date): { at: string; late: string | null } {
-  const due = new Date(dueAt);
-  const sameDay = easternDate(due) === easternDate(now);
-  const at = `${sameDay ? "" : `${formatShortDate(easternDate(due))}, `}${formatEasternTime(due)} ET`;
-  const minutes = Math.floor((now.getTime() - due.getTime()) / 60_000);
-  if (due.getTime() >= now.getTime()) return { at, late: null };
-  if (minutes < 60) return { at, late: `${Math.max(1, minutes)} min late` };
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return { at, late: `${hours} h late` };
-  const days = Math.floor(hours / 24);
-  return { at, late: `${days} ${days === 1 ? "day" : "days"} late` };
-}
+export const describeTodayDue = describeDueAt;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, useTransition } from "react";
+import { useEffect, useId, useState, useTransition } from "react";
 import { updateOrganizationAction } from "@/app/actions/organizations";
 import type { LeadDetail } from "@/lib/lead-types";
 import {
@@ -56,10 +56,13 @@ export function OrganizationEditForm({
   organization,
   lead,
   onDone,
+  focusField,
 }: {
   organization: OrganizationDetails;
   lead: LeadDetail | null;
   onDone: () => void;
+  /** Run 2 (R01): the field to put the cursor in when the form opens (Add email opens it on the working email). */
+  focusField?: OrganizationField;
 }) {
   const [initial] = useState(() => organizationFormValues(organization, lead));
   const [values, setValues] = useState<OrganizationFormValues>(initial);
@@ -68,6 +71,13 @@ export function OrganizationEditForm({
   const toast = useToast();
   const local = useLocalChanges();
   const formId = useId();
+
+  useEffect(() => {
+    if (!focusField) return;
+    const input = document.getElementById(`${formId}-${focusField}`);
+    input?.focus();
+    input?.scrollIntoView({ block: "center" });
+  }, [focusField, formId]);
 
   const set = (field: OrganizationField, value: string) => setValues((v) => ({ ...v, [field]: value }));
 
