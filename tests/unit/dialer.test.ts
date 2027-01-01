@@ -64,7 +64,8 @@ describe("the dock's state", () => {
     const out = run({ type: "frame-loaded" }, { type: "logged-out" });
     expect(out.availability).toBe("signed-out");
     expect(isDockUsable(out)).toBe(false);
-    expect(dockStatusLine(out, T0)).toBe("Sign in to JustCall below to call from here. Until then, Call opens JustCall in its own window.");
+    // Unit 3.33 (in-app-dialer.md rule 3): the reason in the user's words; no window is offered.
+    expect(dockStatusLine(out, T0)).toBe("Sign in to JustCall below.");
     expect(dockPillLabel(out, T0)).toBe("Sign in to JustCall");
     // Signing in inside the frame makes it usable.
     expect(dockReducer(out, { type: "logged-in", account: null }).availability).toBe("ready");
@@ -79,11 +80,10 @@ describe("the dock's state", () => {
       expect(failed).toMatchObject({ availability: "unavailable", reason });
       expect(isDockUsable(failed)).toBe(false);
     }
-    expect(dockStatusLine(run({ type: "unavailable", reason: "timeout" }), T0)).toBe(
-      "JustCall's dialer couldn't load here. Call opens JustCall in its own window.",
-    );
+    // Unit 3.33 (in-app-dialer.md rule 3): "JustCall didn't load; reload the page", with no window offered.
+    expect(dockStatusLine(run({ type: "unavailable", reason: "timeout" }), T0)).toBe("JustCall didn't load; reload the page.");
     expect(dockStatusLine(run({ type: "frame-loaded" }, { type: "unavailable", reason: "no-answer" }), T0)).toBe(
-      "JustCall's dialer isn't answering here. Call opens JustCall in its own window.",
+      "JustCall didn't load; reload the page.",
     );
     expect(run(...ready, { type: "unavailable", reason: "timeout" }).availability).toBe("ready");
     expect(run({ type: "frame-loaded" }, { type: "logged-out" }, { type: "unavailable", reason: "no-answer" }).availability).toBe("signed-out");
@@ -346,19 +346,24 @@ describe("the dock dials only what the server approved (done rules 2 and 5)", ()
   it("Call hands the dock the number from the server's answer, and only after the server agreed", () => {
     const button = read("src/components/leads/click-to-call.tsx");
     const refusedAt = button.indexOf("if (!result.ok)");
-    const numberAt = button.indexOf("const { appUrl, webDialerUrl, number } = result.data;");
-    const dialAt = button.indexOf("dock?.dial({ leadId: lead.id, label: lead.organizationName, number })");
+    const numberAt = button.indexOf("const { appUrl, webDialerUrl, number, phoneDisplay } = result.data;");
+    // Unit 3.33 (in-app-dialer.md rules 1-3): the phone button hands the dock the server's number through
+    // callFromButton, which dials now or keeps it waiting in the open dock; never a window.
+    const dialAt = button.indexOf("dock.callFromButton({ leadId: lead.id, label: lead.organizationName, number, phoneDisplay, webDialerUrl })");
     expect(refusedAt).toBeGreaterThan(0);
     expect(numberAt).toBeGreaterThan(refusedAt);
     expect(dialAt).toBeGreaterThan(numberAt);
     // One place dials, and it never builds a number itself.
-    expect(button.match(/\.dial\(/g)).toHaveLength(1);
+    expect(button.match(/\.callFromButton\(/g)).toHaveLength(1);
+    expect(button).not.toMatch(/\.dial\(/);
     expect(button).not.toMatch(/lead\.phone\s*[,)}]|`\+1\$\{|justCallDialTargets|app\.justcall\.io|justcall:\/\//);
   });
 
   it("the dock checks the number's shape and its own readiness before dialling", () => {
     const dock = read("src/components/dialer/dialer-dock.tsx");
-    expect(dock).toMatch(/if \(!client \|\| !isDockUsable\(stateRef\.current\) \|\| !isDialableNumber\(number\)\) return false;/);
+    expect(dock).toMatch(/if \(!client \|\| !isDockUsable\(stateRef\.current\) \|\| !isDialableNumber\(input\.number\)\) return false;/);
+    // Unit 3.33: a phone button's number that has to wait for the dock is checked the same way first.
+    expect(dock).toMatch(/if \(!enabledRef\.current \|\| !isDialableNumber\(input\.number\)\) return "no-dock";/);
     expect(dock.match(/\.dialNumber\(/g)).toHaveLength(1);
   });
 

@@ -200,6 +200,8 @@ test("a call's transcript becomes the step's email draft: the rep checks it, can
     await expect(compose.locator("[data-email-step-title]")).toHaveText(FIRST_STEP);
     await expect(strip).toHaveAttribute("data-email-step-source", "ai_draft");
     await expect(compose.locator('[data-email-ai-draft="ready"]')).toContainText("Drafted from the call on");
+    // Unit 3.37b (ai-models.md, amendment 2027-01-01): the draft's notes never name the model.
+    await expect(compose.locator('[data-email-ai-draft="ready"]')).not.toContainText(/Claude|Opus|Haiku/);
     await expect(compose.locator('[data-email-ai-draft="ready"]')).toContainText("check every word before sending");
     const subject = compose.getByLabel("Subject");
     const message = compose.getByLabel("Message");

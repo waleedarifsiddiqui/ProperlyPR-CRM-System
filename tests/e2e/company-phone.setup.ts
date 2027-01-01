@@ -4,17 +4,19 @@ import { COMPANY_PHONE } from "./helpers/company-phone";
 import { devicePage } from "./helpers/shared-mailbox";
 
 /**
- * Unit 5.2, the company phone (done rule docs/done/follow-up.md 9b: emails
- * are signed "ProperlyPR" with one shared phone, never the rep's name or
+ * Unit 5.2, the company phone, as unit 3.23 changed it (done rule
+ * docs/done/sender-identity.md 2: every email ends with Hunza Khan's
+ * signature, whose phone is the company phone, never the rep's name or
  * phone), on a phone and on a desktop, nothing scrolling sideways.
  *
  * The company phone is one setting for the whole server, so it is set here,
  * once, before any phone or desktop test runs (those projects depend on this
  * one, playwright.config.ts), and no other test changes it:
  *
- * - an admin's Settings has a "Company phone" card: none set yet, so emails
- *   end "ProperlyPR" alone; a number that isn't a US number is refused, and
- *   named; (609) 555-0142 is saved and the card shows how emails end now;
+ * - an admin's Settings has a "Company phone" card: none set yet, so the
+ *   signature leaves the phone line out; a number that isn't a US number is
+ *   refused, and named; (609) 555-0142 is saved and the card shows it is in
+ *   the signature now;
  * - another device shows it saved, with who changed it;
  * - a rep has no Company phone card, and Your details says the rep's own
  *   phone isn't used to sign emails.
@@ -40,7 +42,7 @@ async function openSettings(page: Page) {
   await expect(page.locator('[data-live-state="live"]').first()).toBeAttached();
 }
 
-setup("an admin sets the company phone on Settings; emails are signed ProperlyPR with it; a rep has no such card", async ({ browser }) => {
+setup("an admin sets the company phone on Settings; Hunza Khan's signature carries it; a rep has no such card", async ({ browser }) => {
   setup.setTimeout(150_000);
 
   // On a phone: nothing set, a bad number refused, then saved.
@@ -52,8 +54,9 @@ setup("an admin sets the company phone on Settings; emails are signed ProperlyPR
     await openSettings(p);
     await expect(card(p).getByRole("heading", { name: "Company phone" })).toBeVisible();
     const preview = card(p).locator("[data-company-phone-preview]");
-    await expect(preview).toContainText("How emails end");
-    await expect(preview).toContainText("ProperlyPR");
+    // Unit 3.23 (sender-identity.md 2): the phone is a line of Hunza Khan's signature; none set, the line is left out.
+    await expect(preview).toContainText("In the signature");
+    await expect(preview).toContainText("no phone (the line is left out)");
     await expect(preview).not.toContainText(/\d{3}-\d{4}/);
     const input = card(p).getByLabel("Phone number");
     await expect(input).toHaveValue("");
@@ -68,7 +71,7 @@ setup("an admin sets the company phone on Settings; emails are signed ProperlyPR
 
     await input.fill("609 555 0142");
     await save.click();
-    await expect(toasts(p)).toContainText(`Company phone saved: ${COMPANY_PHONE}. Emails are signed with it from now on.`);
+    await expect(toasts(p)).toContainText(`Company phone saved: ${COMPANY_PHONE}. The email signature shows it from now on.`);
     await expect(card(p).getByRole("alert")).toHaveCount(0);
     await expect(input).toHaveValue(COMPANY_PHONE);
     await expect(preview).toContainText(COMPANY_PHONE);
@@ -103,7 +106,7 @@ setup("an admin sets the company phone on Settings; emails are signed ProperlyPR
     await expect(p).toHaveURL(/\/today$/);
     await openSettings(p);
     await expect(p.locator("[data-company-phone]")).toHaveCount(0);
-    await expect(p.locator("[data-your-details]")).toContainText("signed ProperlyPR with the company phone an admin sets");
+    await expect(p.locator("[data-your-details]")).toContainText("every email from the CRM ends with Hunza Khan's signature and the company phone an admin sets");
     await expectNoHorizontalOverflow(p);
   } finally {
     await page.context.close();

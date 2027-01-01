@@ -54,7 +54,7 @@ import { connectSharedMailbox, sharedSenderUser } from "../helpers/shared-mailbo
 /**
  * Email from the CRM (unit 2.10, docs/done/email.md) as unit 2.15 changed it
  * (docs/done/shared-sender.md): every email goes out from the one shared
- * mailbox, `ProperlyPR <hunza.k@properlypr.com>`, whoever writes it. The
+ * mailbox, `Hunza Khan <hunza.k@properlypr.com>` (unit 3.23), whoever writes it. The
  * real server functions against a seeded in-memory database, with an
  * in-memory Google (tests/helpers/fake-google.ts) that records every call.
  * Nothing reaches Google.
@@ -212,8 +212,9 @@ beforeEach(() => {
 describe("the shared sender (rule 1)", () => {
   it("is one fixed address with a fixed company name", () => {
     expect(SHARED_SENDER_EMAIL).toBe("hunza.k@properlypr.com");
-    expect(SHARED_SENDER_NAME).toBe("ProperlyPR");
-    expect(SHARED_SENDER_FROM).toBe("ProperlyPR <hunza.k@properlypr.com>");
+    // Unit 3.23 (sender-identity.md 1): the display name is Hunza Khan.
+    expect(SHARED_SENDER_NAME).toBe("Hunza Khan");
+    expect(SHARED_SENDER_FROM).toBe("Hunza Khan <hunza.k@properlypr.com>");
     expect(isPlainAddress(SHARED_SENDER_EMAIL)).toBe(true);
     expect(isSharedSenderAccount(" Hunza.K@ProperlyPR.com ")).toBe(true);
     for (const other of ["hunza@properlypr.com", "hunza.k@properlypr.com.evil.com", "hunza.k@gmail.com", "", null]) {
@@ -271,7 +272,7 @@ describe("the message handed to Gmail", () => {
     });
     const [head, body] = text.split("\r\n\r\n");
     expect(head.split("\r\n")).toEqual([
-      "From: ProperlyPR <hunza.k@properlypr.com>",
+      "From: Hunza Khan <hunza.k@properlypr.com>",
       'To: "Maria Lopez" <maria@example.org>',
       "Subject: Spring newsletter",
       "Date: Sun, 20 Dec 2026 15:04:05 +0000",
@@ -600,7 +601,7 @@ describe("sending an email", () => {
   beforeAll(ensureConnected);
   beforeEach(ensureConnected);
 
-  it("a rep sends from ProperlyPR <hunza.k@properlypr.com> with the shared token; the timeline names the rep, live", async () => {
+  it("a rep sends from Hunza Khan <hunza.k@properlypr.com> with the shared token, signed with Hunza's signature; the timeline names the rep, live", async () => {
     const { lead, name } = await makeLead({ repId: sehar.id, status: "email_requested" });
     const before = { ...(await db().select().from(leads).where(eq(leads.id, lead.id)))[0] };
     const { result, events } = await capture(() => sendLeadEmail(lead.id, draft));
@@ -617,7 +618,8 @@ describe("sending an email", () => {
     // A non-ASCII name goes as an RFC 2047 word; decoded, it reads as typed.
     expect(message.headers.to).toBe(`Maria López <${lead.workingEmail}>`);
     expect(message.headers.subject).toBe(draft.subject);
-    expect(message.body).toBe(draft.body);
+    // Unit 3.23 (sender-identity.md 2): the email ends with Hunza's signature (no company phone set here).
+    expect(message.body).toBe(`${draft.body}\n\nHunza Khan\nProperlyPR`);
 
     // Rule 4: the rep who sent it, when, the subject; Gmail's ids kept.
     const [row] = await sentRows(lead.id);
@@ -872,13 +874,18 @@ describe("sending an email", () => {
       organizationName: expect.any(String),
       toName: "Maria López",
       toEmail: lead.workingEmail,
-      fromName: "ProperlyPR",
+      // Unit 3.23 (sender-identity.md 1-2): From is Hunza Khan, and the panel shows the signature the email ends with.
+      fromName: "Hunza Khan",
       fromEmail: "hunza.k@properlypr.com",
+      signature: "Hunza Khan\nProperlyPR",
       connected: true,
       canConnect: false,
       blocked: null,
       // Unit 3.7a-2: no follow-up email step is open on this lead, so none is offered.
       stepOffer: null,
+      // Unit 3.10 (several-contacts.md 3): Email picks a contact; this lead has none, so none is picked.
+      contactId: null,
+      contacts: [],
     });
     const { lead: dne } = await makeLead({ doNotEmail: true });
     expect((await getEmailComposeInfo(dne.id)).blocked).toBe(new DoNotEmailError().message);
