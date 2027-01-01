@@ -43,7 +43,7 @@ import { describeJustCallExport, type JustCallExportResult } from "@/lib/justcal
 import { describeInstantlyAdd, type InstantlyAddResult } from "@/lib/instantly-campaigns";
 import { bulkRequest, type BatchData } from "./bulk-request";
 import { BulkProgress, BulkSummaryPanel } from "./bulk-result";
-import { FilterBar, useQueryNavigation } from "./filter-bar";
+import { FilterBar, NO_FILTERS, useQueryNavigation } from "./filter-bar";
 import { CampaignPicker, InstantlyAddPanel } from "./instantly-campaign";
 import { JustCallExportPanel, JustCallMark } from "./justcall-export";
 import { DialerAddPanel, DialerCampaignPicker } from "./sales-dialer";
@@ -289,7 +289,7 @@ export function SmartTable({
 
       <div className={`mt-3 transition-opacity ${isPending ? "opacity-60" : ""}`} aria-busy={isPending}>
         {rows.length === 0 ? (
-          <EmptyState onClear={() => go({ ...query, q: "", statuses: [], states: [], reps: [], due: null, batch: null, hasDeal: false, page: 1 })} />
+          <EmptyState onClear={() => go({ ...query, ...NO_FILTERS, page: 1 })} />
         ) : (
           <>
             {/* Unit 3.17: phones have no header row, so the page's select-all sits above the cards. */}

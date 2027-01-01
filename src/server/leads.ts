@@ -11,6 +11,7 @@ import {
   isNull,
   like,
   lt,
+  lte,
   ne,
   notInArray,
   or,
@@ -82,7 +83,7 @@ import { loadLeadFollowUp } from "./follow-up-view";
 import { loadLeadMeetings } from "./meeting-views";
 import { loadContactStop, notContactStopped } from "./contact-stop";
 import { loadStatusProbabilities } from "./deal";
-import { dealValueInput } from "@/lib/deal";
+import { dealValueInput, NOT_COUNTED_STATUSES, WON_STATUSES } from "@/lib/deal";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -116,6 +117,18 @@ export function visibleTo(user: Pick<CurrentUser, "id" | "role">): SQL {
   return and(...conditions)!;
 }
 
+/**
+ * Unit 4.4: the leads the Forecast counts as open, in SQL (the list's
+ * `?forecast=open` and src/server/forecast.ts). Mirrors `isOpenInForecast`
+ * (src/lib/forecast.ts), which reads `forecastValue`: not a status that
+ * counts 0 (`NOT_COUNTED_STATUSES`), not Won (`WON_STATUSES`), not carrying
+ * the do-not-call flag. Trash is left out by `visibleTo`.
+ */
+export function openInForecastWhere(): SQL {
+  const excluded = [...NOT_COUNTED_STATUSES, ...WON_STATUSES];
+  return and(excluded.length ? notInArray(leads.status, excluded) : undefined, eq(leads.doNotCall, false))!;
+}
+
 function escapeLike(text: string): string {
   return text.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
@@ -146,6 +159,14 @@ function filtersFor(query: LeadQuery, now: Date, { warm = false }: { warm?: bool
   if (query.batch && isUuid(query.batch)) conditions.push(eq(organizations.importBatchId, query.batch));
   // Unit 4.1: "Has deal value".
   if (query.hasDeal) conditions.push(isNotNull(leads.dealValueCents));
+  // Unit 4.4: the Forecast's links (no deal value, open in the forecast, the expected close date).
+  else if (query.noDeal) conditions.push(isNull(leads.dealValueCents));
+  if (query.openInForecast) conditions.push(openInForecastWhere());
+  if (query.closeNone) conditions.push(isNull(leads.expectedCloseDate));
+  else {
+    if (query.closeFrom) conditions.push(gte(leads.expectedCloseDate, query.closeFrom));
+    if (query.closeTo) conditions.push(lte(leads.expectedCloseDate, query.closeTo));
+  }
   if (query.reps.length) {
     const ids = query.reps.filter(isUuid);
     conditions.push(

@@ -8,6 +8,7 @@ import { batchLabel, type ImportBatchOption } from "@/lib/import-types";
 import type { TeamMember } from "@/lib/lead-types";
 import { STATUS_META } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
+import { formatLongDate } from "@/lib/time";
 import { StatusLamp } from "./status";
 
 /**
@@ -18,6 +19,37 @@ import { StatusLamp } from "./status";
 
 /** Run 2 (R02): the due filters read the lead's obligation; "Due today" includes work already late today. */
 export const DUE_LABELS: Record<DueFilter, string> = DUE_FILTER_LABELS;
+
+/** Every filter off (Clear filters), sort and page aside. */
+export const NO_FILTERS: Omit<LeadQuery, "sort" | "dir" | "page" | "workTabs"> = {
+  q: "",
+  statuses: [],
+  states: [],
+  reps: [],
+  due: null,
+  batch: null,
+  hasDeal: false,
+  noDeal: false,
+  openInForecast: false,
+  closeFrom: null,
+  closeTo: null,
+  closeNone: false,
+};
+
+/** Unit 4.4: the chips for the Forecast's filters that are on, each with the change that removes it. */
+function forecastChips(query: LeadQuery): { key: string; label: string; clear: Partial<LeadQuery> }[] {
+  const chips: { key: string; label: string; clear: Partial<LeadQuery> }[] = [];
+  if (query.openInForecast) chips.push({ key: "open", label: "Open in forecast", clear: { openInForecast: false } });
+  if (query.noDeal && !query.hasDeal) chips.push({ key: "no-deal", label: "No deal value", clear: { noDeal: false } });
+  if (query.closeNone) chips.push({ key: "close-none", label: "No expected close date", clear: { closeNone: false } });
+  else if (query.closeFrom || query.closeTo) {
+    const from = query.closeFrom ? formatLongDate(query.closeFrom) : null;
+    const to = query.closeTo ? formatLongDate(query.closeTo) : null;
+    const label = from && to ? `Expected close ${from} – ${to}` : from ? `Expected close from ${from}` : `Expected close by ${to}`;
+    chips.push({ key: "close", label, clear: { closeFrom: null, closeTo: null } });
+  }
+  return chips;
+}
 
 /** Navigates to the same page with a new query, keeping extra params (e.g. view=board). */
 export function useQueryNavigation(basePath: string, extraParams: Record<string, string> = {}) {
@@ -119,7 +151,7 @@ export function FilterBar({
           <button
             type="button"
             aria-pressed={Boolean(query.hasDeal)}
-            onClick={() => set({ hasDeal: !query.hasDeal })}
+            onClick={() => set({ hasDeal: !query.hasDeal, noDeal: false })}
             data-filter-has-deal
             className={[
               "inline-flex min-h-10 items-center rounded-chip border px-3 text-sm",
@@ -129,10 +161,24 @@ export function FilterBar({
             Has deal value
           </button>
         ) : null}
+        {/* Unit 4.4: the Forecast's filters, set only by its links; each chip says what it is and removes it. */}
+        {forecastChips(query).map((chip) => (
+          <button
+            key={chip.key}
+            type="button"
+            onClick={() => set(chip.clear)}
+            data-filter-forecast={chip.key}
+            aria-label={`Remove filter: ${chip.label}`}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-chip border border-carbon bg-carbon px-3 text-sm font-semibold text-sheet"
+          >
+            {chip.label}
+            <span aria-hidden="true">×</span>
+          </button>
+        ))}
         {hasFilters(query) ? (
           <button
             type="button"
-            onClick={() => onChange({ ...query, q: "", statuses: [], states: [], reps: [], due: null, batch: null, hasDeal: false, page: 1 })}
+            onClick={() => onChange({ ...query, ...NO_FILTERS, page: 1 })}
             className="min-h-10 rounded-chip px-2 text-sm font-semibold text-copy underline-offset-2 hover:text-carbon hover:underline"
           >
             Clear filters
