@@ -12,9 +12,10 @@ import {
   type TodayTask,
   type TodayTasks,
 } from "@/lib/task-summary";
-import { completesBySending, isCallStep, isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
+import { completesBySending, formatEastern, isCallStep, isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
 import { FollowUpChip, OverdueChip, TASK_SECONDARY_BUTTON, TaskOutreach, useTaskActions } from "@/components/leads/lead-tasks";
 import { CallStepChoices } from "@/components/leads/call-step-choices";
+import { PausedStepChip } from "@/components/leads/follow-up-paused";
 import { RescheduleTask } from "@/components/leads/reschedule-task";
 import { EasternDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
@@ -88,6 +89,7 @@ export function TodayTasksSection({
     all.overdue.length ? `${all.overdue.length} overdue` : null,
     all.today.length ? `${all.today.length} due today` : null,
     all.later.length + all.beyond.length ? `${all.later.length + all.beyond.length} later` : null,
+    all.paused.length ? `${all.paused.length} paused after a reply` : null,
   ].filter(Boolean);
 
   return (
@@ -199,6 +201,8 @@ function ScopeSwitch({ everyone, filtered, hydrated }: { everyone: boolean; filt
 }
 
 const GROUP_LABELS: Record<keyof TaskGroups<TodayTask>, string> = {
+  // Unit 5.5a (cadences.md 2): follow-up steps paused because the lead replied; not due until resumed.
+  paused: "Paused after a reply",
   overdue: "Overdue",
   today: "Due today",
   later: `Next ${TODAY_LATER_DAYS} days`,
@@ -218,7 +222,7 @@ function TaskGroupLists({
   hydrated: boolean;
   onComplete: (item: TodayTask) => void;
 }) {
-  const keys = (["overdue", "today", "later", "beyond"] as const).filter((k) => groups[k].length && (k !== "beyond" || showAll));
+  const keys = (["overdue", "today", "later", "beyond", "paused"] as const).filter((k) => groups[k].length && (k !== "beyond" || showAll));
   if (!keys.length) {
     return (
       <p className="mt-2 text-sm text-copy">
@@ -296,13 +300,26 @@ function TodayTaskRow({
         {/* Unit 3.7a-2 (done rule follow-up.md 5): a follow-up step, named for its track and step. */}
         {task.followUp ? <FollowUpChip /> : null}
         {overdue ? <OverdueChip>{` · ${overdueFor(task.dueAt, now)}`}</OverdueChip> : null}
+        {/* Unit 5.5a (cadences.md 2): paused after the lead replied, with a link to the record; not due. */}
+        {task.paused ? <PausedStepChip by={task.paused.by} /> : null}
       </p>
-      <EasternDueTime
-        instant={task.dueAt}
-        zone={zone}
-        className="mt-1 text-[0.9375rem]"
-        timeClassName={overdue ? "font-semibold text-stop" : ""}
-      />
+      {task.paused ? (
+        <p className="mt-1 text-sm text-copy" data-task-paused-note>
+          Was due {formatEastern(task.dueAt)}.{" "}
+          {lead.canOpen ? (
+            <Link href={`/organizations/${lead.organizationId}`} className="font-semibold text-carbon underline underline-offset-2">
+              Open the record to resume or end the follow-up
+            </Link>
+          ) : null}
+        </p>
+      ) : (
+        <EasternDueTime
+          instant={task.dueAt}
+          zone={zone}
+          className="mt-1 text-[0.9375rem]"
+          timeClassName={overdue ? "font-semibold text-stop" : ""}
+        />
+      )}
       {task.canManage ? (
         <div className="flex flex-wrap items-start gap-x-2">
           {/* Call and Email too: inert until hydrated, like the row's other controls. */}
@@ -328,7 +345,9 @@ function TodayTaskRow({
             </div>
           )}
           {/* Unit 3.21 (reschedule-step.md 1): on a lead the person can still open (not in Trash, not another rep's). */}
-          {lead.canOpen && !lead.inTrash ? <RescheduleTask task={task} zone={zone} disabled={!hydrated} buttonClassName="mt-2" /> : null}
+          {lead.canOpen && !lead.inTrash && !task.paused ? (
+            <RescheduleTask task={task} zone={zone} disabled={!hydrated} buttonClassName="mt-2" />
+          ) : null}
         </div>
       ) : null}
     </li>

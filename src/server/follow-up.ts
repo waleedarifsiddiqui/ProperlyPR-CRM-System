@@ -8,6 +8,7 @@ import {
   meetingAhead,
   meetingReminderPassed,
   missedCallAlreadyCounted,
+  outcomeClass,
   parseFollowUpTimes,
   rescheduleFollowUpLine,
   rescheduleShift,
@@ -30,6 +31,7 @@ import { statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { describeTaskForTimeline } from "@/lib/tasks";
 import { formatEasternMoment } from "@/lib/time";
+import { REPLIED_END_REASON, replierName, RESUME_FIRST_MESSAGE } from "@/lib/track-pause";
 import { requireAdmin, type CurrentUser } from "./auth";
 import {
   cancelDefaultStepsForTrashInTx,
@@ -39,10 +41,11 @@ import {
 } from "./default-steps";
 import { audit, auditDiff } from "./audit";
 import { auditTaskInTx } from "./audit-lead";
-import { InvalidInputError } from "./errors";
+import { ConflictError, InvalidInputError } from "./errors";
 import { publishLeadChange, publishTaskChanged } from "./events";
 import { displayName, loadSummary } from "./lead-summary";
 import type { Tx } from "./leads";
+import { resumeForCompletedStepInTx } from "./track-pause";
 
 /**
  * The follow-up engine (unit 3.7a-1; done rules `docs/done/follow-up.md` 1,
@@ -80,6 +83,15 @@ import type { Tx } from "./leads";
  *
  * Nothing here runs on a timer: each step is created when the step before it
  * is logged, so the in-app scheduler (unit 5.4) isn't needed.
+ *
+ * Unit 5.5a (stop on reply, done rule cadences.md 2): a track can be
+ * `paused` after the lead replied by email (src/server/track-pause.ts). It is
+ * still the lead's track here (`activeTrack` returns it): a stop stops it, a
+ * new rep takes its step, deleting its step stops it. A logged outcome ends
+ * the pause as "End the track" does (`applyOutcome`: the paused track ends
+ * with the reason "replied" and the outcome's track starts, or a yes stops
+ * it); completing its step by hand resumes it and moves on; moving its step
+ * is refused until it is resumed.
  */
 
 type LeadRow = typeof leads.$inferSelect;
@@ -167,11 +179,12 @@ function resultOf(run: Run): FollowUpResult {
   return { ownerIds: [...run.ownerIds], moveRow: run.moveRow };
 }
 
+/** The lead's running track: active, or (unit 5.5a) paused after a reply. At most one (`lead_tracks_one_active`). */
 async function activeTrack(tx: Tx, leadId: string): Promise<TrackRow | null> {
   const [track] = await tx
     .select()
     .from(leadTracks)
-    .where(and(eq(leadTracks.leadId, leadId), eq(leadTracks.status, "active")))
+    .where(and(eq(leadTracks.leadId, leadId), inArray(leadTracks.status, ["active", "paused"])))
     .for("update")
     .limit(1);
   return track ?? null;
@@ -479,6 +492,44 @@ async function alreadyCounted(run: Run, lead: LeadRow, before: LeadRow, outcome:
   return true;
 }
 
+/**
+ * Unit 5.5a (done rule cadences.md 2): an outcome logged while the track is
+ * paused after a reply, from End the track or any other path, ends the pause
+ * the same way: the outcome is read as if no track were running, so its own
+ * track starts (Nurture included) and the paused one ends with the reason
+ * "replied"; a yes, Closed for now or Do not call stops it. An outcome that
+ * starts nothing (New, Gatekeeper, ...) leaves it paused.
+ */
+async function applyOutcomeToPaused(
+  run: Run,
+  lead: LeadRow,
+  track: TrackRow,
+  step: TaskRow | null,
+  outcome: OutcomeLog,
+  newAgreedTime: boolean,
+): Promise<void> {
+  const logged = `${statusLabel(lead.status)} logged`;
+  const replied = `${replierName(track.pausedBy)} replied`;
+  if (outcomeClass(lead.status) === "stop") {
+    await stopTrack(run, lead, track, step, `${logged} after ${replied}`);
+    return;
+  }
+  const decision = decideOutcome(null, lead.status, outcome.at, { newAgreedTime });
+  if (decision.type !== "start") return;
+  if (step) await cancelStep(run, step, CANCEL_REASON_TRACK_REPLACED);
+  await endTrack(run, track, "replaced", REPLIED_END_REASON);
+  await writeRow(
+    run,
+    lead,
+    "track_ended",
+    lead.status,
+    `${TRACK_LABELS[track.kind]} follow-up ended after ${replied}: ${logged}, so the ${TRACK_LABELS[decision.kind]} follow-up starts.${
+      step ? ` Cancelled its paused step: ${describeTaskForTimeline(step)}.` : ""
+    }`,
+  );
+  await startTrack(run, lead, decision.kind, decision.variant, outcome);
+}
+
 /** A logged outcome on the lead (rule 1; the decision is src/lib/follow-up.ts `decideOutcome`). */
 async function applyOutcome(run: Run, lead: LeadRow, before: LeadRow, outcome: OutcomeLog): Promise<void> {
   const track = await activeTrack(run.tx, lead.id);
@@ -486,6 +537,10 @@ async function applyOutcome(run: Run, lead: LeadRow, before: LeadRow, outcome: O
   if (!track && (await alreadyCounted(run, lead, before, outcome))) return;
   // A callback logged with a new agreed time starts again even on its first step.
   const newAgreedTime = lead.agreedTime !== null && lead.agreedTime.getTime() !== (before.agreedTime?.getTime() ?? null);
+  if (track?.status === "paused") {
+    await applyOutcomeToPaused(run, lead, track, step, outcome, newAgreedTime);
+    return;
+  }
   const decision = decideOutcome(
     track ? { kind: track.kind, variant: track.variant as TrackVariant, stepIndex: track.stepIndex, stepDueAt: step?.dueAt ?? null } : null,
     lead.status,
@@ -641,6 +696,11 @@ export async function followUpStepCompletedInTx(
   const track = await activeTrack(tx, lead.id);
   if (!track || track.id !== task.trackId || track.stepIndex !== task.trackStep) return null;
   const run = await startRun(tx, by.id);
+  // Unit 5.5a (cadences.md 2): the paused step done by hand (the rep sent the email anyway) resumes the track.
+  if (track.status === "paused") {
+    await resumeForCompletedStepInTx(tx, { track, leadId: lead.id, status: lead.status, person: displayName(by) ?? by.email });
+    run.wroteRow = true;
+  }
   // Completed already by completeTask: `advance` only sets what follows.
   await advance(run, { ...lead }, track, { ...task, status: "done" }, run.now, input.why ?? `completed by ${displayName(by) ?? by.email}`, by.id);
   if (task.ownerId) run.ownerIds.add(task.ownerId);
@@ -669,6 +729,12 @@ export async function followUpInviteSentInTx(
   const step = await openStep(tx, track.id);
   if (!step || step.trackStep !== 0) return null;
   const run = await startRun(tx, input.by?.id ?? null);
+  // Unit 5.5a (cadences.md 2): the invite sent while the track is paused after a reply does the paused step, as
+  // completing it by hand does: the track resumes, then moves on.
+  if (track.status === "paused") {
+    await resumeForCompletedStepInTx(tx, { track, leadId: lead.id, status: lead.status, person: "", how: "invite" });
+    run.wroteRow = true;
+  }
   await advance(run, lead, track, step, run.now, input.why, input.by?.id ?? null);
   return resultOf(run);
 }
@@ -784,6 +850,8 @@ export async function followUpStepMovedInTx(
   input: { lead: LeadRow; task: TaskRow; from: Date; to: Date },
 ): Promise<{ line: string | null; shiftDays: number } | null> {
   const { lead, task, from, to } = input;
+  // Unit 5.5a: a paused step isn't due, so it can't be moved; Resume first (it is then due at its own time).
+  if (task.pausedAt) throw new ConflictError(RESUME_FIRST_MESSAGE);
   if (!task.trackId || task.status !== "open" || task.trackStep === null) return null;
   const track = await activeTrack(tx, lead.id);
   if (!track || track.id !== task.trackId || track.stepIndex !== task.trackStep) return null;

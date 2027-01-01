@@ -101,6 +101,13 @@ export interface TaskView {
    */
   aiDraftReady?: boolean;
   /**
+   * Unit 5.5a (done rule cadences.md 2): the follow-up step is paused because
+   * the lead replied by email: who replied and since when (ISO). It keeps its
+   * due time but isn't due or overdue until the follow-up is resumed. Null (or
+   * absent) otherwise.
+   */
+  paused?: { by: string; since: string } | null;
+  /**
    * Unit 3.27 (done rules next-step-always.md 1 and 2): a default next step
    * the CRM set after Interested or Not connected ("Interested: next step"),
    * else null or absent. Like a step, it can't be reopened and only an admin
@@ -245,13 +252,14 @@ export const formatPkt = formatEastern;
 export const formatPktInSentence = formatEasternInSentence;
 
 /** Overdue: still open and its due instant has passed (an instant comparison, not a calendar one). */
-export function isTaskOverdue(task: { status: TaskStatus; dueAt: string | Date }, now: Date): boolean {
-  return task.status === "open" && new Date(task.dueAt).getTime() < now.getTime();
+export function isTaskOverdue(task: { status: TaskStatus; dueAt: string | Date; paused?: unknown }, now: Date): boolean {
+  // Unit 5.5a: a step paused after a reply is never overdue (it isn't due until resumed).
+  return task.status === "open" && !task.paused && new Date(task.dueAt).getTime() < now.getTime();
 }
 
 /** Due today: still open and its due instant falls on today's US Eastern calendar day. */
-export function isTaskDueToday(task: { status: TaskStatus; dueAt: string | Date }, now: Date): boolean {
-  return task.status === "open" && easternDate(new Date(task.dueAt)) === easternDate(now);
+export function isTaskDueToday(task: { status: TaskStatus; dueAt: string | Date; paused?: unknown }, now: Date): boolean {
+  return task.status === "open" && !task.paused && easternDate(new Date(task.dueAt)) === easternDate(now);
 }
 
 /** Open tasks soonest first (overdue ones are the soonest), then by when they were added. */

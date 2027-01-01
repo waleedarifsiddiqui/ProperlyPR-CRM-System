@@ -102,6 +102,8 @@ export const AUDIT_ACTIONS = {
   "lead.email_event": { group: "leads", label: "Recorded an email event" },
   "lead.meeting_changed": { group: "leads", label: "Changed a meeting" },
   "lead.follow_up": { group: "leads", label: "Follow-up track changed" },
+  "lead.follow_up_paused": { group: "leads", label: "Follow-up paused (the lead replied)" },
+  "lead.follow_up_resumed": { group: "leads", label: "Follow-up resumed" },
   "lead.changed": { group: "leads", label: "Changed the lead" },
   "lead.deal_changed": { group: "leads", label: "Changed the deal" },
   "lead.tag_added": { group: "leads", label: "Added a tag" },
@@ -160,6 +162,8 @@ export const AUDIT_ACTIONS = {
   "user.email_added": { group: "users", label: "Added a sign-in email" },
   "user.email_removed": { group: "users", label: "Removed a sign-in email" },
   "user.merged": { group: "users", label: "Merged accounts" },
+  // 6.4's `user_events` action; its audit rows are `export.full_*` (src/server/data-export.ts), so `record()` never writes this.
+  "user.data_export": { group: "data", label: "Full export" },
   "user.details_changed": { group: "users", label: "Changed their details" },
   // Settings and keys.
   "settings.signature_changed": { group: "settings", label: "Changed the email signature" },
@@ -198,6 +202,10 @@ export const AUDIT_ACTIONS = {
   "import.dialer_campaign": { group: "data", label: "Imported Sales Dialer campaign contacts" },
   "export.leads_csv": { group: "data", label: "Downloaded organizations (CSV)" },
   "export.calls_csv": { group: "data", label: "Downloaded calls (CSV)" },
+  "export.full_requested": { group: "data", label: "Asked for a full export (zip)" },
+  "export.full_made": { group: "data", label: "Full export made (zip)" },
+  "export.full_downloaded": { group: "data", label: "Downloaded the full export (zip)" },
+  "export.full_purged": { group: "system", label: "Full export's zip deleted after 7 days" },
   "export.analytics_csv": { group: "data", label: "Downloaded Sales Analytics (CSV)" },
   "export.forecast_csv": { group: "data", label: "Downloaded the forecast (CSV)" },
   "export.audit_csv": { group: "data", label: "Downloaded the audit log (CSV)" },

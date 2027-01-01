@@ -2,6 +2,7 @@ import { SHARED_SENDER_EMAIL } from "@/lib/shared-sender";
 import { nextEasternMidnight } from "@/lib/time";
 import { AI_DRAFT_INTERVAL_MS, AI_DRAFT_JOB, AI_DRAFT_LEASE_MS } from "./ai-draft";
 import { runAllAiDrafts } from "./ai-draft-follow-up";
+import { runExportBuildJob, runExportPurgeJob } from "./data-export";
 import { every, type JobDefinition } from "./jobs";
 import { runFilePurgeJob } from "./lead-files";
 import { MAILBOX_POLL_JOB, pollSharedMailbox } from "./mailbox-poll";
@@ -26,6 +27,11 @@ export const OVERDUE_DIGEST_JOB = "notifications.overdue_digest";
 export const NOTIFICATION_CLEANUP_JOB = "notifications.cleanup";
 /** Unit 3.6 (done rule files.md 4): removed files' objects are deleted 30 days after removal, once a day. */
 export const FILE_PURGE_JOB = "files.purge";
+/** Unit 6.4 (done rule platform.md 8): builds a requested full export; deletes zips after 7 days. */
+export const EXPORT_BUILD_JOB = "exports.build";
+export const EXPORT_PURGE_JOB = "exports.purge";
+/** How often the timer looks for a requested export (the start route also runs the job at once). */
+export const EXPORT_BUILD_INTERVAL_MS = 15_000;
 /** A step's notification arrives at most this long after its due time (plus the timer's 10 s tick). */
 export const STEP_DUE_INTERVAL_MS = 30_000;
 /** The digest job looks every minute whether the day's digest is due. */
@@ -117,6 +123,25 @@ export const SCHEDULED_JOBS: readonly JobDefinition[] = [
     next: nextEasternMidnight,
     leaseMs: 30 * 60_000,
     run: async ({ db, now }) => runFilePurgeJob({ db, now }),
+  },
+  // Unit 6.4 (done rule platform.md 8; src/server/data-export.ts).
+  {
+    name: EXPORT_BUILD_JOB,
+    label: "Build full exports",
+    description:
+      "Starts building the full export an admin asked for on Settings (every table as CSV in a zip); its progress and any error show on the Full export card. Starting an export runs this at once; the timer also looks every 15 seconds. An export that stopped with the server is marked failed.",
+    next: every(EXPORT_BUILD_INTERVAL_MS),
+    // The export keeps its own lease on its data_exports row, renewed as it goes; this only stops two runs at once.
+    leaseMs: 5 * 60_000,
+    run: async ({ db, now }) => runExportBuildJob({ db, now }),
+  },
+  {
+    name: EXPORT_PURGE_JOB,
+    label: "Delete full exports after 7 days",
+    description: "At midnight US Eastern, deletes the zips of full exports made more than 7 days ago. The list of past exports stays.",
+    next: nextEasternMidnight,
+    leaseMs: 30 * 60_000,
+    run: async ({ db, now }) => runExportPurgeJob({ db, now }),
   },
 ];
 
