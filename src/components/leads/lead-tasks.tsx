@@ -413,7 +413,8 @@ function ClosedTask({ task, zone, onChanged }: { task: TaskView; zone: LeadZone 
       </p>
       {task.canManage ? (
         <div className="mt-2 flex flex-wrap gap-2 empty:hidden">
-          {done && !task.followUp ? (
+          {/* Unit 3.27: a done default next step can't be reopened either (the next outcome sets a new one). */}
+          {done && !task.followUp && !task.defaultStep ? (
             <button
               type="button"
               disabled={busy}

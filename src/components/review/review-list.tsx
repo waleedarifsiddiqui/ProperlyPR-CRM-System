@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { startTransition, useOptimistic, useState } from "react";
 import { markDoNotCallAction } from "@/app/actions/leads";
-import { resolveReviewItemAction } from "@/app/actions/review";
+import { dismissDuplicateAction, resolveReviewItemAction } from "@/app/actions/review";
 import {
   REVIEW_REASON_HINTS,
   REVIEW_REASON_LABELS,
@@ -18,6 +18,7 @@ import { useLocalChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { CallReviewItem, type RunReviewAction } from "./call-review-item";
+import { DuplicatePairItem } from "./duplicate-pair-item";
 import { EmailReviewItem } from "./email-review-item";
 
 /**
@@ -53,6 +54,10 @@ export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: nu
 
   const resolve = (item: ReviewItemView) =>
     run(item, () => resolveReviewItemAction(item.id), () => `Marked ${item.organizationName ?? "the item"} resolved.`);
+
+  // Unit 3.4a: "Not a duplicate" closes a pair's item and remembers the pair (on the server).
+  const dismissDuplicate = (item: ReviewItemView) =>
+    run(item, () => dismissDuplicateAction(item.id), () => "Marked not a duplicate. The pair won't be raised again unless a new match appears.");
 
   // Unit 5.4: dismissing an email that matched no lead is resolving its item (the server clears its text).
   const dismissEmail = (item: ReviewItemView) =>
@@ -97,7 +102,15 @@ export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: nu
             <p className="mt-0.5 max-w-[65ch] text-sm text-copy">{REVIEW_REASON_HINTS[group.reason]}</p>
             <ul className="mt-3 divide-y divide-ruling overflow-hidden rounded-panel bg-sheet">
               {items.map((item) =>
-                item.email ? (
+                item.duplicate ? (
+                  <DuplicatePairItem
+                    key={item.id}
+                    item={item}
+                    pair={item.duplicate}
+                    busy={busy === item.id}
+                    onDismiss={() => dismissDuplicate(item)}
+                  />
+                ) : item.email ? (
                   <EmailReviewItem
                     key={item.id}
                     item={item}
@@ -149,26 +162,42 @@ export function OrganizationReviewItems({ items }: { items: ReviewItemView[] }) 
   const toast = useToast();
   const left = items.filter((i) => !resolved.has(i.id));
 
-  const resolve = (item: ReviewItemView) => {
+  const act = (item: ReviewItemView, perform: () => ReturnType<typeof resolveReviewItemAction>, done: string) => {
     setBusy(item.id);
     startTransition(async () => {
       markResolved(item.id);
-      const result = await resolveReviewItemAction(item.id);
+      const result = await perform();
       setBusy(null);
       if (!result.ok) {
         toast({ message: result.error, tone: "error" });
         return;
       }
-      toast({ message: `Marked "${REVIEW_REASON_LABELS[item.reason]}" resolved.`, tone: "done" });
+      toast({ message: done, tone: "done" });
     });
   };
+  const resolve = (item: ReviewItemView) =>
+    act(item, () => resolveReviewItemAction(item.id), `Marked "${REVIEW_REASON_LABELS[item.reason]}" resolved.`);
+  // Unit 3.4a: the pair's item shows on both organizations' records.
+  const dismissDuplicate = (item: ReviewItemView) =>
+    act(item, () => dismissDuplicateAction(item.id), "Marked not a duplicate. The pair won't be raised again unless a new match appears.");
 
   if (left.length === 0) return <p className="mt-2 text-sm text-copy">Nothing to review on this organization.</p>;
   return (
     <ul className="mt-2 divide-y divide-ruling overflow-hidden rounded-panel border border-ruling bg-sheet">
-      {left.map((item) => (
-        <ReviewRow key={item.id} item={item} busy={busy === item.id} onResolve={() => resolve(item)} onRecord />
-      ))}
+      {left.map((item) =>
+        item.duplicate ? (
+          <DuplicatePairItem
+            key={item.id}
+            item={item}
+            pair={item.duplicate}
+            busy={busy === item.id}
+            onDismiss={() => dismissDuplicate(item)}
+            onRecord
+          />
+        ) : (
+          <ReviewRow key={item.id} item={item} busy={busy === item.id} onResolve={() => resolve(item)} onRecord />
+        ),
+      )}
     </ul>
   );
 }

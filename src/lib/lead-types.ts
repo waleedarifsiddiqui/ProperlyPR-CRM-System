@@ -147,7 +147,10 @@ export type TimelineKind =
   | "meeting"
   // Unit 3.5: a comment written, edited or removed. Never a `lead_status_history` row: only a live `lead.changed`'s
   // change carries it (comments live in `lead_comments` and reach the timeline as `LeadDetail.comments`).
-  | "comment";
+  | "comment"
+  // Unit 3.6: a person added a file to the lead or removed one; the note is the file's display name.
+  | "file_added"
+  | "file_removed";
 
 /**
  * Where a timeline entry came from. `instantly` (unit 2.7): Instantly.ai's
