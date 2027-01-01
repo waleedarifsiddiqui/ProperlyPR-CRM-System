@@ -38,6 +38,7 @@ import {
 } from "./leads";
 import { insertReviewItemsInTx, labelActor, notifyUnmatchedCallInTx } from "./notifications";
 import { findUserByAnyEmail } from "./users";
+import { webhookCallLoggedInTx } from "./webhooks";
 
 /**
  * JustCall webhook (unit 2.1; docs/architecture.md, "JustCall").
@@ -713,6 +714,9 @@ async function applyCallEvent(
     .update(calls)
     .set({ ...set, updatedAt: new Date() })
     .where(eq(calls.id, stored.id));
+  // Unit 6.2 (done rule platform.md 6): the call is logged once, when its "call completed" event first
+  // arrives (the only event that moves a call out of `pending`), with what is known of it by then.
+  if (stored.matchStatus === "pending" && spec.kind === "completed") await webhookCallLoggedInTx(tx, stored.id);
   return { callId: stored.id, detail: `${type} for call ${facts.callId}: ${notes.join("; ") || "stored"}.`, applied, notified };
 }
 

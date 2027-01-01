@@ -25,6 +25,7 @@ import { attachmentNames, messageText } from "./gmail-message";
 import { addNotified, applyLeadChangeInTx, publishAppliedChange, type MailboxActor, type Tx } from "./leads";
 import { loadSync, updateSync } from "./mailbox-sync";
 import { insertReviewItemsInTx, labelActor, notifyEmailReplyInTx } from "./notifications";
+import { webhookReplyReceivedInTx } from "./webhooks";
 
 /**
  * Replies into the CRM (unit 5.4; done rules docs/done/email-replies.md;
@@ -744,6 +745,8 @@ export async function recordOnLeadInTx(tx: Tx, actor: MailboxActor, leadId: stri
     .set({ historyId: applied.row?.id ?? null, updatedAt: new Date() })
     .where(eq(receivedEmails.id, receivedId));
   addNotified(applied, await notifyEmailReplyInTx(tx, { leadId, sender: actor.label }));
+  // Unit 6.2 (done rule platform.md 6): a reply from the lead, now on the lead (the poll, or attached from Review).
+  await webhookReplyReceivedInTx(tx, receivedId);
   return applied;
 }
 

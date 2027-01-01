@@ -7,6 +7,7 @@ import { runFilePurgeJob } from "./lead-files";
 import { MAILBOX_POLL_JOB, pollSharedMailbox } from "./mailbox-poll";
 import { MEETINGS_SYNC_INTERVAL_MS, MEETINGS_SYNC_JOB, syncMeetings } from "./meetings-sync";
 import { runLeadOverdueJob, runNotificationCleanupJob, runOverdueDigestJob, runStepDueJob } from "./notification-jobs";
+import { runApiPurge, runWebhookDeliveries } from "./webhooks";
 
 /**
  * The in-app timer's registry (unit 5.4; src/server/jobs.ts). Each job needs
@@ -25,6 +26,12 @@ export const OVERDUE_DIGEST_JOB = "notifications.overdue_digest";
 export const NOTIFICATION_CLEANUP_JOB = "notifications.cleanup";
 /** Unit 3.6 (done rule files.md 4): removed files' objects are deleted 30 days after removal, once a day. */
 export const FILE_PURGE_JOB = "files.purge";
+/** Unit 6.2 (done rule platform.md 6): webhook deliveries are posted and retried by this job. */
+export const WEBHOOK_DELIVER_JOB = "webhooks.deliver";
+/** Unit 6.2 (platform.md 5): API request logs and finished webhook deliveries are kept 30 days. */
+export const API_PURGE_JOB = "api.purge";
+/** A new webhook event goes out at most this long (plus the timer's 10 s tick) after its change. */
+export const WEBHOOK_DELIVER_INTERVAL_MS = 10_000;
 /** A step's notification arrives at most this long after its due time (plus the timer's 10 s tick). */
 export const STEP_DUE_INTERVAL_MS = 30_000;
 /** The digest job looks every minute whether the day's digest is due. */
@@ -110,6 +117,25 @@ export const SCHEDULED_JOBS: readonly JobDefinition[] = [
     next: nextEasternMidnight,
     leaseMs: 30 * 60_000,
     run: async ({ db, now }) => runFilePurgeJob({ db, now }),
+  },
+  // Unit 6.2 (done rules platform.md 5 and 6; src/server/webhooks.ts).
+  {
+    name: WEBHOOK_DELIVER_JOB,
+    label: "Send webhook deliveries",
+    description:
+      "About every 10 seconds, posts the webhook deliveries that are due, signed, with a 10-second timeout. One that gets no 2xx answer is tried again after 1, 5, 15 and 60 minutes, then every hour, and is marked failed 24 hours after its event.",
+    next: every(WEBHOOK_DELIVER_INTERVAL_MS),
+    leaseMs: 5 * 60_000,
+    run: async ({ db, now }) => runWebhookDeliveries({ db, now }),
+  },
+  {
+    name: API_PURGE_JOB,
+    label: "Delete API logs after 30 days",
+    description:
+      "At midnight US Eastern, deletes the public API's request log and the finished webhook deliveries that are more than 30 days old.",
+    next: nextEasternMidnight,
+    leaseMs: 10 * 60_000,
+    run: async ({ db, now }) => runApiPurge({ db, now }),
   },
 ];
 

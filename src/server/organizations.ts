@@ -38,6 +38,7 @@ import { queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import { missingPhoneReview, sharedPhoneReview, type ReviewPlan } from "./record-checks";
 import { reviewItemsForOrganization } from "./review";
 import { canRestoreOrganization } from "./trash";
+import { webhookLeadsCreatedInTx } from "./webhooks";
 
 /**
  * Organizations as such (one row per organization, whatever number of leads
@@ -781,6 +782,8 @@ export async function createOrganization(
     const byRules = repId === null ? await assignNewLeadsByRulesInTx(tx, [newLead.id], user) : null;
     if (byRules) notified.push(...byRules.notified);
     const ruleRep = byRules?.assigned[0] ?? null;
+    // Unit 6.2 (done rule platform.md 6): last, so the payload has the rep the rules gave it.
+    await webhookLeadsCreatedInTx(tx, [newLead.id]);
     return {
       organizationId: row.id,
       leadId: newLead.id,

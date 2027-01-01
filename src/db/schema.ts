@@ -2352,6 +2352,141 @@ export const leadFiles = pgTable(
 );
 
 export type LeadFile = typeof leadFiles.$inferSelect;
+
+// --- Public read API and webhooks (unit 6.2; docs/api.md, docs/architecture.md "Public API and webhooks (unit 6.2)") ---
+
+/**
+ * Unit 6.2 (done rule platform.md 4): keys for the read-only `/api/v1/...`
+ * API, made and revoked by an admin on Settings → API keys, the same shape as
+ * `n8n_keys`. Only a SHA-256 hash of the key is stored; the whole key is shown
+ * once. `keyPrefix` (the first characters) tells keys apart. A revoked key is
+ * kept so its requests in `api_requests` still name it. `lastUsedAt` is
+ * written at most once a minute per key.
+ */
+export const apiKeys = pgTable(
+  "api_keys",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    /** SHA-256 of the whole key, hex. */
+    keyHash: text("key_hash").notNull().unique(),
+    /** The first characters of the key ("ppr_AbCdEfGh"), for display. */
+    keyPrefix: text("key_prefix").notNull(),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedById: uuid("revoked_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [index("api_keys_created_idx").on(table.createdAt)],
+);
+
+/**
+ * Unit 6.2 (done rule platform.md 5, "every call logged with the key"): one
+ * row per request to `/api/v1/...`. `keyId` is null for a request without a
+ * valid key. `path` is the path and query string as asked (at most 500
+ * characters). Kept 30 days (the `api.purge` job).
+ */
+export const apiRequests = pgTable(
+  "api_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    keyId: uuid("key_id").references((): AnyPgColumn => apiKeys.id, { onDelete: "cascade" }),
+    method: text("method").notNull(),
+    path: text("path").notNull(),
+    status: integer("status").notNull(),
+    /** How long the answer took, in milliseconds. */
+    ms: integer("ms").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("api_requests_key_idx").on(table.keyId, table.createdAt),
+    index("api_requests_created_idx").on(table.createdAt),
+  ],
+);
+
+/** Unit 6.2: the events a webhook can subscribe to (docs/api.md). */
+export const WEBHOOK_EVENTS = [
+  "lead.created",
+  "lead.status_changed",
+  "lead.rep_assigned",
+  "call.logged",
+  "email.reply_received",
+] as const;
+
+/**
+ * Unit 6.2 (done rule platform.md 6): a URL an admin registered on Settings →
+ * Webhooks, with the events it gets. `secretEncrypted` is the signing secret,
+ * AES-256-GCM under a key derived from AUTH_SECRET (src/server/token-crypto.ts),
+ * bound to the webhook's id; `secretPrefix` is its first characters, for
+ * display. A paused webhook (`active` false) gets no new events, and its
+ * pending deliveries wait.
+ */
+export const webhooks = pgTable(
+  "webhooks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    url: text("url").notNull(),
+    secretEncrypted: text("secret_encrypted").notNull(),
+    secretPrefix: text("secret_prefix").notNull(),
+    events: text("events").array().notNull(),
+    active: boolean("active").notNull().default(true),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [check("webhooks_url_http", sql`${table.url} ~* '^https?://'`)],
+);
+
+/**
+ * Unit 6.2: one event for one webhook. Written in the same transaction as the
+ * change it announces (src/server/webhooks.ts, `enqueueWebhookEventInTx`), or
+ * by Send test; posted by the `webhooks.deliver` job outside any transaction.
+ *
+ * - `eventId`: the payload's `id`, the same for every webhook that got the
+ *   event (receivers can drop repeats by it).
+ * - `status`: `pending` (to be tried at `nextAt`), `delivered` (a 2xx) or
+ *   `failed` (no 2xx within 24 hours of `createdAt`, or a test that failed).
+ * - `attempts`, `lastAttemptAt`, `responseStatus` (null when no answer:
+ *   timeout, refused connection), `responseBody` (the first 500 characters),
+ *   `lastError` (why, in words, when there was no 2xx).
+ * - `lockedUntil`: a sender holds it while posting, so two senders (the
+ *   timer and Retry now) never post it at once.
+ * Kept 30 days (the `api.purge` job).
+ */
+export const webhookDeliveries = pgTable(
+  "webhook_deliveries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    webhookId: uuid("webhook_id")
+      .notNull()
+      .references((): AnyPgColumn => webhooks.id, { onDelete: "cascade" }),
+    eventId: uuid("event_id").notNull(),
+    event: text("event").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    test: boolean("test").notNull().default(false),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAt: timestamp("next_at", { withTimezone: true }),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
+    responseStatus: integer("response_status"),
+    responseBody: text("response_body"),
+    lastError: text("last_error"),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index("webhook_deliveries_webhook_idx").on(table.webhookId, table.createdAt),
+    index("webhook_deliveries_due_idx").on(table.nextAt).where(sql`${table.status} = 'pending'`),
+    index("webhook_deliveries_created_idx").on(table.createdAt),
+    check("webhook_deliveries_status_known", sql`${table.status} IN ('pending', 'delivered', 'failed')`),
+  ],
+);
+
+export type ApiKey = typeof apiKeys.$inferSelect;
+export type ApiRequest = typeof apiRequests.$inferSelect;
+export type Webhook = typeof webhooks.$inferSelect;
+export type WebhookDelivery = typeof webhookDeliveries.$inferSelect;
 export type CompanyCalendar = typeof companyCalendar.$inferSelect;
 export type Meeting = typeof meetings.$inferSelect;
 export type ReceivedEmailRead = typeof receivedEmailReads.$inferSelect;
