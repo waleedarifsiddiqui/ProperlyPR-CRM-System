@@ -1,10 +1,11 @@
 import type { LeadSummary } from "./lead-types";
 import { DUE_FILTERS, dueMatches, isLeadState, obligationOf, type DueFilter, type LeadState } from "./obligation";
 import { isChoosableStatus } from "./statuses";
+import { TAG_FILTER_MAX } from "./tags";
 import type { LeadStatus } from "./status-values";
 
 /**
- * The list filters, as they live in the URL (?q=&status=&state=&rep=&due=&batch=&sort=&dir=&page=).
+ * The list filters, as they live in the URL (?q=&status=&state=&rep=&due=&batch=&tag=&sort=&dir=&page=).
  * Pure: parsed on the server for the query and in the browser for the filter
  * chips, so a link or a saved view reproduces the same list.
  */
@@ -55,6 +56,11 @@ export interface LeadQuery {
   /** One CSV import (import_batches.id): only the organizations it created. */
   batch: string | null;
   /**
+   * Unit 3.4b (done rule duplicates.md 6): tag ids (`?tag=id,id`); a lead
+   * with any one of them matches. Optional so older callers still type-check.
+   */
+  tags?: string[];
+  /**
    * Unit 4.1: "Has deal value" (`?deal=1`): only leads with a deal value.
    * Optional so older callers still type-check; missing means off.
    */
@@ -71,6 +77,7 @@ export const EMPTY_QUERY: LeadQuery = {
   reps: [],
   due: null,
   batch: null,
+  tags: [],
   hasDeal: false,
   sort: "due",
   dir: "asc",
@@ -110,6 +117,7 @@ export function parseLeadQuery(source: ParamSource): LeadQuery {
   const due = (DUE_FILTERS as readonly string[]).includes(dueRaw ?? "") ? (dueRaw as DueFilter) : null;
   const batchRaw = getAll(source, "batch")[0];
   const batch = isUuid(batchRaw) ? batchRaw.toLowerCase() : null;
+  const tags = [...new Set(splitValues(getAll(source, "tag")).filter(isUuid).map((t) => t.toLowerCase()))].slice(0, TAG_FILTER_MAX);
   const hasDeal = getAll(source, "deal")[0] === "1";
   const sortRaw = getAll(source, "sort")[0];
   const sort = (SORT_KEYS as readonly string[]).includes(sortRaw ?? "")
@@ -118,7 +126,7 @@ export function parseLeadQuery(source: ParamSource): LeadQuery {
   const dir = getAll(source, "dir")[0] === "desc" ? "desc" : "asc";
   const pageNumber = Number.parseInt(getAll(source, "page")[0] ?? "1", 10);
   const page = Number.isFinite(pageNumber) && pageNumber > 0 ? Math.min(pageNumber, 10_000) : 1;
-  return { q, statuses, states, reps, due, batch, hasDeal, sort, dir, page };
+  return { q, statuses, states, reps, due, batch, tags, hasDeal, sort, dir, page };
 }
 
 /** The URL form of a query; defaults are left out so URLs stay short. */
@@ -130,6 +138,7 @@ export function leadQueryToParams(query: Partial<LeadQuery>): URLSearchParams {
   if (query.reps?.length) params.set("rep", query.reps.join(","));
   if (query.due) params.set("due", query.due);
   if (query.batch) params.set("batch", query.batch);
+  if (query.tags?.length) params.set("tag", query.tags.join(","));
   if (query.hasDeal) params.set("deal", "1");
   if (query.sort && query.sort !== EMPTY_QUERY.sort) params.set("sort", query.sort);
   if (query.dir && query.dir !== EMPTY_QUERY.dir) params.set("dir", query.dir);
@@ -175,7 +184,7 @@ export function matchesQuery(
     // Not read since Run 2 (the obligation's due time is): accepted so callers passing a whole summary still fit.
     | "dueDate"
   > &
-    Partial<Pick<LeadSummary, "outreachBlock" | "dealValueCents">>,
+    Partial<Pick<LeadSummary, "outreachBlock" | "tags" | "dealValueCents">>,
   query: LeadQuery,
   today: string,
   /** R02: Overdue compares the obligation's deadline with this instant (the device's date never matters). */
@@ -193,6 +202,8 @@ export function matchesQuery(
   }
   if (query.statuses.length && !query.statuses.includes(lead.status)) return false;
   if (query.batch && lead.importBatchId !== query.batch) return false;
+  // Unit 3.4b: any of the chosen tags (a summary without its tags can't be judged, so it stays).
+  if (query.tags?.length && lead.tags && !lead.tags.some((t) => query.tags!.includes(t.id))) return false;
   // Unit 4.1: "Has deal value".
   if (query.hasDeal && typeof lead.dealValueCents !== "number") return false;
   const obligation = obligationOf(lead);
@@ -214,6 +225,13 @@ export function matchesQuery(
 /** Whether any filter (not sort or page) is set. */
 export function hasFilters(query: LeadQuery): boolean {
   return Boolean(
-    query.q || query.statuses.length || query.states.length || query.reps.length || query.due || query.batch || query.hasDeal,
+    query.q ||
+      query.statuses.length ||
+      query.states.length ||
+      query.reps.length ||
+      query.due ||
+      query.batch ||
+      query.tags?.length ||
+      query.hasDeal,
   );
 }

@@ -9,6 +9,7 @@ import type { TeamMember } from "@/lib/lead-types";
 import { STATUS_META } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { StatusLamp } from "./status";
+import type { TagChip } from "@/lib/tags";
 
 /**
  * Search and filter chips for the lead lists. Filters live in the URL, so a
@@ -40,6 +41,7 @@ export function FilterBar({
   statusOptions,
   showStatus = true,
   batches,
+  tags,
   dealFilter = false,
   trailing,
 }: {
@@ -52,6 +54,8 @@ export function FilterBar({
   dealFilter?: boolean;
   /** CSV imports to filter by (every import for admins, their own for a rep; leave out to hide the chip). */
   batches?: ImportBatchOption[];
+  /** Unit 3.4b: every tag, for the Tag filter ("any of"; leave out to hide the chip). */
+  tags?: TagChip[];
   /** A control at the end of the bar, right-aligned where there is room (the board's Columns, unit 1.2c). */
   trailing?: React.ReactNode;
 }) {
@@ -114,6 +118,15 @@ export function FilterBar({
             onChange={(values) => set({ batch: values[0] ?? null })}
           />
         ) : null}
+        {tags && (tags.length || query.tags?.length) ? (
+          <FilterMenu
+            label="Tag"
+            summary={summarise((query.tags ?? []).map((id) => tags.find((t) => t.id === id)?.name ?? "A deleted tag"))}
+            options={tags.map((t) => ({ value: t.id, label: t.name }))}
+            selected={query.tags ?? []}
+            onChange={(values) => set({ tags: values })}
+          />
+        ) : null}
         {/* Unit 4.1: on or off, so one chip that says when it is on. */}
         {dealFilter || query.hasDeal ? (
           <button
@@ -132,7 +145,7 @@ export function FilterBar({
         {hasFilters(query) ? (
           <button
             type="button"
-            onClick={() => onChange({ ...query, q: "", statuses: [], states: [], reps: [], due: null, batch: null, hasDeal: false, page: 1 })}
+            onClick={() => onChange({ ...query, q: "", statuses: [], states: [], reps: [], due: null, batch: null, tags: [], hasDeal: false, page: 1 })}
             className="min-h-10 rounded-chip px-2 text-sm font-semibold text-copy underline-offset-2 hover:text-carbon hover:underline"
           >
             Clear filters
@@ -150,11 +163,14 @@ export function BoardFilterBar({
   query,
   team,
   batches,
+  tags,
   trailing,
 }: {
   query: LeadQuery;
   team: TeamMember[];
   batches?: ImportBatchOption[];
+  /** Unit 3.4b: every tag, for the Tag filter. */
+  tags?: TagChip[];
   /** The Columns control (unit 1.2c). */
   trailing?: React.ReactNode;
 }) {
@@ -168,6 +184,7 @@ export function BoardFilterBar({
         statusOptions={[]}
         showStatus={false}
         batches={batches}
+        tags={tags}
         trailing={trailing}
       />
     </div>

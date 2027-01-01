@@ -1,5 +1,5 @@
 {
-  "id": "212f5d56-8096-4e2e-94ba-da7d5daf8a41",
+  "id": "53dac7eb-8773-4406-9fd2-4da268e0a3f8",
   "prevId": "44016bd4-288f-4cbf-a557-eb7e352ff400",
   "version": "7",
   "dialect": "postgresql",
@@ -1473,6 +1473,140 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.inbound_call_picks": {
+      "name": "inbound_call_picks",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "phone": {
+          "name": "phone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lead_id": {
+          "name": "lead_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "picked_at": {
+          "name": "picked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "call_sid": {
+          "name": "call_sid",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "inbound_call_picks_user_phone_unique": {
+          "name": "inbound_call_picks_user_phone_unique",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "phone",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "inbound_call_picks_lead_idx": {
+          "name": "inbound_call_picks_lead_idx",
+          "columns": [
+            {
+              "expression": "lead_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "inbound_call_picks_lead_id_leads_id_fk": {
+          "name": "inbound_call_picks_lead_id_leads_id_fk",
+          "tableFrom": "inbound_call_picks",
+          "tableTo": "leads",
+          "columnsFrom": [
+            "lead_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "inbound_call_picks_user_id_users_id_fk": {
+          "name": "inbound_call_picks_user_id_users_id_fk",
+          "tableFrom": "inbound_call_picks",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "inbound_call_picks_phone_ten_digits": {
+          "name": "inbound_call_picks_phone_ten_digits",
+          "value": "\"inbound_call_picks\".\"phone\" ~ '^[0-9]{10}$'"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.instantly_campaign_reps": {
@@ -3957,18 +4091,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "deal_value_cents": {
-          "name": "deal_value_cents",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "expected_close_date": {
-          "name": "expected_close_date",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -4181,10 +4303,6 @@
         "leads_do_not_call_flag": {
           "name": "leads_do_not_call_flag",
           "value": "\"leads\".\"status\" <> 'do_not_call' OR \"leads\".\"do_not_call\""
-        },
-        "leads_deal_value_range": {
-          "name": "leads_deal_value_range",
-          "value": "\"leads\".\"deal_value_cents\" IS NULL OR \"leads\".\"deal_value_cents\" BETWEEN 0 AND 10000000000"
         }
       },
       "isRLSEnabled": false
@@ -7039,71 +7157,6 @@
         "shared_mailbox_address": {
           "name": "shared_mailbox_address",
           "value": "\"shared_mailbox\".\"google_email\" = 'hunza.k@properlypr.com'"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.status_probabilities": {
-      "name": "status_probabilities",
-      "schema": "",
-      "columns": {
-        "status": {
-          "name": "status",
-          "type": "lead_status",
-          "typeSchema": "public",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "percent": {
-          "name": "percent",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_by_id": {
-          "name": "updated_by_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "status_probabilities_updated_by_id_users_id_fk": {
-          "name": "status_probabilities_updated_by_id_users_id_fk",
-          "tableFrom": "status_probabilities",
-          "tableTo": "users",
-          "columnsFrom": [
-            "updated_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "status_probabilities_percent": {
-          "name": "status_probabilities_percent",
-          "value": "\"status_probabilities\".\"percent\" BETWEEN 0 AND 100"
         }
       },
       "isRLSEnabled": false

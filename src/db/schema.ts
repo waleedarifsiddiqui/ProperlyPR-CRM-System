@@ -577,7 +577,7 @@ export const leads = pgTable(
     doNotEmailAt: timestamp("do_not_email_at", { withTimezone: true }),
     doNotEmailById: uuid("do_not_email_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     /**
-     * Deal (unit 4.1, migration `0051`; done rule reporting.md 1): the deal's
+     * Deal (unit 4.1, migration `0053`; done rule reporting.md 1): the deal's
      * value in US cents (0 to $100,000,000) and its expected close date (a
      * calendar date). Null until someone enters them on the record. The
      * probability is not stored per lead: it is the status's % from
@@ -868,6 +868,48 @@ export const calls = pgTable(
       "calls_resolution_known",
       sql`${table.resolution} IS NULL OR ${table.resolution} IN ('attached', 'new_organization', 'wrong_number')`,
     ),
+  ],
+);
+
+/**
+ * Unit 3.9 (migration `0051_inbound_call_picks`; docs/done/inbound-calls.md
+ * rule 3): which lead an incoming call is about, picked by the rep on the
+ * dock's caller card when several leads have the caller's number. The call's
+ * own row (`calls`) only exists once JustCall's "call completed" webhook
+ * arrives, after the call, so the pick is kept here, one per person and
+ * number (a new pick replaces the old one), and the webhook's several-match
+ * path attaches the call to the picked lead when the answering agent picked
+ * it for that number during that call (from its start, less two minutes for
+ * the clocks) and at most `INBOUND_PICK_MAX_AGE_MS` before
+ * (src/server/caller-lookup.ts).
+ */
+export const inboundCallPicks = pgTable(
+  "inbound_call_picks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** The caller's number as ten US digits, like `leads.phone` and `calls.contactPhone`. */
+    phone: text("phone").notNull(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    /** Who picked it: the rep on the call. */
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    pickedAt: timestamp("picked_at", { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * The dialer's call id for the call the pick was made on (the SDK's
+     * `call-ringing` `call_sid`), so the card shows the pick again only for
+     * that same call (after a reload, say), never for a later call from the
+     * number. Null when the dialer gave none.
+     */
+    callSid: text("call_sid"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("inbound_call_picks_user_phone_unique").on(table.userId, table.phone),
+    index("inbound_call_picks_lead_idx").on(table.leadId),
+    check("inbound_call_picks_phone_ten_digits", sql`${table.phone} ~ '^[0-9]{10}$'`),
   ],
 );
 
@@ -2112,7 +2154,7 @@ export const ruleAssignments = pgTable(
 );
 
 /**
- * Unit 4.1 (migration `0051`; done rule reporting.md 2): the probability of
+ * Unit 4.1 (migration `0053`; done rule reporting.md 2): the probability of
  * each status, set by an admin on Settings → "Probability by status". One row
  * per status that has been saved; a status with no row uses its default from
  * src/lib/deal.ts (`DEFAULT_STATUS_PROBABILITIES`). Whole percent, 0 to 100.
@@ -2386,6 +2428,57 @@ export const leadFiles = pgTable(
 );
 
 export type LeadFile = typeof leadFiles.$inferSelect;
+
+// --- Tags (unit 3.4b; done rule duplicates.md 6; docs/architecture.md, "Merge and tags (unit 3.4b)") ---
+
+/**
+ * A tag admins create on Settings: a name (unique whatever its case) and a
+ * colour from the fixed palette (`TAG_COLORS`, src/lib/tags.ts; the CHECK
+ * below lists the same keys). Deleting one removes it from every lead
+ * (`lead_tags` cascades).
+ */
+export const tags = pgTable(
+  "tags",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    color: text("color").notNull(),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("tags_name_unique").on(sql`lower(${table.name})`),
+    check("tags_name_length", sql`char_length(btrim(${table.name})) between 1 and 40`),
+    check(
+      "tags_color_known",
+      sql`${table.color} IN ('slate', 'red', 'orange', 'amber', 'green', 'teal', 'blue', 'indigo', 'purple', 'pink')`,
+    ),
+  ],
+);
+
+/**
+ * The tags on a lead (unit 3.4b): one row per lead and tag, who added it and
+ * when. Anyone who may edit the lead adds or removes them; a merge gives the
+ * survivor the union of both leads' tags (src/server/merge.ts).
+ */
+export const leadTags = pgTable(
+  "lead_tags",
+  {
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    tagId: uuid("tag_id")
+      .notNull()
+      .references((): AnyPgColumn => tags.id, { onDelete: "cascade" }),
+    addedById: uuid("added_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.leadId, table.tagId] }), index("lead_tags_tag_idx").on(table.tagId)],
+);
+
+export type Tag = typeof tags.$inferSelect;
+export type LeadTag = typeof leadTags.$inferSelect;
+
 export type CompanyCalendar = typeof companyCalendar.$inferSelect;
 export type Meeting = typeof meetings.$inferSelect;
 export type ReceivedEmailRead = typeof receivedEmailReads.$inferSelect;

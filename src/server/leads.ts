@@ -55,11 +55,12 @@ import {
   type LeadWorkField,
 } from "@/lib/lead-work";
 import { REPEATABLE_OUTCOMES } from "@/lib/follow-up";
-import { CLOSED_STATUSES, INTERESTED_STATUSES, isChoosableStatus, isLeadStatus, PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
+import { CLOSED_STATUSES, EMAIL_REQUESTED_NEEDS_ADDRESS, INTERESTED_STATUSES, isChoosableStatus, isLeadStatus, PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
 import { parseOrganizationEdit } from "@/lib/organization-record";
 import type { NextStepView } from "@/lib/next-step";
 import type { LeadStatus } from "@/lib/status-values";
 import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
+import { clearStaleAgreedTime } from "@/lib/meetings";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { checkLeadForDuplicates } from "./duplicates";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
@@ -86,6 +87,7 @@ import { loadNextStep } from "./next-step";
 import { loadLeadMeetings } from "./meeting-views";
 import { loadContactStop, notContactStopped } from "./contact-stop";
 import { loadLeadComments, loadMentionChoices, mentionAccess } from "./comment-reads";
+import { leadHasAnyTag } from "./tag-query";
 import { loadStatusProbabilities } from "./deal";
 import { dealValueInput } from "@/lib/deal";
 
@@ -149,6 +151,9 @@ function filtersFor(query: LeadQuery, now: Date, { warm = false }: { warm?: bool
   if (query.statuses.length) conditions.push(inArray(leads.status, query.statuses));
   if (query.states.length) conditions.push(stateWhere(query.states, now));
   if (query.batch && isUuid(query.batch)) conditions.push(eq(organizations.importBatchId, query.batch));
+  // Unit 3.4b (done rule duplicates.md 6): any of the chosen tags.
+  const tagIds = (query.tags ?? []).filter(isUuid);
+  if (tagIds.length) conditions.push(leadHasAnyTag(tagIds));
   // Unit 4.1: "Has deal value".
   if (query.hasDeal) conditions.push(isNotNull(leads.dealValueCents));
   if (query.reps.length) {
@@ -1394,8 +1399,15 @@ async function changeStatusAs(
     inTx,
     requestKey,
     email,
+    requestNeedsAddress = false,
   }: {
     how: StatusChangeHow;
+    /**
+     * R05-E (sales-small-fixes.md 2): Email requested logged with the status
+     * controls (`changeLeadStatusReporting`) must come with an address when
+     * the lead has no working email.
+     */
+    requestNeedsAddress?: boolean;
     alsoTask?: ParsedTask;
     agreedTime?: Date;
     inTx?: (tx: Tx) => Promise<void>;
@@ -1463,6 +1475,13 @@ async function changeStatusAs(
     user,
     leadId,
     (lead) => {
+      // R05-E (sales-small-fixes.md 2): a person logging Email requested on a lead with no working email gives
+      // the address with it, so the request doesn't start blocked. The outcome buttons ask first; this refuses a
+      // call that skips them (the board's Move to included). Undo, bulk changes and a meeting cancellation's
+      // answer don't pass `requestNeedsAddress`, and are left as they were.
+      if (requestNeedsAddress && toStatus === "email_requested" && how === "log" && !givenEmail && !lead.workingEmail?.trim()) {
+        throw new InvalidInputError(EMAIL_REQUESTED_NEEDS_ADDRESS);
+      }
       const emailChange = withEmail(lead);
       if (lead.status === toStatus) {
         // Unit 3.7a-1: an outcome logged again ("No answer" on the Day 3
@@ -1485,15 +1504,22 @@ async function changeStatusAs(
           history: { kind: "note", fromStatus: lead.status, toStatus: lead.status, note, source: "manual" },
         };
       }
+      // Run 3 (R04): Meeting booked logged with no meeting time (the board's Move to and drag, a bulk change)
+      // means no meeting time is known. An agreed time left from before (a callback's, say) isn't this meeting's
+      // time, so it is cleared, and said so on the same row; otherwise Meetings, Today and the meetings job would
+      // read it as the meeting (a pending slot, or a missed invitation when it has passed). Undo keeps it.
+      const stale = how !== "undo" && !agreedTime ? clearStaleAgreedTime(toStatus, lead.agreedTime) : { set: {}, line: null };
+      const rowNote = stale.line ? [note, stale.line].filter(Boolean).join("\n") : note;
       return {
         set: {
           status: toStatus,
           // Sticky: once do-not-call, always do-not-call (docs/architecture.md).
           doNotCall: lead.doNotCall || toStatus === "do_not_call",
           ...withTime,
+          ...stale.set,
           ...emailChange,
         },
-        history: { kind: "status_change", fromStatus: lead.status, toStatus, note, source: "manual" },
+        history: { kind: "status_change", fromStatus: lead.status, toStatus, note: rowNote, source: "manual" },
       };
     },
     {
@@ -1654,6 +1680,7 @@ export async function changeLeadStatusReporting(
   const email = parseOutcomeEmail(toStatus, options?.email);
   const result = await changeStatusAs(db, user, leadId, toStatus, cleaned, {
     how: options?.undo === true ? "undo" : "log",
+    requestNeedsAddress: true,
     alsoTask,
     agreedTime: parseCallbackTime(toStatus, agreedTime),
     ...(requestKey ? { requestKey } : {}),
