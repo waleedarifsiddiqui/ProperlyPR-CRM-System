@@ -313,7 +313,7 @@ export const historyKind = pgEnum("history_kind", [
   // The note is the file's display name ("proposal.pdf"); `lead_files` has the rest.
   "file_added",
   "file_removed",
-  // Unit 6.1 (migration `0057`; done rules platform.md 1-3): a workflow rule acted on the lead after a change
+  // Unit 6.1 (migration `0061`; done rules platform.md 1-3): a workflow rule acted on the lead after a change
   // (notified someone, created a task, added or removed a tag), by "Workflow rules" (`source` `crm`). The note
   // names the rule and the action ("Rule “Hot leads” added tag Hot."). It never changes status, rep or do not call.
   "workflow_rule",
