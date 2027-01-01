@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { AccountArea, AccountAreaFallback } from "@/components/auth/account-area";
 import { ApprovedOnly } from "@/components/auth/approved-only";
 import { AdminSectionLinks } from "@/components/shell/admin-section-links";
+import { HelpButton } from "@/components/help/help-button";
 import { Brand } from "@/components/shell/brand";
 import { MobileNav } from "@/components/shell/mobile-nav";
 import { NotificationBell } from "@/components/shell/notification-bell";
@@ -63,9 +64,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <div className="flex min-w-0 flex-col">
           <header className="sticky top-0 z-20 border-b border-ruling bg-sheet lg:hidden">
             <div className="flex items-center justify-between gap-2 px-3 py-1.5">
-              <Brand />
+              <Brand phoneHeader />
               <div className="flex shrink-0 items-center gap-2">
                 <SearchButton compact />
+                {/* Unit 3.34: Help for this screen, next to the bell, as in the desktop top bar. */}
+                <HelpButton compact />
                 {/* Unit 3.1b: the same bell as the desktop top bar, with the same live number. */}
                 <NotificationBell />
                 <MobileNav account={account} adminLinks={adminLinks} />

@@ -529,6 +529,9 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 896. 3.33 merge: `openJustCallWindow` passes `noopener` together with a named window; some browsers may not reuse the window or may ignore the size. Untested in real browsers.
 897. 3.33 merge: if the rep never signs in and the waiting number is dropped, the timeline still says "Call started" from the press, as on the old window path. Acceptable?
 898. 3.33 merge: at 1366 px with the slide-over open, 3.11's script panel (left of the dock) covers part of the slide-over and the list. 3.11's layout, not the merge.
+900. 3.34: rule 6 says the empty panel shows "a link to /help and its search box"; built as a link to /help, where the search box is (a search box in the panel would need the whole guide index or a change to /help, which rule 9 forbids). Should the panel have its own search box?
+901. 3.34: on a sub-screen the panel lists all exact matches first (reps then admins), then the parent-screen pages, following rule 4's own example (/settings/api-keys: its page, then the reps Settings page, then the admins Settings pages). Grouping all reps pages before all admins pages would break that example. Keep?
+902. 3.34: the Help button cannot be pressed while a lead is open in the side panel (the side panel is modal, as for the bell). Should Help be reachable from inside the side panel?
 
 ## C. Real-world checks (staging or production)
 

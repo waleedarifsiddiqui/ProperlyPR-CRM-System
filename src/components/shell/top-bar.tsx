@@ -5,6 +5,7 @@ import { describeAgo, formatEasternTime } from "@/lib/time";
 import { useNow } from "@/components/time/use-now";
 import { useConnection } from "@/components/workspace/live";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
+import { HelpButton } from "@/components/help/help-button";
 import { NotificationBell } from "./notification-bell";
 
 // The clock moved to src/components/time/use-now.ts (unit 3.0), shared with the lead's clocks.
@@ -115,7 +116,7 @@ function SearchIcon() {
   );
 }
 
-/** Desktop top bar: search, live signal, the Eastern clock and the notification bell. */
+/** Desktop top bar: search, live signal, the Eastern clock, Help for this screen and the notification bell. */
 export function DesktopTopBar() {
   const { openShortcuts } = useWorkspace();
   return (
@@ -131,8 +132,12 @@ export function DesktopTopBar() {
           Shortcuts
         </button>
         <EasternClock />
-        {/* Unit 3.1b: the notification bell (tasks due, overdue and new). */}
-        <NotificationBell />
+        {/* Unit 3.34 (help-for-this-page.md 1): Help for this screen, next to the bell. */}
+        <div className="flex items-center gap-2">
+          <HelpButton />
+          {/* Unit 3.1b: the notification bell (tasks due, overdue and new). */}
+          <NotificationBell />
+        </div>
       </div>
     </div>
   );
