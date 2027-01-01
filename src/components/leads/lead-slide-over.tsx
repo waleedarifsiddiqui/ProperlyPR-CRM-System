@@ -45,6 +45,7 @@ import { OutreachBanner, StoppedAction } from "./outreach-banner";
 import { PublishedEmailValue } from "./promote-email";
 import { commentTimelineItems, LeadCommentComposer, MentionAccessBanner } from "./lead-comments";
 import { LeadSourceValue } from "./lead-source-value";
+import { PanelTourOutlet } from "@/components/tours/lead-panel-tour";
 
 /**
  * The lead record as a sheet over the current page: everything the full
@@ -158,7 +159,7 @@ export function LeadSlideOver({
       className="fixed inset-0 z-30 m-0 ml-auto h-dvh max-h-dvh w-full max-w-none animate-sheet-in overflow-hidden bg-sheet p-0 text-carbon sm:w-[30rem] sm:rounded-l-panel sm:shadow-[-12px_0_40px_rgb(18_21_49/0.25)]"
     >
       <div className="flex h-full flex-col">
-        <div className="flex items-center justify-between gap-2 border-b border-ruling px-3 py-2 sm:px-5">
+        <div className="flex items-center justify-between gap-2 border-b border-ruling px-3 py-2 sm:px-5" data-tour="panel-nav">
           <p className="min-w-0 text-sm text-copy" data-lead-place={place ? place.index + 1 : undefined}>
             {place ? `Lead ${place.index + 1} of ${place.total}` : "Lead"}
           </p>
@@ -230,6 +231,8 @@ export function LeadSlideOver({
           ) : null}
         </div>
       </div>
+      {/* Unit 3.35c (first-run-tours.md rule 11): the panel's own tour shows in here, over the panel. */}
+      <PanelTourOutlet />
     </Modal>
   );
 }
@@ -298,7 +301,7 @@ function LeadRecord({
         data-lead-pinned
         className={`sticky top-0 z-10 max-h-[75dvh] overflow-y-auto border-b border-ruling bg-sheet px-4 pt-4 pb-3 sm:px-5 ${flashKey ? "animate-flash" : ""}`}
       >
-        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2" data-tour="panel-header">
           <div className="min-w-0">
             <h2 id="lead-title" className="text-xl leading-tight font-bold wrap-break-word">
               {lead.organizationName}
@@ -339,7 +342,7 @@ function LeadRecord({
           </div>
           <NewTaskButton lead={lead} onClick={() => setTaskFormOpen(true)} />
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2" data-lead-reach>
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2" data-lead-reach data-tour="panel-reach">
           {lead.phone ? (
             <span className="text-lg font-semibold tracking-wide tabular-nums" data-contact="phone">
               {formatPhone(lead.phone)}
@@ -370,9 +373,15 @@ function LeadRecord({
         {/* R06: the one "Contact stopped" state: why, by whom and when, and who can clear it. */}
         <OutreachBanner lead={lead} className="mt-3" />
         <section ref={outcomesRef} aria-label="Status" className="mt-3">
-          <LeadStatusControl lead={lead} onChanged={onChanged} />
+          <div data-tour="panel-status">
+            <LeadStatusControl lead={lead} onChanged={onChanged} />
+          </div>
           {/* Unit 3.11 (call-scripts.md 2): the call script with its tick boxes, for calls the dock can't see. */}
-          {lead.canEdit && !lead.mentionAccess ? <CallScriptDisclosure leadId={lead.id} className="mt-3" /> : null}
+          {lead.canEdit && !lead.mentionAccess ? (
+            <div className="mt-3 empty:hidden" data-tour="panel-script">
+              <CallScriptDisclosure leadId={lead.id} />
+            </div>
+          ) : null}
         </section>
       </header>
 
@@ -407,7 +416,12 @@ function LeadRecord({
       ) : null}
 
       {/* Unit 3.10 (several-contacts.md 1-3): the primary contact, "+N contacts" opening the whole list. */}
-      <section ref={contactsRef} aria-label="Contacts" className={`mt-5 scroll-mt-4 px-4 sm:px-5 ${editing ? "hidden" : ""}`}>
+      <section
+        ref={contactsRef}
+        aria-label="Contacts"
+        className={`mt-5 scroll-mt-4 px-4 sm:px-5 ${editing ? "hidden" : ""}`}
+        data-tour="panel-contacts"
+      >
         <LeadContacts
           lead={lead}
           collapsed
@@ -418,7 +432,7 @@ function LeadRecord({
         />
       </section>
 
-      <section aria-label="Contact" className={`mt-5 px-4 sm:px-5 ${editing ? "hidden" : ""}`}>
+      <section aria-label="Contact" className={`mt-5 px-4 sm:px-5 ${editing ? "hidden" : ""}`} data-tour="panel-outreach">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-copy">Outreach</h3>
           {/* The same rule as the full record (admins; reps on their own and unassigned leads); the server checks it too. */}

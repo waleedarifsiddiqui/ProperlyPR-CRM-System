@@ -37,14 +37,57 @@ export const SETTINGS_SUB_PAGES = {
 
 export type SettingsSubPage = keyof typeof SETTINGS_SUB_PAGES;
 
+// ---- Unit 3.35d (first-run-tours.md rule 12): Import, Add organization, and the drill-downs ----
+
+/**
+ * Screens below a sidebar section that have a tour of their own: the CSV
+ * import (`/organizations/import`) and Add organization
+ * (`/organizations/new`). Each key is also the seen-state key, and the build
+ * checks each one's `page.tsx` is on disk (src/server/tours-check.ts).
+ */
+export const SUB_SCREEN_TOURS = ["organizations/import", "organizations/new"] as const;
+
+export type SubScreenTour = (typeof SUB_SCREEN_TOURS)[number];
+
+export function isSubScreenTour(value: unknown): value is SubScreenTour {
+  return typeof value === "string" && (SUB_SCREEN_TOURS as readonly string[]).includes(value);
+}
+
+/**
+ * Sections whose one-level drill-down (`/<section>/<id>`: a person's
+ * scorecard, a person's Sales Analytics) is the same screen for tours: the
+ * parent's tour shows there if it hasn't been seen, and nothing extra.
+ */
+const DRILL_DOWN_PARENTS: ReadonlySet<string> = new Set<SectionSlug>(["leaderboard", "sales-analytics"]);
+
+/** The 3.35d screen for a path's parts, or null when the path isn't one of them. */
+function subScreenTourFor(parts: readonly string[]): TourScreen | null {
+  if (parts.length !== 2) return null;
+  const sub = `${parts[0]}/${parts[1]}`;
+  if (isSubScreenTour(sub)) return sub;
+  if (DRILL_DOWN_PARENTS.has(parts[0])) return parts[0] as SectionSlug;
+  return null;
+}
+
+// ---- end of unit 3.35d ----
+
 /**
  * A screen with a tour: every sidebar section (admin-only ones included), the
  * sidebar's Help entry (the guide at `/help`, which sits below the sections in
- * its own slot, so it isn't in `sections.ts`), every Settings sub-page, and a
+ * its own slot, so it isn't in `sections.ts`), every Settings sub-page, a
  * lead's record (`/organizations/<id>`), the screen reps use most, though it
- * isn't in the sidebar.
+ * isn't in the sidebar, and the lead panel. Unit 3.35d: Import and Add
+ * organization too (`SUB_SCREEN_TOURS`).
+ *
+ * Unit 3.35c (rule 11): `lead-panel` is the slide-over a list row opens, not
+ * a path: it has one tour and one seen key whichever list it was opened
+ * from, started by `LeadPanelTour` (src/components/tours/lead-panel-tour.tsx)
+ * rather than by the path, so `tourScreenFor` never returns it.
  */
-export type TourScreen = SectionSlug | "help" | `settings/${SettingsSubPage}` | "lead-record";
+export type TourScreen = SectionSlug | "help" | `settings/${SettingsSubPage}` | "lead-record" | "lead-panel" | SubScreenTour;
+
+/** The lead panel's tour key (unit 3.35c). */
+export const LEAD_PANEL_TOUR = "lead-panel" satisfies TourScreen;
 
 const ALL_SECTIONS = [...SECTIONS, ...ADMIN_SECTIONS];
 
@@ -53,6 +96,8 @@ export const TOUR_SCREENS: readonly TourScreen[] = [
   "help",
   ...(Object.keys(SETTINGS_SUB_PAGES) as SettingsSubPage[]).map((s) => `settings/${s}` as const),
   "lead-record",
+  ...SUB_SCREEN_TOURS,
+  LEAD_PANEL_TOUR,
 ];
 
 export function isTourScreen(value: unknown): value is TourScreen {
@@ -64,8 +109,10 @@ const ORGANIZATION_SUB_SCREENS = new Set(["import", "new"]);
 
 /**
  * The screen a pathname is, or null when it has no tour (a single Help page,
- * Import, Add organization, a scorecard, anything unknown). No query, hash
- * or trailing slash matters.
+ * anything unknown). Import and Add organization have their own; a person's
+ * scorecard (`/leaderboard/<id>`) and Sales Analytics
+ * (`/sales-analytics/<id>`) are their parent's screen (unit 3.35d). No
+ * query, hash or trailing slash matters.
  */
 export function tourScreenFor(pathname: string): TourScreen | null {
   const bare = pathname.split(/[?#]/)[0];
@@ -79,20 +126,23 @@ export function tourScreenFor(pathname: string): TourScreen | null {
   if (parts.length === 2 && parts[0] === "settings" && Object.hasOwn(SETTINGS_SUB_PAGES, parts[1])) {
     return `settings/${parts[1] as SettingsSubPage}`;
   }
+  const subScreen = subScreenTourFor(parts);
+  if (subScreen) return subScreen;
   if (parts.length === 2 && parts[0] === "organizations" && !ORGANIZATION_SUB_SCREENS.has(parts[1])) return "lead-record";
   return null;
 }
 
 /** Whether only admins can open the screen (the Audit log, most Settings sub-pages). */
 export function isAdminOnlyScreen(screen: TourScreen): boolean {
-  if (screen === "lead-record" || screen === "help") return false;
+  if (screen === "lead-record" || screen === LEAD_PANEL_TOUR || screen === "help" || isSubScreenTour(screen)) return false;
   if (screen.startsWith("settings/")) return SETTINGS_SUB_PAGES[screen.slice("settings/".length) as SettingsSubPage].adminOnly;
   return ALL_SECTIONS.find((s) => s.slug === screen)?.adminOnly === true;
 }
 
-/** The screen's name, as the Help panel titles it ("Settings: API keys", "Lead record"). */
+/** The screen's name, as the Help panel titles it ("Settings: API keys", "Lead record"); the panel is "Lead panel". */
 export function tourScreenName(screen: TourScreen): string {
   if (screen === "lead-record") return screenName("/organizations/lead");
+  if (screen === LEAD_PANEL_TOUR) return "Lead panel";
   return screenName(`/${screen}`);
 }
 
@@ -197,25 +247,34 @@ const MAX_BODY = 320;
 export interface TourCheckInput {
   /** Every `data-tour` name found in the code; null to skip the anchor check (no source at hand). */
   anchors: ReadonlySet<string> | null;
+  /**
+   * Unit 3.35c: the `data-tour` names in the lead panel's own file. The panel's
+   * tour only looks inside the panel, so its anchors must be there, not just
+   * somewhere in src/. Null or left out to skip that check.
+   */
+  panelAnchors?: ReadonlySet<string> | null;
   /** Every Help page: its `/help/...` path and section. */
   helpPages: ReadonlyMap<string, "reps" | "admins">;
   /** The Settings sub-page folders on disk; null to skip that check. */
   settingsSubPages: readonly string[] | null;
+  /** Unit 3.35d: the `SUB_SCREEN_TOURS` keys whose `page.tsx` is on disk; null or absent to skip that check. */
+  subScreenPages?: readonly string[] | null;
 }
 
 /**
  * Everything wrong with the tours, as sentences; empty when they pass (rule
  * 8). Every screen has a tour of 2 to 8 steps, a rep sees at least two steps
  * on any screen a rep can open, every step has a title and a short body,
- * every anchor is on some screen, and the last step's Help page exists (a
- * reps page on a screen reps open, so a rep can read it).
+ * every anchor is on some screen (the lead panel's in the panel itself), and
+ * the last step's Help page exists (a reps page on a screen reps open, so a
+ * rep can read it).
  */
 export function checkTourCatalog(catalog: Partial<Record<string, Tour>>, input: TourCheckInput): string[] {
   const problems: string[] = [];
   for (const screen of TOUR_SCREENS) {
     const tour = catalog[screen];
     if (!tour) {
-      problems.push(`${screen}: no tour. Every screen in the sidebar, every Settings sub-page and the lead record needs one (src/tours/).`);
+      problems.push(`${screen}: no tour. Every screen in the sidebar, every Settings sub-page, the lead record, the lead panel, Import and Add organization need one (src/tours/).`);
       continue;
     }
     const adminOnly = isAdminOnlyScreen(screen);
@@ -244,6 +303,8 @@ export function checkTourCatalog(catalog: Partial<Record<string, Tour>>, input: 
         if (!ANCHOR_NAME.test(step.anchor)) problems.push(`${where}: "${step.anchor}" isn't an anchor name (lower case words joined by hyphens).`);
         else if (input.anchors && !input.anchors.has(step.anchor)) {
           problems.push(`${where}: no element in src/ has data-tour="${step.anchor}".`);
+        } else if (screen === LEAD_PANEL_TOUR && input.panelAnchors && !input.panelAnchors.has(step.anchor)) {
+          problems.push(`${where}: the lead panel's tour only looks inside the panel, and no element in it has data-tour="${step.anchor}".`);
         }
       }
     });
@@ -262,6 +323,11 @@ export function checkTourCatalog(catalog: Partial<Record<string, Tour>>, input: 
     }
     for (const listed of Object.keys(SETTINGS_SUB_PAGES)) {
       if (!input.settingsSubPages.includes(listed)) problems.push(`settings/${listed}: listed in SETTINGS_SUB_PAGES but there is no such page.`);
+    }
+  }
+  if (input.subScreenPages) {
+    for (const listed of SUB_SCREEN_TOURS) {
+      if (!input.subScreenPages.includes(listed)) problems.push(`${listed}: listed in SUB_SCREEN_TOURS but there is no such page.`);
     }
   }
   return problems;
