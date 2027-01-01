@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
+import { useGoogleConnect } from "@/components/google/use-google-connect";
+import { needsSheetsConnect } from "@/components/sheets/send-to-sheet";
 import { useToast } from "@/components/workspace/toasts";
+import { GOOGLE_POPUP_BLOCKED_MESSAGE, popupAllowed } from "@/lib/google-popup";
+import { isSheetsConnectResult, sheetsResultText } from "@/lib/google-sheets";
 import { EXPORT_KEEP_DAYS, isActiveExport, type DataExportsOverview, type DataExportView } from "@/lib/data-export";
 import { formatFileSize } from "@/lib/files";
 import { formatEastern } from "@/lib/tasks";
@@ -23,6 +27,7 @@ export function FullExportCard({ initial }: { initial: DataExportsOverview }) {
   const toast = useToast();
   const [overview, setOverview] = useState(initial);
   const [starting, setStarting] = useState(false);
+  const google = useGoogleConnect();
   const active = overview.active;
   const activeId = active?.id ?? null;
 
@@ -67,6 +72,28 @@ export function FullExportCard({ initial }: { initial: DataExportsOverview }) {
         ...(target === "sheet" ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target }) } : {}),
       });
       const body = (await response.json().catch(() => null)) as (DataExportsOverview & { error?: string; code?: string }) | null;
+      if (target === "sheet" && needsSheetsConnect(body?.code) && popupAllowed(window)) {
+        // Unit 3.36: connect in a popup; once connected, the Sheet export starts.
+        const href = "/api/sheets/connect?kind=person&returnTo=%2Fsettings";
+        const started = google.start({
+          href,
+          service: "sheets",
+          kind: "person",
+          onResult: (found) => {
+            if (found === "connected") void start("sheet");
+            else if (isSheetsConnectResult(found)) toast({ message: sheetsResultText("person", found), tone: "error" });
+          },
+        });
+        if (started === "blocked") {
+          toast({
+            message: `${GOOGLE_POPUP_BLOCKED_MESSAGE} Allow pop-ups for this site and press Send to Google Sheet again, or connect in this tab.`,
+            tone: "error",
+            // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+            action: { label: "Connect in this tab", run: () => window.location.assign(href) },
+          });
+        }
+        return;
+      }
       if (!response.ok || !body || body.error) {
         const toSettings = body?.code === "not_connected" || body?.code === "reconnect";
         toast({
@@ -109,11 +136,11 @@ export function FullExportCard({ initial }: { initial: DataExportsOverview }) {
         <button
           type="button"
           onClick={() => void start("sheet")}
-          disabled={starting || Boolean(active)}
+          disabled={starting || Boolean(active) || google.waiting}
           className="min-h-11 rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash disabled:opacity-60"
           data-full-export-sheet
         >
-          Send to Google Sheet
+          {google.waiting ? "Finish in the Google window…" : "Send to Google Sheet"}
         </button>
       </div>
       {active ? <ActiveExport run={active} /> : null}

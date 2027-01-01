@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import type { SheetExportKind, SheetExportResult, SheetsErrorCode } from "@/lib/google-sheets";
+import { PopupBlockedNotice, useGoogleConnect } from "@/components/google/use-google-connect";
+import { isSheetsConnectResult, sheetsResultText, type SheetExportKind, type SheetExportResult, type SheetsErrorCode } from "@/lib/google-sheets";
+import { popupAllowed } from "@/lib/google-popup";
 
 /**
  * "Send to Google Sheet" (unit 6.5, done rule google-sheets.md 1), beside
@@ -10,7 +12,24 @@ import type { SheetExportKind, SheetExportResult, SheetsErrorCode } from "@/lib/
  * Drive (POST /api/sheets/export). The result shows the Sheet's link; when the
  * person hasn't connected Google Sheets (or must connect again) it says so and
  * links to Settings. Everything wraps on a phone.
+ *
+ * Unit 3.36 (google-popup.md 1–5): on a computer, the first press when Google
+ * Sheets isn't connected opens Google's page in a popup instead, and once it
+ * comes back connected the send carries on by itself. On a phone it is the
+ * Settings link, as before; when the popup is blocked, a link that connects
+ * the full-page way (and the person presses Send again when back).
  */
+
+/** The answer means "connect Google Sheets first". */
+export function needsSheetsConnect(code: SheetsErrorCode | string | null | undefined): boolean {
+  return code === "not_connected" || code === "reconnect";
+}
+
+/** The person's Google Sheets connection, the full-page way, returning to this page. */
+export function sheetsConnectHref(): string {
+  const here = `${window.location.pathname}${window.location.search}`;
+  return `/api/sheets/connect?kind=person&returnTo=${encodeURIComponent(here)}`;
+}
 
 export type SendToSheetOutcome =
   | { ok: true; data: SheetExportResult }
@@ -62,26 +81,54 @@ export function SendToSheetButton({
 }) {
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<SendToSheetOutcome | null>(null);
+  const google = useGoogleConnect();
 
   const send = async () => {
     setBusy(true);
     setOutcome(null);
-    setOutcome(await sendToSheet(kind, params));
+    google.clearBlocked();
+    const answer = await sendToSheet(kind, params);
+    if (!answer.ok && needsSheetsConnect(answer.code) && popupAllowed(window)) {
+      // Unit 3.36: connect in a popup; once connected, the same send carries on.
+      const started = google.start({
+        href: sheetsConnectHref(),
+        service: "sheets",
+        kind: "person",
+        onResult: (found) => {
+          if (found === "connected") void send();
+          else if (isSheetsConnectResult(found)) setOutcome({ ok: false, error: sheetsResultText("person", found), code: null });
+        },
+      });
+      setBusy(false);
+      // Blocked: say what the server said, with the full-page link instead of the Settings one.
+      if (started === "blocked") setOutcome(answer);
+      return;
+    }
+    setOutcome(answer);
     setBusy(false);
   };
 
   return (
     <>
-      <button type="button" onClick={() => void send()} disabled={busy} data-send-to-sheet={kind} className={className}>
-        {busy ? "Sending to Google Sheet…" : "Send to Google Sheet"}
+      <button type="button" onClick={() => void send()} disabled={busy || google.waiting} data-send-to-sheet={kind} className={className}>
+        {busy ? "Sending to Google Sheet…" : google.waiting ? "Finish in the Google window…" : "Send to Google Sheet"}
       </button>
-      {outcome ? <SheetOutcome outcome={outcome} onClose={() => setOutcome(null)} /> : null}
+      {outcome ? <SheetOutcome outcome={outcome} blockedHref={google.blockedHref} onClose={() => setOutcome(null)} /> : null}
     </>
   );
 }
 
 /** The line under the buttons: the link, or what went wrong and where to fix it. Takes a whole row of its flex parent. */
-export function SheetOutcome({ outcome, onClose }: { outcome: SendToSheetOutcome; onClose: () => void }) {
+export function SheetOutcome({
+  outcome,
+  blockedHref = null,
+  onClose,
+}: {
+  outcome: SendToSheetOutcome;
+  /** Unit 3.36: the popup was blocked; the full-page connect address (rule 4). */
+  blockedHref?: string | null;
+  onClose: () => void;
+}) {
   if (outcome.ok) {
     return (
       <p role="status" className="w-full basis-full text-sm leading-snug wrap-break-word" data-sheet-result="ok">
@@ -95,7 +142,21 @@ export function SheetOutcome({ outcome, onClose }: { outcome: SendToSheetOutcome
       </p>
     );
   }
-  const needsSettings = outcome.code === "not_connected" || outcome.code === "reconnect";
+  const needsSettings = needsSheetsConnect(outcome.code);
+  if (needsSettings && blockedHref) {
+    return (
+      <div className="w-full basis-full text-sm" data-sheet-result={outcome.code ?? "error"}>
+        <PopupBlockedNotice
+          href={blockedHref}
+          lead="Send to Google Sheet needs your Google account connected."
+          again="press Send to Google Sheet again"
+        />
+        <button type="button" onClick={onClose} className="mt-1 text-copy underline-offset-2 hover:underline">
+          Close
+        </button>
+      </div>
+    );
+  }
   return (
     <p role="alert" className="w-full basis-full rounded-chip bg-stop-wash px-3 py-2 text-sm leading-snug wrap-break-word" data-sheet-result={outcome.code ?? "error"}>
       {outcome.error}{" "}

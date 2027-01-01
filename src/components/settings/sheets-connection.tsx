@@ -1,9 +1,17 @@
 "use client";
 
-import { startTransition, useEffect, useState } from "react";
+import { startTransition, useCallback, useEffect, useState } from "react";
 import { disconnectMySheetsAction, mySheetsConnectionAction } from "@/app/actions/sheets";
+import { PopupBlockedNotice, popupLinkClick, useGoogleConnect, useGoogleConnectResults } from "@/components/google/use-google-connect";
 import { useToast } from "@/components/workspace/toasts";
-import { readSheetsResult, SHEETS_RESULT_COOKIE, sheetsResultText, type SheetsConnectionView, type SheetsConnectResult } from "@/lib/google-sheets";
+import {
+  isSheetsConnectResult,
+  readSheetsResult,
+  SHEETS_RESULT_COOKIE,
+  sheetsResultText,
+  type SheetsConnectionView,
+  type SheetsConnectResult,
+} from "@/lib/google-sheets";
 import { formatEasternMoment } from "@/lib/time";
 
 /**
@@ -21,12 +29,10 @@ export function SheetsConnectionCard({ initial }: { initial: SheetsConnectionVie
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const toast = useToast();
+  const google = useGoogleConnect();
 
-  // Back from Google: say how it went (once; the cookie is cleared at once) and read the card again.
-  useEffect(() => {
-    const found = readSheetsResult(document.cookie, "person");
-    if (!found) return;
-    document.cookie = `${SHEETS_RESULT_COOKIE}=; Max-Age=0; path=/; SameSite=Lax`;
+  // Say how the trip to Google went and read the card again (no reload).
+  const show = useCallback((found: SheetsConnectResult) => {
     startTransition(async () => {
       setResult(found);
       try {
@@ -37,6 +43,19 @@ export function SheetsConnectionCard({ initial }: { initial: SheetsConnectionVie
       }
     });
   }, []);
+
+  // Back from Google the full-page way: once; the cookie is cleared at once.
+  useEffect(() => {
+    const found = readSheetsResult(document.cookie, "person");
+    if (!found) return;
+    document.cookie = `${SHEETS_RESULT_COOKIE}=; Max-Age=0; path=/; SameSite=Lax`;
+    show(found);
+  }, [show]);
+
+  // Back from Google in the popup (unit 3.36), from this card or from a Send to Google Sheet on this page.
+  useGoogleConnectResults("sheets", "person", (found) => {
+    if (isSheetsConnectResult(found)) show(found);
+  });
 
   const disconnect = () => {
     setBusy(true);
@@ -60,6 +79,9 @@ export function SheetsConnectionCard({ initial }: { initial: SheetsConnectionVie
   };
 
   const connectHref = "/api/sheets/connect?kind=person&returnTo=%2Fsettings";
+  // Unit 3.36: Google's page opens in a popup; the card updates when it is done.
+  const openConnect = () => google.start({ href: connectHref, service: "sheets", kind: "person" });
+  const connectLabel = (label: string) => (google.waiting ? "Finish in the Google window…" : label);
   const state = !view.connected ? "not-connected" : view.needsReconnect ? "reconnect" : "connected";
 
   return (
@@ -83,6 +105,8 @@ export function SheetsConnectionCard({ initial }: { initial: SheetsConnectionVie
         </p>
       ) : null}
 
+      {google.blockedHref ? <PopupBlockedNotice href={google.blockedHref} className="mt-2" /> : null}
+
       {!view.configured ? (
         <p className="mt-2 text-sm text-copy">Google isn&apos;t set up on this server, so Google Sheets can&apos;t be connected.</p>
       ) : view.connected ? (
@@ -100,8 +124,12 @@ export function SheetsConnectionCard({ initial }: { initial: SheetsConnectionVie
           ) : null}
           <div className="mt-3 flex flex-wrap gap-2">
             {view.needsReconnect ? (
-              <a href={connectHref} className="inline-flex min-h-11 items-center rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet hover:bg-focus">
-                Connect again
+              <a
+                href={connectHref}
+                onClick={(event) => popupLinkClick(event, openConnect)}
+                className="inline-flex min-h-11 items-center rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet hover:bg-focus"
+              >
+                {connectLabel("Connect again")}
               </a>
             ) : null}
             {confirming ? (
@@ -137,10 +165,11 @@ export function SheetsConnectionCard({ initial }: { initial: SheetsConnectionVie
           </p>
           <a
             href={connectHref}
+            onClick={(event) => popupLinkClick(event, openConnect)}
             data-sheets-connect
             className="mt-3 inline-flex min-h-11 max-w-full items-center rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet hover:bg-focus"
           >
-            Connect Google Sheets
+            {connectLabel("Connect Google Sheets")}
           </a>
         </>
       )}

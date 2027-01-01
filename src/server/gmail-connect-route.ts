@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { GMAIL_RESULT_COOKIE, GMAIL_RESULT_MAX_AGE_S, type GmailConnectResult } from "@/lib/email";
+import { isPopupRequest, popupDonePath } from "@/lib/google-popup";
 import { getSessionState } from "./auth";
 import {
   finishGmailConnect,
@@ -43,7 +44,9 @@ export async function handleGmailConnectStart(request: NextRequest): Promise<Nex
   const user = await approvedUser();
   if (!user) return seeOther("/sign-in");
   const baseUrl = await crmPublicUrl();
-  const started = startGmailConnect(user, { returnTo: request.nextUrl.searchParams.get("returnTo"), baseUrl });
+  // Unit 3.36: the popup way returns to the page that hands the result to the CRM page and closes itself.
+  const returnTo = isPopupRequest(request.nextUrl.searchParams) ? popupDonePath("gmail") : request.nextUrl.searchParams.get("returnTo");
+  const started = startGmailConnect(user, { returnTo, baseUrl });
   if (!started.ok) return withResult(seeOther(started.redirectTo), started.result, (baseUrl ?? "").startsWith("https://"));
   const response = seeOther(started.url);
   response.cookies.set(GMAIL_CONNECT_COOKIE, started.cookie, {

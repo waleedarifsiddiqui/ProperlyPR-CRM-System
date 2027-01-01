@@ -2,9 +2,10 @@
 
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { disconnectSharedMailboxAction, sharedMailboxAction } from "@/app/actions/email";
+import { PopupBlockedNotice, popupLinkClick, useGoogleConnect, useGoogleConnectResults } from "@/components/google/use-google-connect";
 import { useMailboxChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
-import { READ_NEEDS_RECONNECT, type InboxReadView, type SharedMailboxView } from "@/lib/email";
+import { GMAIL_CONNECT_RESULTS, isGmailConnectResult, READ_NEEDS_RECONNECT, type InboxReadView, type SharedMailboxView } from "@/lib/email";
 import { SHARED_SENDER_NOT_CONNECTED, SHARED_SENDER_WHO_CONNECTS } from "@/lib/shared-sender";
 import { formatEastern } from "@/lib/tasks";
 import { formatEasternMoment } from "@/lib/time";
@@ -38,6 +39,23 @@ export function SharedMailboxCard({ initial }: { initial: SharedMailboxView }) {
     });
   }, []);
   useMailboxChanges(reload);
+
+  // Unit 3.36: Google's page opens in a popup; the card reads itself again when it is done (also when the
+  // compose panel's Connect started it), and says how it went when this card started it.
+  const google = useGoogleConnect();
+  useGoogleConnectResults("gmail", null, reload);
+  const connectHref = "/api/gmail/connect?returnTo=%2Fsettings";
+  const openConnect = () =>
+    google.start({
+      href: connectHref,
+      service: "gmail",
+      onResult: (found) => {
+        if (!isGmailConnectResult(found)) return;
+        const good = found === "connected" || found === "connected_no_read";
+        toast({ message: GMAIL_CONNECT_RESULTS[found], tone: good ? "done" : "error" });
+      },
+    });
+  const connectClick = (event: React.MouseEvent<HTMLAnchorElement>) => popupLinkClick(event, openConnect);
 
   // Unit 5.4 (rule 2): "Inbox last checked" stays current while the page is open.
   const reading = view.connected && view.reading.state === "on";
@@ -100,7 +118,16 @@ export function SharedMailboxCard({ initial }: { initial: SharedMailboxView }) {
       {view.connected && !view.canConnect ? (
         <p className="mt-1 text-sm text-copy">Only {view.email} can connect or disconnect it.</p>
       ) : null}
-      {view.connected ? <InboxReading reading={view.reading} email={view.email} canConnect={view.canConnect} /> : null}
+      {view.connected ? (
+        <InboxReading
+          reading={view.reading}
+          email={view.email}
+          canConnect={view.canConnect}
+          connectHref={connectHref}
+          onConnectClick={connectClick}
+          waiting={google.waiting}
+        />
+      ) : null}
 
       {view.canConnect ? (
         view.connected ? (
@@ -135,15 +162,17 @@ export function SharedMailboxCard({ initial }: { initial: SharedMailboxView }) {
               password and never deletes, moves, labels or archives your mail.
             </p>
             <a
-              href="/api/gmail/connect?returnTo=%2Fsettings"
+              href={connectHref}
+              onClick={connectClick}
               data-shared-mailbox-connect
               className="mt-3 inline-flex min-h-11 max-w-full items-center rounded-chip bg-carbon px-4 text-sm font-semibold break-all text-sheet hover:bg-focus"
             >
-              Connect {view.email}
+              {google.waiting ? "Finish in the Google window…" : `Connect ${view.email}`}
             </a>
           </>
         )
       ) : null}
+      {google.blockedHref ? <PopupBlockedNotice href={google.blockedHref} className="mt-2" /> : null}
 
       <p className="mt-3 border-t border-ruling pt-2 text-xs leading-relaxed text-copy" data-old-grants-note>
         Reps no longer connect their own Gmail, and the CRM has deleted the permissions they gave before. Google still lists the CRM
@@ -160,15 +189,30 @@ export function SharedMailboxCard({ initial }: { initial: SharedMailboxView }) {
  * box unticked) or after Google stopped allowing it, sending still works and
  * this says reading needs hunza.k to connect again; hunza.k gets the button.
  */
-function InboxReading({ reading, email, canConnect }: { reading: InboxReadView; email: string; canConnect: boolean }) {
+function InboxReading({
+  reading,
+  email,
+  canConnect,
+  connectHref,
+  onConnectClick,
+  waiting,
+}: {
+  reading: InboxReadView;
+  email: string;
+  canConnect: boolean;
+  connectHref: string;
+  onConnectClick: (event: React.MouseEvent<HTMLAnchorElement>) => void;
+  waiting: boolean;
+}) {
   const checked = reading.lastCheckedAt ? `Inbox last checked ${formatEastern(reading.lastCheckedAt)}.` : "Inbox not checked yet.";
   const reconnect = canConnect ? (
     <a
-      href="/api/gmail/connect?returnTo=%2Fsettings"
+      href={connectHref}
+      onClick={onConnectClick}
       data-shared-mailbox-reconnect
       className="mt-2 inline-flex min-h-11 max-w-full items-center rounded-chip bg-carbon px-4 text-sm font-semibold break-all text-sheet hover:bg-focus"
     >
-      Connect {email} again
+      {waiting ? "Finish in the Google window…" : `Connect ${email} again`}
     </a>
   ) : null;
   if (reading.state === "on") {
