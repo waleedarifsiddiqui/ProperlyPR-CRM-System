@@ -16,7 +16,8 @@ screens: /interested
 ## What happens next, by itself
 
 - A lead stays on this list while it is interested or still owed an email, a callback or a meeting, even if its status is changed by mistake.
-- Surprising but true: **Interested** starts no follow-up steps and stops any that were running. Nothing will remind you unless you add a task. Press **New task** on the lead and pick a day. See [Add and finish tasks](tasks.md).
+- **Interested** stops any follow-up steps that were running and sets one next step instead: **Interested: next step**, a call on the next weekday at the first follow-up time (US Eastern), to agree the next step and book the meeting. Logging that call's outcome, or booking the meeting, completes it. Need it at another time? Press **Reschedule** on it (see [Move a step or task to another time](reschedule.md)).
+- A lead that is **Won** leaves this list. See [Add a deal value and mark a deal Won](deal-and-won.md).
 - The list updates by itself when a teammate changes a lead.
 
 ## If something went wrong

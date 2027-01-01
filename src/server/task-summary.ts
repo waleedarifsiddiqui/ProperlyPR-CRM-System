@@ -88,7 +88,10 @@ const iso = (value: Date | string) => new Date(value).toISOString();
  */
 export async function loadNotificationSummary(reader: Reader, viewer: Viewer, now: Date = new Date()): Promise<NotificationSummary> {
   const endOfToday = nextEasternMidnight(now);
-  const isNew = isNewSql(viewer.id);
+  // Unit 5.5a (cadences.md 2): a step paused after a reply is listed ("Paused: <name> replied") but isn't due,
+  // overdue or new, so no count (and so not the badge) includes it.
+  const paused = sql`(${tasks.pausedAt} is not null)`;
+  const isNew = sql`(${isNewSql(viewer.id)} and not ${paused})`;
   const nowSql = sql`${now.toISOString()}::timestamptz`;
   const rows = await reader
     .select({
@@ -125,10 +128,11 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
       leadStatus: leads.status,
       phone: leads.phone,
       aiDraftReady: aiDraftReadySql(),
-      overdue: sql<number>`count(*) filter (where not ${isNew} and ${tasks.dueAt} < ${nowSql}) over ()`.mapWith(Number),
-      dueToday: sql<number>`count(*) filter (where not ${isNew} and ${tasks.dueAt} >= ${nowSql}) over ()`.mapWith(Number),
+      overdue: sql<number>`count(*) filter (where not ${isNew} and not ${paused} and ${tasks.dueAt} < ${nowSql}) over ()`.mapWith(Number),
+      dueToday: sql<number>`count(*) filter (where not ${isNew} and not ${paused} and ${tasks.dueAt} >= ${nowSql}) over ()`.mapWith(Number),
       assigned: sql<number>`count(*) filter (where ${isNew}) over ()`.mapWith(Number),
-      total: sql<number>`count(*) over ()`.mapWith(Number),
+      total: sql<number>`count(*) filter (where not ${paused}) over ()`.mapWith(Number),
+      pausedBy: sql<string | null>`case when ${paused} then coalesce(${leadTracks.pausedBy}, 'Someone') end`,
     })
     .from(tasks)
     .innerJoin(leads, eq(tasks.leadId, leads.id))
@@ -142,7 +146,7 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
         notResting,
         // R06: the bell counts no call or email work on a stopped contact (its custom tasks stay).
         taskNotStopped(),
-        or(lt(tasks.dueAt, endOfToday), sql`${isNew}`),
+        or(lt(tasks.dueAt, endOfToday), sql`${isNew}`, sql`${paused}`),
       ),
     )
     .orderBy(sql`${isNew} desc`, asc(tasks.dueAt), asc(tasks.createdAt), asc(tasks.id))
@@ -175,6 +179,7 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
       fromName: r.fromEmail ? displayName({ name: r.fromName, email: r.fromEmail }) : null,
       assignedAt: iso(r.assignedAt),
       followUp: r.trackId !== null,
+      pausedBy: r.pausedBy,
       emailStep:
         step?.templateKey && emailable
           ? {

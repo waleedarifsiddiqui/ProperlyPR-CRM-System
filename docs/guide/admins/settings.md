@@ -15,11 +15,20 @@ screens: /settings
    - **JustCall**: import a Sales Dialer campaign. See [Import a Sales Dialer campaign's contacts](campaign-import.md).
    - **Leaving outreach**: leads taken out of JustCall and Instantly. See [Check leads taken out of JustCall and Instantly](leaving-outreach.md).
 2. Below them, in order:
+   - **Goals and quotas**: see [Set goals and quotas](set-goals.md).
+   - **Files**: says where files added to leads are kept.
+   - **Contests**: see [Contests, ramp goals, scorecards and celebrations](contests-ramps-celebrations.md).
    - **Sending email** and **Company meetings calendar**: see [Connect the shared mailbox and the company calendar](mailbox-and-calendar.md).
-   - **Scheduled jobs** and **Daily digest**: see [The daily digest and the scheduled jobs](digest-and-jobs.md).
-   - **Follow-up times** and **Follow-up email templates**: see [Change the follow-up times and email templates](follow-up-settings.md).
+   - **Scheduled jobs**: see [The daily digest and the scheduled jobs](digest-and-jobs.md).
+   - **Full export**: every table as CSV files in one zip. See [Download everything in the CRM (full export)](full-export.md).
+   - **Follow-up times**: see [Change the follow-up times and email templates](follow-up-settings.md).
+   - **Daily digest**: see [The daily digest and the scheduled jobs](digest-and-jobs.md).
    - **Company phone** and **Email signature**: see [Set the email signature and company phone](signature-and-phone.md).
+   - **Lead rotation**: see [Share out new leads automatically](lead-rotation.md).
+   - **Probability by status**: see [Set how much each status counts in the forecast](deal-probability.md).
    - **Your details**: your own phone number.
+   - **Tags**: see [Create the tags everyone can use](tags.md).
+   - **Follow-up email templates**: see [Change the follow-up times and email templates](follow-up-settings.md).
    - **Calls and emails from the dock**: everyone's calls and emails from the dock to numbers and addresses that are on no lead.
 
 ## What happens next, by itself

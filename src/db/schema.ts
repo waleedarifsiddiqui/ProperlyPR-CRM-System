@@ -174,6 +174,8 @@ export const userEventAction = pgEnum("user_event_action", [
   "email_added",
   "email_removed",
   "merged",
+  // Unit 6.4: an admin made or downloaded a full export (the subject is that admin).
+  "data_export",
 ]);
 
 /**
@@ -588,7 +590,7 @@ export const leads = pgTable(
     dealValueCents: bigint("deal_value_cents", { mode: "number" }),
     expectedCloseDate: date("expected_close_date", { mode: "string" }),
     /**
-     * Unit 3.10 (migration `0057`; done rule several-contacts.md 6): the
+     * Unit 3.10 (migration `0060`; done rule several-contacts.md 6): the
      * contact who asked not to be called, picked (optionally) when the lead
      * was marked do not call. Do not call stays on the lead and blocks every
      * contact; this only records who asked. Cleared with the flag.
@@ -624,7 +626,7 @@ export const leads = pgTable(
 );
 
 /**
- * Unit 3.10 (migration `0057`; done rules several-contacts.md 1-6): the
+ * Unit 3.10 (migration `0060`; done rules several-contacts.md 1-6): the
  * people at an organization the CRM talks to, per lead: name, role, phone,
  * email and notes. Exactly one contact per lead may be the primary
  * (`lead_contacts_one_primary`); the lead's own `personName`, `contactRole`,
@@ -711,7 +713,7 @@ export const leadStatusHistory = pgTable(
      */
     requestKey: uuid("request_key"),
     /**
-     * Unit 3.10 (migration `0057`; done rule several-contacts.md 3, 4, 6): the
+     * Unit 3.10 (migration `0060`; done rule several-contacts.md 3, 4, 6): the
      * contact the row is about: who a call started from the CRM was to
      * (`justcall_call`), the contact added, edited or made primary, the
      * decision maker named on a Not connected outcome, the contact who asked
@@ -914,7 +916,7 @@ export const calls = pgTable(
     /** The `data` object of each event type, latest per type, for debugging and the Calls tab. */
     rawPayload: jsonb("raw_payload").$type<Record<string, unknown>>().notNull().default({}),
     /**
-     * Unit 3.10 (migration `0057`; done rule several-contacts.md 3): the
+     * Unit 3.10 (migration `0060`; done rule several-contacts.md 3): the
      * contact of the matched lead whose phone is `contactPhone`, set when the
      * call gets its lead (the webhook's match, an attach from Review or the
      * dock). Null when the lead has no contact with that number.
@@ -1379,9 +1381,9 @@ export const leadEmails = pgTable(
      */
     bodyText: text("body_text"),
     /**
-     * Unit 3.10 (migration `0057`; done rule several-contacts.md 3): the
+     * Unit 3.10 (migration `0060`; done rule several-contacts.md 3): the
      * contact the email was addressed to (picked in the composer, the
-     * primary by default). Null for emails sent before 0057.
+     * primary by default). Null for emails sent before 0060.
      */
     contactId: uuid("contact_id").references((): AnyPgColumn => leadContacts.id, { onDelete: "set null" }),
     ...timestamps,
@@ -1561,6 +1563,14 @@ export const receivedEmails = pgTable(
     attachmentNames: jsonb("attachment_names").$type<string[]>().notNull().default([]),
     /** Gmail's `sizeEstimate` of the whole message, in bytes. */
     rawSize: integer("raw_size"),
+    /**
+     * Unit 5.5a (migration 0057; done rule cadences.md 2): why the message is
+     * an automated one (an auto-reply, a bounce, bulk mail, a machine sender:
+     * `pauseExemptReason` in src/lib/mailbox.ts), read from its headers and
+     * subject when it arrived; null for a person's reply. Such a message never
+     * pauses a follow-up, also when an admin attaches it from Review later.
+     */
+    automatedReason: text("automated_reason"),
     matchedBy: text("matched_by"),
     attachedById: uuid("attached_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     attachedAt: timestamp("attached_at", { withTimezone: true }),
@@ -1736,6 +1746,15 @@ export const tasks = pgTable(
      * people add (the job looks at follow-up steps only).
      */
     dueNotifiedAt: timestamp("due_notified_at", { withTimezone: true }),
+    /**
+     * Unit 5.5a (migration 0057; done rule cadences.md 2): set while the step's
+     * track is paused because the lead replied by email (`lead_tracks.paused_at`
+     * is the same instant). The step stays `open` and keeps its due time, but it
+     * is not due: Today, the bell, the step-due job, the overdue digest and the
+     * lead's obligation all skip a step with this set. Cleared by Resume (or by
+     * completing the step by hand); a step the track's end cancels keeps it.
+     */
+    pausedAt: timestamp("paused_at", { withTimezone: true }),
     ...timestamps,
   },
   (table) => [
@@ -1790,9 +1809,17 @@ export const tasks = pgTable(
  *   counted from it: a day step is due on Day N + `shiftDays` (at its default
  *   time), an "after N minutes" step `shiftMinutes` later. `dayOne` stays
  *   the real Day 1. Steps that go by the meeting time are not moved.
+ * - Unit 5.5a (migration 0057; done rule cadences.md 2): `status` `paused`:
+ *   the lead replied by email while the track had an open step. It is still
+ *   the lead's running track (the "one per lead" index covers it, and the
+ *   engine applies outcomes, stops and rep changes to it), but its open step
+ *   (`tasks.paused_at`) is not due until someone chooses Resume or ends the
+ *   track with an outcome. `pausedAt`: when; `pausedBy`: who replied, as the
+ *   timeline and the panel name them ("Jane Doe replied"). Both stay on the
+ *   row after it resumes or ends, as the last pause.
  */
 export const LEAD_TRACK_KINDS = ["no_answer", "callback", "email", "nurture", "meeting", "missed_meeting"] as const;
-export const LEAD_TRACK_STATUSES = ["active", "finished", "stopped", "replaced"] as const;
+export const LEAD_TRACK_STATUSES = ["active", "paused", "finished", "stopped", "replaced"] as const;
 
 export const leadTracks = pgTable(
   "lead_tracks",
@@ -1812,13 +1839,16 @@ export const leadTracks = pgTable(
     endReason: text("end_reason"),
     shiftDays: integer("shift_days").notNull().default(0),
     shiftMinutes: integer("shift_minutes").notNull().default(0),
+    pausedAt: timestamp("paused_at", { withTimezone: true }),
+    pausedBy: text("paused_by"),
     ...timestamps,
   },
   (table) => [
-    uniqueIndex("lead_tracks_one_active").on(table.leadId).where(sql`${table.status} = 'active'`),
+    // Unit 5.5a: a paused track is still the lead's one running track, so no second track can start underneath it.
+    uniqueIndex("lead_tracks_one_active").on(table.leadId).where(sql`${table.status} IN ('active', 'paused')`),
     index("lead_tracks_lead_idx").on(table.leadId, table.createdAt),
     check("lead_tracks_kind_known", sql`${table.kind} IN ('no_answer', 'callback', 'email', 'nurture', 'meeting', 'missed_meeting')`),
-    check("lead_tracks_status_known", sql`${table.status} IN ('active', 'finished', 'stopped', 'replaced')`),
+    check("lead_tracks_status_known", sql`${table.status} IN ('active', 'paused', 'finished', 'stopped', 'replaced')`),
     check("lead_tracks_variant_known", sql`${table.variant} IS NULL OR ${table.variant} = 'after_not_interested'`),
     check("lead_tracks_step_index", sql`${table.stepIndex} >= 0`),
   ],
@@ -2021,6 +2051,8 @@ export interface NotificationDetails {
   dueDate?: string;
   stepName?: string;
   count?: number;
+  /** Unit 5.5a: an `email_reply` whose reply paused the lead's follow-up ("Jane Doe replied, follow-up paused"). */
+  followUpPaused?: boolean;
   /** Unit 4.5b, `celebration`: the status the lead was moved to ("meeting_booked" or a Won status, "won"). */
   celebrated?: string;
 }
@@ -2729,6 +2761,55 @@ export const leadTags = pgTable(
 export type Tag = typeof tags.$inferSelect;
 export type LeadTag = typeof leadTags.$inferSelect;
 
+// --- Full export (unit 6.4; docs/architecture.md, "Full export (unit 6.4)") ---
+
+/**
+ * One full export: every table as CSV in a zip (done rule platform.md 8),
+ * built by the `exports.build` job (src/server/data-export.ts).
+ *
+ * - `status`: `requested` (waiting for the job), `running` (the job is
+ *   writing it; `lockedUntil` is its lease, renewed after every batch, so a
+ *   run that died is found and failed), `done` or `failed` (`error`).
+ * - Progress while it runs: `tablesDone` of `tableCount`, `currentTable`,
+ *   `rowCount` and `bytes` so far.
+ * - `storageKey`: `exports/<id>.zip`, on local disk under `.data/exports/` or
+ *   in the 3.6 bucket (the same choice as files). `expiresAt` is 7 days after
+ *   it finished; the `exports.purge` job deletes the zip then and sets
+ *   `purgedAt` (the row stays as history).
+ * - `publicUrl`: the CRM's address when it was asked for, so the job (which
+ *   has no request) can write absolute download links into files.csv.
+ * - At most one export is requested or running at a time: the partial unique
+ *   index `data_exports_one_active`.
+ */
+export const dataExports = pgTable(
+  "data_exports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    requestedById: uuid("requested_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    status: text("status").notNull().default("requested"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    tablesDone: integer("tables_done").notNull().default(0),
+    tableCount: integer("table_count").notNull().default(0),
+    currentTable: text("current_table"),
+    rowCount: bigint("row_count", { mode: "number" }).notNull().default(0),
+    bytes: bigint("bytes", { mode: "number" }).notNull().default(0),
+    error: text("error"),
+    storageKey: text("storage_key"),
+    publicUrl: text("public_url"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    purgedAt: timestamp("purged_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index("data_exports_created_idx").on(table.createdAt),
+    uniqueIndex("data_exports_one_active").on(sql`(true)`).where(sql`${table.status} IN ('requested', 'running')`),
+    check("data_exports_status_known", sql`${table.status} IN ('requested', 'running', 'done', 'failed')`),
+  ],
+);
+
+export type DataExport = typeof dataExports.$inferSelect;
 export type CompanyCalendar = typeof companyCalendar.$inferSelect;
 export type Meeting = typeof meetings.$inferSelect;
 export type ReceivedEmailRead = typeof receivedEmailReads.$inferSelect;

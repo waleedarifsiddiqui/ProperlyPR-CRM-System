@@ -403,17 +403,19 @@ async function mergeInTx(tx: Tx, user: CurrentUser, itemId: string, survivorId: 
     await tx.update(meetings).set({ leadId: to, updatedAt: at }).where(inArray(meetings.leadId, otherLeadIds));
     await tx.update(aiEmailDrafts).set({ leadId: to, updatedAt: at }).where(inArray(aiEmailDrafts.leadId, otherLeadIds));
 
-    // Follow-up tracks: one active per lead. The survivor's own active track is kept; otherwise the
-    // other's first active one carries on. Any other active track is stopped and its open step cancelled.
+    // Follow-up tracks: one running per lead. The survivor's own running track is kept; otherwise the
+    // other's first running one carries on. Any other running track is stopped and its open step cancelled.
+    // Unit 5.5a: "running" is active or paused after a reply (`lead_tracks_one_active` covers both), so a paused
+    // track is kept, carried (still paused, its step still paused) or stopped like an active one.
     const [survivorActive] = await tx
       .select({ id: leadTracks.id })
       .from(leadTracks)
-      .where(and(eq(leadTracks.leadId, to), eq(leadTracks.status, "active")))
+      .where(and(eq(leadTracks.leadId, to), inArray(leadTracks.status, ["active", "paused"])))
       .limit(1);
     const otherActive = await tx
       .select({ id: leadTracks.id })
       .from(leadTracks)
-      .where(and(inArray(leadTracks.leadId, otherLeadIds), eq(leadTracks.status, "active")))
+      .where(and(inArray(leadTracks.leadId, otherLeadIds), inArray(leadTracks.status, ["active", "paused"])))
       .orderBy(asc(leadTracks.createdAt), asc(leadTracks.id));
     // A survivor that is already do not call runs no follow-up (it was stopped when it was marked): every
     // track that comes with the other is stopped, as the mark would have stopped it.

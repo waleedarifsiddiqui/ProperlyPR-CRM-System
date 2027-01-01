@@ -90,6 +90,8 @@ export const obligationTask = qb
     trackStep: sql<number | null>`${tasks.trackStep}`.as("ob_track_step"),
     trackKind: sql<string | null>`${leadTracks.kind}`.as("ob_track_kind"),
     trackVariant: sql<string | null>`${leadTracks.variant}`.as("ob_track_variant"),
+    // Unit 5.5a: the step is paused after the lead replied (not due until resumed).
+    pausedAt: sql<Date | null>`${tasks.pausedAt}`.as("ob_task_paused_at"),
   })
   .from(tasks)
   .leftJoin(leadTracks, eq(tasks.trackId, leadTracks.id))
@@ -143,10 +145,15 @@ export const obligationKind = sql<ObligationKind>`(case
     else 'follow_up_call' end)
   else 'none' end)`;
 
-/** When it is due: the task's due time or the meeting's; null when nothing is owed or the contact is stopped. */
+/**
+ * When it is due: the task's due time or the meeting's; null when nothing is owed or the contact is stopped.
+ * Unit 5.5a (cadences.md 2): null too for a follow-up step paused after the lead replied, so no list, count or
+ * Today section treats it as due or overdue until someone resumes it (its kind and state stay what they were).
+ */
 export const obligationDueAt = sql<Date | null>`(case
   when ${trashed} or ${stopped} or ${won} then null
   when ${useMeeting} then ${meetingAt}
+  when ${hasTask} and ${T.pausedAt} is not null then null
   when ${hasTask} then ${T.dueAt}
   else null end)`;
 

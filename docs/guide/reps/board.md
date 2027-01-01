@@ -12,8 +12,8 @@ The board shows your leads as cards in columns, one column per status. It's a qu
 2. Each pinned status is a column with its count. Quieter statuses sit in the **Parked** rail on the right. Press one to open it as a column; press it again to close it.
 3. To choose which statuses get a column, press **Columns** and pin or unpin them.
 4. To move a lead, drag its card onto a column or onto a row of the Parked rail. Or press **Move to** on the card and pick the status.
-5. A box asks for a **Note with the change (optional)**. Write what happened on the call, then confirm.
-6. Press **Record** on a card to open the lead.
+5. With **Move to**, the box also has **Note with the change (optional)**. Write what happened on the call, then press the status. Dragging saves the move at once, with no note.
+6. Press the organization's name on a card to open the lead's panel. The round phone icon on a card calls the lead.
 
 ## What happens next, by itself
 

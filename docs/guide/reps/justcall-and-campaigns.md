@@ -8,7 +8,7 @@ Three ways to put leads in front of the other tools: save them as JustCall conta
 
 ## Steps
 
-1. Open a lead, or tick several leads on [Organizations](/organizations) or Interested leads.
+1. Open a lead, or tick several leads on [Organizations](/organizations) or Interested leads. To send every lead that matches your filters, see [Select many leads and act on them all at once](select-many.md).
 2. Choose what you want:
    - **Export to JustCall**: saves the lead as a contact in JustCall, with a clean name and a link back to the CRM.
    - **Add to Sales Dialer**: pick one of your JustCall campaigns under **Campaign**, or **New campaign** to create one with a name, then press **Add to campaign** (or **Create campaign and add**).

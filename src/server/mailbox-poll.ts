@@ -10,6 +10,7 @@ import {
   ownWords,
   parseAddressList,
   parseMailbox,
+  pauseExemptReason,
   receivedEmailNote,
   senderLabel,
   SKIPPED_LABELS,
@@ -18,13 +19,14 @@ import {
 } from "@/lib/mailbox";
 import { SHARED_SENDER_EMAIL } from "@/lib/shared-sender";
 import { NotFoundError } from "./errors";
-import { publishMailboxChanged } from "./events";
+import { publishMailboxChanged, publishTaskChanged } from "./events";
 import { forgetSharedMailbox, GmailNotConnectedError, GmailReconnectError, sharedAccessToken } from "./gmail-connect";
 import { currentGoogleClient, GoogleApiError, type GmailMessage, type GmailMessageRef, type GoogleClient } from "./google-api";
 import { attachmentNames, messageText } from "./gmail-message";
 import { addNotified, applyLeadChangeInTx, publishAppliedChange, type MailboxActor, type Tx } from "./leads";
 import { loadSync, updateSync } from "./mailbox-sync";
 import { insertReviewItemsInTx, labelActor, notifyEmailReplyInTx } from "./notifications";
+import { pauseFollowUpForReplyInTx } from "./track-pause";
 import { leadHasEmail } from "./contact-store";
 
 /**
@@ -64,7 +66,11 @@ import { leadHasEmail } from "./contact-store";
  *     id is unique, so two runs at once store it once), the `email_received`
  *     timeline row by the sender (`MailboxActor`: status, rep, do not call
  *     and do not email untouched, rule 6) and the rep's "<name> replied"
- *     notification; then `lead.changed` and `notification.changed`.
+ *     notification; then `lead.changed` and `notification.changed`. Unit
+ *     5.5a (done rule cadences.md 2): in the same transaction, a person's
+ *     reply (not an automated message: `pauseExemptReason`, kept on the row
+ *     as `automated_reason`) pauses the lead's running follow-up, and the
+ *     bell says "<name> replied, follow-up paused" (src/server/track-pause.ts).
  *  6. The history id moves on only past what was handled, so a failure
  *     partway is read again next minute; the Gmail id makes that harmless.
  *  7. A message that fails for a reason other than the connection is counted
@@ -656,6 +662,8 @@ async function handleMessage(
     text: ownWords(storable(messageText(full.payload))),
     attachments: attachmentNames(full.payload).map(storable),
     rawSize: full.sizeEstimate,
+    // Unit 5.5a (cadences.md 2): an automatic reply, a bounce or bulk mail never pauses a follow-up.
+    automatedReason: pauseExemptReason(head.headers, head.from),
   };
 
   if (match.kind === "lead") {
@@ -671,6 +679,8 @@ interface Body {
   text: string;
   attachments: string[];
   rawSize: number | null;
+  /** Unit 5.5a: why it is an automated message (it pauses nothing), or null for a person's reply. */
+  automatedReason: string | null;
 }
 
 function rowValues(head: ReceivedHeaders, body: Body) {
@@ -688,6 +698,7 @@ function rowValues(head: ReceivedHeaders, body: Body) {
     bodyText: body.text,
     attachmentNames: body.attachments,
     rawSize: body.rawSize,
+    automatedReason: body.automatedReason,
   };
 }
 
@@ -718,7 +729,9 @@ async function storeOnLead(
         .onConflictDoNothing({ target: receivedEmails.gmailMessageId })
         .returning({ id: receivedEmails.id });
       if (!row) return null;
-      const change = await recordOnLeadInTx(tx, actor, leadId, row.id, receivedEmailNote(head.subject, head.from.name, head.from.email));
+      const change = await recordOnLeadInTx(tx, actor, leadId, row.id, receivedEmailNote(head.subject, head.from.name, head.from.email), {
+        automated: body.automatedReason !== null,
+      });
       return change;
     });
   } catch (error) {
@@ -734,8 +747,21 @@ async function storeOnLead(
  * The timeline row (rule 4, by the sender; nothing else about the lead
  * changes, rule 6) and the rep's notification, for a `received_emails` row
  * now on `leadId`. Shared by the poll and attaching from Review.
+ *
+ * Unit 5.5a (done rule cadences.md 2): a person's reply (`automated` false)
+ * pauses the lead's running follow-up in this transaction
+ * (`pauseFollowUpForReplyInTx`); the one bell then says "<name> replied,
+ * follow-up paused". A reply while the follow-up is already paused writes a
+ * row and sends no second bell. An automated message changes nothing here.
  */
-export async function recordOnLeadInTx(tx: Tx, actor: MailboxActor, leadId: string, receivedId: string, note: string) {
+export async function recordOnLeadInTx(
+  tx: Tx,
+  actor: MailboxActor,
+  leadId: string,
+  receivedId: string,
+  note: string,
+  { automated = false }: { automated?: boolean } = {},
+) {
   const applied = await applyLeadChangeInTx(tx, actor, leadId, (lead) => ({
     set: {},
     history: { kind: "email_received", fromStatus: lead.status, toStatus: lead.status, source: "mailbox", note },
@@ -744,13 +770,22 @@ export async function recordOnLeadInTx(tx: Tx, actor: MailboxActor, leadId: stri
     .update(receivedEmails)
     .set({ historyId: applied.row?.id ?? null, updatedAt: new Date() })
     .where(eq(receivedEmails.id, receivedId));
-  addNotified(applied, await notifyEmailReplyInTx(tx, { leadId, sender: actor.label }));
-  return applied;
+  const pause = automated ? null : await pauseFollowUpForReplyInTx(tx, { leadId, by: actor.label });
+  if (pause) addNotified(applied, pause.notified);
+  if (!pause?.alreadyPaused) {
+    addNotified(applied, await notifyEmailReplyInTx(tx, { leadId, sender: actor.label, followUpPaused: Boolean(pause?.paused) }));
+  }
+  return { ...applied, pausedStepOwners: pause?.ownerIds ?? [] };
 }
 
 export async function publishQuietly(db: Database, actor: MailboxActor, leadId: string, applied: Awaited<ReturnType<typeof recordOnLeadInTx>>) {
   try {
     await publishAppliedChange(db, actor, leadId, applied);
+    // Unit 5.5a: a paused step leaves its owner's Today and bell, and open records show the pause.
+    if (applied.pausedStepOwners.length) {
+      const [lead] = await db.select({ assignedRepId: leads.assignedRepId }).from(leads).where(eq(leads.id, leadId)).limit(1);
+      publishTaskChanged({ leadId, leadAssignedRepId: lead?.assignedRepId ?? null, ownerIds: applied.pausedStepOwners });
+    }
   } catch (error) {
     console.error("An email reached the lead's timeline but wasn't published live", error instanceof Error ? error.name : "error");
   }

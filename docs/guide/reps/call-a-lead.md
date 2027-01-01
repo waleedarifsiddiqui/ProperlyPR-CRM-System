@@ -26,4 +26,5 @@ You call through JustCall without leaving the CRM. On a computer, JustCall's dia
 - There is no **Call** button? The lead is do not call, has no phone number, or its outreach is paused because its number belongs to a do-not-call lead. The lead's panel says which. The CRM refuses these calls on purpose. Do not call covers every contact on the lead, not only the primary.
 - "JustCall's dialer wasn't ready." Wait until the dock says **Ready**, then press **Call** again. If it asks you to sign in to JustCall, do that in the dock first.
 - "JustCall's dialer didn't load; Call opens JustCall's window instead." Your browser blocked the dock. **Call** still works in a separate JustCall window.
-- The dock didn't ask for the outcome? It only asks on a computer, for calls started from the CRM. Log it on the lead.
+- The dock didn't ask for the outcome? It only asks on a computer, for calls started from the CRM, and for incoming calls you answered. Log it on the lead.
+- Someone is calling you? See [Answer an incoming call](incoming-call.md).

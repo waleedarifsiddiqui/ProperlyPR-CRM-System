@@ -19,7 +19,7 @@ You can add many organizations at once from a spreadsheet saved as CSV, with the
 - Every imported lead starts as **New**. The row's status from the file is kept on the lead as a note. The row's person becomes the lead's one contact, the primary.
 - A row whose status says "do not call" or "DNC" marks that lead do not call, to be safe.
 - An organization already in the CRM (same EIN, or same name and website) is not copied. Only its empty fields are filled in.
-- The rep named in **Assigned rep** gets the lead. A name the CRM can't match leaves it unassigned, with a Review item.
+- The rep named in **Assigned rep** gets the lead. A name the CRM can't match leaves it unassigned, with a Review item. A row with **Assigned rep** left empty goes to the next rep in the lead rotation, who is told on the bell; the result says how many went that way.
 - Missing phones, shared phones and do-not-call phone matches each create a Review item. A phone counts as shared when any contact of another lead has it.
 - Importing never calls, texts or emails anyone.
 

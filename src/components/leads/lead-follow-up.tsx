@@ -10,6 +10,7 @@ import {
   type FollowUpStepView,
   type FollowUpView,
 } from "@/lib/follow-up-view";
+import type { LeadSummary } from "@/lib/lead-types";
 import type { LeadZone } from "@/lib/lead-zone";
 import { formatEastern, isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
 import { formatLongDate } from "@/lib/time";
@@ -17,6 +18,7 @@ import { EmailButton } from "@/components/email/email-button";
 import { EasternDueTime, TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
 import { CallButton } from "./click-to-call";
+import { FollowUpPaused } from "./follow-up-paused";
 import { OverdueChip, type TaskLead } from "./lead-tasks";
 import { RescheduleTask } from "./reschedule-task";
 import { StatusLamp, StatusTag } from "./status";
@@ -46,13 +48,20 @@ import { StatusLamp, StatusTag } from "./status";
  *   the Review item; neither invites one, and how the last track ended
  *   stays as history.
  *
+ * Unit 5.5a (done rule cadences.md 2): a track paused after the lead replied
+ * by email shows "Paused since <time ET>: <name> replied", the step that was
+ * due, and Resume and End the track (src/components/leads/follow-up-paused.tsx);
+ * its open step reads "Paused" instead of due or overdue, and can't be
+ * rescheduled until it is resumed.
+ *
  * The step's own Complete, Edit and Delete stay in the Tasks section below;
  * this panel is about the track. Unit 3.21: the open step has Reschedule
  * too, and the steps to come are dated from a moved step. It reloads with
  * the record (live).
  */
 
-type FollowUpLead = TaskLead & { followUp: FollowUpView; canEdit?: boolean };
+type FollowUpLead = TaskLead &
+  Partial<Pick<LeadSummary, "status" | "version" | "publishedEmailCandidate">> & { followUp: FollowUpView; canEdit?: boolean };
 
 export function LeadFollowUp({ lead, heading }: { lead: FollowUpLead; heading: React.ReactNode }) {
   const view = lead.followUp;
@@ -103,16 +112,46 @@ export function LeadFollowUp({ lead, heading }: { lead: FollowUpLead; heading: R
     );
   }
 
-  const { track } = view;
+  const { track, paused } = view;
   const meetingPassed = track.meetingAt !== null && now !== null && Date.parse(track.meetingAt) <= now;
+  // Unit 5.5a: End the track logs the outcome with the lead's status box control, which needs its status and version.
+  const outcomeLead =
+    lead.status !== undefined && lead.version !== undefined
+      ? {
+          id: lead.id,
+          organizationName: lead.organizationName,
+          status: lead.status,
+          version: lead.version,
+          doNotCall: lead.doNotCall,
+          workingEmail: lead.workingEmail,
+          publishedEmailCandidate: lead.publishedEmailCandidate,
+          phone: lead.phone,
+          mailingAddress: lead.mailingAddress,
+          canEdit: Boolean(lead.canEdit),
+        }
+      : null;
   return (
-    <div data-lead-follow-up="active" data-track-kind={track.kind}>
+    <div data-lead-follow-up="active" data-track-kind={track.kind} data-follow-up-state={paused ? "paused" : "running"}>
       <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1">
         {heading}
         <span className="rounded-chip bg-carbon px-2.5 py-0.5 text-sm font-semibold text-sheet" data-follow-up-track>
           {track.label}
         </span>
+        {paused ? (
+          <span className="rounded-chip border border-slip px-2 py-0.5 text-xs font-bold text-carbon" data-follow-up-paused-chip>
+            Paused
+          </span>
+        ) : null}
       </div>
+      {paused ? (
+        <FollowUpPaused
+          pause={paused}
+          step={view.steps.find((s) => s.state === "open") ?? null}
+          trackLabel={track.label}
+          lead={outcomeLead}
+          zone={zone}
+        />
+      ) : null}
       {track.kind === "meeting" ? (
         // Unit 3.7c: the Meeting booked track goes by the meeting time (the lead's agreed time), not by days.
         <p
@@ -147,6 +186,7 @@ export function LeadFollowUp({ lead, heading }: { lead: FollowUpLead; heading: R
             lead={lead}
             zone={zone}
             invite={track.kind === "meeting" && step.index === 0 ? { meetingAt: track.meetingAt } : null}
+            paused={paused !== null}
           />
         ))}
         <li className="relative pl-6" data-follow-up-end>
@@ -222,18 +262,22 @@ function StepItem({
   trackLabel,
   lead,
   zone,
+  paused = false,
   invite = null,
 }: {
   step: FollowUpStepView;
   trackLabel: string;
   lead: FollowUpLead;
   zone: LeadZone | null;
+  /** Unit 5.5a: the track is paused after a reply, so its open step isn't due. */
+  paused?: boolean;
   /** Run 3 (R04, R05): the Meeting booked invite step, done by Prepare invite (the calendar invite). */
   invite?: { meetingAt: string | null } | null;
 }) {
   const now = useNow();
   const labelId = useId();
-  const overdue = step.state === "open" && step.dueAt !== null && now !== null && isTaskOverdue({ status: "open", dueAt: step.dueAt }, new Date(now));
+  const overdue =
+    step.state === "open" && step.dueAt !== null && now !== null && isTaskOverdue({ status: "open", dueAt: step.dueAt, paused }, new Date(now));
   const rail = step.state === "done" || step.state === "skipped" ? "border-carbon" : "border-ruling";
   const blocked = taskOutreachBlock(lead);
   const title = `${trackLabel}: ${step.name}`;
@@ -253,7 +297,11 @@ function StepItem({
         </span>
         <span className="sr-only">({STATE_WORDS[step.state]})</span>
         {step.state === "open" ? (
-          overdue ? (
+          paused ? (
+            <span className="rounded-chip border border-slip px-2 py-0.5 text-xs font-bold text-carbon" data-follow-up-step-paused>
+              Paused
+            </span>
+          ) : overdue ? (
             <OverdueChip />
           ) : (
             <span className="rounded-chip bg-focus px-2 py-0.5 text-xs font-bold text-sheet">Due next</span>
@@ -297,7 +345,8 @@ function StepItem({
             )
           ) : null}
           {/* Unit 3.21 (reschedule-step.md 1): move the step; the steps to come follow it (rule 2). */}
-          {step.canManage && step.taskId ? (
+          {/* Unit 5.5a: a paused step is moved by resuming it first (the server refuses a move too). */}
+          {step.canManage && step.taskId && !paused ? (
             <div className="mt-2 flex flex-wrap items-center gap-2" data-follow-up-reschedule>
               <RescheduleTask task={{ id: step.taskId, title, dueAt: step.dueAt }} zone={zone} />
             </div>

@@ -15,10 +15,10 @@ Every call ends with one click that tells the CRM what happened. That click deci
    - **Voicemail**: you left a message.
    - **Email requested**: they want something in writing. If the lead has no email yet, the CRM asks **Which email should we send it to?** Type it and press **Save Email requested**.
    - **Callback requested**: they asked you to call at a set time. Enter **Date (ET)** and **Time (ET)** in US Eastern, then press **Save Callback requested**.
-   - **Meeting booked**: you agreed on a meeting. Enter the meeting time in US Eastern, then press **Save Meeting booked**.
+   - **Meeting booked**: you agreed on a meeting. Enter **Date (ET)** and **Time (ET)** in US Eastern. If the lead has no email yet, type it in **Email for the invite**. Press **Save Meeting booked**. The calendar invite goes out from the company calendar. See [Book a meeting](book-a-meeting.md).
    - **Not interested**: they said no for now.
    - **Do not call**: they asked never to be contacted. Press **Mark do not call** to confirm.
-   - **More**: every other status, such as **Interested** or **Nurture**.
+   - **More**: every other status, such as **Interested**, **Nurture** or **Won** (the deal is done; see [Add a deal value and mark a deal Won](deal-and-won.md)).
    - **Not connected** (under **More**): you didn't reach the person, for example a gatekeeper answered, the line was busy or the number was wrong. The CRM asks **Who decides? (optional)**: pick a contact, or choose **Someone new** and type a name, phone or email, then press **Save Not connected**. Busy or a wrong number? Press **Skip: save without**.
 4. Pressed **Skip** in the dock? You can still log it later: open the lead, find the call under **Calls** and press **Log outcome**.
 

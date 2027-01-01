@@ -25,7 +25,7 @@ export function isContactRole(value: unknown): value is ContactRole {
 /**
  * A free-text role ("Owner", "Co-owner", "Office Manager", "Executive
  * Director") as one of the four roles: the ones that obviously name a role
- * are mapped, anything else is `other`. The same rule as migration 0057's
+ * are mapped, anything else is `other`. The same rule as migration 0060's
  * backfill.
  */
 export function roleFromText(text: string | null | undefined): ContactRole {
