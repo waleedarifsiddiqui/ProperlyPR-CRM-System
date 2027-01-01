@@ -38,6 +38,9 @@ export function DialEntry({
   dial,
   focusKey,
   onNavigate,
+  initialValue = "",
+  initialPicked = null,
+  waiting = null,
 }: {
   mode: "embedded" | "app";
   /** Whether JustCall's dialer in the dock can take a number now (always true for `app`). */
@@ -49,16 +52,27 @@ export function DialEntry({
   focusKey: number;
   /** "My calls and emails" was followed (a phone's full-screen panel closes). */
   onNavigate?: () => void;
+  /**
+   * Unit 3.33: the number a phone button handed the dock while it wasn't
+   * ready, and its lead (the dock remounts this field with a new `key` for
+   * each such press).
+   */
+  initialValue?: string;
+  initialPicked?: DockSuggestion | null;
+  /** Unit 3.33: "Calling … as soon as JustCall is ready." while that number waits, else null. */
+  waiting?: string | null;
 }) {
   const router = useRouter();
   const local = useLocalChanges();
   const inputRef = useRef<HTMLInputElement>(null);
-  const [value, setValue] = useState("");
-  const [picked, setPicked] = useState<DockSuggestion | null>(null);
+  const [value, setValue] = useState(initialValue);
+  const [picked, setPicked] = useState<DockSuggestion | null>(initialPicked);
   const [status, setStatus] = useState<Status>({ state: "idle" });
+  // Only a new "open to dial" moves the cursor here, not this field being remounted for a phone button's number.
+  const mountedFocusKey = useRef(focusKey);
 
   useEffect(() => {
-    if (focusKey > 0) inputRef.current?.focus({ preventScroll: true });
+    if (focusKey > 0 && focusKey !== mountedFocusKey.current) inputRef.current?.focus({ preventScroll: true });
   }, [focusKey]);
 
   const tied = picked !== null && value === (picked.phoneDisplay ?? "");
@@ -156,6 +170,11 @@ export function DialEntry({
         <p className="mt-1 truncate text-xs text-copy" data-dock-picked={picked!.leadId}>
           {picked!.organizationName}
           {picked!.personName ? ` · ${picked!.personName}` : ""}
+        </p>
+      ) : null}
+      {waiting && status.state !== "pending" && status.state !== "calling" ? (
+        <p role="status" data-dock-call-status="waiting" className="mt-1 text-sm leading-snug font-semibold break-words">
+          {waiting}
         </p>
       ) : null}
       {status.state === "calling" ? (

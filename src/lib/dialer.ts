@@ -8,10 +8,13 @@
  * iframe from https://app.justcall.io) lives in a dock inside the CRM page.
  * "Call" still asks the server first (src/server/click-to-call.ts, which
  * refuses do-not-call, paused, trashed and phone-less leads); only a number
- * the server has just returned is handed to the dock. If the dock can't be
- * used (it didn't load, JustCall doesn't answer it, or the person isn't signed
- * in to JustCall there), "Call" opens JustCall's web dialer in its own window
- * as unit 2.6 did.
+ * the server has just returned is handed to the dock. Since unit 3.33
+ * (docs/done/in-app-dialer.md) a phone button never opens JustCall's window:
+ * if the dock is off, the press turns it on; if it can't take the number yet
+ * (loading, not signed in to JustCall, failed), the dock opens with the number
+ * in its field and the reason (`dockStatusLine`), and the call goes as soon
+ * as the dock is ready (`PENDING_DIAL_MS`). JustCall's own window is only
+ * behind the dock's "Open JustCall in a window" link.
  */
 
 /** The SDK's iframe origin; messages from anywhere else are ignored. */
@@ -30,6 +33,14 @@ export const DIALER_SIGNED_OUT_POLL_MS = 15_000;
 export const ENDED_CALL_SHOWN_MS = 120_000;
 /** A `call-ringing` this long after the dock was handed a number is no longer tied to that lead. */
 export const DIAL_MATCH_WINDOW_MS = 10 * 60_000;
+/**
+ * Unit 3.33: a phone button pressed while the dock can't take the number yet
+ * leaves it waiting this long for the dock to become ready (long enough to
+ * sign in to JustCall in the dock); after that it is dropped and the number
+ * simply stays in the dock's field. A newer press replaces it, and moving to
+ * another page drops it.
+ */
+export const PENDING_DIAL_MS = 3 * 60_000;
 
 // --- What the SDK reports (the shapes of @justcall/justcall-dialer-sdk 1.4.2) ---------------
 
@@ -109,6 +120,8 @@ export interface DialedNumber {
   label: string;
   number: string;
   at: number;
+  /** Unit 3.33: JustCall's web dialer with this number, for the dock's "Open JustCall in a window" link (when the server gave it). */
+  webDialerUrl?: string;
 }
 
 export interface DockCall {
@@ -200,7 +213,7 @@ export function isDialableNumber(value: unknown): value is string {
   return typeof value === "string" && /^\+1\d{10}$/.test(value);
 }
 
-/** Whether "Call" should put the number into the dock (rather than open JustCall's window). */
+/** Whether the dock can take a number now (otherwise a phone button's number waits for it, unit 3.33). */
 export function isDockUsable(state: DockState): boolean {
   return state.availability === "ready";
 }
@@ -347,21 +360,24 @@ export function dockStatusLine(state: DockState, now: number): string {
     return who ? `${who} · ${callLine(state.call, now)}` : callLine(state.call, now);
   }
   switch (state.availability) {
+    // Unit 3.33 (docs/done/in-app-dialer.md rule 3): the reasons, in the user's words.
     case "off":
-      return "Dialer off. Call opens JustCall in its own window.";
+      return "Dialer off.";
     case "loading":
-      return "Connecting to JustCall…";
     case "checking":
-      return "Checking your JustCall sign-in…";
+      return "JustCall is loading…";
     case "signed-out":
-      return "Sign in to JustCall below to call from here. Until then, Call opens JustCall in its own window.";
+      return "Sign in to JustCall below.";
     case "ready":
       return state.dialed ? `${state.dialed.label}: number ready. Press call in the dialer.` : "Ready. Press Call on a lead.";
     case "unavailable":
-      return state.reason === "no-answer"
-        ? "JustCall's dialer isn't answering here. Call opens JustCall in its own window."
-        : "JustCall's dialer couldn't load here. Call opens JustCall in its own window.";
+      return "JustCall didn't load; reload the page.";
   }
+}
+
+/** Unit 3.33: the line under the dock's number field while a phone button's call waits for the dock. */
+export function pendingDialLine(label: string): string {
+  return `Calling ${label} as soon as JustCall is ready.`;
 }
 
 /**
@@ -378,7 +394,8 @@ export function dockNotReadyReason(state: DockState): string | null {
     case "signed-out":
       return "Sign in to JustCall in the dialer below first, then press Call.";
     case "unavailable":
-      return "JustCall's dialer couldn't load here. Press Try again, then Call.";
+      // Unit 3.33: the status line's words (rule 3), with the dock's own Try again.
+      return "JustCall didn't load; reload the page, or press Try again, then Call.";
     case "off":
       return "The dialer is off. Turn it on to call from here.";
   }

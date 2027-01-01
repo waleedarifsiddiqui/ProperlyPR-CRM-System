@@ -28,3 +28,4 @@ The dock is the two buttons at the bottom right of every page: **JustCall** and 
 - "That number belongs to a lead assigned to another rep." Ask that rep or an admin.
 - You typed a number of a do-not-call or trashed lead? The CRM refuses it, even if you didn't pick the lead from the list.
 - Can't send to an address you typed? The CRM only accepts a lead's working email, not the one found on their website.
+- On a computer, your microphone is blocked or JustCall won't work inside the dock? Press **Open JustCall in a window** inside the dock. See [Call a lead from the CRM](call-a-lead.md).
