@@ -24,6 +24,60 @@ const PORT = 3100;
 const baseURL = `http://localhost:${PORT}`;
 
 /**
+ * Phase 8 (done rules docs/done/rep-workflow-fixes.md): the rep-workflow
+ * walkthroughs (tests/e2e/rep-workflow/) check team-wide counts exactly and
+ * freeze the server's clock (POST /api/test/clock), so they run alone, on a
+ * fresh database with no mock data, one test at a time:
+ * `E2E_REP_WORKFLOW=1 npx playwright test` (or `node scripts/e2e-rep-workflow.mjs`).
+ * Without it they are left out of the usual run.
+ */
+const REP_WORKFLOW = process.env.E2E_REP_WORKFLOW === "1";
+const REP_WORKFLOW_DIR = /[\\/]rep-workflow[\\/]/;
+
+const usualProjects = [
+  // Loads the mock data (src/db/seed-data.ts) into the test server's
+  // in-memory database through the test-only POST /api/test/seed.
+  { name: "seed", testMatch: /seed\.setup\.ts$/ },
+  // Unit 2.15: every email goes from one shared mailbox (hunza.k@properlypr.com), which is
+  // state the whole server shares. This project connects it before any test that sends
+  // (and checks the not-connected state first); "mailbox-off" disconnects it and checks
+  // that everyone notices, only after every phone and desktop test has finished.
+  {
+    name: "mailbox",
+    testMatch: /shared-mailbox\.setup\.ts$/,
+    dependencies: ["seed"],
+    teardown: "mailbox-off",
+  },
+  { name: "mailbox-off", testMatch: /shared-mailbox\.teardown\.ts$/ },
+  // Unit 5.2: every email is signed "ProperlyPR" with one company phone, also state the
+  // whole server shares. This project sets it (tests/e2e/helpers/company-phone.ts) before
+  // any phone or desktop test runs; no test changes it after.
+  { name: "company", testMatch: /company-phone\.setup\.ts$/, dependencies: ["seed"] },
+  {
+    name: "phone",
+    use: { ...devices["Pixel 7"] },
+    testIgnore: REP_WORKFLOW_DIR,
+    dependencies: ["mailbox", "company"],
+  },
+  {
+    name: "desktop",
+    use: { ...devices["Desktop Chrome"], viewport: { width: 1366, height: 900 } },
+    testIgnore: REP_WORKFLOW_DIR,
+    dependencies: ["mailbox", "company"],
+  },
+];
+
+const repWorkflowProjects = [
+  {
+    name: "rep-workflow",
+    testMatch: /[\\/]rep-workflow[\\/][^\\/]+\.spec\.ts$/,
+    fullyParallel: false,
+    // A typical laptop (the assignment's 1366 × 768).
+    use: { ...devices["Desktop Chrome"], viewport: { width: 1366, height: 768 } },
+  },
+];
+
+/**
  * End-to-end tests (`npm run test:e2e`). Playwright starts its own Next.js
  * dev server on port 3100 with a fresh in-memory database, building into
  * .next-e2e so it doesn't collide with `npm run dev` on port 3000.
@@ -49,36 +103,9 @@ export default defineConfig({
     baseURL,
     trace: "retain-on-failure",
   },
-  projects: [
-    // Loads the mock data (src/db/seed-data.ts) into the test server's
-    // in-memory database through the test-only POST /api/test/seed.
-    { name: "seed", testMatch: /seed\.setup\.ts$/ },
-    // Unit 2.15: every email goes from one shared mailbox (hunza.k@properlypr.com), which is
-    // state the whole server shares. This project connects it before any test that sends
-    // (and checks the not-connected state first); "mailbox-off" disconnects it and checks
-    // that everyone notices, only after every phone and desktop test has finished.
-    {
-      name: "mailbox",
-      testMatch: /shared-mailbox\.setup\.ts$/,
-      dependencies: ["seed"],
-      teardown: "mailbox-off",
-    },
-    { name: "mailbox-off", testMatch: /shared-mailbox\.teardown\.ts$/ },
-    // Unit 5.2: every email is signed "ProperlyPR" with one company phone, also state the
-    // whole server shares. This project sets it (tests/e2e/helpers/company-phone.ts) before
-    // any phone or desktop test runs; no test changes it after.
-    { name: "company", testMatch: /company-phone\.setup\.ts$/, dependencies: ["seed"] },
-    {
-      name: "phone",
-      use: { ...devices["Pixel 7"] },
-      dependencies: ["mailbox", "company"],
-    },
-    {
-      name: "desktop",
-      use: { ...devices["Desktop Chrome"], viewport: { width: 1366, height: 900 } },
-      dependencies: ["mailbox", "company"],
-    },
-  ],
+  // Phase 8: the rep-workflow walkthroughs alone (E2E_REP_WORKFLOW=1), else the usual projects.
+  projects: REP_WORKFLOW ? repWorkflowProjects : usualProjects,
+  ...(REP_WORKFLOW ? { workers: 1, fullyParallel: false } : {}),
   webServer: {
     command: `npx next dev --port ${PORT}`,
     url: `${baseURL}/api/health`,

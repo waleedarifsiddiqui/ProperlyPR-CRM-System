@@ -1,6 +1,7 @@
 import type { TourCatalog } from "@/lib/tours";
 import { help } from "./help";
 import { calls, leaderboard, meetings, nurture, salesAnalytics, salesDialer, salesInbox } from "./outreach";
+import { dialerDock, emailComposer, emailsDue, mergeDuplicates } from "./overlays";
 import { audit, forecast, settings } from "./planning";
 import { doNotCall, review, trash } from "./records";
 import { apiKeys, callsAndEmails, instantly, justcall, n8n, outreachRemovals, users, webhooks } from "./settings-pages";
@@ -46,4 +47,9 @@ export const TOURS: TourCatalog = {
   "organizations/new": addOrganization,
   // Unit 3.35c (rule 11): the lead panel.
   "lead-panel": leadPanel,
+  // Unit 3.35e (rule 12): the overlays and the Sales inbox's Emails due tab.
+  "email-composer": emailComposer,
+  "dialer-dock": dialerDock,
+  "merge-duplicates": mergeDuplicates,
+  "emails-due": emailsDue,
 };

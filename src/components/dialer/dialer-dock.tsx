@@ -19,6 +19,7 @@ import { CallOutcomePrompt, CallOutcomeResult } from "@/components/dock/call-out
 import { CallScriptPanel } from "@/components/dock/call-script-panel";
 import { DialEntry } from "@/components/dock/dial-entry";
 import { InboundCallCard } from "@/components/dock/inbound-call-card";
+import { OverlayTour } from "@/components/tours/overlay-tour";
 import { useLeadChanges, useLeadHidden, useLeadTrashed } from "@/components/workspace/live";
 import {
   isHandheld,
@@ -371,6 +372,8 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
   const [seed, setSeed] = useState<EntrySeed | null>(null);
   const pendingHidden = useLeadHidden(pending?.leadId ?? "");
   const pendingTrashed = useLeadTrashed(pending?.leadId ?? "");
+  // Unit 3.35e: the dock's element, for its first-run tour (which looks for its parts only inside it).
+  const [dockElement, setDockElement] = useState<HTMLElement | null>(null);
   const [slot] = useState(() => new PillsSlot());
   const pills = useSyncExternalStore(slot.subscribe, slot.getSnapshot, noPills);
   const setPillsRow = useCallback((element: HTMLDivElement | null) => slot.set(element), [slot]);
@@ -734,6 +737,7 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
             state={state}
             now={now}
             expanded={expanded}
+            sectionRef={setDockElement}
             containerRef={containerRef}
             windowUrl={windowUrl}
             onCollapse={() => setExpanded(false)}
@@ -766,6 +770,17 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
             prompt={promptNode}
           />
         ) : null}
+        {/*
+          Unit 3.35e (first-run-tours.md rule 12): the dock's first-run tour, the first time the dock is open for a call
+          (a number dialled or waiting, a call ringing or on, or its outcome prompt). Beside the dock, not in it, so
+          Esc in the tour's card never minimises the dock. Computers only: a phone's dock has no JustCall frame.
+        */}
+        <OverlayTour
+          screen="dialer-dock"
+          open={enabled && !off && expanded && (state.call !== null || state.prompt !== null || state.dialed !== null || pending !== null)}
+          ready
+          overlay={dockElement}
+        />
         {mode === "app" && expanded ? (
           <AppDock
             onCollapse={() => setExpanded(false)}
@@ -897,6 +912,7 @@ function Dock({
   state,
   now,
   expanded,
+  sectionRef,
   containerRef,
   windowUrl,
   onCollapse,
@@ -910,6 +926,8 @@ function Dock({
   state: DockState;
   now: number;
   expanded: boolean;
+  /** Unit 3.35e: gets the dock's element, for its first-run tour. */
+  sectionRef: (element: HTMLElement | null) => void;
   containerRef: React.RefObject<HTMLDivElement | null>;
   /** Unit 3.33: where "Open JustCall in a window" goes (JustCall's web dialer, with the number when there is one). */
   windowUrl: string;
@@ -934,6 +952,7 @@ function Dock({
   if (off) return null;
   return (
     <section
+      ref={sectionRef}
       id="dialer-dock-panel"
       aria-label="JustCall dialer"
       data-dialer-dock={open ? "open" : "collapsed"}
@@ -956,6 +975,7 @@ function Dock({
           type="button"
           onClick={onCollapse}
           aria-label="Minimise the dialer"
+          data-tour="dock-minimise"
           className="inline-flex size-9 items-center justify-center rounded-chip hover:bg-wash"
         >
           <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -975,7 +995,7 @@ function Dock({
           </svg>
         </button>
       </div>
-      <p role="status" data-dialer-status className="border-b border-ruling px-3 py-2 text-sm leading-snug break-words">
+      <p role="status" data-dialer-status data-tour="dock-status" className="border-b border-ruling px-3 py-2 text-sm leading-snug break-words">
         {dockStatusLine(state, now)}
       </p>
       {inbound}
@@ -1013,7 +1033,7 @@ function Dock({
         </a>
       </p>
       {/* JustCall's frame goes in here (the SDK appends it); React never renders children into it. */}
-      <div className="min-h-0 overflow-auto">
+      <div className="min-h-0 overflow-auto" data-tour="dock-frame">
         <div
           id={CONTAINER_ID}
           ref={containerRef}

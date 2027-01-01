@@ -607,6 +607,10 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 926. 3.35c: on a phone with a long organization name, step 3 of the lead-panel tour cannot keep the whole outcome block clear of the sheet (the "Status" line is hidden). Acceptable, or should the pinned header be allowed to scroll during the tour (a panel-behaviour change, out of scope)?
 927. 3.35c: should the Script step be left out for people who will never see a script (no scripts set up, mention-only access)? That needs a step list that depends on the lead, which the catalog does not support today.
 928. 3.35c: after Call/Email the panel stays open behind the dock without being modal and the tour card stays inside the panel (not reproduced; in known-limits). Should the card move above the dock in that state?
+930. 8.1: tasks on trashed leads, or on leads given to another rep, now count as overdue for the person who owns the task (by design: the Today task rows already list them). Keep, or drop tasks on trashed leads from the count?
+931. 8.1: section limits are 600 rows per Today section and 2,000 tasks due by the end of the day, each with a note when exceeded. Are those sizes right?
+932. 8.1: the rep-workflow browser project (tests/e2e/rep-workflow, E2E_REP_WORKFLOW=1) runs alone, one test at a time, on a frozen clock; it is not part of `npm run test:e2e`. Should it join the default run, or stay a separate command (`node scripts/e2e-rep-workflow.mjs`)?
+933. 8.1: the sidebar badge now adds overdue tasks to overdue follow-ups with a lighter overdue-only query; its speed on real data volumes was not measured.
 
 ## C. Real-world checks (staging or production)
 
