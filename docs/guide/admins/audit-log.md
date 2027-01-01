@@ -26,7 +26,7 @@ The [Audit log](/audit) lists every change made through the CRM, newest first: w
 - Every change adds its row at the moment it is saved, in the same step: if a change fails, it leaves no row.
 - The CRM's own changes are listed too, named as a system: JustCall's call events, Instantly, N8N, emails that arrive, Google Calendar, the lead assignment rules, the follow-up tracks and the CRM's automatic removals.
 - Sign-ins are rows, and so are refused sign-ins (for example a gmail.com address).
-- Downloads are rows: Organizations, Calls, and the audit log's own CSV.
+- Downloads are rows: Organizations, Calls, Forecast, Sales Analytics, and the audit log's own CSV.
 - A bulk action adds one row per record it changed plus one **Bulk action** row for each batch; they share a request id in the CSV.
 - Nothing is ever removed from the audit log, and its rows can't be edited. The one exception is the link to the person: it is cleared when a user is removed, and moves to the kept account when two accounts are merged; the name and email shown stay as they were.
 

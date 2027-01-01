@@ -151,21 +151,24 @@ export async function settleEndedContests(db: Reader, today: string): Promise<vo
   for (const contest of due) {
     const standings = await standingsFor(db, contest, people.get(contest.id) ?? [], contest.endsOn);
     const result: ContestResult = { standings, cancelled: false, closedOn: today };
-    const closed = await db
-      .update(contests)
-      .set({ result, endedAt: new Date() })
-      .where(and(eq(contests.id, contest.id), isNull(contests.endedAt), isNull(contests.cancelledAt)))
-      .returning({ id: contests.id, name: contests.name });
-    // Unit 6.3 (done rule platform.md 7): the CRM closed it with its final standings (only the read that closed it writes).
-    for (const c of closed) {
-      await audit(db, {
-        actor: { system: "crm" },
-        action: "contest.ended",
-        target: { type: "contest", id: c.id, label: c.name },
-        after: { endedOn: today },
-        details: { standings: standings.length },
-      });
-    }
+    // Unit 6.3 (done rule platform.md 7): the close and its audit row in one transaction; only the read that
+    // closed it writes the row.
+    await db.transaction(async (tx) => {
+      const closed = await tx
+        .update(contests)
+        .set({ result, endedAt: new Date() })
+        .where(and(eq(contests.id, contest.id), isNull(contests.endedAt), isNull(contests.cancelledAt)))
+        .returning({ id: contests.id, name: contests.name });
+      for (const c of closed) {
+        await audit(tx, {
+          actor: { system: "crm" },
+          action: "contest.ended",
+          target: { type: "contest", id: c.id, label: c.name },
+          after: { endedOn: today },
+          details: { standings: standings.length },
+        });
+      }
+    });
   }
 }
 
