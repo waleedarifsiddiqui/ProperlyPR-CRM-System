@@ -27,6 +27,7 @@ import { resetClock, setClock } from "./helpers/clock";
  * screens is checked inside it at 390 px.
  */
 
+const DEFAULT_TEST_NOW = "2027-01-01T16:50:00.000Z"; // the Working rules' default test clock: Jan 1, 2027, 11:50 AM ET
 const AT_215 = "2026-12-31T19:15:00.000Z"; // 2:15 PM ET
 const CHECK_329 = "2026-12-31T20:29:00.000Z"; // 3:29 PM ET
 const DUE_AT = "2026-12-31T18:53:00.000Z"; // 1:53 PM ET
@@ -78,14 +79,17 @@ test("5A: an email request survives a status change to New and a transfer A → 
   test.skip(testInfo.project.name !== "desktop", "The server's test clock is shared: the walkthrough runs once, in the desktop project (390 px checked inside).");
   test.setTimeout(240_000);
   const tag = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const made = await request.post("/api/test/email-reset", { data: { tag } });
-  expect(made.ok(), await made.text()).toBe(true);
-  const s = (await made.json()) as Scenario;
-  expect(s.dueAt).toBe(DUE_AT);
-  const name = s.organizationName;
   const pages: Page[] = [];
 
   try {
+    // The default test clock first; this is a deadline test, so each step below overrides it explicitly.
+    await setClock(request, DEFAULT_TEST_NOW);
+    const made = await request.post("/api/test/email-reset", { data: { tag } });
+    expect(made.ok(), await made.text()).toBe(true);
+    const s = (await made.json()) as Scenario;
+    expect(s.dueAt).toBe(DUE_AT);
+    const name = s.organizationName;
+
     // --- 2:15 PM: rep A changes the status to New; the admin transfers the lead to B. -------------------
     await setClock(request, AT_215);
     const a = await personAt(browser, s.repA.email, AT_215);

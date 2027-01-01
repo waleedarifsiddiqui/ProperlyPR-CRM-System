@@ -1,6 +1,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { auditLog, leadEmails, leadStatusHistory, leadTracks, leads, notifications, tasks, users } from "@/db/schema";
+import { insertLeads, leadSourceColumns } from "@/db/lead-insert";
+import { auditLog, calls, leadEmails, leadStatusHistory, leadTracks, leads, notifications, organizations, tasks, users } from "@/db/schema";
 import { now as clockNow, setClockOverride } from "@/lib/clock";
 import { parseLeadQuery } from "@/lib/lead-query";
 import { describeDueAt } from "@/lib/obligation";
@@ -64,6 +65,8 @@ vi.mock("@/db/client", async (importOriginal) => ({
 
 const db = setupTestDb();
 const T = EMAIL_RESET_TIMES;
+/** The Working rules' default test clock: January 1, 2027, 11:50 AM ET. */
+const DEFAULT_TEST_NOW = new Date("2027-01-01T16:50:00Z");
 const SECRET = "test-justcall-secret-email-reset";
 const WEBHOOK_URL = "https://crm.example.test/api/justcall/webhook";
 const ENV = { JUSTCALL_WEBHOOK_SECRET: SECRET, JUSTCALL_WEBHOOK_URL: WEBHOOK_URL };
@@ -103,6 +106,27 @@ async function scenario(): Promise<EmailResetScenario & { phone: string }> {
   return { ...built, phone };
 }
 
+/** R01-B's starting point: a fresh lead of rep A's, no working email, no follow-up yet. */
+async function freshLead() {
+  n++;
+  const phone = `609556${String(3000 + n).padStart(4, "0")}`;
+  const [org] = await db()
+    .insert(organizations)
+    .values({ name: `Email Reset R01-B ${n} ${Math.random().toString(36).slice(2, 7)}`, assignedRepId: repA.id })
+    .returning();
+  const [lead] = await insertLeads(db(), {
+    organizationId: org.id,
+    personName: "Sam Example",
+    phone,
+    workingEmail: null,
+    emailAllowed: "yes",
+    status: "new",
+    assignedRepId: repA.id,
+    ...leadSourceColumns("csv", "email-reset-case.csv", null),
+  }).returning();
+  return { leadId: lead.id, phone };
+}
+
 async function stepsOf(leadId: string) {
   return db().select().from(tasks).where(eq(tasks.leadId, leadId)).orderBy(asc(tasks.createdAt), asc(tasks.id));
 }
@@ -118,14 +142,14 @@ async function leadRow(leadId: string) {
 }
 
 /** The December 31 JustCall call behind the request (Email Requested), delivered at `deliveredAt`. */
-async function deliverRequestCall(s: { phone: string }, callId: number, deliveredAt: Date) {
+async function deliverRequestCall(s: { phone: string }, callId: number, deliveredAt: Date, callTimeUtc = "18:38:00") {
   const body = callCompletedBody(WEBHOOK_URL, {
     id: callId,
     contactNumber: `+1${s.phone}`,
     agentEmail: repA.email,
     agentName: repA.name ?? "Rep A",
     date: "2026-12-31",
-    time: "18:38:00",
+    time: callTimeUtc,
     duration: 120,
     disposition: "Email Requested",
     recording: "",
@@ -204,6 +228,8 @@ afterAll(() => {
 
 // Each test has its own two reps, so "exactly one row for B" and "nothing for A" are exact.
 beforeEach(async () => {
+  // The Working rules' default test clock; every check below overrides it explicitly (they are deadline tests).
+  setClockOverride(DEFAULT_TEST_NOW);
   reps++;
   repA = await makeUser(`reset.rep.a.${reps}@properlypr.com`, `Reset Rep A${reps}`, "rep");
   repB = await makeUser(`reset.rep.b.${reps}@properlypr.com`, `Reset Rep B${reps}`, "rep");
@@ -225,8 +251,8 @@ describe("the fixture (5A's seed)", () => {
     const [track] = await tracksOf(s.leadId);
     expect(track.createdAt.toISOString()).toBe(T.requestStartedAt.toISOString());
     expect(track.dayOne).toBe("2026-12-31");
-    // The clock the fixture fixed for the engine is put back.
-    expect(Math.abs(clockNow().getTime() - Date.now())).toBeLessThan(1_000);
+    // The clock the fixture fixed for the engine is put back (the default test clock here).
+    expect(clockNow().toISOString()).toBe(DEFAULT_TEST_NOW.toISOString());
   });
 });
 
@@ -470,6 +496,61 @@ describe("5B: event order, repeated outcomes and the scheduler keep one request"
     // The first request's history is untouched: still done, at its own deadline.
     const [firstAgain] = await db().select().from(tasks).where(eq(tasks.id, s.taskId));
     expect({ status: firstAgain.status, dueAt: firstAgain.dueAt.toISOString() }).toEqual({ status: "done", dueAt: T.requestDueAt.toISOString() });
+  });
+});
+
+describe("R01-B (second-walkthrough-runs.md): the duplicate outcome on a fresh lead", () => {
+  it("a request at 1:37 PM, the same call again at 1:38 PM and after the transfer: one promise due 1:52 PM, one reminder sequence, the new owner kept; a distinct later call is its own entry", async () => {
+    const f = await freshLead();
+    const callId = ++callIds;
+
+    // 1:37 PM: JustCall reports the call (Email Requested): the request starts, due 1:52 PM, for A.
+    const at137 = at("2026-12-31T18:37:00Z");
+    clock(at137);
+    await deliverRequestCall(f, callId, at137, "18:37:00");
+    const [step] = await openSendSteps(f.leadId);
+    expect({ dueAt: step.dueAt.toISOString(), ownerId: step.ownerId }).toEqual({ dueAt: "2026-12-31T18:52:00.000Z", ownerId: repA.id });
+
+    // 1:38 PM: the same interaction again (a retried delivery of the same call).
+    const at138 = at("2026-12-31T18:38:00Z");
+    clock(at138);
+    await deliverRequestCall(f, callId, at138, "18:37:00");
+
+    // 2:15 PM: transferred to B; 2:16 PM: the same call once more.
+    await transferToB(f.leadId, T.resetAt);
+    clock(afterReset(1));
+    await deliverRequestCall(f, callId, afterReset(1), "18:37:00");
+
+    // The scheduler twice.
+    await runScheduler(T.checkAt);
+    await runScheduler(new Date(T.checkAt.getTime() + 60_000));
+
+    const expected = [{ id: step.id, dueAt: "2026-12-31T18:52:00.000Z", ownerId: repB.id }];
+    const open = await openSendSteps(f.leadId);
+    expect(open.map((t) => ({ id: t.id, dueAt: t.dueAt.toISOString(), ownerId: t.ownerId }))).toEqual(expected);
+    expect((await tracksOf(f.leadId)).map((t) => ({ kind: t.kind, status: t.status }))).toEqual([{ kind: "email", status: "active" }]);
+    // One reminder sequence: one step-due notification, to the current owner (no rollback to A).
+    const reminders = await db().select().from(notifications).where(and(eq(notifications.taskId, step.id), eq(notifications.kind, "step_due")));
+    expect(reminders.map((r) => r.userId)).toEqual([repB.id]);
+    expect((await leadRow(f.leadId)).assignedRepId).toBe(repB.id);
+    // The replays added nothing: one call row, one JustCall timeline entry.
+    expect(await db().select({ id: calls.id }).from(calls).where(eq(calls.leadId, f.leadId))).toHaveLength(1);
+    const justcallRows = async () =>
+      (await db().select().from(leadStatusHistory).where(eq(leadStatusHistory.leadId, f.leadId))).filter(
+        (r) => r.source === "justcall" && r.note?.includes("JustCall disposition 'Email Requested'"),
+      );
+    expect(await justcallRows()).toHaveLength(1);
+
+    // 2:20 PM: a distinct later call (another call, also Email Requested) is recorded as its own call and its own
+    // timeline entry; while the first email hasn't gone it is the same promise (no new timer, owner B kept).
+    const laterCall = ++callIds;
+    clock(afterReset(5));
+    await deliverRequestCall(f, laterCall, afterReset(5), "19:20:00");
+    expect(await db().select({ id: calls.id }).from(calls).where(eq(calls.leadId, f.leadId))).toHaveLength(2);
+    expect(await justcallRows()).toHaveLength(2);
+    const stillOpen = await openSendSteps(f.leadId);
+    expect(stillOpen.map((t) => ({ id: t.id, dueAt: t.dueAt.toISOString(), ownerId: t.ownerId }))).toEqual(expected);
+    expect(fetchCalls).toEqual([]);
   });
 });
 
