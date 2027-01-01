@@ -26,6 +26,8 @@ export async function POST(request: Request) {
   await connection();
   if (!areTestRoutesEnabled()) return testRouteNotFound();
   const body = (await request.json().catch(() => ({}))) as { tag?: unknown; trash?: unknown };
+  // A test's cleanup shortcut, not the app's Trash: it writes no timeline or audit rows and cancels every open task
+  // on the lead. Don't use it to test moving a lead to Trash (src/server/trash.ts is that path).
   if (body.trash !== undefined) {
     if (typeof body.trash !== "string" || !isUuid(body.trash)) return Response.json({ error: "trash must be a lead id" }, { status: 400 });
     const db = await getDb();

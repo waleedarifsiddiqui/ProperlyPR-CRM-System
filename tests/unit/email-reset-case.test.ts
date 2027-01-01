@@ -31,7 +31,7 @@ import { userByEmail, type TestSession } from "../helpers/session";
  * fixture src/server/email-reset-scenario.ts: a stale December 4 cold call,
  * no working email, and an email request started Thursday, December 31, at
  * 1:38 PM ET, due 1:53 PM, owned by rep A. The browser walkthrough of 5A is
- * tests/e2e/email-reset-case.spec.ts.
+ * tests/e2e/rep-workflow/email-reset-case.spec.ts.
  *
  * The real services run throughout: the status change is the outcome
  * buttons' `changeLeadStatusReporting`, the transfer the table's
