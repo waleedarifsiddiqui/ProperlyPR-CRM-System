@@ -1,3 +1,4 @@
+import type { CommentView, MentionChoice } from "./comments";
 import type { FollowUpView } from "./follow-up-view";
 import type { LeadMeetingsView } from "./meetings";
 import type { LeadObligation } from "./obligation";
@@ -134,7 +135,10 @@ export type TimelineKind =
   | "track_step"
   | "track_ended"
   // Unit 5.6: a meeting moved or cancelled (in Google Calendar or the CRM), an outcome logged, a cancellation answered.
-  | "meeting";
+  | "meeting"
+  // Unit 3.5: a comment written, edited or removed. Never a `lead_status_history` row: only a live `lead.changed`'s
+  // change carries it (comments live in `lead_comments` and reach the timeline as `LeadDetail.comments`).
+  | "comment";
 
 /**
  * Where a timeline entry came from. `instantly` (unit 2.7): Instantly.ai's
@@ -234,6 +238,16 @@ export interface LeadDetail extends LeadSummary {
   contactStop: ContactStop | null;
   /** R06: whether the viewer may clear a do-not-call stop (admins, on the Do Not Call page). */
   canClearDoNotCall: boolean;
+  /** Unit 3.5 (comments.md rule 1): the lead's comments, oldest first; the timeline shows them in order with its entries. */
+  comments: CommentView[];
+  /** Unit 3.5 (rule 2): approved users the "@" picker offers. */
+  mentionChoices: MentionChoice[];
+  /**
+   * Unit 3.5 (rule 4): set when the viewer can see this lead only because a
+   * comment mentions them: the record is read-only for them (every `can…`
+   * above is false; they may still comment) and says who mentioned them.
+   */
+  mentionAccess: { authorName: string } | null;
 }
 
 /** "In Instantly campaign X since …" on the record and the slide-over (unit 2.8). */
