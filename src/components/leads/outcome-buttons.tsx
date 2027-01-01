@@ -38,6 +38,10 @@ import { useLeadActions } from "./use-lead-actions";
  *
  * Phone first: the buttons wrap onto as many lines as they need; nothing
  * scrolls sideways.
+ *
+ * Unit 3.25: the dock's call outcome prompt and a call's "Log outcome" on the
+ * Calls panel use this same control (`buttons`: the prompt's list, Nurture
+ * included), so an outcome logged there is exactly the status box's.
  */
 
 export type OutcomeLead = Pick<LeadSummary, "id" | "organizationName" | "status" | "version"> &
@@ -86,6 +90,7 @@ export function OutcomeButtons({
   onLogged,
   noteField = "inline",
   label = "Log the outcome",
+  buttons: main = OUTCOME_BUTTONS,
 }: {
   lead: OutcomeLead;
   /**
@@ -97,6 +102,8 @@ export function OutcomeButtons({
   noteField?: "inline" | "toggle";
   /** The group's accessible name. */
   label?: string;
+  /** Unit 3.25: the outcomes in the main row, in order (default OUTCOME_BUTTONS); every other status stays under "More". */
+  buttons?: readonly LeadStatus[];
 }) {
   const id = useId();
   const { changeStatus } = useLeadActions();
@@ -169,9 +176,9 @@ export function OutcomeButtons({
   // Contact stopped state above says so, and nothing a status edit does clears the stop.
   // The flag decides when the lead carries it; the status only stands in for a caller that doesn't pass it.
   const stopped = lead.doNotCall ?? lead.status === "do_not_call";
-  const buttons = OUTCOME_BUTTONS.filter((s) => !(s === "do_not_call" && stopped));
+  const buttons = main.filter((s) => !(s === "do_not_call" && stopped));
   // The lead's own status only when logging it again means something to the follow-up (Nurture, Missed meeting).
-  const more = MORE_STATUSES.filter((s) => s !== lead.status || REPEATABLE_OUTCOMES.has(s));
+  const more = MORE_STATUSES.filter((s) => !main.includes(s) && (s !== lead.status || REPEATABLE_OUTCOMES.has(s)));
 
   return (
     <div role="group" aria-label={label} data-outcome-buttons={lead.id}>

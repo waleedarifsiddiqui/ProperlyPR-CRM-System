@@ -212,9 +212,8 @@ export function SmartTable({
                     </th>
                   </>
                 )}
-                {/* Unit 3.26 (sales-small-fixes.md 5): the Call icon's column at every width; the number from xl. */}
-                <th scope="col" className="border-b border-ruling px-2 py-2 font-normal">
-                  <span className="max-xl:sr-only">Phone</span>
+                <th scope="col" className="border-b border-ruling px-2 py-2 font-normal max-xl:hidden">
+                  Phone
                 </th>
               </tr>
             </thead>
@@ -362,27 +361,38 @@ function LeadRow({
           className="size-4 accent-carbon"
         />
       </td>
-      <td className={`${cell} max-md:col-span-2 ${lead.phone && !lead.outreachBlock ? "max-md:pr-11" : ""}`}>
-        <button
-          type="button"
-          onClick={() => openLead(lead.id)}
-          className="text-left font-semibold break-words underline-offset-2 hover:underline"
-        >
-          {lead.organizationName}
-        </button>
-        <p className="text-sm text-copy">
-          {lead.personName ?? "No contact name"}
-          {lead.doNotCall ? (
-            <span className="ml-2 align-middle">
-              <DoNotCallMark />
-            </span>
-          ) : null}
-          {lead.justcallExportedAt ? (
-            <span className="ml-2 align-middle">
-              <JustCallMark exportedAt={lead.justcallExportedAt} />
-            </span>
-          ) : null}
-        </p>
+      <td className={`${cell} max-md:col-span-2`}>
+        <div className="flex items-start justify-between gap-2 md:max-xl:flex-col md:max-xl:gap-1">
+          <div className="min-w-0">
+            <button
+              type="button"
+              onClick={() => openLead(lead.id)}
+              className="text-left font-semibold break-words underline-offset-2 hover:underline"
+            >
+              {lead.organizationName}
+            </button>
+            <p className="text-sm text-copy">
+              {lead.personName ?? "No contact name"}
+              {lead.doNotCall ? (
+                <span className="ml-2 align-middle">
+                  <DoNotCallMark />
+                </span>
+              ) : null}
+              {lead.justcallExportedAt ? (
+                <span className="ml-2 align-middle">
+                  <JustCallMark exportedAt={lead.justcallExportedAt} />
+                </span>
+              ) : null}
+            </p>
+          </div>
+          {/* Unit 3.26 (sales-small-fixes.md 5, "Call from any row"): below xl, where the Phone column is hidden,
+              the Call icon sits beside the name on a phone's card and under it in the narrower table, so the
+              table gains no column or width; from xl it is in the Phone column with the number. None for a do-not-call or
+              paused lead, or one with no phone. */}
+          <span className="shrink-0 empty:hidden xl:hidden">
+            <CallButton lead={lead} variant="icon" />
+          </span>
+        </div>
         {/* Run 4, R10: the row opens the lead in the slide-over only; no "Full record" link. */}
       </td>
       <td className={`${cell} whitespace-nowrap`} data-cell="status">
@@ -439,14 +449,10 @@ function LeadRow({
           </td>
         </>
       )}
-      {/* Unit 3.26 (sales-small-fixes.md 5, "Call from any row"): the Call icon with the number already on the row;
-          none for a do-not-call or paused lead, or one with no phone. On a phone's card, top right. */}
-      <td
-        className={`${cell} whitespace-nowrap tabular-nums max-md:absolute max-md:top-2 max-md:right-2`}
-        data-cell="phone"
-      >
+      {/* Unit 3.26 (sales-small-fixes.md 5): from xl, the Call icon beside the number already on the row. */}
+      <td className={`${cell} whitespace-nowrap tabular-nums max-xl:hidden`} data-cell="phone">
         <span className="inline-flex items-center gap-2">
-          <span className="max-xl:hidden">{lead.doNotCall ? null : formatPhone(lead.phone)}</span>
+          {lead.doNotCall ? null : formatPhone(lead.phone)}
           <CallButton lead={lead} variant="icon" />
         </span>
       </td>

@@ -20,7 +20,7 @@ import type { TaskInput } from "@/lib/tasks";
 import { useLocalChanges } from "@/components/workspace/live";
 import { requestLeadFocus } from "@/components/workspace/lead-focus";
 import { useToast } from "@/components/workspace/toasts";
-import { useWorkspace } from "@/components/workspace/workspace-provider";
+import { useOpenLead } from "@/components/workspace/workspace-provider";
 
 type LeadRef = Pick<LeadSummary, "id" | "organizationName" | "status">;
 
@@ -34,7 +34,9 @@ type LeadRef = Pick<LeadSummary, "id" | "organizationName" | "status">;
 export function useLeadActions() {
   const toast = useToast();
   const local = useLocalChanges();
-  const { openLead } = useWorkspace();
+  // Unit 3.26: "Open step" opens the lead's slide-over, also from the dock's outcome prompt (unit 3.25),
+  // which renders above the workspace's context (`useOpenLead`).
+  const openLead = useOpenLead();
 
   const changeStatus = useCallback(
     async function change(

@@ -3,10 +3,10 @@ import { googleConfig, GoogleApiError, GOOGLE_TIMEOUT_MS, type GoogleConfig } fr
 /**
  * A small client for the Google Calendar API v3 requests unit 5.6 needs and
  * nothing else (https://developers.google.com/workspace/calendar/api/v3/reference),
- * always on the signed-in person's own primary calendar, with their own
- * access token (src/server/calendar-connect.ts):
+ * always on the primary calendar of the company meetings calendar's account
+ * (unit 3.19a; Hunza's), with its access token (src/server/calendar-connect.ts):
  *
- * - `freebusy.query` for their busy times (rule 2's free slots);
+ * - `freebusy.query` for its busy times (rule 2's free slots);
  * - `events.insert` with `conferenceDataVersion=1` (a Google Meet link,
  *   `conferenceData.createRequest` of type `hangoutsMeet`) and
  *   `sendUpdates=all`: Google itself sends the invite to the guests;
@@ -100,7 +100,7 @@ export function calendarError(status: number, body: Record<string, unknown>): Go
     );
   }
   if (status === 403 && /insufficient|scope/.test(details)) {
-    return new GoogleApiError("insufficient_scope", "The CRM's permission doesn't cover your calendar any more. Connect it again on Settings.", 403);
+    return new GoogleApiError("insufficient_scope", "The CRM's permission doesn't cover the company meetings calendar any more. An admin connects it again on Settings.", 403);
   }
   if (status === 429 || (status === 403 && /ratelimit|rate limit|quota|limit exceeded/.test(details))) {
     return new GoogleApiError("rate_limited", "Google Calendar is busy. Try again in a minute.", status);

@@ -4,7 +4,7 @@ import { startTransition, useId, useRef, useState } from "react";
 import type { LeadSummary } from "@/lib/lead-types";
 import type { LeadStatus } from "@/lib/status-values";
 import { requestLeadFocus } from "@/components/workspace/lead-focus";
-import { useWorkspace } from "@/components/workspace/workspace-provider";
+import { useOpenLead } from "@/components/workspace/workspace-provider";
 import { newKey, OutcomeButtons, SAME_CLICK_MS } from "./outcome-buttons";
 import { useLeadActions } from "./use-lead-actions";
 
@@ -58,7 +58,7 @@ export function CallStepChoices({
 }) {
   const id = useId();
   const { changeStatus } = useLeadActions();
-  const { openLead } = useWorkspace();
+  const openLead = useOpenLead();
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   // R08-C: a click's id. A second press within SAME_CLICK_MS (a double click) reuses it, so the server saves it

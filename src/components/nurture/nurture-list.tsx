@@ -177,9 +177,9 @@ function NurtureLeadRow({ row, now, hydrated }: { row: NurtureRow; now: Date; hy
         </button>
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-copy">
           <span className="wrap-break-word">{lead.personName ?? "No contact name"}</span>
-          {lead.doNotCall ? (
-            <DoNotCallMark />
-          ) : lead.phone ? (
+          {/* Run 2 (lead-states.md 2): the do-not-call mark, else the lead's state, as on every list. */}
+          {lead.doNotCall ? <DoNotCallMark /> : lead.state ? <StateTag state={lead.state} className="align-middle" /> : null}
+          {!lead.doNotCall && lead.phone ? (
             // Unit 3.26 (sales-small-fixes.md 5): the number, and Call from the row (none for a paused lead).
             <span className="inline-flex items-center gap-2">
               <span className="text-carbon tabular-nums" data-contact="phone">
@@ -192,8 +192,6 @@ function NurtureLeadRow({ row, now, hydrated }: { row: NurtureRow; now: Date; hy
                 />
               </span>
             </span>
-          ) : lead.state ? (
-            <StateTag state={lead.state} className="ml-2 align-middle" />
           ) : null}
         </p>
         {/* Run 4, R10: the row opens the lead in the slide-over only; no "Full record" link. */}
