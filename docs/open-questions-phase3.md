@@ -580,6 +580,10 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 924. 3.37: an `AI_MODEL_CALL_SCORING` / `AI_MODEL_DRAFTS` override is not checked against Anthropic's model list. A typo makes that feature's requests fail as "Anthropic refused the request": drafts fall back to the template, and calls scored meanwhile fail for good after three tries (re-scoring isn't built). Validate the id, or fall back to the default? **Answered 2027-01-01 (user: "1"): leave as built. The variables are only set deliberately; the Settings jobs card shows refused requests. Calls scored while a variable is wrong get no coaching notes.**
 940. run-help-sweep: the build doesn't enforce a unique `order` within a Help section, though the brief says it does (`src/lib/guide.ts` only checks that `order` is a whole number). Should it be enforced? A `src/` change, out of scope for the sweep.
 941. run-help-sweep: `admins/digest-and-jobs.md` has to be updated by hand whenever a unit adds a scheduled job, and 4.6 and 6.2 didn't update it. Options: make the page point to the Settings card's own list, or add a reminder to `docs/guide/README.md`.
+903. run-oq-decisions: docs/known-limits.md cites "open question 892" for what is question 895 (the dialer delay), and "open question 339/340" for 3.27 questions that aren't 339/340 in this file. Fix those numbers in a docs sweep?
+904. run-oq-decisions: decisions.md ("Two Hunza addresses") calls Hunza "her", while the user writes "his" and the done rules say "his". Correct decisions.md?
+905. run-oq-decisions: this file reuses seven numbers (350-353, 880, 891, 893) for different questions. Renumber them, or keep the decision list's bracket tags?
+906. run-oq-decisions: the decision list's "Decide now" holds 85 items (of 576). Does the owner want a shorter "top 20" on top of it?
 
 ## C. Real-world checks (staging or production)
 
