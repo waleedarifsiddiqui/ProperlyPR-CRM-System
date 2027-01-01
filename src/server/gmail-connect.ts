@@ -13,7 +13,7 @@ import {
 } from "@/lib/email";
 import { loadInboxReadView } from "./mailbox-sync";
 import {
-  isSharedSenderAccount,
+  isSharedSenderPerson,
   SHARED_SENDER_EMAIL,
   SHARED_SENDER_FROM,
   SHARED_SENDER_NOT_CONNECTED,
@@ -147,7 +147,8 @@ export function isGmailConnectCallback(url: URL): boolean {
 
 /**
  * Starts the trip to Google for `user` (approved; the route checks). Only
- * someone signed in as hunza.k@properlypr.com may (`not_allowed` otherwise).
+ * the person who signs in with hunza.k@properlypr.com, as their primary or an
+ * extra sign-in email (unit 3.31), may (`not_allowed` otherwise).
  * Returns Google's address and the sealed cookie value to set, or the page
  * to return to with a reason when it can't start.
  */
@@ -157,7 +158,7 @@ export function startGmailConnect(
   deps: Deps = {},
 ): { ok: true; url: string; cookie: string } | { ok: false; redirectTo: string; result: GmailConnectResult } {
   const returnTo = safeReturnPath(options.returnTo);
-  if (!isSharedSenderAccount(user.email)) return { ok: false, redirectTo: returnTo, result: "not_allowed" };
+  if (!isSharedSenderPerson(user)) return { ok: false, redirectTo: returnTo, result: "not_allowed" };
   const client = deps.client === undefined ? currentGoogleClient() : deps.client;
   if (!client || !options.baseUrl) return { ok: false, redirectTo: returnTo, result: "not_configured" };
   const state = `${STATE_PREFIX}${randomBytes(24).toString("base64url")}`;
@@ -242,7 +243,7 @@ export async function finishGmailConnect(
     return back("expired");
   }
   // Again on the way back: only someone signed in as the shared mailbox's own account.
-  if (!isSharedSenderAccount(user.email)) return back("not_allowed");
+  if (!isSharedSenderPerson(user)) return back("not_allowed");
   if (query.get("error")) return back(query.get("error") === "access_denied" ? "denied" : "failed");
   const code = query.get("code");
   if (!code) return back("failed");
@@ -329,7 +330,7 @@ export async function getSharedMailbox(): Promise<SharedMailboxView> {
     from: SHARED_SENDER_FROM,
     connectedAt: row?.connectedAt.toISOString() ?? null,
     lastSentAt: row?.lastSentAt?.toISOString() ?? null,
-    canConnect: isSharedSenderAccount(user.email),
+    canConnect: isSharedSenderPerson(user),
     reading: await loadInboxReadView(db, { configured: currentGoogleClient() !== null }),
   };
 }
@@ -348,7 +349,7 @@ export async function hasSharedMailbox(db: Database | Tx): Promise<boolean> {
  */
 export async function disconnectSharedMailbox(deps: Deps = {}): Promise<{ wasConnected: boolean; revoked: boolean }> {
   const user = await requireUser();
-  if (!isSharedSenderAccount(user.email)) throw new ForbiddenError(`Only ${SHARED_SENDER_EMAIL} can disconnect the CRM's mailbox.`);
+  if (!isSharedSenderPerson(user)) throw new ForbiddenError(`Only ${SHARED_SENDER_EMAIL} can disconnect the CRM's mailbox.`);
   const db = await getDb();
   const [row] = await db.delete(sharedMailbox).returning();
   if (!row) return { wasConnected: false, revoked: true };

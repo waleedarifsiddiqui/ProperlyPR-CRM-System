@@ -10,6 +10,7 @@ import { AddToDialerButton, DialerCampaignLines } from "@/components/leads/sales
 import type { DialerCampaignView } from "@/lib/sales-dialer";
 import { formatEasternMoment } from "@/lib/time";
 import { useLocalChanges } from "@/components/workspace/live";
+import { SkippedList } from "./bulk-result";
 import { useToast } from "@/components/workspace/toasts";
 
 /**
@@ -169,16 +170,7 @@ export function JustCallExportPanel({ result, onClose }: { result: JustCallExpor
         </button>
       </div>
       {result.stopped ? <p className="mt-2 text-sm font-semibold break-words text-stop">{result.stopped}</p> : null}
-      {skipped.length ? (
-        <ul className="mt-3 divide-y divide-ruling border-y border-ruling text-[0.9375rem]">
-          {skipped.map((item) => (
-            <li key={item.leadId} className="py-2" data-justcall-skipped={item.reason ?? undefined}>
-              <span className="font-semibold break-words">{item.organizationName ?? "A lead you can't see"}</span>
-              <span className="block text-sm break-words text-copy">{skipText(item)}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <SkippedList items={skipped} textOf={skipText} dataAttribute="data-justcall-skipped" />
       <p className="mt-2 text-sm text-copy">
         Do-not-call leads, and leads paused because their phone matches one, are never sent to JustCall.
       </p>

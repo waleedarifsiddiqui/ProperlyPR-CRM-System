@@ -1,5 +1,5 @@
 {
-  "id": "81d122ad-f2f6-4401-91fd-1574f45ec4cc",
+  "id": "404e3476-12fe-42aa-955f-658260aaec8a",
   "prevId": "cb424ea2-d016-4899-879b-3135e648b4bf",
   "version": "7",
   "dialect": "postgresql",
@@ -6258,12 +6258,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "default_step": {
-          "name": "default_step",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "due_notified_at": {
           "name": "due_notified_at",
           "type": "timestamp with time zone",
@@ -6354,7 +6348,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"tasks\".\"status\" = 'open' AND (\"tasks\".\"track_id\" IS NOT NULL OR \"tasks\".\"default_step\" IS NOT NULL) AND \"tasks\".\"due_notified_at\" IS NULL",
+          "where": "\"tasks\".\"status\" = 'open' AND \"tasks\".\"track_id\" IS NOT NULL AND \"tasks\".\"due_notified_at\" IS NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -6461,10 +6455,6 @@
           "name": "tasks_type_known",
           "value": "\"tasks\".\"type\" IN ('call_back', 'send_info', 'follow_up', 'custom')"
         },
-        "tasks_default_step_known": {
-          "name": "tasks_default_step_known",
-          "value": "\"tasks\".\"default_step\" IS NULL OR \"tasks\".\"default_step\" IN ('interested', 'not_connected')"
-        },
         "tasks_status_known": {
           "name": "tasks_status_known",
           "value": "\"tasks\".\"status\" IN ('open', 'done', 'cancelled')"
@@ -6472,6 +6462,114 @@
         "tasks_title_present": {
           "name": "tasks_title_present",
           "value": "length(btrim(\"tasks\".\"title\")) > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.user_emails": {
+      "name": "user_emails",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "added_by_id": {
+          "name": "added_by_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "user_emails_user_idx": {
+          "name": "user_emails_user_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "user_emails_user_id_users_id_fk": {
+          "name": "user_emails_user_id_users_id_fk",
+          "tableFrom": "user_emails",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "user_emails_added_by_id_users_id_fk": {
+          "name": "user_emails_added_by_id_users_id_fk",
+          "tableFrom": "user_emails",
+          "tableTo": "users",
+          "columnsFrom": [
+            "added_by_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "user_emails_email_unique": {
+          "name": "user_emails_email_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "email"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "user_emails_email_properlypr": {
+          "name": "user_emails_email_properlypr",
+          "value": "\"user_emails\".\"email\" = lower(\"user_emails\".\"email\") AND \"user_emails\".\"email\" LIKE '%@properlypr.com'"
         }
       },
       "isRLSEnabled": false
@@ -6862,7 +6960,10 @@
         "permission_changed",
         "disabled",
         "enabled",
-        "removed"
+        "removed",
+        "email_added",
+        "email_removed",
+        "merged"
       ]
     },
     "public.user_role": {

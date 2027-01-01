@@ -1,4 +1,5 @@
 import type { LeadSummary } from "./lead-types";
+import { emailKey, signInEmailsOf } from "./user-emails";
 
 /**
  * "Add to Sales Dialer" (unit 2.16; done rules docs/done/sales-dialer.md):
@@ -24,23 +25,24 @@ export function isActiveDialerCampaign(status: string | null): boolean {
 
 /** Emails compared as JustCall and the CRM's sign-in may write them: trimmed, any case. */
 export function emailMatchKey(email: string | null | undefined): string {
-  return (email ?? "").trim().toLowerCase();
+  return emailKey(email);
 }
 
 /**
  * Who is offered a campaign (done rule 2, "Their JustCall campaigns"): an
  * admin every active campaign; a rep the active campaigns JustCall lists as
  * assigned to them, matched by email (each person's JustCall login equals
- * their CRM sign-in, decided 2026-12-19). Nothing is mapped in the CRM.
+ * their CRM sign-in, decided 2026-12-19; since unit 3.31 any of the person's
+ * sign-in emails, `viewer.emails`). Nothing is mapped in the CRM.
  */
 export function canUseDialerCampaign(
-  viewer: { role: "admin" | "rep"; email: string },
+  viewer: { role: "admin" | "rep"; email: string; emails?: readonly string[] | null },
   campaign: { status: string | null; agentEmails: readonly string[] },
 ): boolean {
   if (!isActiveDialerCampaign(campaign.status)) return false;
   if (viewer.role === "admin") return true;
-  const me = emailMatchKey(viewer.email);
-  return me !== "" && campaign.agentEmails.some((e) => emailMatchKey(e) === me);
+  const mine = signInEmailsOf(viewer);
+  return mine.length > 0 && campaign.agentEmails.some((e) => mine.includes(emailMatchKey(e)));
 }
 
 /** A campaign as the picker shows it. */
@@ -159,6 +161,12 @@ export interface DialerAddResult {
   creation?: DialerCampaignCreation;
   /** Unit 3.24: the person is an admin (for the creation line's wording). */
   forAdmin?: boolean;
+  /**
+   * Unit 3.17: set in the browser only, when a selection was sent in batches and the run
+   * stopped before some of them: how many leads no batch reached (counted in `skipped`;
+   * `stopped` says why). Never set by the server.
+   */
+  notReached?: number;
 }
 
 /** "Added 3 to “Spring calls”, 1 already there, skipped 2." */
