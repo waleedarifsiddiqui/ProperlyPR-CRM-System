@@ -569,6 +569,7 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
         <div
           ref={setPillsRow}
           data-dock-pills
+          data-tour="dock"
           className="pointer-events-none fixed right-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 flex max-w-[calc(100vw-1.5rem)] items-end justify-end gap-2 sm:in-data-dialer-open:right-[calc(367px+1.5rem)] sm:in-data-dialer-open:max-w-[calc(100vw-367px-3rem)]"
         >
           {pills && mode !== null && !dockOpen

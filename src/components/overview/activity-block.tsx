@@ -67,7 +67,7 @@ export function ActivityBlock({ activity }: { activity: OverviewActivity }) {
   const who = admin ? "team" : "you";
   const week = activity.windows.week;
   return (
-    <section aria-labelledby="activity-title" className="min-w-0 rounded-panel border border-ruling bg-sheet p-4" data-overview-block="activity">
+    <section aria-labelledby="activity-title" className="min-w-0 rounded-panel border border-ruling bg-sheet p-4" data-overview-block="activity" data-tour="overview-activity">
       <h2 id="activity-title" className="text-lg font-bold">
         Today&apos;s activity
       </h2>

@@ -20,7 +20,7 @@ export function InboxTabs({ tab, unread, due }: { tab: InboxTab; unread: number;
     </span>
   );
   return (
-    <nav aria-label="Sales inbox" className="mt-5 inline-flex max-w-full flex-wrap gap-1 rounded-chip border border-ruling bg-sheet p-0.5">
+    <nav aria-label="Sales inbox" className="mt-5 inline-flex max-w-full flex-wrap gap-1 rounded-chip border border-ruling bg-sheet p-0.5" data-tour="inbox-tabs">
       <Link
         href="/sales-inbox"
         aria-current={tab === "inbox" ? "page" : undefined}

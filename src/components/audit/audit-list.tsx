@@ -82,7 +82,7 @@ export function AuditList({ page, query }: Props) {
   return (
     <div>
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
-        <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center" data-tour="audit-filters">
           <SearchBox value={query.q} onSearch={(q) => set({ q })} label="Search the audit log" placeholder="Search record or action" />
           <div className="flex flex-wrap items-center gap-2">
             <FilterMenu
@@ -138,6 +138,7 @@ export function AuditList({ page, query }: Props) {
             href={`/api/audit/export${exportParams ? `?${exportParams}` : ""}`}
             download
             data-download-csv
+            data-tour="audit-download"
             className="inline-flex min-h-10 items-center rounded-chip bg-carbon px-3 text-left text-sm font-semibold text-sheet"
           >
             Download CSV
@@ -152,7 +153,7 @@ export function AuditList({ page, query }: Props) {
         . Times are US Eastern. One download holds the newest {EXPORT_LIMIT.toLocaleString("en-US")} rows of the filter.
       </p>
 
-      <div className={`mt-3 transition-opacity ${isPending ? "opacity-60" : ""}`} aria-busy={isPending}>
+      <div className={`mt-3 transition-opacity ${isPending ? "opacity-60" : ""}`} aria-busy={isPending} data-tour="audit-rows">
         {page.rows.length === 0 ? (
           <EmptyState filtered={hasAuditFilters(query)} onClear={clear} />
         ) : (

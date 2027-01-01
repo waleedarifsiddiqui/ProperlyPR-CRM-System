@@ -272,6 +272,7 @@ export function SmartTable({
             href={`/api/leads/export${exportParams ? `?${exportParams}` : ""}`}
             download
             data-download-csv
+            data-tour="list-download"
             className="inline-flex min-h-10 items-center rounded-chip bg-carbon px-3 text-left text-sm font-semibold text-sheet"
           >
             {downloadLabel(page.downloadable)}
@@ -296,7 +297,7 @@ export function SmartTable({
 
       {/* Unit 3.32: from md the table scrolls sideways inside this box, with the Organization column pinned, whenever it
           is wider than the box (the Interested table below 1280 px, or a very long word), so the page itself never does. */}
-      <div className={`mt-3 transition-opacity md:overflow-x-auto ${isPending ? "opacity-60" : ""}`} aria-busy={isPending}>
+      <div className={`mt-3 transition-opacity md:overflow-x-auto ${isPending ? "opacity-60" : ""}`} aria-busy={isPending} data-tour="list-rows">
         {rows.length === 0 ? (
           <EmptyState onClear={() => go({ ...query, ...NO_FILTERS, page: 1 })} />
         ) : (

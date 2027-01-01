@@ -50,7 +50,7 @@ export function FollowUpTimesCard({ initial }: { initial: FollowUpTimes }) {
   }
 
   return (
-    <section aria-labelledby={`${id}-title`} className="min-w-0 rounded-panel bg-sheet px-5 py-4" data-follow-up-times>
+    <section aria-labelledby={`${id}-title`} className="min-w-0 rounded-panel bg-sheet px-5 py-4" data-follow-up-times data-tour="settings-follow-up-times">
       <h2 id={`${id}-title`} className="text-lg font-bold">
         Follow-up times
       </h2>

@@ -21,7 +21,7 @@ export function ForecastCards({ view }: { view: ForecastView }) {
   const rep = view.scope.kind === "team" ? null : view.scope.person.id;
   const repParam = view.viewerRole === "admin" ? rep : null;
   return (
-    <ol className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-3" aria-label="This month and the next two" data-forecast-cards>
+    <ol className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-3" aria-label="This month and the next two" data-forecast-cards data-tour="forecast-cards">
       {view.months.map((month, i) => (
         <li key={month.key} className="min-w-0 rounded-panel border border-ruling bg-sheet p-4" data-month={month.key}>
           <h2 className="text-lg font-bold">

@@ -31,7 +31,7 @@ export function TrashList({ page }: { page: TrashPage }) {
   const left = page.total - (page.items.length - items.length);
   if (left <= 0) {
     return (
-      <div className="mt-6 rounded-panel border border-dashed border-ruling bg-sheet px-5 py-10 text-center">
+      <div className="mt-6 rounded-panel border border-dashed border-ruling bg-sheet px-5 py-10 text-center" data-tour="trash-list">
         <p className="text-base font-semibold">Trash is empty</p>
         <p className="mt-1 text-sm text-copy">
           Organizations moved to Trash from their record, the lead sheet or the table land here and can be restored.
@@ -41,7 +41,7 @@ export function TrashList({ page }: { page: TrashPage }) {
   }
 
   return (
-    <div className="mt-6">
+    <div className="mt-6" data-tour="trash-list">
       <p className="text-sm text-copy" aria-live="polite">
         {left.toLocaleString("en-US")} {left === 1 ? "organization" : "organizations"} in Trash.
         {page.total > page.items.length ? ` Showing the latest ${page.items.length}.` : ""} Nothing here is deleted for good.

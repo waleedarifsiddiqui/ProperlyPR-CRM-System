@@ -1,0 +1,201 @@
+import type { Tour } from "@/lib/tours";
+
+/**
+ * Tours for the work screens: Today, Overview, Organizations, Interested
+ * leads and a lead's record (unit 3.35). Each step points at the element with
+ * `data-tour="<anchor>"`; `admin: true` steps are for admins only. The last
+ * step links to `help`. The build checks every anchor and Help page
+ * (src/server/tours-check.ts).
+ */
+
+export const today: Tour = {
+  help: "/help/reps/work-through-today",
+  steps: [
+    {
+      anchor: "today-header",
+      title: "Your day at a glance",
+      body: "Today's date, how much is overdue, and today's agreed callbacks and meetings. Press a count to see only those rows. Times are US Eastern, with the lead's own time under each.",
+    },
+    {
+      anchor: "today-work",
+      title: "Your work, in the order to do it",
+      body: "Missed agreed times first, then upcoming ones, emails to send, follow-up calls and first calls. Each row has the phone number, a Call button and the outcome buttons, so you can log a call without opening the lead.",
+    },
+    {
+      anchor: "today-scope",
+      title: "Mine or Everyone",
+      body: "Switch to Everyone to see the whole team's list, each row labelled with whose it is. Mine is your own work, as a rep sees it.",
+      admin: true,
+    },
+    {
+      anchor: "today-pace",
+      title: "Your pace",
+      body: "How you're doing against your goals today, this week and this month, and your streak. It only shows once an admin has set you a goal.",
+    },
+    {
+      anchor: "today-tasks",
+      title: "Other tasks",
+      body: "Tasks that aren't a call or an email on the list above, or that are due later. Tick one off when it's done.",
+    },
+    {
+      anchor: "search",
+      title: "Search and jump",
+      body: "Find any organization, person or phone number and open it in one step. Ctrl K (or / ) opens it from anywhere.",
+    },
+    {
+      anchor: "bell",
+      title: "The bell",
+      body: "New tasks someone gave you, overdue follow-ups, replies and mentions. The number shows what you haven't seen yet.",
+    },
+    {
+      anchor: "help-button",
+      title: "Help for this screen",
+      body: "Opens the Help pages about the screen you're on, without leaving it. Every screen has one, and its own short tour like this.",
+    },
+  ],
+};
+
+export const overview: Tour = {
+  help: "/help/reps/overview",
+  steps: [
+    {
+      anchor: "page-header",
+      title: "Where you stand today",
+      body: "One page with your activity, pipeline, follow-up and goals, each next to the team average. Admins see the whole team and every person.",
+    },
+    {
+      anchor: "overview-activity",
+      title: "Today's activity",
+      body: "Calls, calls that connected, emails, texts and meetings booked, today and this week. Press a number to open the list behind it.",
+    },
+    {
+      anchor: "overview-follow-up",
+      title: "Follow-up health",
+      body: "Overdue steps, leads without a next step and replies nobody has answered yet. These are the first things to clear.",
+    },
+    {
+      anchor: "overview-pipeline",
+      title: "Pipeline by status",
+      body: "How many leads sit in each status. Press a status to open those leads on Organizations.",
+    },
+    {
+      anchor: "overview-goal",
+      title: "Goals and leaders",
+      body: "The team goal for the period and who is ahead this week. The Leaderboard has the full ranking.",
+    },
+  ],
+};
+
+export const organizations: Tour = {
+  help: "/help/reps/find-leads",
+  steps: [
+    {
+      anchor: "page-header",
+      title: "Every organization and its lead",
+      body: "This is the full list of leads you can see. Add one by hand, import a CSV, or switch between the table and the board from here.",
+    },
+    {
+      anchor: "list-filters",
+      title: "Search and filter",
+      body: "Search by name, phone or email, then narrow by status, state, rep, due time or tag. The filters stay in the address, so Back and a shared link keep them.",
+    },
+    {
+      anchor: "list-rows",
+      title: "Open a lead",
+      body: "Press a row to open the lead in the side panel, with Previous and Next to move through this list. Tick rows to change status, assign or send many at once.",
+    },
+    {
+      anchor: "list-saved-views",
+      title: "Saved views",
+      body: "Save the filters you use every day and get back to them in one click.",
+    },
+    {
+      anchor: "list-download",
+      title: "Download CSV",
+      body: "Downloads exactly what the list shows now. Do-not-call leads are always left out.",
+    },
+    {
+      anchor: "org-view-switch",
+      title: "Table or board",
+      body: "The board shows the same leads as columns by status. Drag a card to another column, or use its Move to, to change its status.",
+    },
+    {
+      anchor: "org-import",
+      title: "Import a CSV",
+      body: "Bring in a spreadsheet of organizations. The CRM checks each row, and rows it isn't sure about go to Review.",
+    },
+    {
+      anchor: "org-assign-unassigned",
+      title: "Assign unassigned leads",
+      body: "Shares out every lead with no rep using the assignment rules on Settings. You see who gets what before anything changes.",
+      admin: true,
+    },
+  ],
+};
+
+export const interested: Tour = {
+  help: "/help/reps/interested-leads",
+  steps: [
+    {
+      anchor: "page-header",
+      title: "Your warm leads",
+      body: "Leads that are interested, or are owed an email, a callback or a meeting. This is the list to clear before cold calls.",
+    },
+    {
+      anchor: "list-filters",
+      title: "Narrow the list",
+      body: "Search, filter by status, rep or due time. Due today includes anything already late, so nothing slips.",
+    },
+    {
+      anchor: "list-rows",
+      title: "What's next on each lead",
+      body: "Each row shows what you owe, when it is due (US Eastern) and the agreed time. Press a row to open the lead in the side panel.",
+    },
+    {
+      anchor: "list-download",
+      title: "Download CSV",
+      body: "Downloads the list as it is filtered now, without do-not-call leads.",
+    },
+  ],
+};
+
+export const leadRecord: Tour = {
+  help: "/help/reps/log-a-call",
+  steps: [
+    {
+      anchor: "record-header",
+      title: "The lead's record",
+      body: "The organization and the person you talk to. Add a task or edit the details from the buttons here.",
+    },
+    {
+      anchor: "record-contact",
+      title: "Call or email",
+      body: "The phone number with the lead's local time, and the email address. Press Call to ring them from the CRM.",
+    },
+    {
+      anchor: "record-outcome",
+      title: "Log what happened",
+      body: "After every call, press the outcome: No answer, Voicemail, Email requested, Callback requested, Meeting booked, Not interested or Do not call. That one click sets up the follow-up for you.",
+    },
+    {
+      anchor: "record-work",
+      title: "What's next",
+      body: "The lead's next step, when it's due and who owns it. If something is owed (an email, a callback, a meeting), it shows here first.",
+    },
+    {
+      anchor: "record-follow-up",
+      title: "Follow-up steps",
+      body: "The calls and emails the CRM has planned after the last outcome, with their days. They appear on Today when due.",
+    },
+    {
+      anchor: "record-notes",
+      title: "Notes",
+      body: "Write what they said in your own words. The AI reads your notes when it drafts emails for this lead.",
+    },
+    {
+      anchor: "record-timeline",
+      title: "The timeline",
+      body: "Everything that happened on this lead, newest first: calls, emails, status changes, notes and comments.",
+    },
+  ],
+};

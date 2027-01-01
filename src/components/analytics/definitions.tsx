@@ -7,7 +7,7 @@ import { METRIC_GROUPS, METRICS } from "@/lib/analytics";
  */
 export function AnalyticsDefinitions() {
   return (
-    <details className="mt-6 rounded-panel border border-ruling bg-sheet px-4 py-3">
+    <details className="mt-6 rounded-panel border border-ruling bg-sheet px-4 py-3" data-tour="analytics-definitions">
       <summary className="min-h-8 cursor-pointer font-semibold">How each number is counted</summary>
       <div className="mt-3 grid gap-5 md:grid-cols-2">
         {METRIC_GROUPS.map((group) => (

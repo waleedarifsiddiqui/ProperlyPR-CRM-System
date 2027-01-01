@@ -25,7 +25,7 @@ function CellLink({ cell, label }: { cell: FollowUpCell; label: string }) {
 export function FollowUpBlock({ followUp }: { followUp: OverviewFollowUp }) {
   const admin = followUp.people !== null;
   return (
-    <section aria-labelledby="follow-up-title" className="min-w-0 rounded-panel border border-ruling bg-sheet p-4" data-overview-block="follow-up">
+    <section aria-labelledby="follow-up-title" className="min-w-0 rounded-panel border border-ruling bg-sheet p-4" data-overview-block="follow-up" data-tour="overview-follow-up">
       <h2 id="follow-up-title" className="text-lg font-bold">
         Follow-up health
       </h2>

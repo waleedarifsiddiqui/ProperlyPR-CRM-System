@@ -14,7 +14,7 @@ import { MeetingCard } from "./lead-meetings";
  */
 export function TodayMeetings({ meetings }: { meetings: MeetingView[] }) {
   return (
-    <section aria-labelledby="today-meetings-title" className="mt-6 rounded-panel bg-sheet p-4 sm:p-5" data-today-meetings>
+    <section aria-labelledby="today-meetings-title" className="mt-6 rounded-panel bg-sheet p-4 sm:p-5" data-today-meetings data-tour="today-meetings">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h2 id="today-meetings-title" className="text-lg font-bold">
           Your meetings

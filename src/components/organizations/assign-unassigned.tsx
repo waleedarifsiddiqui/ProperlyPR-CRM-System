@@ -28,7 +28,7 @@ export function AssignUnassignedButton() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className={SECONDARY} data-assign-unassigned>
+      <button type="button" onClick={() => setOpen(true)} className={SECONDARY} data-assign-unassigned data-tour="org-assign-unassigned">
         Assign unassigned leads
       </button>
       {open ? <AssignDialog onClose={() => setOpen(false)} /> : null}

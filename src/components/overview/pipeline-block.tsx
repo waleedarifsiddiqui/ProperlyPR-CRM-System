@@ -21,7 +21,7 @@ function moneyChange(cents: number): string {
  */
 export function PipelineBlock({ pipeline, admin }: { pipeline: OverviewPipeline; admin: boolean }) {
   return (
-    <section aria-labelledby="pipeline-title" className="min-w-0 rounded-panel border border-ruling bg-sheet p-4" data-overview-block="pipeline">
+    <section aria-labelledby="pipeline-title" className="min-w-0 rounded-panel border border-ruling bg-sheet p-4" data-overview-block="pipeline" data-tour="overview-pipeline">
       <h2 id="pipeline-title" className="text-lg font-bold">
         Pipeline by status
       </h2>

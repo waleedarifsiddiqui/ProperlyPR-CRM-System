@@ -22,7 +22,7 @@ export const metadata: Metadata = {
 export default function CallsAndEmailsPage() {
   return (
     <PageBody>
-      <nav aria-label="Breadcrumb" className="mb-2 text-sm text-copy">
+      <nav aria-label="Breadcrumb" className="mb-2 text-sm text-copy" data-tour="settings-breadcrumb">
         <Link href="/settings" className="underline-offset-2 hover:text-carbon hover:underline">
           Settings
         </Link>
@@ -49,13 +49,13 @@ async function History() {
         }
       />
       {rows.length ? (
-        <ul aria-label="Calls and emails" className="mt-6 divide-y divide-ruling rounded-panel border border-ruling bg-sheet">
+        <ul aria-label="Calls and emails" className="mt-6 divide-y divide-ruling rounded-panel border border-ruling bg-sheet" data-tour="dock-log">
           {rows.map((row) => (
             <Row key={row.id} row={row} showWho={admin} />
           ))}
         </ul>
       ) : (
-        <p className="mt-6 max-w-[65ch] rounded-panel border border-dashed border-ruling bg-sheet px-5 py-6 text-[0.9375rem] leading-relaxed text-copy">
+        <p className="mt-6 max-w-[65ch] rounded-panel border border-dashed border-ruling bg-sheet px-5 py-6 text-[0.9375rem] leading-relaxed text-copy" data-tour="dock-log">
           Nothing yet. A call or email from the dock to a number or address that isn&apos;t on any lead shows up here.
         </p>
       )}

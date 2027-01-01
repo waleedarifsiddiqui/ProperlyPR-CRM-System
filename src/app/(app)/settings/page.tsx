@@ -16,6 +16,7 @@ import { NotificationDigestCard } from "@/components/settings/notification-diges
 import { PendingCount } from "@/components/settings/pending-count";
 import { ProbabilityCard } from "@/components/settings/probability-card";
 import { ScheduledJobsCard } from "@/components/settings/scheduled-jobs";
+import { ToursCard } from "@/components/settings/tours-card";
 import { YourDetailsCard } from "@/components/settings/your-details";
 import { TagsCard } from "@/components/tags/tags-card";
 import { WorkflowRulesCard } from "@/components/settings/workflow-rules";
@@ -40,6 +41,7 @@ import { getLeadRotation } from "@/server/lead-rotation";
 import { getDigestMinutes } from "@/server/notification-settings";
 import { getPendingUserCount } from "@/server/user-admin";
 import { listTagsForAdmin } from "@/server/tags";
+import { getMyTourSettings } from "@/server/tours";
 import { getWorkflowOptions, listWorkflowRules } from "@/server/workflow-rules";
 
 const section = getSection("settings");
@@ -83,6 +85,7 @@ async function SettingsIndex() {
     workflowRules,
     workflowOptions,
     callScripts,
+    tours,
   ] = await Promise.all([
     admin ? getPendingUserCount() : Promise.resolve(null),
     getSharedMailbox(),
@@ -109,6 +112,8 @@ async function SettingsIndex() {
     admin ? getWorkflowOptions() : Promise.resolve(null),
     // Unit 3.11: call scripts (admins).
     admin ? listCallScripts() : Promise.resolve(null),
+    // Unit 3.35: the person's own tours (everyone).
+    getMyTourSettings(),
   ]);
 
   return (
@@ -116,6 +121,7 @@ async function SettingsIndex() {
       {admin ? (
         <Link
           href="/settings/users"
+          data-tour="settings-users"
           className="group flex min-w-0 flex-col gap-1 rounded-panel border border-ruling bg-sheet px-5 py-4 hover:border-copy"
         >
           <span className="flex items-center justify-between gap-3">
@@ -127,7 +133,7 @@ async function SettingsIndex() {
           </span>
         </Link>
       ) : (
-        <section aria-labelledby="users-card" className="rounded-panel border border-dashed border-ruling bg-sheet px-5 py-4">
+        <section aria-labelledby="users-card" className="rounded-panel border border-dashed border-ruling bg-sheet px-5 py-4" data-tour="settings-users">
           <h2 id="users-card" className="text-lg font-bold">
             Users
           </h2>
@@ -140,6 +146,7 @@ async function SettingsIndex() {
       {admin ? (
         <Link
           href="/settings/n8n"
+          data-tour="settings-connections"
           className="group flex min-w-0 flex-col gap-1 rounded-panel border border-ruling bg-sheet px-5 py-4 hover:border-copy"
         >
           <span className="text-lg font-bold group-hover:underline group-hover:underline-offset-2">N8N</span>
@@ -214,7 +221,7 @@ async function SettingsIndex() {
         </Link>
       ) : null}
 
-      <section aria-labelledby="you-card" className="rounded-panel bg-sheet px-5 py-4">
+      <section aria-labelledby="you-card" className="rounded-panel bg-sheet px-5 py-4" data-tour="settings-your-access">
         <h2 id="you-card" className="text-lg font-bold">
           Your access
         </h2>
@@ -271,6 +278,9 @@ async function SettingsIndex() {
       {/* Unit 3.7a-2: the person's own phone (everyone, own row); since unit 5.2 no email uses it. */}
       <YourDetailsCard initial={details} />
 
+      {/* Unit 3.35 (first-run-tours.md 3): the person's own Tours switch and "Restart tours" (everyone, own row). */}
+      <ToursCard initial={tours} />
+
       {/* Unit 3.4b (duplicates.md 6): create, rename, recolour and delete tags (admins). */}
       {tagList ? <TagsCard initial={tagList} /> : null}
 
@@ -286,6 +296,7 @@ async function SettingsIndex() {
       {/* Unit 2.14: the dock's calls and emails that matched no lead. */}
       <Link
         href="/settings/calls-and-emails"
+        data-tour="settings-calls-and-emails"
         className="group flex min-w-0 flex-col gap-1 rounded-panel border border-ruling bg-sheet px-5 py-4 hover:border-copy"
       >
         <span className="text-lg font-bold group-hover:underline group-hover:underline-offset-2">

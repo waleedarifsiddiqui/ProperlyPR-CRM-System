@@ -14,7 +14,8 @@ export function PageHeader({
   children?: React.ReactNode;
 }) {
   return (
-    <header className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
+    // Unit 3.35: the first step of most screens' tours points at the page's header.
+    <header className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between" data-tour="page-header">
       <div className="min-w-0">
         <h1 className="text-2xl leading-tight font-bold break-words sm:text-3xl">{title}</h1>
         {description ? <div className="mt-1.5 max-w-[65ch] text-base leading-relaxed text-copy">{description}</div> : null}

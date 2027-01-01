@@ -294,6 +294,8 @@ export async function mergeUserRowsInTx(
       boardPinnedStatuses: keep.boardPinnedStatuses ?? merge.boardPinnedStatuses,
       lastSignInAt: later(keep.lastSignInAt, merge.lastSignInAt),
       tasksSeenAt: later(keep.tasksSeenAt, merge.tasksSeenAt),
+      // Unit 3.35: a tour either account has seen counts as seen; the kept account's Tours switch stays.
+      toursSeen: { ...(merge.toursSeen ?? {}), ...(keep.toursSeen ?? {}) },
       updatedAt: new Date(),
     })
     .where(eq(users.id, keep.id));

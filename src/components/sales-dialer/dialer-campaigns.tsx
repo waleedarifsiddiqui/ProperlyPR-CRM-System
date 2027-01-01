@@ -42,7 +42,7 @@ function plural(n: number, one: string, many: string): string {
 export function DialerCampaignListView({ list }: { list: DialerCampaignList }) {
   if (list.campaigns.length === 0) {
     return (
-      <div className="mt-6 rounded-panel border border-dashed border-ruling bg-sheet px-5 py-10 text-center">
+      <div className="mt-6 rounded-panel border border-dashed border-ruling bg-sheet px-5 py-10 text-center" data-tour="dialer-campaigns">
         <p className="text-base font-semibold">
           {list.forAdmin ? "No leads are in a Sales Dialer campaign yet" : "None of your leads are in a Sales Dialer campaign yet"}
         </p>
@@ -60,7 +60,7 @@ export function DialerCampaignListView({ list }: { list: DialerCampaignList }) {
       <p className="text-sm text-copy" aria-live="polite">
         {plural(list.campaigns.length, "campaign", "campaigns")}, the most recently added to first.
       </p>
-      <table className="mt-3 w-full border-separate border-spacing-0 text-[0.9375rem] max-md:block" data-dialer-campaigns>
+      <table className="mt-3 w-full border-separate border-spacing-0 text-[0.9375rem] max-md:block" data-dialer-campaigns data-tour="dialer-campaigns">
         <caption className="sr-only">Sales Dialer campaigns</caption>
         <thead className="max-md:hidden">
           <tr className="text-left text-sm text-copy">

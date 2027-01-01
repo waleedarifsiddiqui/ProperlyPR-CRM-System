@@ -34,6 +34,7 @@ export function AnalyticsTable({ data }: { data: SalesAnalytics }) {
       tabIndex={0}
       className="relative mt-4 max-w-full overflow-x-auto rounded-panel border border-ruling bg-sheet focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
       data-analytics-table
+      data-tour="analytics-table"
     >
       <table className="min-w-max border-separate border-spacing-0 text-[0.9375rem]">
         <caption className="sr-only">

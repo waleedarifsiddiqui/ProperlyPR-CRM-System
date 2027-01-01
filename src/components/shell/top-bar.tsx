@@ -86,6 +86,7 @@ export function SearchButton({ compact = false }: { compact?: boolean }) {
         onClick={openPalette}
         disabled={!hydrated}
         aria-label="Search"
+        data-tour="search"
         className="inline-flex size-11 items-center justify-center rounded-chip border border-ruling bg-sheet hover:bg-wash disabled:opacity-60"
       >
         <SearchIcon />
@@ -98,6 +99,7 @@ export function SearchButton({ compact = false }: { compact?: boolean }) {
       onClick={openPalette}
       disabled={!hydrated}
       aria-keyshortcuts="Control+K Meta+K /"
+      data-tour="search"
       className="flex min-h-10 w-full max-w-sm items-center gap-2 rounded-chip border border-ruling bg-sheet px-3 text-left text-sm text-copy hover:border-copy disabled:opacity-60"
     >
       <SearchIcon />

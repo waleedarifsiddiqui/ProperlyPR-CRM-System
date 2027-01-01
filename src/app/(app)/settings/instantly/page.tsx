@@ -38,7 +38,7 @@ async function InstantlyContent() {
     <>
       <Breadcrumb />
       <PageHeader title="Instantly" description={DESCRIPTION} />
-      <div className="mt-6">
+      <div className="mt-6" data-tour="instantly-manager">
         <InstantlyManager overview={overview} campaigns={campaigns} />
       </div>
     </>
@@ -47,7 +47,7 @@ async function InstantlyContent() {
 
 function Breadcrumb() {
   return (
-    <nav aria-label="Breadcrumb" className="mb-2 text-sm text-copy">
+    <nav aria-label="Breadcrumb" className="mb-2 text-sm text-copy" data-tour="settings-breadcrumb">
       <Link href="/settings" className="underline-offset-2 hover:text-carbon hover:underline">
         Settings
       </Link>

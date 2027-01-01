@@ -20,7 +20,7 @@ export function ReviewFilter({
       active ? "border-carbon bg-carbon text-sheet" : "border-ruling bg-sheet hover:border-copy"
     }`;
   return (
-    <nav aria-label="Filter by reason" className="mt-5">
+    <nav aria-label="Filter by reason" className="mt-5" data-tour="review-filter">
       <ul className="flex flex-wrap gap-2">
         <li>
           <Link href="/review" aria-current={reason === null ? "page" : undefined} className={chip(reason === null)}>

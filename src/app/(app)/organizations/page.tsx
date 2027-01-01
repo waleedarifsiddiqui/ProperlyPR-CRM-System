@@ -84,6 +84,7 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
           </Link>
           <Link
             href="/organizations/import"
+            data-tour="org-import"
             className="inline-flex min-h-10 items-center rounded-chip border border-ruling bg-sheet px-3 text-sm font-semibold hover:border-copy"
           >
             Import CSV

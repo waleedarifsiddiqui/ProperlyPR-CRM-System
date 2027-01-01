@@ -84,7 +84,7 @@ export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: nu
   if (left <= 0) {
     return (
       <>
-        <div className="mt-6 rounded-panel border border-dashed border-ruling bg-sheet px-5 py-10 text-center">
+        <div className="mt-6 rounded-panel border border-dashed border-ruling bg-sheet px-5 py-10 text-center" data-tour="review-items">
           <p className="text-base font-semibold">Nothing to review</p>
           <p className="mt-1 text-sm text-copy">Imports and calls add items here when a record needs a person to look at it.</p>
         </div>
@@ -97,7 +97,7 @@ export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: nu
   // mounted when the merge empties the list.
   return (
     <>
-    <div className="mt-6 space-y-8">
+    <div className="mt-6 space-y-8" data-tour="review-items">
       <p className="text-sm text-copy" aria-live="polite">
         {left.toLocaleString("en-US")} {left === 1 ? "item needs" : "items need"} attention.
       </p>

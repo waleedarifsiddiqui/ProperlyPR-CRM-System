@@ -14,7 +14,7 @@ export function ViewSwitch({ view, params }: { view: "table" | "board"; params: 
       active ? "bg-sheet text-carbon shadow-[0_1px_2px_rgb(18_21_49/0.15)]" : "text-copy hover:text-carbon",
     ].join(" ");
   return (
-    <nav aria-label="View" className="inline-flex gap-1 rounded-chip bg-wash p-1">
+    <nav aria-label="View" className="inline-flex gap-1 rounded-chip bg-wash p-1" data-tour="org-view-switch">
       <Link href={`/organizations${table.size ? `?${table}` : ""}`} aria-current={view === "table" ? "page" : undefined} className={link(view === "table")}>
         Table
       </Link>

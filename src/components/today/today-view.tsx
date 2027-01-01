@@ -141,7 +141,7 @@ export function TodayView({
 
   return (
     <div>
-      <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2" data-tour="today-header">
         <div className="min-w-0">
           <h1 className="text-2xl leading-tight font-bold sm:text-3xl">Today</h1>
           <p className="mt-1.5 max-w-[65ch] text-base leading-relaxed text-copy">
@@ -168,7 +168,7 @@ export function TodayView({
 
       {pendingApprovals !== null ? <PendingApprovals initial={pendingApprovals} /> : null}
 
-      <div ref={list} inert={!hydrated} className="mt-6 flex flex-col gap-6" data-today-work={work.scope}>
+      <div ref={list} inert={!hydrated} className="mt-6 flex flex-col gap-6" data-today-work={work.scope} data-tour="today-work">
         {TODAY_SECTIONS.map((section) => (
           <TodaySectionList
             key={section}
@@ -437,7 +437,7 @@ function ScopeSwitch({ everyone, filtered, hydrated }: { everyone: boolean; filt
   const base = `inline-flex min-h-10 items-center rounded-chip px-3 text-sm font-semibold ${hydrated ? "" : "opacity-60"}`;
   const waiting = hydrated ? {} : { "aria-disabled": true, tabIndex: -1 };
   return (
-    <nav aria-label="Whose work" className="flex shrink-0 gap-1 rounded-chip border border-ruling p-0.5" data-today-scope>
+    <nav aria-label="Whose work" className="flex shrink-0 gap-1 rounded-chip border border-ruling p-0.5" data-today-scope data-tour="today-scope">
       <Link
         href="/today"
         scroll={false}

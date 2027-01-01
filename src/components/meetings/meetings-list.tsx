@@ -55,7 +55,7 @@ export function OrganizerFilter({ tab, organizer, team }: { tab: MeetingsTab; or
   const router = useRouter();
   const [pending, start] = useTransition();
   return (
-    <label className="mt-5 inline-flex max-w-full flex-wrap items-center gap-2 text-sm font-semibold">
+    <label className="mt-5 inline-flex max-w-full flex-wrap items-center gap-2 text-sm font-semibold" data-tour="meetings-organizer">
       Booked by
       <select
         value={organizer ?? ""}
@@ -111,7 +111,7 @@ export function MeetingsList({
   if (meetings.length === 0) {
     if (pendingSection) {
       return (
-        <div className="mt-5 space-y-5" data-meetings-list={tab}>
+        <div className="mt-5 space-y-5" data-meetings-list={tab} data-tour="meetings-list">
           {pendingSection}
           <p className="max-w-[65ch] text-[0.9375rem] text-copy" data-meetings-empty>
             No confirmed meetings coming up.
@@ -120,7 +120,7 @@ export function MeetingsList({
       );
     }
     return (
-      <div className="mt-5 max-w-[65ch] rounded-panel border border-dashed border-ruling bg-sheet px-5 py-6" data-meetings-empty>
+      <div className="mt-5 max-w-[65ch] rounded-panel border border-dashed border-ruling bg-sheet px-5 py-6" data-meetings-empty data-tour="meetings-list">
         <p className="text-base font-semibold">{tab === "upcoming" ? "No meetings coming up" : "No past meetings yet"}</p>
         <p className="mt-1 text-[0.9375rem] leading-relaxed text-copy">
           {tab === "upcoming"
@@ -140,7 +140,7 @@ export function MeetingsList({
     else groups.push({ day, items: [m] });
   }
   return (
-    <div className="mt-5 space-y-5" data-meetings-list={tab}>
+    <div className="mt-5 space-y-5" data-meetings-list={tab} data-tour="meetings-list">
       {pendingSection}
       {questions.length ? (
         <section aria-labelledby="meetings-questions" className="rounded-panel bg-sheet px-4 py-2 sm:px-5">

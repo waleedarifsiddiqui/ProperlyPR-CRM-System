@@ -52,7 +52,7 @@ function Picker({ board }: { board: Board }) {
   const chip = (current: boolean) =>
     `inline-flex min-h-10 items-center rounded-chip px-3 text-sm font-semibold ${current ? "bg-carbon text-sheet" : "hover:bg-wash"}`;
   return (
-    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
+    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4" data-tour="leaderboard-picker">
       <nav aria-label="Period" className="flex w-fit flex-wrap gap-1 rounded-chip border border-ruling p-0.5" data-leaderboard-period={board.period}>
         {LEADERBOARD_PERIODS.map((period) => (
           <Link
@@ -95,7 +95,7 @@ function AdminBoard({ board }: { board: Extract<Board, { kind: "admin" }> }) {
   }
   const top = Math.max(...board.entries.map((e) => e.count), 1);
   return (
-    <section aria-label="Ranking" className="mt-4 rounded-panel bg-sheet px-4 py-3 sm:px-5">
+    <section aria-label="Ranking" className="mt-4 rounded-panel bg-sheet px-4 py-3 sm:px-5" data-tour="leaderboard-ranking">
       <ol className="divide-y divide-ruling">
         {board.entries.map((entry) => (
           <li
@@ -150,7 +150,7 @@ function RepBoard({ board }: { board: Extract<Board, { kind: "rep" }> }) {
   }
   const mine = formatGoalNumber(board.metric, board.me.count);
   return (
-    <section aria-label="Your rank" className="mt-4 grid gap-3 sm:grid-cols-3">
+    <section aria-label="Your rank" className="mt-4 grid gap-3 sm:grid-cols-3" data-tour="leaderboard-ranking">
       <div className="rounded-panel bg-sheet px-4 py-3">
         <p className="text-sm text-copy">Your rank</p>
         <p className="text-2xl font-bold tabular-nums" data-leaderboard-rank={board.me.rank} data-leaderboard-size={board.size}>

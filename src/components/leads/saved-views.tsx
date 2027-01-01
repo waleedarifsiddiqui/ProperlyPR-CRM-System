@@ -103,7 +103,7 @@ export function SavedViews({ userId, basePath, params }: { userId: string; baseP
   };
 
   return (
-    <div ref={rootRef} className="sm:relative">
+    <div ref={rootRef} className="sm:relative" data-tour="list-saved-views">
       <button
         type="button"
         aria-expanded={open}

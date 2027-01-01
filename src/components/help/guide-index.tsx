@@ -32,7 +32,7 @@ export function GuideIndex({ sections, index }: Props) {
 
   return (
     <div className="mt-6">
-      <form role="search" onSubmit={(e) => e.preventDefault()} className="max-w-xl">
+      <form role="search" onSubmit={(e) => e.preventDefault()} className="max-w-xl" data-tour="help-search">
         <label htmlFor={searchId} className="block text-sm font-semibold">
           Search the guide
         </label>
@@ -83,7 +83,7 @@ export function GuideIndex({ sections, index }: Props) {
           </ul>
         )
       ) : (
-        <div className="space-y-8">
+        <div className="space-y-8" data-tour="help-pages">
           {sections.map(({ section, pages }) => (
             <section key={section} aria-labelledby={`${searchId}-${section}`}>
               <h2 id={`${searchId}-${section}`} className="text-xl font-bold">
