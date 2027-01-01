@@ -59,7 +59,7 @@ export function AddOrganizationForm({
     const phone = fromCall?.call.phone;
     return phone && /^\d{10}$/.test(phone) ? { ...empty, phone: formatPhone(phone) } : empty;
   });
-  // Unassigned by default (user decision 2026-12-19, unit 2.3c).
+  // Unassigned by default (user decision 2026-12-19, unit 2.3c); since unit 3.3 "unassigned" means the assignment rules pick.
   const [rep, setRep] = useState<string>("unassigned");
   const [error, setError] = useState<{ message: string; field: OrganizationField | null } | null>(null);
   const [duplicates, setDuplicates] = useState<DuplicateMatch[] | null>(null);
@@ -93,18 +93,24 @@ export function AddOrganizationForm({
         setDuplicates(result.data.duplicates);
         return;
       }
-      local.apply(result.data.lead);
+      // Unit 3.3: the assignment rules may have given it to another rep, whose lead this person can't open.
+      const lead = result.data.lead;
+      const visible = lead !== null && result.data.visible !== false;
+      if (lead) local.apply(lead);
       const added = result.data.attachedCall
         ? `Added ${result.data.name} and attached the call.`
         : `Added ${result.data.name}.`;
+      const ruled = result.data.assignedByRules
+        ? ` The assignment rules gave it to ${lead?.assignedRepId === userId ? "you" : result.data.assignedByRules}.`
+        : "";
       const reasons = result.data.reviewReasons;
       toast({
         message: reasons.length
-          ? `${added} It is on Review: ${reasons.map((r) => REVIEW_REASON_LABELS[r].toLowerCase()).join("; ")}.`
-          : added,
+          ? `${added}${ruled} It is on Review: ${reasons.map((r) => REVIEW_REASON_LABELS[r].toLowerCase()).join("; ")}.`
+          : `${added}${ruled}`,
         tone: "done",
       });
-      router.push(`/organizations/${result.data.organizationId}`);
+      router.push(visible ? `/organizations/${result.data.organizationId}` : "/organizations");
     });
   }
 
@@ -170,7 +176,7 @@ export function AddOrganizationForm({
             onChange={(event) => setRep(event.target.value)}
             className="mt-1 block min-h-11 w-full min-w-0 rounded-chip border border-ruling bg-sheet px-3 text-base"
           >
-            <option value="unassigned">Nobody (unassigned)</option>
+            <option value="unassigned">Next rep in the rotation</option>
             <option value={userId}>{me ? `${me.name} (you)` : "You"}</option>
             {canAssign
               ? team
@@ -185,8 +191,8 @@ export function AddOrganizationForm({
         </div>
         <p className="mt-2 text-sm text-copy">
           {canAssign
-            ? "Unassigned unless you pick someone. The lead starts as New, like every new organization."
-            : "Unassigned unless you pick yourself; an admin, or someone allowed to assign reps, can give it to someone else later. The lead starts as New, like every new organization."}
+            ? "Unless you pick someone, the assignment rules give it to the next rep in the rotation (it stays unassigned if nobody is in it). The lead starts as New, like every new organization."
+            : "Unless you pick yourself, the assignment rules give it to the next rep in the rotation (it stays unassigned if nobody is in it); an admin, or someone allowed to assign reps, can change that later. The lead starts as New, like every new organization."}
         </p>
       </fieldset>
 
