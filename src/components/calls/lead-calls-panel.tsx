@@ -1,9 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { CALL_PROMPT_OUTCOMES, callOutcomeLabel } from "@/lib/call-outcome";
 import { callDirectionLabel, formatCallDuration } from "@/lib/call-review";
 import { formatCallOffset, speakerLabel, type LeadCall, type LeadCalls } from "@/lib/calls";
+import { statusLabel } from "@/lib/statuses";
+import type { LeadStatus } from "@/lib/status-values";
 import { formatEasternMoment } from "@/lib/time";
+import { OutcomeButtons, type OutcomeLead } from "@/components/leads/outcome-buttons";
 import { DoNotCallMark } from "@/components/leads/status";
 import { useCallChanges, useLeadChanges } from "@/components/workspace/live";
 
@@ -23,14 +27,28 @@ import { useCallChanges, useLeadChanges } from "@/components/workspace/live";
  * with the rest of the page on live events. The slide-over uses
  * `LeadCallsLoader`, which fetches them and fetches again when a call or the
  * lead changes.
+ *
+ * Unit 3.25 (docs/done/call-outcome-prompt.md rule 3): each outgoing call
+ * shows its outcome (JustCall's disposition, or the one a person logged after
+ * it), or "No outcome". The lead's newest outgoing call, while it has no
+ * outcome, also offers "Log outcome", which opens the same outcome buttons as
+ * the dock's prompt and the lead's status box (`OutcomeButtons`, the same
+ * status action). Only that call: an outcome logged now counts for it
+ * (`assignCallOutcomes`). A call skipped in the dock is one of these.
  */
 export function LeadCallsPanel({
   data,
   headingLevel = 2,
+  outcomeLead,
+  onLogged,
 }: {
   data: LeadCalls;
   /** h2 on the record, h3 in the slide-over. */
   headingLevel?: 2 | 3;
+  /** Unit 3.25: the lead as the outcome buttons need it; without it, "Log outcome" isn't offered. */
+  outcomeLead?: OutcomeLead;
+  /** Unit 3.25: after an outcome was logged from a call's "Log outcome". */
+  onLogged?: () => void;
 }) {
   const Heading = headingLevel === 2 ? "h2" : "h3";
   const headingId = `lead-calls-${data.leadId}`;
@@ -53,7 +71,7 @@ export function LeadCallsPanel({
       ) : (
         <ol aria-label="Calls with this lead" className="mt-2 divide-y divide-ruling border-y border-ruling">
           {data.calls.map((call) => (
-            <CallEntry key={call.id} call={call} />
+            <CallEntry key={call.id} call={call} outcomeLead={outcomeLead} onLogged={onLogged} />
           ))}
         </ol>
       )}
@@ -62,7 +80,10 @@ export function LeadCallsPanel({
   );
 }
 
-function CallEntry({ call }: { call: LeadCall }) {
+function CallEntry({ call, outcomeLead, onLogged }: { call: LeadCall; outcomeLead?: OutcomeLead; onLogged?: () => void }) {
+  const [logging, setLogging] = useState(false);
+  // Shown until the reloaded calls (with the outcome on them) arrive.
+  const [justLogged, setJustLogged] = useState<LeadStatus | null>(null);
   // Unit 2.3b: "Missed incoming call · After hours".
   const direction = call.missed
     ? `Missed incoming call${call.missed.label ? ` · ${call.missed.label}` : ""}`
@@ -87,6 +108,29 @@ function CallEntry({ call }: { call: LeadCall }) {
         <Fact label="Disposition" field="disposition">
           {call.disposition ?? "None set in JustCall yet"}
         </Fact>
+        {call.outcome || call.outcomeAsked ? (
+          <Fact label="Outcome" field="outcome">
+            {call.outcome ? (
+              callOutcomeLabel(call.outcome)
+            ) : justLogged ? (
+              `${statusLabel(justLogged)} (just logged)`
+            ) : (
+              <span className="flex flex-wrap items-baseline gap-x-2">
+                <span>No outcome</span>
+                {call.outcomeLoggable && outcomeLead?.canEdit && !logging ? (
+                  <button
+                    type="button"
+                    onClick={() => setLogging(true)}
+                    data-call-log-outcome={call.id}
+                    className="min-h-10 font-semibold underline underline-offset-2"
+                  >
+                    Log outcome
+                  </button>
+                ) : null}
+              </span>
+            )}
+          </Fact>
+        ) : null}
         <Fact label="Recording" field="recording">
           {call.recordingUrl ? (
             <a
@@ -107,6 +151,30 @@ function CallEntry({ call }: { call: LeadCall }) {
           </Fact>
         ) : null}
       </dl>
+      {logging && outcomeLead && call.outcomeLoggable && !call.outcome ? (
+        <div className="mt-2 rounded-panel border border-ruling bg-pad p-3" data-call-outcome-form={call.id}>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-semibold">Log the outcome of this call</p>
+            <button
+              type="button"
+              onClick={() => setLogging(false)}
+              className="min-h-10 rounded-chip border border-ruling bg-sheet px-3 text-sm font-semibold hover:border-copy"
+            >
+              Cancel
+            </button>
+          </div>
+          <OutcomeButtons
+            lead={outcomeLead}
+            buttons={CALL_PROMPT_OUTCOMES}
+            label="Outcome of this call"
+            onLogged={(status) => {
+              setLogging(false);
+              setJustLogged(status);
+              onLogged?.();
+            }}
+          />
+        </div>
+      ) : null}
       <AiNotes call={call} />
       <Transcript call={call} />
     </li>
@@ -235,7 +303,16 @@ type Load = { state: "loading" } | { state: "ready"; data: LeadCalls } | { state
  * (GET /api/leads/[id]/calls) and fetches them again when one of them, or the
  * lead, changes on any screen (live updates).
  */
-export function LeadCallsLoader({ leadId }: { leadId: string }) {
+export function LeadCallsLoader({
+  leadId,
+  outcomeLead,
+  onLogged,
+}: {
+  leadId: string;
+  /** Unit 3.25: see `LeadCallsPanel`. */
+  outcomeLead?: OutcomeLead;
+  onLogged?: () => void;
+}) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [reload, setReload] = useState(0);
 
@@ -261,7 +338,7 @@ export function LeadCallsLoader({ leadId }: { leadId: string }) {
     if (event.leadId === leadId) setReload((n) => n + 1);
   });
 
-  if (load.state === "ready") return <LeadCallsPanel data={load.data} headingLevel={3} />;
+  if (load.state === "ready") return <LeadCallsPanel data={load.data} headingLevel={3} outcomeLead={outcomeLead} onLogged={onLogged} />;
   return (
     <section aria-label="Calls">
       <h3 className="text-sm font-semibold text-copy">Calls</h3>
