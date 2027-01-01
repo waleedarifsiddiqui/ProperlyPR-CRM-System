@@ -43,6 +43,7 @@ export const AUDIT_TARGET_TYPES = {
   received_email: "Received email",
   outreach: "Dock (no lead)",
   tag: "Tag",
+  contest: "Contest",
 } as const;
 export type AuditTargetType = keyof typeof AUDIT_TARGET_TYPES;
 
@@ -177,6 +178,15 @@ export const AUDIT_ACTIONS = {
   "settings.board_pins_changed": { group: "settings", label: "Changed their board columns" },
   "settings.removal_retried": { group: "settings", label: "Retried a removal from outreach" },
   "settings.job_run": { group: "settings", label: "Ran a scheduled job" },
+  "settings.goal_changed": { group: "settings", label: "Changed a goal" },
+  "settings.leaderboard_metric_changed": { group: "settings", label: "Changed the leaderboard's default metric" },
+  "settings.celebrations_changed": { group: "settings", label: "Turned celebrations on or off" },
+  "settings.ramp_set": { group: "settings", label: "Set a ramp goal" },
+  "settings.ramp_ended": { group: "settings", label: "Ended a ramp goal" },
+  "contest.created": { group: "settings", label: "Created a contest" },
+  "contest.edited": { group: "settings", label: "Edited a contest" },
+  "contest.cancelled": { group: "settings", label: "Cancelled a contest" },
+  "contest.ended": { group: "system", label: "Contest ended (final standings kept)" },
   "settings.probabilities_changed": { group: "settings", label: "Changed the probability by status" },
   "settings.tag_created": { group: "settings", label: "Created a tag" },
   "settings.tag_changed": { group: "settings", label: "Changed a tag" },
@@ -188,6 +198,7 @@ export const AUDIT_ACTIONS = {
   "import.dialer_campaign": { group: "data", label: "Imported Sales Dialer campaign contacts" },
   "export.leads_csv": { group: "data", label: "Downloaded organizations (CSV)" },
   "export.calls_csv": { group: "data", label: "Downloaded calls (CSV)" },
+  "export.analytics_csv": { group: "data", label: "Downloaded Sales Analytics (CSV)" },
   "export.forecast_csv": { group: "data", label: "Downloaded the forecast (CSV)" },
   "export.audit_csv": { group: "data", label: "Downloaded the audit log (CSV)" },
   "dialer_campaign.created": { group: "data", label: "Created a Sales Dialer campaign" },
