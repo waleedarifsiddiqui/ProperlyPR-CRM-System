@@ -547,11 +547,23 @@ describe("2E: the other reasons", () => {
     for (const label of e.groups.nurture) expect(await openTasks(e.leads[label])).toHaveLength(0);
   });
 
+  it("closing a lead that is already Not interested as Not interested logs the outcome again: its nurture check-in starts and it leaves the list", async () => {
+    await as(e.repA.email);
+    const target = e.leads.NU3;
+    const result = await closeDecision(target, { status: "not_interested", reason: "Still no after the board meeting", requestKey: key(), expectedReason: "nurture" }, { at: NOW });
+    expect(result.summary).toContain("Next: First check-in after 90 days");
+    const active = await db().select().from(leadTracks).where(and(eq(leadTracks.leadId, target), eq(leadTracks.status, "active")));
+    expect(active.map((t) => t.kind)).toEqual(["nurture"]);
+    expect(await openTasks(target)).toHaveLength(1);
+    expect((await decisions(e.manager.email, { owner: "all", reason: "nurture", q: e.prefix })).rows.some((r) => r.leadId === target)).toBe(false);
+  });
+
   it("the counts and reasons after the repairs", async () => {
     await as(e.manager.email);
     const counts = await countDecisionReasons({ ...EMPTY_QUERY, noNextStep: true, batch: e.batchId }, { at: NOW });
-    expect(counts.byReason).toMatchObject({ attempted: 38, stale_step: 2, stale_agreement: 0, review_item: 2, no_owner: 2, nurture: 3 });
-    expect(counts.total).toBe(47);
+    // OS1 recovered, SA1 rescheduled, NU3 closed as Not interested (its check-in started): 49 - 3 = 46.
+    expect(counts.byReason).toMatchObject({ attempted: 38, stale_step: 2, stale_agreement: 0, review_item: 2, no_owner: 2, nurture: 2 });
+    expect(counts.total).toBe(46);
   });
 });
 
