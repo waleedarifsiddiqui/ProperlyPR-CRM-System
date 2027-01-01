@@ -36,7 +36,9 @@ export const MERGE_ORGANIZATION_FIELDS = [
  * when and by whom it was exported, as one). Status, next step, due date and
  * agreed time are the lead's work, not its details: the survivor keeps its
  * own (the status rule below). Do not call and do not email aren't "filled":
- * either side's mark makes the survivor marked.
+ * either side's mark makes the survivor marked. Unit 4.1's deal value and
+ * expected close date are details too (filled like the others, each on its
+ * own); the probability is never stored, so it follows the survivor's status.
  */
 export const MERGE_LEAD_FIELDS = [
   "personName",
@@ -49,6 +51,8 @@ export const MERGE_LEAD_FIELDS = [
   "workTab",
   "importedStatus",
   "justcallContactId",
+  "dealValueCents",
+  "expectedCloseDate",
 ] as const;
 
 export type MergeOrganizationField = (typeof MERGE_ORGANIZATION_FIELDS)[number];
@@ -78,6 +82,8 @@ export const MERGE_FIELD_LABELS: Record<MergeField, string> = {
   workTab: "Work tab (imported)",
   importedStatus: "Status in CSV",
   justcallContactId: "JustCall contact",
+  dealValueCents: "Deal value",
+  expectedCloseDate: "Expected close date",
   assignedRepId: "Rep",
 };
 

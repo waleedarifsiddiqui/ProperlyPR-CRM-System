@@ -577,6 +577,15 @@ export const leads = pgTable(
     doNotEmailReason: text("do_not_email_reason"),
     doNotEmailAt: timestamp("do_not_email_at", { withTimezone: true }),
     doNotEmailById: uuid("do_not_email_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    /**
+     * Deal (unit 4.1, migration `0053`; done rule reporting.md 1): the deal's
+     * value in US cents (0 to $100,000,000) and its expected close date (a
+     * calendar date). Null until someone enters them on the record. The
+     * probability is not stored per lead: it is the status's % from
+     * `status_probabilities`, read at display time (src/lib/deal.ts).
+     */
+    dealValueCents: bigint("deal_value_cents", { mode: "number" }),
+    expectedCloseDate: date("expected_close_date", { mode: "string" }),
     ...timestamps,
     ...softDelete,
   },
@@ -595,6 +604,11 @@ export const leads = pgTable(
     check(
       "leads_do_not_call_flag",
       sql`${table.status} <> 'do_not_call' OR ${table.doNotCall}`,
+    ),
+    // Unit 4.1: a deal value is never negative and at most $100,000,000 (src/lib/deal.ts, DEAL_VALUE_MAX_CENTS).
+    check(
+      "leads_deal_value_range",
+      sql`${table.dealValueCents} IS NULL OR ${table.dealValueCents} BETWEEN 0 AND 10000000000`,
     ),
   ],
 );
@@ -2141,6 +2155,26 @@ export const ruleAssignments = pgTable(
 );
 
 /**
+ * Unit 4.1 (migration `0053`; done rule reporting.md 2): the probability of
+ * each status, set by an admin on Settings → "Probability by status". One row
+ * per status that has been saved; a status with no row uses its default from
+ * src/lib/deal.ts (`DEFAULT_STATUS_PROBABILITIES`). Whole percent, 0 to 100.
+ * A lead's probability is its status's row, read at display time, so a status
+ * change or a change here moves every lead's weighted value with no write to
+ * the lead. `updatedById` / `updatedAt`: who changed this status's % last.
+ */
+export const statusProbabilities = pgTable(
+  "status_probabilities",
+  {
+    status: leadStatus("status").primaryKey(),
+    percent: integer("percent").notNull(),
+    updatedById: uuid("updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [check("status_probabilities_percent", sql`${table.percent} BETWEEN 0 AND 100`)],
+);
+
+/**
  * Unit 5.1 (migration 0036; done rule inbox-templates.md 1 and 2): who has
  * read which received email in the Sales inbox. Read/unread is per person:
  * one row per person and email once that person has opened it (or no row:
@@ -2303,7 +2337,7 @@ export const meetings = pgTable(
 );
 
 /**
- * Unit 4.5a (migration 0053; done rules docs/done/reporting.md 11–13): the
+ * Unit 4.5a (migration 0055; done rules docs/done/reporting.md 11–13): the
  * quotas an admin sets on Settings → "Goals and quotas", per rep and for the
  * team, with their history. A row is never edited or deleted by the app: a
  * change inserts a new row with the date it applies from
@@ -2345,7 +2379,7 @@ export const goals = pgTable(
 );
 
 /**
- * Unit 4.5a (migration 0053; reporting.md 13, "admins pick the default"): the
+ * Unit 4.5a (migration 0055; reporting.md 13, "admins pick the default"): the
  * leaderboard's default metric, one row (id 'default'), set on Settings →
  * "Goals and quotas". No row: calls per day. Kept apart from
  * `company_settings`, whose `updatedAt` is the company phone's "last saved".

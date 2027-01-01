@@ -72,6 +72,8 @@
   --status-missed-meeting: #6b7a1f;
   --status-nurture: #5c7d6b;
   --status-closed-for-now: #8c8273;
+  /* Unit 4.1b: Won, a vivid grass green, yellower and brighter than Interested's and Meeting booked's. */
+  --status-won: #3f9a16;
   color-scheme: light;
 }
 
@@ -102,6 +104,7 @@
   --status-missed-meeting: #b7c65c;
   --status-nurture: #8fbaa2;
   --status-closed-for-now: #a79d8c;
+  --status-won: #86d957;
   color-scheme: dark;
 }
 
@@ -132,6 +135,7 @@
     --status-missed-meeting: #b7c65c;
     --status-nurture: #8fbaa2;
     --status-closed-for-now: #a79d8c;
+    --status-won: #86d957;
     color-scheme: dark;
   }
 }
