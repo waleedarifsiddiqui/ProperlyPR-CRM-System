@@ -38,8 +38,8 @@ import { requireAdmin } from "./auth";
 function actorCondition(actor: string): SQL {
   if (actor.startsWith("system:")) {
     const source = actor.slice("system:".length);
-    // `system:n8n` and `system:n8n (Workflow)`; `_` and `%` can't occur in a known source.
-    return or(eq(auditLog.actorLabel, `system:${source}`), sql`${auditLog.actorLabel} like ${`system:${source} (%`}`)!;
+    // `system:n8n` and `system:n8n (Workflow)`. The source is escaped: `sign_in` and `follow_up` hold `_`.
+    return or(eq(auditLog.actorLabel, `system:${source}`), sql`${auditLog.actorLabel} like ${`system:${escapeLike(source)} (%`}`)!;
   }
   return eq(auditLog.actorId, actor);
 }
