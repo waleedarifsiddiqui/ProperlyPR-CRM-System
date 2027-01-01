@@ -1451,6 +1451,16 @@ export const tasks = pgTable(
     trackId: uuid("track_id").references((): AnyPgColumn => leadTracks.id, { onDelete: "set null" }),
     trackStep: integer("track_step"),
     /**
+     * Unit 3.27 (migration 0045; done rules next-step-always.md 1 and 2): a
+     * default next step the CRM set after an outcome that starts no track:
+     * `interested` ("Interested: next step") or `not_connected` ("Try again:
+     * reach the decision maker"). Null for every other task. Like a step it is
+     * made by the CRM (`createdById` and `assignedById` null) for the lead's
+     * rep, and the next logged outcome (or booking a meeting) completes it
+     * (src/server/default-steps.ts). Not a track step: `trackId` stays null.
+     */
+    defaultStep: text("default_step"),
+    /**
      * Unit 3.2b (migration 0035; done rule notifications.md 9(a)): when the
      * step-due job told the step's owner it was due ("Follow-up due: …").
      * Set once and never cleared, so a step is announced at most once, even
@@ -1467,10 +1477,14 @@ export const tasks = pgTable(
     index("tasks_lead_idx").on(table.leadId),
     index("tasks_track_idx").on(table.trackId),
     // Unit 3.2b: the step-due job's question ("open steps due by now, not announced yet") is one small index range.
+    // Unit 3.27: default next steps are announced like steps, so they are in the range too.
     index("tasks_step_due_idx")
       .on(table.dueAt)
-      .where(sql`${table.status} = 'open' AND ${table.trackId} IS NOT NULL AND ${table.dueNotifiedAt} IS NULL`),
+      .where(
+        sql`${table.status} = 'open' AND (${table.trackId} IS NOT NULL OR ${table.defaultStep} IS NOT NULL) AND ${table.dueNotifiedAt} IS NULL`,
+      ),
     check("tasks_type_known", sql`${table.type} IN ('call_back', 'send_info', 'follow_up', 'custom')`),
+    check("tasks_default_step_known", sql`${table.defaultStep} IS NULL OR ${table.defaultStep} IN ('interested', 'not_connected')`),
     check("tasks_status_known", sql`${table.status} IN ('open', 'done', 'cancelled')`),
     check("tasks_title_present", sql`length(btrim(${table.title})) > 0`),
   ],

@@ -1094,8 +1094,10 @@ async function applyDisposition(
   // status is the rep's log of the call's outcome, so the follow-up engine sets
   // the lead's next step. When: the call's start (Day 1 of a track is the day
   // of the call, even if the disposition is set later). Who: the call's agent.
-  const mapped = newDisposition && disposition ? (dispositionRule(disposition)?.status ?? null) : null;
-  const logged = mapped ? { outcome: { at: call.startedAt ?? new Date(), byUserId: call.agentUserId } } : {};
+  const loggedRule = newDisposition && disposition ? dispositionRule(disposition) : null;
+  const mapped = loggedRule?.status ?? null;
+  // Unit 3.27: a wrong number ("Wrong / Bad Number", Not connected plus a Review item) sets no default next step.
+  const logged = mapped ? { outcome: { at: call.startedAt ?? new Date(), byUserId: call.agentUserId, wrongNumber: Boolean(loggedRule?.wrongNumber) } } : {};
   let outcome: AppliedLeadChange | null = null;
   if (change) {
     outcome = await applyLeadChangeInTx(tx, actor, leadId, change, logged);

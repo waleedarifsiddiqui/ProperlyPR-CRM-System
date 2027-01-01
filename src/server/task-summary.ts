@@ -61,10 +61,10 @@ function seenAtSql(viewerId: string) {
  * New on the bell: given by someone else (or by an account since removed) after the owner last looked.
  * Unit 3.7a-1: a follow-up step the CRM set for the lead's rep (no assigner) isn't "given" to anyone; it
  * shows when it is due, like their own tasks. One an admin passes on (or a reassignment of the lead
- * brings them) is new as usual.
+ * brings them) is new as usual. Unit 3.27: the same for a default next step the CRM set (`defaultStep`).
  */
 function isNewSql(viewerId: string) {
-  return sql`((${tasks.trackId} is null or ${tasks.assignedById} is not null) and ${assignedBySql} is distinct from ${tasks.ownerId} and ${assignedAtSql} > coalesce(${seenAtSql(viewerId)}, '-infinity'::timestamptz))`;
+  return sql`(((${tasks.trackId} is null and ${tasks.defaultStep} is null) or ${tasks.assignedById} is not null) and ${assignedBySql} is distinct from ${tasks.ownerId} and ${assignedAtSql} > coalesce(${seenAtSql(viewerId)}, '-infinity'::timestamptz))`;
 }
 
 /**
