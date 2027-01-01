@@ -600,6 +600,7 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 923. 3.10b: `leadHasSendableEmail` in src/server/contact-store.ts has no caller. Remove it in a later cleanup?
 924. 3.10b: the organization record doesn't show the Contacts list while the organization is in Trash (the seeded trashed org showed no contacts until restored). Intended?
 925. 3.10b: correlated `${leads.id}` sub-queries in obligation.ts, meeting-views.ts, sales-inbox.ts and outreach.ts were only spot-checked (all qualified where seen; the bare-"id" rendering happens only in a single-table select field list). Full audit of their callers?
+990. run-tests (cloud lane E, report docs/test-runs/2027-01-01-4ab4199.md): Help guide markdown still renders `mailto:` links (src/components/help/guide-markdown.tsx, src/lib/guide.ts), against email.md rule 1; no guide page has one today. Strip them in a small unit?
 
 ## C. Real-world checks (staging or production)
 
