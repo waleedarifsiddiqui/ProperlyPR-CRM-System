@@ -575,8 +575,9 @@ function LeadRow({
         <>
           {/* Run 2 (R02): the obligation's due time in Eastern, with how late it is (unit 3.15: Eastern only). */}
           <td className={`${cell} max-md:text-sm md:min-w-28`} data-cell="next">
-            {/* Unit 3.32: below xl the time and how late it is sit on two lines, so the table fits 768-1279 px. */}
-            <ObligationDue obligation={obligation} className="md:*:whitespace-nowrap md:max-xl:*:block xl:whitespace-nowrap" />
+            {/* Unit 3.32: below 2xl the time and how late it is sit on two lines (each unbroken), so the table fits its box
+                from 768 px; from 2xl one line as before. */}
+            <ObligationDue obligation={obligation} className="md:*:whitespace-nowrap md:max-2xl:*:block 2xl:whitespace-nowrap" />
             {/* Unit 3.15 (lead-time.md 4): an agreed time (callback, meeting) shows the lead's own time under the Eastern one. */}
             {obligation.dueAt && (obligation.kind === "callback" || obligation.kind === "meeting") ? (
               <span className="block text-sm text-copy" data-zone-time="lead">
