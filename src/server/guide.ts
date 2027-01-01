@@ -12,6 +12,7 @@ import {
   type GuideSearchEntry,
   type GuideSection,
 } from "@/lib/guide";
+import { helpForScreen, type ScreenHelp } from "@/lib/help-for-screen";
 import { requireUser } from "./auth";
 
 /**
@@ -87,6 +88,21 @@ export async function getGuidePageFor(section: string, slug: string): Promise<Gu
   const user = await requireUser();
   if (!isGuideSection(section) || !guideSectionsFor(user.role).includes(section)) return null;
   return (await loadGuide()).find((p) => p.section === section && p.slug === slug) ?? null;
+}
+
+/**
+ * Unit 3.34 (help-for-this-page.md rules 4-6): the Help pages about one
+ * screen, for the top bar's Help panel. The same role filter as
+ * `listGuideFor`, on the server: a rep's answer never holds an admins page.
+ * The pages and their order come only from the guide files (`screens` lines
+ * and `/help` order, src/lib/help-for-screen.ts).
+ */
+export async function getHelpForScreen(screen: string): Promise<ScreenHelp> {
+  const user = await requireUser();
+  const allowed = guideSectionsFor(user.role);
+  const pages = (await loadGuide()).filter((p) => allowed.includes(p.section));
+  const matched = helpForScreen(pages, screen).map((p) => ({ ...toMeta(p), body: p.body, match: p.match }));
+  return { path: screen, pages: matched };
 }
 
 function toMeta(page: GuidePage): GuidePageMeta {
