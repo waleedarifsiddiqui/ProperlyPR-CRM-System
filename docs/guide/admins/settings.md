@@ -20,6 +20,7 @@ screens: /settings
    - **Follow-up times** and **Follow-up email templates**: see [Change the follow-up times and email templates](follow-up-settings.md).
    - **Company phone** and **Email signature**: see [Set the email signature and company phone](signature-and-phone.md).
    - **Your details**: your own phone number.
+   - **Workflow rules**: "when … then …" rules the CRM follows by itself. See [Make a workflow rule](workflow-rules.md).
    - **Calls and emails from the dock**: everyone's calls and emails from the dock to numbers and addresses that are on no lead.
 
 ## What happens next, by itself

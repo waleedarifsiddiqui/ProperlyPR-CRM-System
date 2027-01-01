@@ -924,6 +924,8 @@ async function writePlan(
   const notified: string[] = [];
   const noteCancelled = (leadId: string, outcome: AppliedLeadChange, rep: string | null) => {
     if (outcome.tasksCancelled) tasksCancelled.push({ leadId, leadAssignedRepId: rep, ownerIds: outcome.tasksCancelled.ownerIds });
+    // Unit 6.1: tasks the workflow rules made for this change (published with the cancelled ones, after the commit).
+    if (outcome.workflowTaskOwnerIds?.length) tasksCancelled.push({ leadId, leadAssignedRepId: rep, ownerIds: outcome.workflowTaskOwnerIds });
     notified.push(...notifiedBy(outcome));
   };
   const written: WrittenTarget[] = [];

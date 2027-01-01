@@ -10,6 +10,7 @@ import { requireUser, type CurrentUser } from "@/server/auth";
 import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { canEditOrganization, canViewLead } from "./lead-access";
 import { applyLeadChangeInTx, displayName, publishAppliedChange, type Tx } from "./leads";
+import { runWorkflowRulesInTx } from "./workflow-rules";
 
 /**
  * Trash (unit 1.7): soft delete and restore. Nothing is ever hard-deleted
@@ -139,7 +140,23 @@ async function restoreAs(db: Database, user: CurrentUser, organizationId: string
           changedById: user.id,
         })
         .returning();
-      restored.push({ leadId: lead.id, outcome: { previousAssignedRepId: lead.assignedRepId, row } });
+      // Unit 6.1 (done rule platform.md 1): back from Trash is "lead reopened" for the workflow rules,
+      // run here in the same transaction (Restore doesn't go through applyLeadChangeInTx).
+      const workflow = await runWorkflowRulesInTx(tx, {
+        leadId: lead.id,
+        historyId: row.id,
+        at: row.createdAt,
+        facts: { statusesEntered: [], repBefore: lead.assignedRepId, repAfter: lead.assignedRepId, reopened: true },
+      });
+      restored.push({
+        leadId: lead.id,
+        outcome: {
+          previousAssignedRepId: lead.assignedRepId,
+          row,
+          ...(workflow?.notified.length ? { notified: workflow.notified } : {}),
+          ...(workflow?.taskOwnerIds.length ? { workflowTaskOwnerIds: workflow.taskOwnerIds } : {}),
+        },
+      });
     }
     return { name: org.name, restored };
   });

@@ -27,9 +27,19 @@ import { formatShortDate } from "./time";
  *   person in a comment on a lead. It opens the organization record scrolled
  *   to the comment (`href`), while the person may see the lead (normally, or
  *   through that mention: rule 4).
+ * - `workflow_rule` (unit 6.1, docs/done/platform.md 1): an admin's workflow
+ *   rule ran on a lead ("Rule Hot leads: Call within the hour"), opening the lead.
  */
 
-export type LeadNotificationKind = "lead_assigned" | "review_item" | "email_reply" | "lead_overdue" | "step_due" | "overdue_digest" | "mention";
+export type LeadNotificationKind =
+  | "lead_assigned"
+  | "review_item"
+  | "email_reply"
+  | "lead_overdue"
+  | "step_due"
+  | "overdue_digest"
+  | "mention"
+  | "workflow_rule";
 
 /** Unit 3.2b: an admin's digest line about one rep (rule 9(b)). */
 export interface DigestNotice {
@@ -80,6 +90,9 @@ export interface LeadNotification {
   digest?: DigestNotice | null;
   /** Unit 3.5, `mention`: the record scrolled to the comment (`commentHref`); null when it can't be opened. */
   href?: string | null;
+  /** Unit 6.1, `workflow_rule`: the rule's name when it ran, and its message. */
+  ruleName?: string | null;
+  ruleMessage?: string | null;
 }
 
 /** The person's notifications for the bell. */
@@ -127,7 +140,7 @@ export function todayForRepHref(repId: string, you: boolean): string {
 }
 
 type TitleFields = Pick<LeadNotification, "kind" | "reviewReason"> &
-  Partial<Pick<LeadNotification, "actorName" | "stepName" | "digest" | "leadName">>;
+  Partial<Pick<LeadNotification, "actorName" | "stepName" | "digest" | "leadName" | "ruleName" | "ruleMessage">>;
 
 /**
  * What happened, in a few words: "Lead assigned to you", "Review item: Email
@@ -136,6 +149,8 @@ type TitleFields = Pick<LeadNotification, "kind" | "reviewReason"> &
  */
 export function notificationTitle(n: TitleFields): string {
   if (n.kind === "lead_assigned") return "Lead assigned to you";
+  // Unit 6.1 (platform.md 1): "Rule Hot leads: Call within the hour"; the second line names the lead.
+  if (n.kind === "workflow_rule") return `Rule ${n.ruleName?.trim() || "(removed)"}: ${n.ruleMessage?.trim() || "a workflow rule ran"}`;
   // Unit 3.5 (comments.md rule 3): "<author> mentioned you on <organization>".
   if (n.kind === "mention") return `${n.actorName ?? "Someone"} mentioned you on ${n.leadName ?? "a lead"}`;
   // Unit 5.4 (email-replies.md rule 4): the sender's name (or address).
@@ -167,6 +182,8 @@ export function notificationByline(
   if (n.kind === "lead_overdue") return n.dueDate ? `Was due ${formatShortDate(n.dueDate)} · ${when}` : when;
   if (n.kind === "overdue_digest") return `Daily digest · ${when}`;
   if (n.kind === "step_due") return when;
+  // Unit 6.1: made by a workflow rule, not by a person.
+  if (n.kind === "workflow_rule") return `Workflow rule · ${when}`;
   // Unit 3.5: the title names the author already.
   if (n.kind === "mention") return `Comment · ${when}`;
   return n.actorName ? `By ${n.actorName} · ${when}` : when;

@@ -13,6 +13,7 @@ import { PendingCount } from "@/components/settings/pending-count";
 import { ScheduledJobsCard } from "@/components/settings/scheduled-jobs";
 import { YourDetailsCard } from "@/components/settings/your-details";
 import { TagsCard } from "@/components/tags/tags-card";
+import { WorkflowRulesCard } from "@/components/settings/workflow-rules";
 import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { ROLE_LABEL } from "@/lib/user-types";
@@ -29,6 +30,7 @@ import { getLeadRotation } from "@/server/lead-rotation";
 import { getDigestMinutes } from "@/server/notification-settings";
 import { getPendingUserCount } from "@/server/user-admin";
 import { listTagsForAdmin } from "@/server/tags";
+import { getWorkflowOptions, listWorkflowRules } from "@/server/workflow-rules";
 
 const section = getSection("settings");
 
@@ -51,7 +53,22 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature, rotation, tagList] = await Promise.all([
+  const [
+    pending,
+    mailbox,
+    jobs,
+    followUpTimes,
+    templates,
+    details,
+    digestMinutes,
+    companyPhone,
+    calendar,
+    signature,
+    rotation,
+    tagList,
+    workflowRules,
+    workflowOptions,
+  ] = await Promise.all([
     admin ? getPendingUserCount() : Promise.resolve(null),
     getSharedMailbox(),
     admin ? listScheduledJobs() : Promise.resolve(null),
@@ -65,6 +82,9 @@ async function SettingsIndex() {
     admin ? getLeadRotation() : Promise.resolve(null),
     // Unit 3.4b: the Tags card (admins).
     admin ? listTagsForAdmin() : Promise.resolve(null),
+    // Unit 6.1: the Workflow rules card and what its editor offers (admins).
+    admin ? listWorkflowRules() : Promise.resolve(null),
+    admin ? getWorkflowOptions() : Promise.resolve(null),
   ]);
 
   return (
@@ -190,6 +210,9 @@ async function SettingsIndex() {
 
       {/* Unit 3.4b (duplicates.md 6): create, rename, recolour and delete tags (admins). */}
       {tagList ? <TagsCard initial={tagList} /> : null}
+
+      {/* Unit 6.1 (platform.md 1-3): "when … then …" rules on status changes, new reps and reopens (admins). */}
+      {workflowRules && workflowOptions ? <WorkflowRulesCard initial={workflowRules} options={workflowOptions} /> : null}
 
       {/* Unit 3.7a-2: the follow-up email templates, subject and body per step (admins). */}
       {templates ? <FollowUpTemplatesCard initial={templates} /> : null}
