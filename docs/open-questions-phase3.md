@@ -611,6 +611,13 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 931. 8.1: section limits are 600 rows per Today section and 2,000 tasks due by the end of the day, each with a note when exceeded. Are those sizes right?
 932. 8.1: the rep-workflow browser project (tests/e2e/rep-workflow, E2E_REP_WORKFLOW=1) runs alone, one test at a time, on a frozen clock; it is not part of `npm run test:e2e`. Should it join the default run, or stay a separate command (`node scripts/e2e-rep-workflow.mjs`)?
 933. 8.1: the sidebar badge now adds overdue tasks to overdue follow-ups with a lighter overdue-only query; its speed on real data volumes was not measured.
+1010. 8.3: Should Today and the lead's task rows get Verify outcome / Reschedule buttons for an invite whose meeting has started, or is that left to 8.4 (section 4) as now? The 8.3 box says to verify or reschedule and Help sends the rep to the lead's Meetings section.
+1011. 8.3: Should Meetings' started-meeting card (src/components/meetings/pending-slot.tsx lines 84-100, not changed by 8.3) use the shared explanation box and hide Verify/Reschedule under a contact stop?
+1012. 8.3: Does live data have email steps marked done without a send (completed by hand before R05, or imported as done)? A stale-tab Send on those now says "This step's email was sent already".
+1013. 8.3: Should the shared derivation also show "this address was unsubscribed by another lead" (assertAddressNotUnsubscribed), so no row offers a send the server will refuse?
+1014. 8.3: The Working rules ask for a second rep in the browser. Should 8.3 add e2e coverage for a second rep viewing another rep's blocked lead, and for Meetings' pending slots? Both are covered by unit tests only.
+1015. 8.3: Should the send path (sendLeadEmail, deps.now ?? Date.now) read the shared test clock src/lib/clock.ts, so the 3B/3C service tests run at the fixed 11:50 AM ET instead of relative real time?
+1016. 8.3: docs/cloud-brief-phase8.md says the mailbox, mailbox-off and company e2e setup projects fail; on 7e860a7 they pass locally. Update the baseline note?
 
 ## C. Real-world checks (staging or production)
 
