@@ -375,3 +375,5 @@ By 13:00 PKT on 2027-01-01 every unit with done rules that could be built withou
 - 2027-01-01 3.37 (OQ 924): a model-id override with a typo is not validated and does not fall back; left as built (user: "1"). Revisit if the models are ever switched from Railway.
 
 - 2027-01-01 3.35b: the admin digest on the bell (notifications.md rule 9b) stays; the first-run tour tells admins what it is (user, on seeing Hunza's digest line as Waleed: "keep it but notify in the tours guide"). Rule 10 of docs/done/first-run-tours.md.
+
+- 2027-01-01 release 6 held for a fix (user: "1"): the release-6 test pass found Restore from Trash failing for every lead with a contact (3.10; in production since release 5). Fixed as 3.10b before release 6. Its seven correct test edits were merged (51c459a); the suites as a whole stay out of date (about 195 unit and 100+ e2e failures from units before today: Eastern time, Won, retired Requested-more-info, 3.19a calendar, 3.23 signatures, 3.33 dialer). Test repair per rule family is still to be scheduled; cloud lane E (test runner) reports on staging without fixing.
