@@ -38,6 +38,7 @@ import {
 } from "./errors";
 import { GoogleApiError, type GoogleClient } from "./google-api";
 import type { CalendarClient, CalendarEvent, SendUpdates } from "./google-calendar";
+import { auditMeetingInTx } from "./audit-lead";
 import { canEditLead } from "./lead-access";
 import { changeLeadStatusForMeeting, visibleTo, writeLeadChange, type Tx } from "./leads";
 import { queryMeeting, queryMeetings, queryTodayMeetings, type MeetingsQuery } from "./meeting-views";
@@ -428,6 +429,10 @@ export async function bookMeeting(
           lastCheckedAt: now,
           createdById: user.id,
         });
+        // Unit 6.3 (done rule platform.md 7).
+        await auditMeetingInTx(tx, user, "meeting.booked", { id: meetingId, leadId: lead.id, title }, {
+          after: { startsAt: pick.start, endsAt: pick.end, organizerEmail, guests },
+        });
       },
     });
   } catch (error) {
@@ -554,6 +559,10 @@ export async function rescheduleMeeting(meetingId: string, input: { start?: unkn
           .update(meetings)
           .set({ startsAt: pick.start, endsAt: pick.end, googleUpdated: event.updated, lastCheckedAt: now, updatedAt: now })
           .where(and(eq(meetings.id, meeting.id), eq(meetings.status, "scheduled")));
+        await auditMeetingInTx(tx, user, "meeting.rescheduled", meeting, {
+          before: { startsAt: old.start, endsAt: old.end },
+          after: { startsAt: pick.start, endsAt: pick.end },
+        });
       },
     });
   } catch (error) {
@@ -676,6 +685,11 @@ export async function cancelMeeting(meetingId: string, input: { answer?: unknown
         updatedAt: now,
       })
       .where(eq(meetings.id, meeting.id));
+    await auditMeetingInTx(tx, user, "meeting.cancelled", meeting, {
+      before: { status: meeting.status },
+      after: { status: "cancelled", cancelledAt: now },
+      details: { answer },
+    });
   });
 }
 
@@ -706,6 +720,11 @@ export async function answerCancelledMeeting(meetingId: string, input: { answer?
       .where(and(eq(meetings.id, meeting.id), eq(meetings.status, "cancelled")))
       .returning({ id: meetings.id, answered: meetings.cancelAnsweredAt });
     if (!done.length) throw new ConflictError("This meeting changed meanwhile. Reload and try again.");
+    await auditMeetingInTx(tx, user, "meeting.cancellation_answered", meeting, {
+      before: { cancelAnsweredAt: null },
+      after: { cancelAnsweredAt: now },
+      details: { answer },
+    });
   });
 }
 
@@ -747,6 +766,11 @@ export async function logMeetingOutcome(
       .returning({ id: meetings.id });
     // Cancelled meanwhile (the meetings job read a cancellation): nothing is logged.
     if (!done.length) throw new ConflictError("This meeting changed meanwhile. Reload and try again.");
+    await auditMeetingInTx(tx, user, "meeting.outcome_logged", meeting, {
+      before: { outcome: meeting.outcome ?? null },
+      after: { outcome, outcomeAt: now },
+      ...(alsoMissed ? { details: { alsoMissedMeeting: true } } : {}),
+    });
   });
 }
 

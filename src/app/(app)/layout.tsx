@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { AccountArea, AccountAreaFallback } from "@/components/auth/account-area";
 import { ApprovedOnly } from "@/components/auth/approved-only";
+import { AdminSectionLinks } from "@/components/shell/admin-section-links";
 import { Brand } from "@/components/shell/brand";
 import { MobileNav } from "@/components/shell/mobile-nav";
 import { NotificationBell } from "@/components/shell/notification-bell";
@@ -31,6 +32,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <AccountArea />
     </Suspense>
   );
+  // Unit 6.3: admin-only sections (the Audit log), decided on the server from the session.
+  const adminLinks = (
+    <Suspense fallback={null}>
+      <AdminSectionLinks />
+    </Suspense>
+  );
 
   return (
     <WorkspaceProvider testDialer={areTestRoutesEnabled()}>
@@ -48,7 +55,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
           {/* The section list scrolls on short screens; the account stays in view. */}
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <SectionNav />
+            <SectionNav adminLinks={adminLinks} />
           </div>
           <div className="shrink-0">{account}</div>
         </aside>
@@ -61,7 +68,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 <SearchButton compact />
                 {/* Unit 3.1b: the same bell as the desktop top bar, with the same live number. */}
                 <NotificationBell />
-                <MobileNav account={account} />
+                <MobileNav account={account} adminLinks={adminLinks} />
               </div>
             </div>
             <div className="flex items-center justify-between gap-3 border-t border-ruling px-3 py-1">

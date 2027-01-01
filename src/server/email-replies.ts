@@ -6,6 +6,7 @@ import { isUuid } from "@/lib/lead-query";
 import type { LeadSummary } from "@/lib/lead-types";
 import { receivedEmailNote, senderLabel, snippetOf } from "@/lib/mailbox";
 import { requireUser, type CurrentUser } from "./auth";
+import { audit } from "./audit";
 import { ConflictError, ForbiddenError, NotFoundError } from "./errors";
 import { displayName, loadSummary } from "./lead-summary";
 import type { MailboxActor, Tx } from "./leads";
@@ -137,6 +138,15 @@ export async function attachEmailToLead(itemId: unknown, leadId: unknown): Promi
     const actor: MailboxActor = { system: "mailbox", label: senderLabel(email.fromName, email.fromEmail).slice(0, 200) };
     const applied = await recordOnLeadInTx(tx, actor, leadId, email.id, receivedEmailNote(email.subject, email.fromName, email.fromEmail, attachedBy));
     await tx.update(reviewItems).set({ resolvedAt: at, resolvedById: user.id, updatedAt: at }).where(eq(reviewItems.id, itemId));
+    // Unit 6.3: the admin's own row (the lead's row, by the mailbox, was written with the change). The subject, never the text.
+    await audit(tx, {
+      actor: user,
+      action: "received_email.attached",
+      target: { type: "received_email", id: email.id, label: `${email.subject ?? "(no subject)"} (${lead.organizationName})` },
+      before: { leadId: null },
+      after: { leadId },
+      details: { from: email.fromEmail, reviewItemId: itemId },
+    });
     return { actor, applied, organizationName: lead.organizationName };
   });
   await publishQuietly(db, outcome.actor, leadId, outcome.applied);

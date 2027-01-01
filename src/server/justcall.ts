@@ -20,6 +20,7 @@ import { formatPhone, normalizePhone } from "@/lib/phone";
 import { statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { formatEasternMoment } from "@/lib/time";
+import { audit, auditDiff } from "./audit";
 import { loadCallChange } from "./call-audience";
 import { NotFoundError } from "./errors";
 import { publishCallChanged, publishNotificationsChanged } from "./events";
@@ -573,6 +574,27 @@ export async function processJustCallEvent(
   return { duplicate: done.duplicate, outcome: done.outcome, detail: done.detail };
 }
 
+/** Unit 6.3: the call columns the audit log compares (never the raw payload, the transcript or the recording link). */
+const CALL_AUDIT_FIELDS = [
+  "direction",
+  "contactPhone",
+  "agentEmail",
+  "agentUserId",
+  "matchStatus",
+  "leadId",
+  "startedAt",
+  "endedAt",
+  "durationSeconds",
+  "disposition",
+  "notes",
+  "callType",
+  "missed",
+  "aiSummary",
+  "aiReportAt",
+] as const;
+
+const JUSTCALL_AUDIT_ACTOR = { system: "justcall" } as const;
+
 async function applyCallEvent(
   tx: Tx,
   type: string,
@@ -713,6 +735,22 @@ async function applyCallEvent(
     .update(calls)
     .set({ ...set, updatedAt: new Date() })
     .where(eq(calls.id, stored.id));
+  // Unit 6.3 (done rule platform.md 7): what JustCall's event changed on the call, by `system:justcall`.
+  // The call's fields only (no raw payload, transcript or recording link); the lead's changes have their own rows.
+  const changes = auditDiff(stored as unknown as Record<string, unknown>, { ...stored, ...set } as Record<string, unknown>, CALL_AUDIT_FIELDS);
+  if (changes) {
+    await audit(tx, {
+      actor: JUSTCALL_AUDIT_ACTOR,
+      action: "call.logged",
+      target: {
+        type: "call",
+        id: stored.id,
+        label: `Call with ${formatPhone((set.contactPhone ?? stored.contactPhone) ?? null) || "unknown number"}`,
+      },
+      ...changes,
+      details: { event: type, justcallCallId: facts.callId },
+    });
+  }
   return { callId: stored.id, detail: `${type} for call ${facts.callId}: ${notes.join("; ") || "stored"}.`, applied, notified };
 }
 

@@ -2352,6 +2352,65 @@ export const leadFiles = pgTable(
 );
 
 export type LeadFile = typeof leadFiles.$inferSelect;
+
+/**
+ * Unit 6.3 (migration 0051; done rule `docs/done/platform.md` 7): the global
+ * audit log. One row per change made through the CRM, written by `audit()`
+ * (src/server/audit.ts) inside the same transaction as the change, so a
+ * change and its row commit or roll back together. Kept forever: nothing
+ * deletes rows (a trigger from 0051 refuses DELETE, TRUNCATE and any UPDATE
+ * other than `actor_id`, which a removed user's foreign key sets to null and
+ * an account merge moves to the kept account).
+ *
+ * - `at`: when (UTC; shown in US Eastern), the statement's clock time, so
+ *   the rows of one transaction keep their order. Rows are immutable, so
+ *   there is no `created_at`/`updated_at` pair: `at` is both.
+ * - `actorId` / `actorLabel`: who. `actorLabel` is copied at the time
+ *   ("Sehar Ali (sehar@properlypr.com)", or `system:justcall`,
+ *   `system:n8n (Prospect research)` for an integration), so the row still
+ *   reads after the person is renamed or removed.
+ * - `action`: what, a dotted name from `AUDIT_ACTIONS` (src/lib/audit.ts):
+ *   `lead.status_changed`, `settings.signature_changed`, `sign_in`, ...
+ * - `targetType` / `targetId` / `targetLabel`: which record. `targetId` is
+ *   text (a uuid, or a settings key such as `follow_up_times`) and has no
+ *   foreign key, so the row outlives the record.
+ * - `before` / `after`: only the fields that changed, each value at most
+ *   2,000 characters; never tokens, secrets, hashes, email bodies or file
+ *   bytes (`cleanAuditValue`).
+ * - `details`: anything else worth keeping (counts, the organization of a
+ *   lead, the reason given).
+ * - `source`: `app` (a person in the CRM), `api` (an integration's request),
+ *   `job` (a scheduled job), `webhook`, `sign_in`.
+ * - `requestId`: ties the rows of one bulk action to its `bulk` row.
+ */
+export const auditLog = pgTable(
+  "audit_log",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    // clock_timestamp(), not now(): rows written in one transaction keep the order they were written in.
+    at: timestamp("at", { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+    actorId: uuid("actor_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    actorLabel: text("actor_label").notNull(),
+    action: text("action").notNull(),
+    targetType: text("target_type").notNull(),
+    targetId: text("target_id"),
+    targetLabel: text("target_label").notNull().default(""),
+    before: jsonb("before").$type<Record<string, unknown>>(),
+    after: jsonb("after").$type<Record<string, unknown>>(),
+    details: jsonb("details").$type<Record<string, unknown>>(),
+    source: text("source").notNull().default("app"),
+    requestId: uuid("request_id"),
+  },
+  (table) => [
+    index("audit_log_at_idx").on(table.at.desc(), table.id.desc()),
+    index("audit_log_actor_idx").on(table.actorId, table.at.desc()),
+    index("audit_log_target_idx").on(table.targetType, table.targetId, table.at.desc()),
+    index("audit_log_action_idx").on(table.action, table.at.desc()),
+    index("audit_log_request_idx").on(table.requestId).where(sql`${table.requestId} IS NOT NULL`),
+  ],
+);
+
+export type AuditLogRow = typeof auditLog.$inferSelect;
 export type CompanyCalendar = typeof companyCalendar.$inferSelect;
 export type Meeting = typeof meetings.$inferSelect;
 export type ReceivedEmailRead = typeof receivedEmailReads.$inferSelect;

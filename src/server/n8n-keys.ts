@@ -6,6 +6,7 @@ import { n8nKeys, n8nPushLog, users } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
 import type { N8nKeyView, N8nOverview, N8nPushView } from "@/lib/n8n-types";
 import { requireAdmin } from "@/server/auth";
+import { audit } from "./audit";
 import { ConflictError, InvalidInputError, NotFoundError } from "./errors";
 import { displayName } from "./lead-summary";
 import { hashN8nKey } from "./n8n";
@@ -124,6 +125,13 @@ export async function createN8nKey(workflowName: string): Promise<{ key: N8nKeyV
       .insert(n8nKeys)
       .values({ workflowName: name, keyHash: hashN8nKey(secret), keyPrefix: secret.slice(0, PREFIX_LENGTH), createdById: admin.id })
       .returning({ id: n8nKeys.id });
+    // Unit 6.3: the key's name and prefix only; never the key or its hash.
+    await audit(tx, {
+      actor: admin,
+      action: "n8n_key.created",
+      target: { type: "n8n_key", id: row.id, label: name },
+      after: { workflowName: name, keyPrefix: secret.slice(0, PREFIX_LENGTH) },
+    });
     return row.id;
   });
   const key = (await loadKeys()).find((k) => k.id === id)!;
@@ -136,11 +144,31 @@ export async function revokeN8nKey(keyId: string): Promise<N8nKeyView> {
   if (typeof keyId !== "string" || !isUuid(keyId)) throw new NotFoundError("That key no longer exists.");
   const db = await getDb();
   const now = new Date();
-  const [row] = await db
-    .update(n8nKeys)
-    .set({ revokedAt: sql`coalesce(${n8nKeys.revokedAt}, ${now})`, revokedById: sql`coalesce(${n8nKeys.revokedById}, ${admin.id}::uuid)`, updatedAt: now })
-    .where(eq(n8nKeys.id, keyId))
-    .returning({ id: n8nKeys.id });
+  const row = await db.transaction(async (tx) => {
+    const [before] = await tx
+      .select({ revokedAt: n8nKeys.revokedAt, workflowName: n8nKeys.workflowName, keyPrefix: n8nKeys.keyPrefix })
+      .from(n8nKeys)
+      .where(eq(n8nKeys.id, keyId))
+      .for("update")
+      .limit(1);
+    const [updated] = await tx
+      .update(n8nKeys)
+      .set({ revokedAt: sql`coalesce(${n8nKeys.revokedAt}, ${now})`, revokedById: sql`coalesce(${n8nKeys.revokedById}, ${admin.id}::uuid)`, updatedAt: now })
+      .where(eq(n8nKeys.id, keyId))
+      .returning({ id: n8nKeys.id });
+    // Unit 6.3: only the revoke that changed something is a row (revoking twice changes nothing).
+    if (updated && before && !before.revokedAt) {
+      await audit(tx, {
+        actor: admin,
+        action: "n8n_key.revoked",
+        target: { type: "n8n_key", id: keyId, label: before.workflowName },
+        before: { revokedAt: null },
+        after: { revokedAt: now },
+        details: { keyPrefix: before.keyPrefix },
+      });
+    }
+    return updated;
+  });
   if (!row) throw new NotFoundError("That key no longer exists.");
   return (await loadKeys()).find((k) => k.id === keyId)!;
 }
