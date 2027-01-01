@@ -260,7 +260,9 @@ function OpenTask({
       ) : null}
       {task.canManage ? (
         <>
-          <TaskOutreach lead={lead} blocked={blocked} onCalled={onChanged} task={task} />
+          {/* Unit 3.5 (comments.md rule 4): no Call or Email for someone who may not change the lead (a rep who
+              sees it only through a mention and owns a task on it); the server refuses both anyway. */}
+          {lead.canEdit !== false ? <TaskOutreach lead={lead} blocked={blocked} onCalled={onChanged} task={task} /> : null}
           {mode === "delete" ? (
             <div role="group" aria-label="Delete this task?" className="mt-2 rounded-panel border border-stop bg-sheet p-3">
               <p className="text-sm">Delete this task? The timeline keeps a line saying it was deleted.</p>
@@ -322,8 +324,9 @@ function OpenTask({
                   Delete
                 </button>
               ) : null}
-              {/* Unit 3.21 (reschedule-step.md 1): a day and a time in Eastern, one tap to save. */}
-              <RescheduleTask task={task} zone={zone} disabled={busy} onChanged={onChanged} />
+              {/* Unit 3.21 (reschedule-step.md 1): a day and a time in Eastern, one tap to save. Unit 3.5: not for
+                  someone who may not change the lead (the server refuses it). */}
+              {lead.canEdit !== false ? <RescheduleTask task={task} zone={zone} disabled={busy} onChanged={onChanged} /> : null}
             </div>
           )}
         </>
