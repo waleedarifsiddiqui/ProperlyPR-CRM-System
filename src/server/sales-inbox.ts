@@ -218,6 +218,39 @@ export async function loadInbox(
   };
 }
 
+/**
+ * Unit 4.2 (the Overview's follow-up health, reporting.md 5 and 6): replies
+ * unanswered, as the inbox's Unanswered filter lists them (rule 2), per lead
+ * rep (`null` for unassigned leads), with every lead outside Trash counted
+ * (an admin's inbox). The Overview links each number to
+ * `/sales-inbox?unanswered=1&rep=…`, which lists exactly these emails; it
+ * shows a rep only their own count and the team average. Reads only.
+ */
+export async function countUnansweredByRep(db: Database): Promise<{ byRep: Map<string | null, number>; total: number }> {
+  const rows = await db
+    .select({ repId: leads.assignedRepId, n: sql<number>`count(*)`.mapWith(Number) })
+    .from(receivedEmails)
+    .innerJoin(leads, eq(receivedEmails.leadId, leads.id))
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    // `inInbox` for an admin: on a lead, lead and organization outside Trash.
+    .where(
+      and(
+        isNotNull(receivedEmails.leadId),
+        isNull(leads.deletedAt),
+        isNull(organizations.deletedAt),
+        filtersFor({ q: "", unanswered: true, rep: null, from: null, to: null }),
+      ),
+    )
+    .groupBy(leads.assignedRepId);
+  const byRep = new Map<string | null, number>();
+  let total = 0;
+  for (const row of rows) {
+    byRep.set(row.repId, row.n);
+    total += row.n;
+  }
+  return { byRep, total };
+}
+
 /** How many emails in the person's inbox they haven't read (whatever the filters). */
 export async function loadUnreadCount(db: Database, user: Pick<CurrentUser, "id" | "role">): Promise<number> {
   const [row] = await db

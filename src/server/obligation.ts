@@ -5,6 +5,7 @@ import { trackStep, type TrackKind, type TrackVariant } from "@/lib/follow-up";
 import {
   isLeadState,
   LEAD_STATES,
+  NO_NEXT_STEP_EXCLUDED_STATES,
   OBLIGATION_KINDS,
   salesDayBounds,
   WARM_STATES,
@@ -333,6 +334,20 @@ export function dueWhere(due: DueFilter, now: Date): SQL {
     case "none":
       return sql`${obligationDueAt} is null`;
   }
+}
+
+/**
+ * Unit 4.2: leads "without a next step" (the Overview's follow-up health and
+ * the lists' `?next=none`): nothing owed, and not in Trash, Closed for now,
+ * Won or Never called. Mirrors `hasNoNextStep` (src/lib/obligation.ts). The
+ * query must join `obligationTask` (`obligationTaskJoin`).
+ */
+export function noNextStepWhere(now: Date): SQL {
+  const excluded = sql.join(
+    NO_NEXT_STEP_EXCLUDED_STATES.map((s) => sql`${s}`),
+    sql`, `,
+  );
+  return sql`(${obligationKind} = 'none' and ${leadStateSql(easternDate(now))} not in (${excluded}))`;
 }
 
 /** Leads in one of these states. */

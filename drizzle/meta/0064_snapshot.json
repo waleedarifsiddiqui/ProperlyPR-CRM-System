@@ -1,5 +1,5 @@
 {
-  "id": "202d823a-62e6-4ce3-a4d1-5f0d90f55c23",
+  "id": "9f60df02-d762-4626-9b2e-2813e74a4d30",
   "prevId": "923cd239-7557-4e41-8f06-f5a39e679cac",
   "version": "7",
   "dialect": "postgresql",
@@ -295,7 +295,7 @@
         },
         "ai_email_drafts_template_key_known": {
           "name": "ai_email_drafts_template_key_known",
-          "value": "\"ai_email_drafts\".\"template_key\" IN ('follow_up.email_requested.first', 'follow_up.email_requested.again', 'follow_up.nurture.30', 'follow_up.nurture.60', 'follow_up.nurture.90')"
+          "value": "\"ai_email_drafts\".\"template_key\" IN ('follow_up.email_requested.first', 'follow_up.email_requested.again', 'follow_up.nurture.30', 'follow_up.nurture.60', 'follow_up.nurture.90', 'follow_up.meeting.confirm', 'follow_up.meeting.link', 'follow_up.missed_meeting.new_times', 'follow_up.missed_meeting.day3')"
         },
         "ai_email_drafts_call_for_first": {
           "name": "ai_email_drafts_call_for_first",
@@ -973,12 +973,6 @@
           "notNull": true,
           "default": "'{}'::jsonb"
         },
-        "contact_id": {
-          "name": "contact_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -1104,19 +1098,6 @@
           "tableTo": "leads",
           "columnsFrom": [
             "lead_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "calls_contact_id_lead_contacts_id_fk": {
-          "name": "calls_contact_id_lead_contacts_id_fk",
-          "tableFrom": "calls",
-          "tableTo": "lead_contacts",
-          "columnsFrom": [
-            "contact_id"
           ],
           "columnsTo": [
             "id"
@@ -3767,207 +3748,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.lead_contacts": {
-      "name": "lead_contacts",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "lead_id": {
-          "name": "lead_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "role": {
-          "name": "role",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'other'"
-        },
-        "phone": {
-          "name": "phone",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "notes": {
-          "name": "notes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "is_primary": {
-          "name": "is_primary",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "created_by_id": {
-          "name": "created_by_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "updated_by_id": {
-          "name": "updated_by_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "lead_contacts_lead_idx": {
-          "name": "lead_contacts_lead_idx",
-          "columns": [
-            {
-              "expression": "lead_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "lead_contacts_phone_idx": {
-          "name": "lead_contacts_phone_idx",
-          "columns": [
-            {
-              "expression": "phone",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "lead_contacts_email_idx": {
-          "name": "lead_contacts_email_idx",
-          "columns": [
-            {
-              "expression": "lower(btrim(\"email\"))",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "lead_contacts_one_primary": {
-          "name": "lead_contacts_one_primary",
-          "columns": [
-            {
-              "expression": "lead_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"lead_contacts\".\"is_primary\"",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "lead_contacts_lead_id_leads_id_fk": {
-          "name": "lead_contacts_lead_id_leads_id_fk",
-          "tableFrom": "lead_contacts",
-          "tableTo": "leads",
-          "columnsFrom": [
-            "lead_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "lead_contacts_created_by_id_users_id_fk": {
-          "name": "lead_contacts_created_by_id_users_id_fk",
-          "tableFrom": "lead_contacts",
-          "tableTo": "users",
-          "columnsFrom": [
-            "created_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "lead_contacts_updated_by_id_users_id_fk": {
-          "name": "lead_contacts_updated_by_id_users_id_fk",
-          "tableFrom": "lead_contacts",
-          "tableTo": "users",
-          "columnsFrom": [
-            "updated_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "lead_contacts_phone_ten_digits": {
-          "name": "lead_contacts_phone_ten_digits",
-          "value": "\"lead_contacts\".\"phone\" IS NULL OR \"lead_contacts\".\"phone\" ~ '^[0-9]{10}$'"
-        },
-        "lead_contacts_role_known": {
-          "name": "lead_contacts_role_known",
-          "value": "\"lead_contacts\".\"role\" IN ('owner', 'office_manager', 'decision_maker', 'other')"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.lead_dialer_campaigns": {
       "name": "lead_dialer_campaigns",
       "schema": "",
@@ -4537,12 +4317,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "contact_id": {
-          "name": "contact_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -4644,19 +4418,6 @@
           "tableTo": "users",
           "columnsFrom": [
             "sent_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "lead_emails_contact_id_lead_contacts_id_fk": {
-          "name": "lead_emails_contact_id_lead_contacts_id_fk",
-          "tableFrom": "lead_emails",
-          "tableTo": "lead_contacts",
-          "columnsFrom": [
-            "contact_id"
           ],
           "columnsTo": [
             "id"
@@ -5120,12 +4881,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "contact_id": {
-          "name": "contact_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -5221,19 +4976,6 @@
           "tableTo": "users",
           "columnsFrom": [
             "changed_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "lead_status_history_contact_id_lead_contacts_id_fk": {
-          "name": "lead_status_history_contact_id_lead_contacts_id_fk",
-          "tableFrom": "lead_status_history",
-          "tableTo": "lead_contacts",
-          "columnsFrom": [
-            "contact_id"
           ],
           "columnsTo": [
             "id"
@@ -5728,12 +5470,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "do_not_call_contact_id": {
-          "name": "do_not_call_contact_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -5914,19 +5650,6 @@
           "tableTo": "users",
           "columnsFrom": [
             "do_not_email_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "leads_do_not_call_contact_id_lead_contacts_id_fk": {
-          "name": "leads_do_not_call_contact_id_lead_contacts_id_fk",
-          "tableFrom": "leads",
-          "tableTo": "lead_contacts",
-          "columnsFrom": [
-            "do_not_call_contact_id"
           ],
           "columnsTo": [
             "id"

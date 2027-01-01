@@ -11,7 +11,7 @@ You call through JustCall without leaving the CRM. On a computer, JustCall's dia
 1. Find the lead on [Today](/today), or open it from [Organizations](/organizations).
 2. Press **Call** next to the phone number. If the lead has two or more contacts with a phone, the CRM asks **Call which contact?** (the primary first): press the person. Each contact in the **Contacts** list also has its own **Call**. See [Contacts on a lead](contacts-on-a-lead.md).
 3. On a computer, the **JustCall** dock opens with the number filled in. The first time, sign in to JustCall inside the dock. On a phone, the JustCall app opens with the number.
-4. Talk. The dock shows the call's state, for example **On a call 0:42**.
+4. Talk. The dock shows the call's state, for example **On a call 0:42**. Beside it is the **Script** for this call, if an admin wrote one: the opener, the questions to ask and answers to objections. Tick each question as you ask it. See [Use the call script](call-script.md).
 5. When the call ends, the dock asks **How did the call go?** Press the outcome. See [After a call: log what happened](log-a-call.md).
 
 ## What happens next, by itself

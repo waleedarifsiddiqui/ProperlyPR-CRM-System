@@ -3,6 +3,7 @@ import { getDb, type Database } from "@/db/client";
 import {
   apiKeys,
   auditLog,
+  callScripts,
   leadComments,
   leadFiles,
   leads,
@@ -170,6 +171,10 @@ async function linksFor(db: Database, rows: StoredRow[]): Promise<Map<string, st
   for (const r of apiKeyRows) links.set(key("api_key", r.id), "/settings/api-keys");
   for (const r of webhookRows) links.set(key("webhook", r.id), "/settings/webhooks");
   for (const r of ruleRows) links.set(key("workflow_rule", r.id), "/settings");
+  // Batch 7 merge: a call script that still exists (unit 3.11) opens Settings, where its card is.
+  const scriptIds = idsOf("call_script");
+  const scriptRows = scriptIds.length ? await db.select({ id: callScripts.id }).from(callScripts).where(inArray(callScripts.id, scriptIds)) : [];
+  for (const r of scriptRows) links.set(key("call_script", r.id), "/settings");
   for (const r of rows) {
     if (r.targetType === "settings") links.set(key("settings", r.targetId ?? ""), "/settings");
   }

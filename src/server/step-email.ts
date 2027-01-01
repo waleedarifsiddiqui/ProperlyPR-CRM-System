@@ -12,6 +12,7 @@ import type { CurrentUser } from "./auth";
 import { loadCompanyPhone, loadSignature } from "./company-settings";
 import { loadTemplate } from "./email-templates";
 import type { Tx } from "./leads";
+import { meetLinkAt } from "./meeting-facts";
 import { canManageTask, taskStepInfo } from "./tasks";
 
 /**
@@ -94,7 +95,12 @@ export async function readEmailStep(
  * Units 3.7b and 3.7b-2 (done rules follow-up.md 9 and 9a): with `taskId`
  * given, every one of the five email steps may have an AI draft (the first
  * email from its call's transcript, the other four from the lead's
- * transcripts, emails and replies). When it is ready: `source: "ai_draft"`,
+ * transcripts, emails and replies). Unit 3.13 (ai-meeting-drafts.md): so may
+ * four meeting emails (the day-before confirmation, the morning-of link, "new
+ * times" and Day 3 after a missed meeting), from the same material plus the
+ * meeting; never the invite step, which `readEmailStep` refuses (R05). The
+ * template's `{meeting_link}` is filled from the meeting on the calendar at
+ * the agreed time when there is one. When it is ready: `source: "ai_draft"`,
  * with the filled template beside it so the rep can go back to it;
  * otherwise the template, with `ai` saying why (no transcript, no call,
  * drafted the day before it's due, drafting, failed, not set up).
@@ -144,6 +150,8 @@ async function templateBody(
   // Unit 5.2 (done rule follow-up.md 9b): the company phone, never the person writing.
   const companyPhone = await loadCompanyPhone(reader);
   const template = await loadTemplate(reader, input.key);
+  // Unit 3.13: {meeting_link} is the Meet link of the meeting on the calendar at the agreed time, when there is one.
+  const meetingLink = lead && `${template.subject}\n${template.body}`.includes("{meeting_link}") ? await meetLinkAt(reader, input.leadId, lead.agreedTime) : null;
   const filled = fillTemplate(
     template,
     templateValues({
@@ -152,6 +160,7 @@ async function templateBody(
       companyPhone,
       agreedTime: lead?.agreedTime ?? null,
       zone: lead ? leadZone({ mailingAddress: lead.mailingAddress, phone: lead.phone }) : null,
+      meetingLink,
     }),
   );
   return { source: "template", templateName: FOLLOW_UP_TEMPLATE_INFO[input.key].name, ...filled, body: withoutSignOff(filled.body, signature) };

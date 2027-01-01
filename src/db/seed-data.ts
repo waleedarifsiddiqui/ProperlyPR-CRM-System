@@ -512,7 +512,7 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
   // --- Insert ------------------------------------------------------------------------
   await db.insert(organizations).values(planned.map((p) => p.org)).onConflictDoNothing();
   await db.insert(leads).values(planned.map((p) => p.lead)).onConflictDoNothing();
-  // Unit 3.10: each seeded lead's person becomes its one contact, the primary, by migration 0064's rule
+  // Unit 3.10: each seeded lead's person becomes its one contact, the primary, by migration 0066's rule
   // (the app does the same through src/server/contact-store.ts). Leads that already have one are left alone.
   await db.execute(sql`
     insert into lead_contacts (lead_id, name, role, phone, email, notes, is_primary)

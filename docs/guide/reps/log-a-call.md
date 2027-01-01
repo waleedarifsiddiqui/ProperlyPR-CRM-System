@@ -30,6 +30,7 @@ Every call ends with one click that tells the CRM what happened. That click deci
 - If you picked **Email requested**, the CRM drafts the email with AI once JustCall has sent the call's transcript. That usually takes a few minutes. You read it, change it and send it. The CRM never sends anything on its own.
 - If JustCall also sends a disposition for the same call, the outcome you logged wins.
 - A decision maker you named with **Not connected** is saved on the lead's **Contacts** as a **Decision maker**, and the timeline row says "Who decides:" and their name. Your next step is "Try again: reach the decision maker".
+- The questions you ticked on the call's **Script** are saved on the call, under **Calls** on the lead. See [Use the call script](call-script.md).
 
 ## If something went wrong
 

@@ -22,6 +22,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import {
   dueWhere,
+  noNextStepWhere,
   obligationDueAt,
   obligationOwnerJoin,
   obligationOwners,
@@ -74,6 +75,7 @@ import { clearStaleAgreedTime } from "@/lib/meetings";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { audit, auditFilter } from "./audit";
 import { auditLeadChangeInTx } from "./audit-lead";
+import { loadTimelineSheets } from "./call-scripts";
 import { checkLeadForDuplicates } from "./duplicates";
 import { contactMatchesPattern, leadPhoneContains, loadContacts, mirrorLeadToPrimaryInTx, touchesPrimary } from "./contact-store";
 import { assertMayChangeContacts, planDecisionMaker, recordDecisionMakerInTx, type DecisionMakerChoice, type DecisionMakerPlan } from "./lead-contacts";
@@ -216,6 +218,8 @@ function filtersFor(query: LeadQuery, now: Date, { warm = false }: { warm?: bool
   }
   // Run 2 (R02): Overdue, Due today (late work included), the combined queue, this week, none: the obligation's due time.
   if (query.due) conditions.push(dueWhere(query.due, now));
+  // Unit 4.2 (the Overview's links): leads without a next step.
+  if (query.noNextStep) conditions.push(noNextStepWhere(now));
   // R06 (unit 3.30): the due filters are work queues, so a stopped contact (do not call, or paused by a
   // do-not-call phone match) is in none of them, whatever its status; search, status and state filters still
   // find it. (Run 2's obligation is already `contact_stop` with nothing due; the stop's own predicate stays.)
@@ -482,12 +486,19 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
       actorName: actors.name,
       actorEmail: actors.email,
       actorLabel: leadStatusHistory.actorLabel,
+      changedById: leadStatusHistory.changedById,
     })
     .from(leadStatusHistory)
     .leftJoin(actors, eq(leadStatusHistory.changedById, actors.id))
     .where(eq(leadStatusHistory.leadId, leadId))
     .orderBy(desc(leadStatusHistory.createdAt), desc(leadStatusHistory.id))
     .limit(200);
+  // Unit 3.11: call-script tick sheets not (yet) on a call, under their "Call started" row.
+  const scriptSheets = await loadTimelineSheets(
+    db,
+    leadId,
+    history.filter((h) => h.kind === "justcall_call").map((h) => ({ id: h.id, changedById: h.changedById, at: h.createdAt })),
+  );
   // Unit 5.4: the emails behind `email_received` rows (their text is shown folded under the row).
   const emails = await loadTimelineEmails(
     db,
@@ -521,6 +532,7 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     importedStatus: row.importedStatus,
     timeline: history.map((h) => {
       const entry = toTimeline(h);
+      if (h.kind === "justcall_call" && scriptSheets.has(h.id)) return { ...entry, scriptSheets: scriptSheets.get(h.id) };
       return h.kind === "email_received" ? { ...entry, email: emails.get(h.id) ?? null } : entry;
     }),
     canEdit: canEditLead(user, row.assignedRepId),

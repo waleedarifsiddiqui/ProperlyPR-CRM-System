@@ -3,6 +3,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { calls, leads, organizations, users } from "@/db/schema";
 import { assignCallOutcomes, callAsksOutcome } from "@/lib/call-outcome";
+import { CONNECTED_CALL_TYPE, LEGACY_CONNECTED_MIN_SECONDS } from "@/lib/analytics";
 import { safeRecordingUrl } from "@/lib/call-review";
 import {
   CALLS_PAGE_SIZE,
@@ -25,6 +26,7 @@ import { addDays, easternInstant, formatEasternCsv } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { audit, auditFilter } from "./audit";
 import { loadLoggedOutcomes } from "./call-outcome";
+import { loadCallSheets } from "./call-scripts";
 import { NotFoundError } from "./errors";
 import { canViewLead } from "./lead-access";
 import { canReadLead } from "./comment-reads";
@@ -154,8 +156,17 @@ function callFilters(user: CurrentUser, query: CallQuery): SQL | undefined {
   if (query.matches.length) conditions.push(or(...query.matches.map((m) => MATCH_CONDITIONS[m])));
   // Unit 2.3b: incoming calls nobody answered, to call back.
   if (query.missed) conditions.push(eq(calls.missed, true));
+  // Unit 4.2 (the Overview's links): outgoing calls ("calls made"), and those that connected, exactly as
+  // Sales Analytics counts them (src/server/analytics.ts, `connectedSql`; src/lib/analytics.ts, open question 431).
+  if (query.outgoing || query.connected) conditions.push(eq(calls.direction, "outgoing"));
+  if (query.connected) conditions.push(connectedCallWhere);
   return conditions.length ? and(...conditions) : undefined;
 }
+
+/** Connected (src/lib/analytics.ts `isConnectedCall`, open question 431) on the `calls` table. */
+const connectedCallWhere = sql`(case
+  when ${calls.callType} is null then coalesce(${calls.durationSeconds}, 0) >= ${sql.raw(String(LEGACY_CONNECTED_MIN_SECONDS))}
+  else regexp_replace(lower(${calls.callType}), '[^a-z]', '', 'g') = ${CONNECTED_CALL_TYPE} end)`;
 
 /** An open Review item for this call (unit 2.1 stores the call id in `details.callId`). */
 const openReviewItem = sql<boolean>`exists (
@@ -190,6 +201,15 @@ const rowColumns = {
   recordingUrl: calls.recordingUrl,
   aiSummary: calls.aiSummary,
   hasTranscript: sql<boolean>`${calls.aiTranscript} is not null`,
+  // Unit 3.11: the call's script tick sheet as asked / total questions (null when none).
+  scriptCounts: sql<{ asked: number; total: number } | null>`(
+    select json_build_object(
+      'asked', (select count(*) from jsonb_array_elements(css.script_snapshot -> 'questions') q where css.ticked @> jsonb_build_array(q ->> 'id')),
+      'total', jsonb_array_length(coalesce(css.script_snapshot -> 'questions', '[]'::jsonb))
+    )
+    from call_script_sheets css where css.call_id = ${calls.id}
+    order by css.updated_at desc limit 1
+  )`,
   leadId: leads.id,
   leadRepId: leads.assignedRepId,
   personName: leads.personName,
@@ -286,7 +306,17 @@ function toRow(user: CurrentUser, row: Row): CallRow {
     hasRecording: safeRecordingUrl(row.recordingUrl) !== null,
     hasTranscript: Boolean(row.hasTranscript),
     hasAiNotes: Boolean(row.aiSummary),
+    script: scriptCountsOf(row.scriptCounts),
   };
+}
+
+/** Unit 3.11: the subquery's JSON (a string on some drivers) as numbers, or null. */
+function scriptCountsOf(value: unknown): { asked: number; total: number } | null {
+  const v = typeof value === "string" ? (JSON.parse(value) as unknown) : value;
+  if (!v || typeof v !== "object") return null;
+  const asked = Number((v as { asked?: unknown }).asked);
+  const total = Number((v as { total?: unknown }).total);
+  return Number.isFinite(asked) && Number.isFinite(total) && total > 0 ? { asked, total } : null;
 }
 
 /** A page of calls for the Calls section, newest first. */
@@ -484,6 +514,11 @@ export async function loadLeadCalls(db: Database, user: CurrentUser, leadId: str
   }));
   const since = forOutcome.reduce<Date | null>((min, c) => (min === null || c.at < min ? c.at : min), null);
   const { outcomes, loggable } = assignCallOutcomes(forOutcome, since ? await loadLoggedOutcomes(db, leadId, since) : []);
+  // Unit 3.11: the rep's script tick sheet on each call.
+  const sheets = await loadCallSheets(
+    db,
+    listed.map(({ call }) => call.id),
+  );
 
   // Unit 3.10 (several-contacts.md 3): on a lead with several contacts, each call names the contact it was with.
   const contacts = await loadContacts(db, leadId);
@@ -522,6 +557,7 @@ export async function loadLeadCalls(db: Database, user: CurrentUser, leadId: str
       outcomeAsked: callAsksOutcome(call),
       outcomeLoggable: call.id === loggable,
       contactName: contactName(call.contactId),
+      script: sheets.get(call.id) ?? null,
     };
   });
   return { leadId: lead.id, doNotCall: lead.doNotCall, calls: list, more: rows.length > LEAD_CALLS_LIMIT };

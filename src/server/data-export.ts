@@ -548,6 +548,16 @@ async function buildExport(db: Database, row: ExportRow, storage: ExportStorage)
           details,
         });
       }
+      // Unit 6.3 (done rule platform.md 7): the audit log's row, beside 6.4's `user_events` row (a different table;
+      // the log has no other row for this). The requester is the actor; the build ran as a job.
+      await audit(tx, {
+        actor: requester ? { id: requester.id, email: requester.email, name: requester.name ?? null } : { system: "jobs" },
+        action: "export.full_made",
+        target: { type: "export", id: row.id, label: "Full export (zip)" },
+        // `bytes` would be dropped as secret-looking (src/server/audit.ts); `sizeBytes` is the zip's size.
+        details: { exportId: row.id, step: "made", tables: tables.length, rows: rowsDone, files, sizeBytes: bytes },
+        source: "job",
+      });
       return true;
     });
     if (!marked) throw new ExportStoppedError();
@@ -602,7 +612,17 @@ export async function runExportPurgeJob(
   for (const row of rows) {
     try {
       if (row.storageKey) await storage.delete(row.storageKey);
-      await db.update(dataExports).set({ purgedAt: now, updatedAt: now }).where(and(eq(dataExports.id, row.id), isNull(dataExports.purgedAt)));
+      await db.transaction(async (tx) => {
+        const gone = await tx
+          .update(dataExports)
+          .set({ purgedAt: now, updatedAt: now })
+          .where(and(eq(dataExports.id, row.id), isNull(dataExports.purgedAt)))
+          .returning({ id: dataExports.id });
+        // Unit 6.3: the zip was deleted for good after its 7 days (the row stays as history).
+        for (const g of gone) {
+          await audit(tx, { actor: { system: "jobs" }, action: "export.full_purged", target: { type: "export", id: g.id, label: "Full export (zip)" }, after: { purgedAt: now } });
+        }
+      });
       purged++;
     } catch (error) {
       failed++;
@@ -679,14 +699,9 @@ export async function startDataExport({ publicUrl }: { publicUrl: string | null 
       .values({ requestedById: user.id, status: "requested", publicUrl })
       .onConflictDoNothing()
       .returning({ id: dataExports.id });
-    // Batch 6 merge (done rules platform.md 7 and 8): the audit row that an export was asked for, and by whom.
-    if (rows.length) {
-      await audit(tx, {
-        actor: user,
-        action: "export.full_started",
-        target: { type: "export", id: rows[0].id, label: "Full export (every table, zip)" },
-        details: { exportId: rows[0].id },
-      });
+    // Unit 6.3: who asked for a full export (6.4 writes its `user_events` row when the zip is made).
+    for (const r of rows) {
+      await audit(tx, { actor: user, action: "export.full_requested", target: { type: "export", id: r.id, label: "Full export (zip)" } });
     }
     return rows;
   });
@@ -729,21 +744,17 @@ export async function openExportDownload(
   if (row.purgedAt || (row.expiresAt && row.expiresAt <= now)) throw new ExportExpiredError();
   const object = await storage.get(row.storageKey);
   if (!object) throw new NotFoundError("This export's zip is missing from storage. Start a new one.");
+  const downloaded = { exportId: row.id, step: "downloaded", madeAt: row.finishedAt?.toISOString() ?? null };
   await db.transaction(async (tx) => {
     await tx.insert(userEvents).values({
       actorId: user.id,
       subjectId: user.id,
       subjectEmail: user.email,
       action: "data_export",
-      details: { exportId: row.id, step: "downloaded", madeAt: row.finishedAt?.toISOString() ?? null },
+      details: downloaded,
     });
-    // Batch 6 merge (done rule platform.md 7, "exports"): the audit row beside the `user_events` one.
-    await audit(tx, {
-      actor: user,
-      action: "export.full_downloaded",
-      target: { type: "export", id: row.id, label: "Full export (every table, zip)" },
-      details: { exportId: row.id, madeAt: row.finishedAt ?? null, tables: row.tableCount, rows: row.rowCount },
-    });
+    // Unit 6.3: the audit log's row for the download, with 6.4's `user_events` row.
+    await audit(tx, { actor: user, action: "export.full_downloaded", target: { type: "export", id: row.id, label: "Full export (zip)" }, details: downloaded });
   });
   const made = row.finishedAt ?? row.createdAt;
   return { body: object.body, size: object.size, fileName: exportFileName(made) };

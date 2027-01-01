@@ -24,6 +24,7 @@ import { formatEasternMoment } from "@/lib/time";
 import { audit, auditDiff } from "./audit";
 import { loadCallChange } from "./call-audience";
 import { attachPickedInboundCallInTx } from "./caller-lookup";
+import { attachScriptSheetInTx } from "./call-scripts";
 import { NotFoundError } from "./errors";
 import { publishCallChanged, publishNotificationsChanged } from "./events";
 import { displayName } from "./lead-summary";
@@ -756,6 +757,12 @@ async function applyCallEvent(
     const contactId = await contactIdForPhone(tx, call.leadId, call.contactPhone);
     if (contactId !== stored.contactId) set.contactId = contactId;
   }
+  // Unit 3.11: the rep's call-script tick sheet for this call goes on it (by call id, else by time), whichever came first.
+  if (call.matchStatus === "matched" && call.leadId) {
+    const sheet = await attachScriptSheetInTx(tx, call);
+    if (sheet) notes.push(`call script sheet ${sheet} attached`);
+  }
+
   await tx
     .update(calls)
     .set({ ...set, updatedAt: new Date() })

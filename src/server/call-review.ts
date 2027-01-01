@@ -11,6 +11,7 @@ import { requireUser, type CurrentUser } from "@/server/auth";
 import { audit, type AuditActor } from "./audit";
 import { ConflictError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { agentLabel, applyCallToLead, type AppliedCallChange, type CallLeadWork } from "./justcall";
+import { attachScriptSheetInTx } from "./call-scripts";
 import { canViewLead } from "./lead-access";
 import { displayName } from "./lead-summary";
 import { applyLeadChangeInTx, publishAppliedChange, type Tx } from "./leads";
@@ -450,6 +451,8 @@ async function attachLocked(
     after: { leadId, matchStatus: "matched", resolution },
     details: { organizationName: target.organizationName },
   });
+  // Unit 3.11: a call-script tick sheet made on this call (same call id, else by time) goes on it too.
+  await attachScriptSheetInTx(tx, attached);
   await resolveItem(tx, user, item.id, "attached");
   return { applied: work.applied, organizationName: target.organizationName };
 }

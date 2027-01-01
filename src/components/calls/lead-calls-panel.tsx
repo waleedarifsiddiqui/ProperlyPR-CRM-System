@@ -3,7 +3,9 @@
 import { useEffect, useState } from "react";
 import { CALL_PROMPT_OUTCOMES, callOutcomeLabel } from "@/lib/call-outcome";
 import { callDirectionLabel, formatCallDuration } from "@/lib/call-review";
+import { askedLine } from "@/lib/call-scripts";
 import { formatCallOffset, speakerLabel, type LeadCall, type LeadCalls } from "@/lib/calls";
+import { ScriptQuestionList } from "./script-question-list";
 import { statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { formatEasternMoment } from "@/lib/time";
@@ -181,9 +183,41 @@ function CallEntry({ call, outcomeLead, onLogged }: { call: LeadCall; outcomeLea
           />
         </div>
       ) : null}
+      <ScriptSheet call={call} />
       <AiNotes call={call} />
       <Transcript call={call} />
     </li>
+  );
+}
+
+/**
+ * Unit 3.11 (docs/done/call-scripts.md rule 2): the questions the rep ticked on this call's script, as
+ * the script read when they first ticked (its snapshot): "Questions asked: 2 of 4" with the script's name,
+ * then every question, asked or not (folded until opened).
+ */
+function ScriptSheet({ call }: { call: LeadCall }) {
+  const sheet = call.script;
+  if (!sheet) return null;
+  return (
+    <details className="group mt-2 rounded-panel border border-ruling px-3" data-call-field="script" data-call-script-asked={`${sheet.asked}/${sheet.total}`}>
+      <summary className="flex min-h-10 cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 py-1.5 text-sm">
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 12 12"
+          className="size-3 shrink-0 transition-transform group-open:rotate-90"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+        >
+          <path d="M4.5 3l3 3-3 3" />
+        </svg>
+        <span className="font-semibold">{askedLine(sheet)}</span>
+        <span className="min-w-0 text-copy wrap-break-word">
+          {sheet.scriptName} · {sheet.stepLabel}
+        </span>
+      </summary>
+      <ScriptQuestionList questions={sheet.questions} />
+    </details>
   );
 }
 

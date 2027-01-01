@@ -28,9 +28,10 @@ screens: /settings
    - **Lead rotation**: see [Share out new leads automatically](lead-rotation.md).
    - **Probability by status**: see [Set how much each status counts in the forecast](deal-probability.md).
    - **Your details**: your own phone number.
-   - **Workflow rules**: "when … then …" rules the CRM follows by itself. See [Make a workflow rule](workflow-rules.md).
    - **Tags**: see [Create the tags everyone can use](tags.md).
+   - **Workflow rules**: "when … then …" rules the CRM follows by itself. See [Make a workflow rule](workflow-rules.md).
    - **Follow-up email templates**: see [Change the follow-up times and email templates](follow-up-settings.md).
+   - **Call scripts**: what reps see beside the dialer during a call. See [Write the call scripts](call-scripts.md).
    - **Calls and emails from the dock**: everyone's calls and emails from the dock to numbers and addresses that are on no lead.
 
 ## What happens next, by itself

@@ -301,7 +301,8 @@ const TRACK_STEPS: Record<Exclude<TrackKind, "nurture">, readonly StepBase[]> = 
       action: "call_email",
       timing: { at: "meeting", when: "morning" },
       name: "Call, then email the link, the morning of",
-      note: "The meeting is today. Call to remind them, then email the meeting link (Write email fills in the email; paste the link from your calendar invite). Sending it from there completes this step, or complete it by hand. Nothing is sent automatically.",
+      // Unit 3.13: the email opens with its AI draft when there is one, and carries the meeting's Google Meet link when the CRM has it.
+      note: "The meeting is today. Call to remind them, then email the meeting link (Write email fills in the email, from its AI draft when there is one, with the Google Meet link when the CRM has it; otherwise paste the link from the calendar invite). Sending it from there completes this step, or complete it by hand. Nothing is sent automatically.",
       template: "follow_up.meeting.link",
     },
   ],
