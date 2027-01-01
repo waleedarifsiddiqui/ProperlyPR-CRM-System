@@ -573,6 +573,9 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 891. 4.6 merge: not yet checked against the real Anthropic API: that the structured-output schema is accepted live and that max_tokens 4000 is enough on long calls. Worth one call on staging.
 892. 4.6 merge: scoring runs on calls to do-not-call leads too (it contacts nobody). Should DNC leads' transcripts stay out of Anthropic altogether?
 893. 4.6 merge (3.10's area): the Calls CSV's "number is a do-not-call lead" check compares only leads.phone, not the other contacts' phones; several-contacts rule 6 says DNC covers every contact. Fix in a follow-up?
+920. 3.36: a second Connect or Send pressed while a Google popup is open brings that popup forward and drops its own follow-up (a Send to Google Sheet pressed then does not carry on). Should it queue its own follow-up instead?
+921. 3.36: after the blocked-popup fallback from a list page, the list shows no "connected" message (the Help page says to press Send again). Should the list show the result, or resume the send?
+922. 3.36: Send to Google Sheet opens the popup after waiting for the server's answer, so Safari may block it on the first press. Should those pages learn the connection state in advance so the popup opens as part of the click?
 
 ## C. Real-world checks (staging or production)
 
