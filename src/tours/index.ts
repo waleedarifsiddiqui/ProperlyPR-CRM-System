@@ -4,6 +4,7 @@ import { calls, leaderboard, meetings, nurture, salesAnalytics, salesDialer, sal
 import { audit, forecast, settings } from "./planning";
 import { doNotCall, review, trash } from "./records";
 import { apiKeys, callsAndEmails, instantly, justcall, n8n, outreachRemovals, users, webhooks } from "./settings-pages";
+import { addOrganization, importOrganizations } from "./sub-screens";
 import { interested, leadRecord, organizations, overview, today } from "./work";
 
 /**
@@ -40,4 +41,7 @@ export const TOURS: TourCatalog = {
   "settings/users": users,
   "settings/webhooks": webhooks,
   "lead-record": leadRecord,
+  // Unit 3.35d (rule 12): Import and Add organization.
+  "organizations/import": importOrganizations,
+  "organizations/new": addOrganization,
 };

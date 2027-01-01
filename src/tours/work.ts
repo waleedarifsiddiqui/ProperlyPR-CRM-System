@@ -39,8 +39,9 @@ export const today: Tour = {
     },
     {
       anchor: "search",
-      title: "Search and jump",
-      body: "Find any organization, person or phone number and open it in one step. Ctrl K (or / ) opens it from anywhere.",
+      title: "Search, jump to, and the phone's Menu",
+      // Unit 3.35d (rule 12): Today is at the 8-step cap, so Ctrl K and the phone's Menu are told in the top bar's step.
+      body: "Find any organization, person, phone number or screen and open it in one step. Ctrl K (or / ) opens it from anywhere. On a phone, Search is the magnifier at the top, and Menu at the top right holds every screen in the sidebar.",
     },
     {
       anchor: "bell",
