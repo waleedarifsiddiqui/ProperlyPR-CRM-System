@@ -12,8 +12,9 @@ import {
   type TodayTask,
   type TodayTasks,
 } from "@/lib/task-summary";
-import { isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
+import { isCallStep, isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
 import { FollowUpChip, OverdueChip, TASK_SECONDARY_BUTTON, TaskOutreach, useTaskActions } from "@/components/leads/lead-tasks";
+import { CallStepChoices } from "@/components/leads/call-step-choices";
 import { RescheduleTask } from "@/components/leads/reschedule-task";
 import { EasternDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
@@ -28,7 +29,8 @@ import { useWorkspace } from "@/components/workspace/workspace-provider";
  *
  * Each row: the organization (opens the slide-over), the task, its due time in
  * US Eastern and the lead's time (`EasternDueTime`, eastern-times.md 1 and lead-time 5), and the
- * record's own Complete, Call and Email (lead-tasks.tsx). Tasks on a
+ * record's own Complete, Call and Email (lead-tasks.tsx). Unit 3.26: a follow-up call step offers
+ * "No answer" and "They answered → log outcome" instead of Complete (`CallStepChoices`). Tasks on a
  * do-not-call, paused or trashed lead say why there is no Call or Email
  * (rule 4). Completing takes the row away at once; the page's server data and
  * the bell follow over the live stream.
@@ -307,12 +309,23 @@ function TodayTaskRow({
           <div inert={!hydrated} className="contents">
             <TaskOutreach lead={lead} blocked={blocked} task={task} />
           </div>
-          <div className="mt-2">
-            {/* Gone from the list at once (useOptimistic above); back if the server refuses. */}
-            <button type="button" onClick={() => onComplete(item)} disabled={!hydrated} className={TASK_SECONDARY_BUTTON}>
-              Complete
-            </button>
-          </div>
+          {/* Unit 3.26 (sales-small-fixes.md 1): a call step asks whether they answered ("No answer" logs the outcome,
+              "They answered" opens the outcome buttons under the row); other tasks keep Complete. */}
+          {isCallStep(task) && lead.status && lead.canOpen ? (
+            <CallStepChoices
+              lead={{ ...lead, status: lead.status, canEdit: lead.canOpen }}
+              answered="inline"
+              disabled={!hydrated}
+              className="mt-2"
+            />
+          ) : (
+            <div className="mt-2">
+              {/* Gone from the list at once (useOptimistic above); back if the server refuses. */}
+              <button type="button" onClick={() => onComplete(item)} disabled={!hydrated} className={TASK_SECONDARY_BUTTON}>
+                Complete
+              </button>
+            </div>
+          )}
           {/* Unit 3.21 (reschedule-step.md 1): on a lead the person can still open (not in Trash, not another rep's). */}
           {lead.canOpen && !lead.inTrash ? <RescheduleTask task={task} zone={zone} disabled={!hydrated} buttonClassName="mt-2" /> : null}
         </div>

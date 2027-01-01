@@ -143,8 +143,9 @@ export type TimelineKind =
  * Where a timeline entry came from. `instantly` (unit 2.7): Instantly.ai's
  * webhook. `mailbox` (unit 5.4): an email read from the shared mailbox.
  * `calendar` (unit 5.6): a change made in the rep's Google Calendar.
+ * `rules` (unit 3.3): the lead assignment rules gave the lead a rep.
  */
-export type TimelineSource = "manual" | "justcall" | "import" | "n8n" | "instantly" | "crm" | "mailbox" | "calendar";
+export type TimelineSource = "manual" | "justcall" | "import" | "n8n" | "instantly" | "crm" | "mailbox" | "calendar" | "rules";
 
 /** Unit 5.4: the email behind an `email_received` timeline row. */
 export interface TimelineEmail {

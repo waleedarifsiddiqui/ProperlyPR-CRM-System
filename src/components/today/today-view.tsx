@@ -400,7 +400,9 @@ function TodayRow({
           ) : (
             <>
               <CallButton lead={lead} />
-              {row.kind === "email" || row.emailStep ? <EmailButton lead={lead} step={row.emailStep} /> : null}
+              {row.kind === "email" || row.emailStep ? (
+                <EmailButton lead={lead} step={row.emailStep} aiDraftReady={row.emailStep?.aiDraftReady} />
+              ) : null}
             </>
           )}
         </div>

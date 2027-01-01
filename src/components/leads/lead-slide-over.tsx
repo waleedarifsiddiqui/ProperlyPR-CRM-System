@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReviewItemView } from "@/lib/import-types";
 import type { LeadDetail } from "@/lib/lead-types";
 import { webLink, type OrganizationDetails } from "@/lib/organization-record";
@@ -15,6 +15,7 @@ import { useFlashKey, useLeadChanges, useLeadHidden, useTaskChanges } from "@/co
 import { callBackAction, LeadTasks, NewTaskButton } from "./lead-tasks";
 import { LeadFiles } from "./lead-files";
 import { LeadFollowUp } from "./lead-follow-up";
+import { useLeadFocusTarget } from "@/components/workspace/lead-focus";
 import { Modal } from "@/components/workspace/modal";
 import { rememberRecent } from "@/components/workspace/recent";
 import {
@@ -274,6 +275,11 @@ function LeadRecord({
   // Run 4 (slide-over.md rule 1): the full record's "Edit details", here too.
   // Run 2 (R01): "email" when Add email opened it, so the cursor goes to the working email.
   const [editing, setEditing] = useState<boolean | "email">(false);
+  // Unit 3.26 (lead-focus.ts): the bell's "They answered" lands on the outcome buttons, a toast's "Open step" on Follow-up.
+  const outcomesRef = useRef<HTMLElement>(null);
+  const followUpRef = useRef<HTMLElement>(null);
+  useLeadFocusTarget(lead.id, "outcomes", outcomesRef);
+  useLeadFocusTarget(lead.id, "follow-up", followUpRef);
 
   return (
     <article aria-labelledby="lead-title" className="pb-10">
@@ -327,7 +333,7 @@ function LeadRecord({
         </div>
         {/* R06: the one "Contact stopped" state: why, by whom and when, and who can clear it. */}
         <OutreachBanner lead={lead} className="mt-3" />
-        <section aria-label="Status" className="mt-3">
+        <section ref={outcomesRef} aria-label="Status" className="mt-3">
           <LeadStatusControl lead={lead} onChanged={onChanged} />
         </section>
       </header>
@@ -413,7 +419,7 @@ function LeadRecord({
       </section>
 
       {/* Unit 3.7a-2: the lead's follow-up track (done rule follow-up.md 5), above its tasks. */}
-      <section aria-label="Follow-up" className="mt-5 px-4 sm:px-5">
+      <section ref={followUpRef} tabIndex={-1} aria-label="Follow-up" className="mt-5 px-4 outline-none sm:px-5" data-panel-follow-up>
         <LeadFollowUp lead={lead} heading={<h3 className="text-sm font-semibold text-copy">Follow-up</h3>} />
       </section>
 

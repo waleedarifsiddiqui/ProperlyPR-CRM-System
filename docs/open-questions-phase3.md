@@ -268,6 +268,28 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 268. **Calendar connect suggestion (3.31):** should it suggest the Google account the person signed in with, instead of always the main email? (Company calendar since 3.19a: applies to the admin connecting it.)
 400. **Databases that ran the branch's 0044_user_emails (3.31 merge):** any local or preview database that applied unit/3.31's own `0044_user_emails` will fail on `0045_user_emails` ("user_emails" already exists). Wipe them, or mark 0045 applied by hand? Production and staging-only databases are unaffected.
 401. **Team-page history after a merge (3.31 merge):** entries written about the merged account ("approved hunza@…") are listed under the kept person with the kept person's name. Acceptable as "history moves", or keep the old account's name?
+280. **Complete on email steps (3.26):** rule 1 names call steps, so email and call-and-email follow-up steps keep Complete; "plain Complete only for hand-made tasks" could be read as removing it from those too. Keep Complete on email steps?
+281. **Complete on a follow-up call step (3.26):** should the server refuse it? Today it still counts as a try with no answer (engine territory, Run 2).
+282. **Call button shapes (3.26):** Today's main rows keep the full "Call" button rather than the round icon, and the leads list shows the number only from `xl` (icon only below). OK?
+283. **Toast names the organization (3.26):** "No answer logged for Acme. Next: …" — the rule's example has no name. Keep the name (toasts show from lists with many leads)?
+284. **Nurture rows show the phone (3.26):** next to the Call icon; they showed no number before. Keep?
+285. **Toast wording by status (3.26):** statuses outside the outcome buttons (Interested, Nurture, New, …) keep "Moved X to S."; only outcome-button statuses read "… logged". OK?
+440. Small fixes (3.26) rule 2 is assigned to Run 3 (R05) and is still open. Two gaps for Run 3 to confirm it covers: the bell's email-step row on a lead with no address shows no "Add email" (Write email is simply hidden); and the Email requested address field is optional while rule 2 says it is required to save. R05 governs rule 2: which applies?
+441. Small fixes (3.26): after "No answer" on a call step in Today's "Later and other tasks", should the row hide or lock until the live refresh? A second press more than 2.5 s later logs another No answer (documented as a new try).
+442. Small fixes (3.26): should rule 1 also cover the server, so that a direct completeTask on a call step is refused or asks for an outcome? Only the screens changed; a direct POST is still a silent No answer (known limit).
+443. Small fixes (3.26): should Today's inline "They answered" outcome buttons pre-fill the published email for Email requested, as the record does? Today's data would need publishedEmailCandidate.
+444. Layout already on staging before 3.26 (merge review 2): every page is 340 px wide at a 320 px window (shell header row); /organizations scrolls sideways at 768 and 1024 px; /interested is 1361 px wide at 1280–1340 px windows (Due and Agreed time columns). Fix in a small layout unit?
+445. Small fixes (3.26): "Open step" from the dock prompt leaves one extra Back entry after closing the slide-over (known limit). Acceptable?
+290. **Pending or disabled people in the rotation (3.3):** they can be put in (rule 2: "unless an admin adds them") but receive nothing until approved. Right?
+291. **CSV "Assigned rep" naming nobody known (3.3):** the row stays unassigned with its "rep not matched" Review item; the rules take only rows where "Assigned rep" is empty. Should unmatched rows go to the rules too?
+292. **What counts for the rotation order and the card's 30-day count (3.3):** only leads the rules gave; hand assignments, named CSV reps and call claims don't count. Should they?
+293. **Superseded rules (3.3):** `n8n.md` rule 3 ("New, unassigned") and `campaign-import.md` rule 1 ("else nobody") are read as superseded by lead-assignment rule 1 for new leads. Confirm.
+294. **Existing unassigned organizations filled by an import (3.3):** not assigned at import time; only new leads are; the button covers the existing ones. OK?
+295. **No bell for your own trigger (3.3):** the importer, the person adding, or the admin pressing the button gets no notification for a lead the rules give to them. OK?
+296. **A rep's own hand-add (3.3):** may go to another rep by default and leave the adder's sight. Should a rep's hand-add default to themselves?
+450. Lead assignment (3.3): "Assign unassigned leads" also gives out leads that are unassigned only because their CSV "Assigned rep" named someone the CRM doesn't know (open "rep not matched" Review item). Rule 1's wording covers them, but the file meant a specific rep. Should the button leave those until the Review item is resolved?
+451. Lead assignment (3.3) / user emails (3.31): the CSV "Assigned rep" matcher (loadTeam in imports.ts, from before 3.3) matches a rep by name or primary email only, not by the extra sign-in emails 3.31 added, so a file naming a rep by an extra address stays unassigned with "rep not matched". Use findUserByAnyEmail there like sign-in, JustCall and the campaign import do?
+452. Lead assignment (3.3): when a rep adds an organization with "Next rep in the rotation" and the rules give it to another rep, the rep can no longer open it (the form returns to Organizations and the toast names who got it; known limit). Should a rep's hand-add default to themselves instead of the rotation?
 
 ## C. Real-world checks (staging or production)
 

@@ -5,6 +5,7 @@ import { parseEmailSentNote } from "@/lib/email";
 import { parseInstantlyReplyNote } from "@/lib/instantly-replies";
 import { parseReceivedEmailNote, receivedEmailHeadline } from "@/lib/mailbox";
 import { parsePromotedEmailNote } from "@/lib/promote-email";
+import { RULES_ACTOR_LABEL } from "@/lib/lead-rotation";
 import type { LeadSummary, TimelineEntry } from "@/lib/lead-types";
 import { statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
@@ -235,7 +236,9 @@ function TimelineItem({ entry, action }: { entry: TimelineEntry; action?: React.
               ? "CRM (automatic)"
               : entry.source === "calendar"
                 ? "Google Calendar"
-                : "The CRM");
+                : entry.source === "rules"
+                  ? RULES_ACTOR_LABEL
+                  : "The CRM");
   let what: React.ReactNode;
   let note = entry.note;
   const task = taskHeadline(entry, who);

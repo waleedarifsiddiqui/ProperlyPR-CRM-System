@@ -685,7 +685,7 @@ Files on a lead (PDF, Office documents, images, text and CSV, up to 25 MB) live 
 
 Railway redeploys the service. Settings → **Files** should now say "Files are stored in the Railway bucket." If it warns that some storage variables are missing, one of the four is empty. The CRM addresses the bucket path-style (`<endpoint>/<bucket>/<key>`); Railway's docs say newer buckets use virtual-hosted URLs, so check step 4.1 works before production (open question 352 if it doesn't).
 
-**3. Migration.** `drizzle/0046_lead_files.sql` adds `lead_files` and the two timeline kinds; it runs with the deploy like every migration. Nothing else to do.
+**3. Migration.** `drizzle/0047_lead_files.sql` adds `lead_files` and the two timeline kinds; it runs with the deploy like every migration. Nothing else to do.
 
 **4. What to check (staging, then production):**
 
