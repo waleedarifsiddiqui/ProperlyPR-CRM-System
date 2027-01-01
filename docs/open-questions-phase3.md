@@ -584,6 +584,15 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 904. run-oq-decisions: decisions.md ("Two Hunza addresses") calls Hunza "her", while the user writes "his" and the done rules say "his". Correct decisions.md?
 905. run-oq-decisions: this file reuses seven numbers (350-353, 880, 891, 893) for different questions. Renumber them, or keep the decision list's bracket tags?
 906. run-oq-decisions: the decision list's "Decide now" holds 85 items (of 576). Does the owner want a shorter "top 20" on top of it?
+910. 3.35: the branch's migration was 0066_first_run_tours and was renumbered to 0070 at merge (staging had 0066-0069). Resolved at merge; kept here as the record.
+911. 3.35: should the build check that each tour step's anchor is on that step's own screen? Today the check is global (any element in src/ with that data-tour), documented in known-limits.
+912. 3.35: on a phone the tour's bottom sheet covers the dock bar until the tour is closed (documented). Should the sheet sit above the dock instead?
+913. 3.35: should a reload, a closed tab or a typed address count as leaving a screen (save the "seen" state on pagehide/sendBeacon)? Today the tour shows once more in those cases.
+914. 3.35: the e2e specs need a way to turn tours off for test users (a seed flag or helper): with a fresh database a tour card (role="dialog") opens on the first visit to every screen, and about 30 specs use getByRole("dialog") or click near the bottom on phones.
+915. 3.35: rule 9 (fresh start for everyone) was added while the unit was being built; the merged tree meets it (no backfill; an existing account came out with tours_enabled true and tours_seen {}). Record only.
+916. 3.35: docs/guide/reps/your-settings.md now lists the steps in the order the cards appear for a rep (Files and Google Sheets before Your details), which moved the Help sweep's steps 3-6. Keep screen order, or the sweep's order with Tours inserted?
+917. 3.35: the Settings tour is at the 8-step limit, so Users and the connection pages share one admin step with the ring on the Users card only. Raise the limit for Settings, or move the admin steps to just after the first step to match the admin page's layout?
+918. 3.35: should Sales analytics get its own step (and anchor) for Conversion by source and call coaching, rather than the mention in step 1? It has room (4 of 8 steps).
 
 ## C. Real-world checks (staging or production)
 
