@@ -532,6 +532,33 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 900. 3.34: rule 6 says the empty panel shows "a link to /help and its search box"; built as a link to /help, where the search box is (a search box in the panel would need the whole guide index or a change to /help, which rule 9 forbids). Should the panel have its own search box?
 901. 3.34: on a sub-screen the panel lists all exact matches first (reps then admins), then the parent-screen pages, following rule 4's own example (/settings/api-keys: its page, then the reps Settings page, then the admins Settings pages). Grouping all reps pages before all admins pages would break that example. Keep?
 902. 3.34: the Help button cannot be pressed while a lead is open in the side panel (the side panel is modal, as for the bell). Should Help be reachable from inside the side panel?
+820. 3.10: a role typed in Edit details (or from an import or N8N) becomes the primary's role; a title makes it Other, with the title in the notes. Keep this, or turn the field into the four-role list?
+821. 3.10: should there be a distinct Gatekeeper outcome?
+822. 3.10: Export to JustCall and Sales Dialer campaigns send only the primary's number. Send every contact?
+823. 3.10: Download CSV keeps its columns, primary only. Add the other contacts?
+824. 3.10: every new email runs the shared address guard, so an address shared with another live lead that is do not call, paused, do not email or Email allowed No is refused. Keep this, or apply it only to non-primary contacts?
+825. 3.10: should saving a contact email that already unsubscribed be refused, as "Add email" refuses it?
+826. 3.10 merge: the read API (6.2) and webhooks carry only the primary contact's fields. Should they carry a `contacts` array?
+860. 6.5: the full export to a Sheet includes do-not-call leads' contact details, the same as 6.4's zip. Wanted for the Sheet too? (It sits in the admin's own Drive.)
+861. 6.5: the full export to a Sheet writes times in US Eastern ("… ET"), while the zip keeps 6.4's UTC. Confirm the two may differ this way.
+862. 6.5: live Sheet editors are added with no notification email; people find it under "Shared with me" and on Settings and Help. Should Google email them instead?
+863. 6.5: admins and social@ can both disconnect the live Sheet (this only forgets the token). Should it be social@ only, like the mailbox?
+864. 6.5: at merge, Send to Google Sheet and a full export to a Sheet now write audit rows (export.sheet_sent, export.full_sheet_requested, export.full_sheet_made) and connect/disconnect write settings rows; CSV downloads keep 6.3's rows. Confirm.
+865. 6.5: the branch was rebuilt on a newer staging so 6.4 was included (rule 1). Confirm that base change is acceptable.
+866. 6.5 merge: Sheet-imported leads are recorded as source csv, with the Sheet and tab name as the detail. Should a Sheet import be its own source?
+867. 6.5 merge: the export.sheet_sent audit rows don't include the Sheet link. Should they?
+868. 6.5 merge: a failed export.sheet_sent audit write is logged rather than failing the send (review fix). Is that the behaviour you want?
+870. 4.3b: Conversion by source counts leads now in Trash, as 4.3a counts moves; a merged-away duplicate counts as "added". Keep that, or leave Trash out?
+871. 4.3b: "Create lead from this call" and Review's "Add organization from this call" are built as hand_add with detail "from call". Should they be a source of their own?
+872. 4.3b: `api` is reserved: the 6.2 API is read-only, so nothing sets it, and the table hides API until something has it.
+873. 4.3b: a rep's Conversion by source counts the leads they are the rep of now, with no team comparison; "Leads added" counts by creation time; moves count for leads of any age. Are these the definitions wanted?
+874. 4.3b: file, campaign and workflow names in the source detail follow the Came-from rule (admins and the importer only); after an admin's correction the importer loses sight of the name. Right?
+875. 4.3b: the backfill identifies a campaign-import batch by its name ("Sales Dialer campaign “…”") because lead_dialer_campaigns has no batch id. Acceptable?
+876. 4.3b: admins can pick any source when correcting, API and Unknown included. Restrict those?
+877. 4.3b: should the 6.2 public API return a lead's source, and should 6.1 workflow rules be able to use the source as a condition? Neither is built.
+878. 4.3b: should 4.2's Overview show the pipeline by source, or carry a source filter into its links? Not built.
+879. 4.3b merge: a 6.1 rule condition on source is out of scope; do you want one?
+880. 4.3b merge: 0067's leads_source_check CHECK now runs before the backfill UPDATEs (drizzle-kit's order); the backfills only write allowed values and both migrate runs passed. Acceptable?
 
 ## C. Real-world checks (staging or production)
 
