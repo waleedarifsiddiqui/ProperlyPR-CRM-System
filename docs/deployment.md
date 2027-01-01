@@ -33,6 +33,8 @@ Instantly (unit 2.7, see "Instantly webhook"): `INSTANTLY_API_KEY` (an Instantly
 
 Claude API (unit 3.7b, see "AI email draft from the call (unit 3.7b)"): `ANTHROPIC_API_KEY` (an Anthropic API key; set by the user on Railway, per environment; without it no draft is made and Email requested's first email starts from its template, saying AI drafting isn't set up). `ANTHROPIC_API_BASE_URL` is for the end-to-end tests only and is ignored by a production build; never set it on Railway. `ANTHROPIC_BASE_URL` is ignored: the CRM always talks to `https://api.anthropic.com`.
 
+Files on leads (unit 3.6, see "Files on leads (unit 3.6)"): `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` and, if the provider needs one, `S3_REGION` (default `auto`). Without all four the CRM keeps files on the container's disk under `.data/files/`, which a redeploy wipes, and Settings says "Files are stored on this machine under .data/files (development only)".
+
 Optional: `LIVE_TRANSPORT=inprocess` turns off live updates across instances (see "Live updates across instances"); leave it unset.
 
 `AUTH_URL` must be the public URL of that environment (production and staging differ). Without it, Auth.js builds its OAuth callback from the host Railway's proxy presents to the container (`localhost:8080`) and Google sign-in bounces to a dead address. When the custom domain goes live, change production's `AUTH_URL` to `https://crm.properlypr.com`.
@@ -664,6 +666,37 @@ Every meeting booked from the CRM now goes on **one Google Calendar, Hunza's**, 
 6. On a phone: Settings (admin), the booking panel, the record's meetings, Today and Meetings fit with no sideways scrolling.
 
 **What the lines mean.** "The company meetings calendar isn't connected…": step 3 wasn't done, or an admin disconnected it. "Google no longer lets the CRM use the company meetings calendar…": the permission was removed at Google or a scope unticked; an admin connects again. "That account can't hold the company calendar…": a non-properlypr.com account was chosen on Google's page. "No longer synced": a meeting booked before this release on a rep's own calendar (or on a company account since replaced); the CRM doesn't change or read its event.
+
+### Files on leads (unit 3.6)
+
+Files on a lead (PDF, Office documents, images, text and CSV, up to 25 MB) live in a **private Railway Storage Bucket** in the CRM's Railway project (done rules files.md 1; decisions.md "Files storage"). The orchestrator can't set Railway variables from here: **the user does steps 1 and 2**, per environment (staging first, then production). Until then the code runs and keeps files on the container's local disk (lost on every deploy), and Settings says so.
+
+**1. Create the bucket.** In the Railway dashboard, open the CRM's project and the environment (staging first), and add a **Bucket** (Railway Storage Bucket) to the project canvas. Name it e.g. `crm-files`. Railway buckets are private; leave it that way. Each environment gets its own bucket and credentials; repeat for production.
+
+**2. Give `crm-app` the five variables.** The bucket's **Credentials** tab shows its endpoint, bucket name, region, access key id and secret access key, and Railway exposes them as variables on the bucket (`ENDPOINT`, `BUCKET`, `REGION`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, per Railway's storage-buckets docs at the time of writing; use the names the dashboard shows if they differ). On the `crm-app` service → **Variables**, add references to them (never paste the values into the repo):
+
+| Variable on `crm-app` | Value (a reference to the bucket's variable, where the bucket is named `crm-files`) |
+| --- | --- |
+| `S3_ENDPOINT` | `${{crm-files.ENDPOINT}}` (an `https://…` URL) |
+| `S3_BUCKET` | `${{crm-files.BUCKET}}` |
+| `S3_ACCESS_KEY_ID` | `${{crm-files.ACCESS_KEY_ID}}` |
+| `S3_SECRET_ACCESS_KEY` | `${{crm-files.SECRET_ACCESS_KEY}}` |
+| `S3_REGION` | `${{crm-files.REGION}}` (or leave unset for `auto`) |
+
+Railway redeploys the service. Settings → **Files** should now say "Files are stored in the Railway bucket." If it warns that some storage variables are missing, one of the four is empty. The CRM addresses the bucket path-style (`<endpoint>/<bucket>/<key>`); Railway's docs say newer buckets use virtual-hosted URLs, so check step 4.1 works before production (open question 352 if it doesn't).
+
+**3. Migration.** `drizzle/0050_lead_files.sql` adds `lead_files` and the two timeline kinds; it runs with the deploy like every migration. Nothing else to do.
+
+**4. What to check (staging, then production):**
+
+1. As a rep, on one of your leads (record and slide-over): **Add files** with a PDF, a photo and a .docx together; each shows progress and then appears with its size, your name and the time. The timeline says "<you> added proposal.pdf".
+2. Rename a program or a zip to `.pdf` and add it, and add a file over 25 MB: both are refused with "Only PDF, Office documents, images, text and CSV files, up to 25 MB…" and the reason.
+3. **Download** the PDF: it saves as proposal.pdf. **View** the photo: it opens in a new tab. The address in that tab stops working after 10 minutes, and for anyone else.
+4. A second rep who can't see the lead sees no files anywhere; an admin sees them. **Remove** your own file (confirm): it leaves the list at once and the timeline says "<you> removed …"; another rep's file has no Remove for you, and does for an admin. A second open tab updates by itself.
+5. In the Railway bucket's file browser the objects are named `leads/<lead id>/<file id>`, with no file names. The purge job ("Delete removed files after 30 days", Settings → Scheduled jobs) runs each night; a removed file's object goes 30 days after removal.
+6. On a phone: the Files section fits with no sideways scrolling; long names wrap.
+
+**What the lines mean.** "This download link has expired or isn't valid…": the link is older than 10 minutes or was made for someone else; choose Download again. "This file's content is missing from storage. Tell an admin.": the row exists but the bucket has no object (wrong bucket variables, or files uploaded while the CRM was on local disk before step 2; those are gone after a redeploy).
 
 ## Known limits
 

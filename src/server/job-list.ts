@@ -3,6 +3,7 @@ import { nextEasternMidnight } from "@/lib/time";
 import { AI_DRAFT_INTERVAL_MS, AI_DRAFT_JOB, AI_DRAFT_LEASE_MS } from "./ai-draft";
 import { runAllAiDrafts } from "./ai-draft-follow-up";
 import { every, type JobDefinition } from "./jobs";
+import { runFilePurgeJob } from "./lead-files";
 import { MAILBOX_POLL_JOB, pollSharedMailbox } from "./mailbox-poll";
 import { MEETINGS_SYNC_INTERVAL_MS, MEETINGS_SYNC_JOB, syncMeetings } from "./meetings-sync";
 import { runLeadOverdueJob, runNotificationCleanupJob, runOverdueDigestJob, runStepDueJob } from "./notification-jobs";
@@ -22,6 +23,8 @@ export const LEAD_OVERDUE_JOB = "notifications.lead_overdue";
 export const STEP_DUE_JOB = "notifications.step_due";
 export const OVERDUE_DIGEST_JOB = "notifications.overdue_digest";
 export const NOTIFICATION_CLEANUP_JOB = "notifications.cleanup";
+/** Unit 3.6 (done rule files.md 4): removed files' objects are deleted 30 days after removal, once a day. */
+export const FILE_PURGE_JOB = "files.purge";
 /** A step's notification arrives at most this long after its due time (plus the timer's 10 s tick). */
 export const STEP_DUE_INTERVAL_MS = 30_000;
 /** The digest job looks every minute whether the day's digest is due. */
@@ -97,6 +100,16 @@ export const SCHEDULED_JOBS: readonly JobDefinition[] = [
     next: nextEasternMidnight,
     leaseMs: 10 * 60_000,
     run: async ({ db, now }) => runNotificationCleanupJob({ db, now }),
+  },
+  // Unit 3.6 (done rule files.md 4; src/server/lead-files.ts).
+  {
+    name: FILE_PURGE_JOB,
+    label: "Delete removed files after 30 days",
+    description:
+      "At midnight US Eastern, deletes from storage the files that were removed from a lead more than 30 days ago. One that can't be deleted is tried again the next night.",
+    next: nextEasternMidnight,
+    leaseMs: 30 * 60_000,
+    run: async ({ db, now }) => runFilePurgeJob({ db, now }),
   },
 ];
 

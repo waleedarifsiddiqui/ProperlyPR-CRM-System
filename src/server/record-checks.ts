@@ -68,24 +68,5 @@ export function sharedPhoneReview(
   return { reason: "duplicate_phone", details: base, label: "Phone shared with another organization" };
 }
 
-/** An organization already in the CRM that is the same by the import's rule. */
-export interface SameOrganization {
-  organizationId: string;
-  name: string;
-  reasons: ("ein" | "name_domain")[];
-}
-
-/**
- * The same EIN, or the same name and domain, as organizations already in the
- * CRM. The import treats that as the same organization and fills it in (user
- * decision 2026-12-19, option "a"); something added by hand is never merged:
- * it is a possible duplicate for a person to check on Review.
- */
-export function possibleDuplicateReview(matches: SameOrganization[]): ReviewPlan | null {
-  if (!matches.length) return null;
-  return {
-    reason: "possible_duplicate",
-    details: { matches: matches.slice(0, DUPLICATE_NAMES_SHOWN), matchCount: matches.length },
-    label: "Same EIN, or same name and domain, as an organization in the CRM",
-  };
-}
+// Unit 3.4a: the hand-add `possible_duplicate` plan (same EIN, or same name and domain) moved to
+// duplicate detection (src/server/duplicates.ts), which raises one item per pair of organizations.

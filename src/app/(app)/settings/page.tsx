@@ -21,6 +21,7 @@ import { getCompanyCalendar } from "@/server/calendar-connect";
 import { getCompanyPhone, getEmailSignature } from "@/server/company-settings";
 import { getMyDetails, listFollowUpTemplates } from "@/server/email-templates";
 import { getFollowUpTimes } from "@/server/follow-up";
+import { describeFileStorage } from "@/server/file-storage";
 import { getGoalsSettings } from "@/server/goals";
 import { getSharedMailbox } from "@/server/gmail-connect";
 import { listScheduledJobs } from "@/server/job-admin";
@@ -160,6 +161,9 @@ async function SettingsIndex() {
       {/* Unit 4.5a: goals per rep and for the team, with history, and the leaderboard's default (admins; full width). */}
       {goals ? <GoalsCard initial={goals} /> : null}
 
+      {/* Unit 3.6 (done rule files.md 7): where files on leads are kept. */}
+      <FilesStorageCard />
+
       {/* Unit 2.15: the shared mailbox every email goes from, for admins and hunza.k (Connect and
           Disconnect for hunza.k only); reps see nothing about Gmail here. */}
       {admin || mailbox.canConnect ? <SharedMailboxCard initial={mailbox} /> : null}
@@ -206,5 +210,19 @@ async function SettingsIndex() {
         </span>
       </Link>
     </div>
+  );
+}
+
+/** Unit 3.6 (done rule files.md 7): the Railway bucket, or this machine's disk without the S3 variables. */
+function FilesStorageCard() {
+  const storage = describeFileStorage();
+  return (
+    <section aria-labelledby="files-card" className="rounded-panel bg-sheet px-5 py-4" data-files-storage={storage.kind}>
+      <h2 id="files-card" className="text-lg font-bold">
+        Files
+      </h2>
+      <p className="mt-1 text-[0.9375rem] leading-relaxed">{storage.text}</p>
+      {storage.warning ? <p className="mt-1 text-[0.9375rem] leading-relaxed text-stop">{storage.warning}</p> : null}
+    </section>
   );
 }
