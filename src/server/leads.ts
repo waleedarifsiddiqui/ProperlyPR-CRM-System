@@ -1074,6 +1074,8 @@ export async function applyLeadChangeInTx(
     before: lead,
     outcome: options.outcome,
     actorUserId: system ? null : user.id,
+    // Unit 3.27: only an outcome logged as a status change completes or sets a default next step.
+    statusLogged: row.logsOutcome,
   });
   const followed = followUp ? { followUp } : {};
   const markedNow = !lead.doNotCall && doNotCall;
