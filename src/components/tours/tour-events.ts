@@ -29,3 +29,31 @@ export function announceToursOff() {
 export function announceTourSaved(settings: TourSettings) {
   window.dispatchEvent(new CustomEvent<TourSettings>(TOUR_SAVED_EVENT, { detail: settings }));
 }
+
+/**
+ * Unit 3.35e: the tours showing now, in the order they opened: a screen's (`TourHost`) and the windows' (the lead
+ * panel's `LeadPanelTour`, and `OverlayTour` for the email composer, the dialer dock and Merge duplicates). Only one
+ * shows: the window tour that opened last, or the screen's when no window tour is showing (a window opens over the
+ * screen, so its tour goes over the screen's even when the screen's started a moment later, as on a page loaded with
+ * a lead's panel open). The others hide where they are and come back, on the same step, when it closes. Each host
+ * raises its tour when it starts showing and drops it when it closes (seen, turned off, or its screen or window
+ * closed); the step card reads `isTopTour` on every frame.
+ */
+const layers: { key: string; window: boolean }[] = [];
+
+export function raiseTour(key: string, window: boolean) {
+  dropTour(key);
+  layers.push({ key, window });
+}
+
+export function dropTour(key: string) {
+  const at = layers.findIndex((layer) => layer.key === key);
+  if (at !== -1) layers.splice(at, 1);
+}
+
+/** Whether this tour is the one to show: no window tour opened after it (and, for a screen's, none at all). */
+export function isTopTour(key: string): boolean {
+  const windows = layers.filter((layer) => layer.window);
+  const shown = windows.length > 0 ? windows[windows.length - 1] : layers[layers.length - 1];
+  return shown === undefined || shown.key === key;
+}

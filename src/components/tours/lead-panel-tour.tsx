@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { markTourSeenAction, setToursEnabledAction } from "@/app/actions/tours";
 import { LEAD_PANEL_TOUR, type TourAnswer, type TourView } from "@/lib/tours";
-import { announceToursOff, TOURS_CHANGED_EVENT, TOURS_OFF_EVENT } from "./tour-events";
+import { announceToursOff, dropTour, raiseTour, TOURS_CHANGED_EVENT, TOURS_OFF_EVENT } from "./tour-events";
 import { findAnchor, PAGE_WAIT_MS, saved, TourStepCard } from "./tour-host";
 
 /**
@@ -31,6 +31,12 @@ import { findAnchor, PAGE_WAIT_MS, saved, TourStepCard } from "./tour-host";
  * A screen's tour still open when the panel opens stays hidden under the
  * panel and comes back where it was when the panel closes (TourHost); each
  * tour is marked seen once, under its own key.
+ *
+ * Unit 3.35e: one tour at a time (`raiseTour`, tour-events.ts). This is a
+ * window's tour, so it shows over a screen's; a window opened after it (the
+ * email composer or the dialer dock, from Call or Email in the panel) shows
+ * its own tour over this one, which hides on its step and comes back when
+ * that one closes.
  */
 
 let outlet: HTMLElement | null = null;
@@ -181,6 +187,15 @@ export function LeadPanelTour({ leadId }: { leadId: string | null }) {
     })();
     return () => controller.abort();
   }, [leadId, generation]);
+
+  // Unit 3.35e: one tour at a time; this one shows over a screen's, and under a window's tour opened after it.
+  const visible = open && active !== null;
+  // A layout effect, so it is in place before the card's first frame and its focus effect read `isTopTour`.
+  useLayoutEffect(() => {
+    if (!visible) return;
+    raiseTour(LEAD_PANEL_TOUR, true);
+    return () => dropTour(LEAD_PANEL_TOUR);
+  }, [visible]);
 
   const close = useCallback((how: "seen" | "off") => {
     if (!showing.current) return;
