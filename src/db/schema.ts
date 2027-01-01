@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import { SHARED_SENDER_EMAIL } from "../lib/shared-sender";
 import { LEAD_STATUSES, type LeadStatus } from "../lib/status-values";
+import type { GoalMetric, GoalScope } from "../lib/goal-values";
+import type { ContestResult } from "../lib/contest-values";
 import {
   bigint,
   boolean,
@@ -1488,7 +1490,7 @@ export const receivedEmails = pgTable(
     /** Gmail's `sizeEstimate` of the whole message, in bytes. */
     rawSize: integer("raw_size"),
     /**
-     * Unit 5.5a (migration 0055; done rule cadences.md 2): why the message is
+     * Unit 5.5a (migration 0057; done rule cadences.md 2): why the message is
      * an automated one (an auto-reply, a bounce, bulk mail, a machine sender:
      * `pauseExemptReason` in src/lib/mailbox.ts), read from its headers and
      * subject when it arrived; null for a person's reply. Such a message never
@@ -1671,7 +1673,7 @@ export const tasks = pgTable(
      */
     dueNotifiedAt: timestamp("due_notified_at", { withTimezone: true }),
     /**
-     * Unit 5.5a (migration 0055; done rule cadences.md 2): set while the step's
+     * Unit 5.5a (migration 0057; done rule cadences.md 2): set while the step's
      * track is paused because the lead replied by email (`lead_tracks.paused_at`
      * is the same instant). The step stays `open` and keeps its due time, but it
      * is not due: Today, the bell, the step-due job, the overdue digest and the
@@ -1733,7 +1735,7 @@ export const tasks = pgTable(
  *   counted from it: a day step is due on Day N + `shiftDays` (at its default
  *   time), an "after N minutes" step `shiftMinutes` later. `dayOne` stays
  *   the real Day 1. Steps that go by the meeting time are not moved.
- * - Unit 5.5a (migration 0055; done rule cadences.md 2): `status` `paused`:
+ * - Unit 5.5a (migration 0057; done rule cadences.md 2): `status` `paused`:
  *   the lead replied by email while the track had an open step. It is still
  *   the lead's running track (the "one per lead" index covers it, and the
  *   engine applies outcomes, stops and rep changes to it), but its open step
@@ -1959,6 +1961,8 @@ export const NOTIFICATION_KINDS = [
   "overdue_digest",
   // Unit 3.5 (docs/done/comments.md rule 3): "<author> mentioned you on <organization>"; `commentId` is the comment.
   "mention",
+  // Unit 4.5b (reporting.md 16): a teammate moved a lead to Meeting booked or Won.
+  "celebration",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -1975,6 +1979,8 @@ export interface NotificationDetails {
   count?: number;
   /** Unit 5.5a: an `email_reply` whose reply paused the lead's follow-up ("Jane Doe replied, follow-up paused"). */
   followUpPaused?: boolean;
+  /** Unit 4.5b, `celebration`: the status the lead was moved to ("meeting_booked" or a Won status, "won"). */
+  celebrated?: string;
 }
 
 /**
@@ -1986,7 +1992,9 @@ export interface NotificationDetails {
  *   their own only, admins included). Removing the user removes their rows.
  * - `kind`: `lead_assigned` (a lead was given to them by someone else, rule
  *   1(a)), `review_item` (a Review item was added on a lead of theirs, rule
- *   1(b)); `lead_overdue` is unit 3.2b's.
+ *   1(b)); `lead_overdue` is unit 3.2b's; `celebration` (unit 4.5b,
+ *   reporting.md 16) a teammate (`actorId`) moved the lead to Meeting booked
+ *   or Won.
  * - `leadId`: the lead it is about. `cascade`: leads are only ever moved to
  *   Trash in the app (soft delete), so a notification about a lead in Trash or
  *   now another rep's stays and says so (rule 2); the row only goes when the
@@ -2043,10 +2051,10 @@ export const notifications = pgTable(
       .on(table.userId, table.subjectUserId, table.forDay)
       .where(sql`${table.kind} = 'overdue_digest'`),
     // Unit 5.4 adds `email_reply`: an email from the lead arrived ("<name> replied"; `actorLabel` is the sender).
-    // Unit 3.2b adds `step_due` and `overdue_digest`.
+    // Unit 3.2b adds `step_due` and `overdue_digest`; unit 4.5b `celebration`.
     check(
       "notifications_kind_known",
-      sql`${table.kind} IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply', 'step_due', 'overdue_digest', 'mention')`,
+      sql`${table.kind} IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply', 'step_due', 'overdue_digest', 'mention', 'celebration')`,
     ),
     check(
       "notifications_digest_fields",
@@ -2364,6 +2372,176 @@ export const meetings = pgTable(
     check("meetings_calendar_known", sql`${table.calendar} IN ('company', 'rep')`),
   ],
 );
+
+/**
+ * Unit 4.5a (migration 0055; done rules docs/done/reporting.md 11–13): the
+ * quotas an admin sets on Settings → "Goals and quotas", per rep and for the
+ * team, with their history. A row is never edited or deleted by the app: a
+ * change inserts a new row with the date it applies from
+ * (`effectiveFrom`, an Eastern calendar date), so a past day, week or month
+ * reads with the goal that applied then (`goalAt` in src/lib/goals.ts,
+ * `goalFor` in src/server/goals.ts: the row with the latest `effectiveFrom`
+ * on or before the date, then the latest `createdAt`, so two changes on the
+ * same day leave the second one in force).
+ *
+ * - `scope` 'team' has no `userId`; 'rep' names the rep.
+ * - `metric`: one of `GOAL_METRICS` (src/lib/goal-values.ts).
+ * - `target`: a whole number (revenue in whole US dollars). Null: the goal
+ *   was removed from that date ("No goal").
+ * - `setById`: the admin who set it. Deleting the rep deletes their goals; a
+ *   merge of two accounts moves them like every other reference.
+ */
+export const goals = pgTable(
+  "goals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    scope: text("scope").$type<GoalScope>().notNull(),
+    userId: uuid("user_id").references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    metric: text("metric").$type<GoalMetric>().notNull(),
+    target: integer("target"),
+    effectiveFrom: date("effective_from", { mode: "string" }).notNull(),
+    setById: uuid("set_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("goals_lookup_idx").on(table.metric, table.scope, table.userId, table.effectiveFrom),
+    check("goals_scope_known", sql`${table.scope} IN ('team', 'rep')`),
+    check(
+      "goals_metric_known",
+      sql`${table.metric} IN ('calls_per_day', 'meetings_per_week', 'deals_won_per_month', 'revenue_per_month')`,
+    ),
+    check("goals_scope_user", sql`(${table.scope} = 'team') = (${table.userId} IS NULL)`),
+    check("goals_target_positive", sql`${table.target} IS NULL OR ${table.target} > 0`),
+  ],
+);
+
+/**
+ * Unit 4.5a (migration 0055; reporting.md 13, "admins pick the default"): the
+ * leaderboard's default metric, one row (id 'default'), set on Settings →
+ * "Goals and quotas". No row: calls per day. Kept apart from
+ * `company_settings`, whose `updatedAt` is the company phone's "last saved".
+ */
+export const goalSettings = pgTable(
+  "goal_settings",
+  {
+    id: text("id").primaryKey(),
+    leaderboardMetric: text("leaderboard_metric").$type<GoalMetric>().notNull().default("calls_per_day"),
+    /**
+     * Unit 4.5b (migration 0056; reporting.md 16, "admins can turn it off on
+     * Settings"): the team's celebration notifications. No row: on.
+     */
+    celebrationsEnabled: boolean("celebrations_enabled").notNull().default(true),
+    updatedById: uuid("updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    check("goal_settings_one", sql`${table.id} = 'default'`),
+    check(
+      "goal_settings_metric_known",
+      sql`${table.leaderboardMetric} IN ('calls_per_day', 'meetings_per_week', 'deals_won_per_month', 'revenue_per_month')`,
+    ),
+  ],
+);
+
+/**
+ * Unit 4.5b (migration 0056; reporting.md 15, "a reduced quota for a rep's
+ * first N weeks, set by the admin"): ramp goals. One row per rep and metric
+ * of a ramp an admin set on Settings → "Goals and quotas". While a date is
+ * in [`startsOn`, `endsOn`) the row's `target` is that rep's goal for the
+ * metric (`goalFor` in src/server/goals.ts), in place of the normal goal in
+ * `goals`; before and after, the normal goal applies. Kept apart from
+ * `goals` so the normal history stays what admins set and needs no special
+ * case after a ramp ends.
+ *
+ * - `weeks`: the length the admin chose ("week 2 of 6"); `endsOn` starts as
+ *   `startsOn` + 7 × `weeks` (exclusive) and is only ever moved earlier: an
+ *   admin ending the ramp, or a new ramp for the same rep and metric
+ *   replacing it, sets `endsOn` to that day (`endedAt`, `endedById`), so
+ *   the days before it still read with the ramp they had. A new ramp dated
+ *   in the past replaces the old one from its own start, so those past days
+ *   then read with the new ramp.
+ * - A row is never deleted by the app.
+ */
+export const goalRamps = pgTable(
+  "goal_ramps",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    metric: text("metric").$type<GoalMetric>().notNull(),
+    target: integer("target").notNull(),
+    startsOn: date("starts_on", { mode: "string" }).notNull(),
+    endsOn: date("ends_on", { mode: "string" }).notNull(),
+    weeks: integer("weeks").notNull(),
+    setById: uuid("set_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    endedById: uuid("ended_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("goal_ramps_lookup_idx").on(table.userId, table.metric, table.startsOn),
+    check(
+      "goal_ramps_metric_known",
+      sql`${table.metric} IN ('calls_per_day', 'meetings_per_week', 'deals_won_per_month', 'revenue_per_month')`,
+    ),
+    check("goal_ramps_target_positive", sql`${table.target} > 0`),
+    check("goal_ramps_weeks_range", sql`${table.weeks} BETWEEN 1 AND 26`),
+    check("goal_ramps_dates", sql`${table.endsOn} >= ${table.startsOn} AND ${table.endsOn} <= ${table.startsOn} + 7 * ${table.weeks}`),
+  ],
+);
+
+/**
+ * Unit 4.5b (migration 0056; reporting.md 14): contests. An admin creates one
+ * on Settings → "Contests" (name, one of the four goal metrics, start and end
+ * Eastern dates, inclusive, at most 92 days, and its participants in
+ * `contest_participants`). It can be edited until it starts, and cancelled
+ * (kept, `cancelledAt`) before it ends. After the end date the first read
+ * (US Eastern) freezes the final standings in `result` with `endedAt`, once
+ * (a conditional update), so the history reads the same for ever; no job.
+ */
+export const contests = pgTable(
+  "contests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    metric: text("metric").$type<GoalMetric>().notNull(),
+    startsOn: date("starts_on", { mode: "string" }).notNull(),
+    endsOn: date("ends_on", { mode: "string" }).notNull(),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    updatedById: uuid("updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    cancelledById: uuid("cancelled_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    result: jsonb("result").$type<ContestResult>(),
+    ...timestamps,
+  },
+  (table) => [
+    index("contests_ends_on_idx").on(table.endsOn),
+    check(
+      "contests_metric_known",
+      sql`${table.metric} IN ('calls_per_day', 'meetings_per_week', 'deals_won_per_month', 'revenue_per_month')`,
+    ),
+    check("contests_dates", sql`${table.endsOn} >= ${table.startsOn} AND ${table.endsOn} - ${table.startsOn} <= 91`),
+    check("contests_name_length", sql`char_length(${table.name}) BETWEEN 1 AND 80`),
+  ],
+);
+
+/** Unit 4.5b: who is in a contest (approved reps when it was saved). */
+export const contestParticipants = pgTable(
+  "contest_participants",
+  {
+    contestId: uuid("contest_id")
+      .notNull()
+      .references((): AnyPgColumn => contests.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+  },
+  (table) => [primaryKey({ columns: [table.contestId, table.userId] }), index("contest_participants_user_idx").on(table.userId)],
+);
+
+export type Goal = typeof goals.$inferSelect;
 
 // --- Comments with @mentions (unit 3.5; docs/architecture.md, "Comments and mentions (unit 3.5)") ---
 

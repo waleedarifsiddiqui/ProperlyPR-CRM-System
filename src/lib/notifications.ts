@@ -1,3 +1,4 @@
+import { WON_STATUSES } from "./deal";
 import type { ReviewReason } from "./import-types";
 import { replyNotificationTitle } from "./mailbox";
 import { replyPausedTitle } from "./track-pause";
@@ -28,9 +29,48 @@ import { formatShortDate } from "./time";
  *   person in a comment on a lead. It opens the organization record scrolled
  *   to the comment (`href`), while the person may see the lead (normally, or
  *   through that mention: rule 4).
+ * - `celebration` (unit 4.5b, done rule reporting.md 16): a teammate moved a
+ *   lead to Meeting booked or Won; every other active user gets one ("Sara
+ *   booked a meeting with Bayside PT", "Sara won Bayside PT"), opening the
+ *   lead when they may see it.
  */
 
-export type LeadNotificationKind = "lead_assigned" | "review_item" | "email_reply" | "lead_overdue" | "step_due" | "overdue_digest" | "mention";
+export type LeadNotificationKind =
+  | "lead_assigned"
+  | "review_item"
+  | "email_reply"
+  | "lead_overdue"
+  | "step_due"
+  | "overdue_digest"
+  | "mention"
+  | "celebration";
+
+/**
+ * Unit 4.5b (reporting.md 16): the statuses whose move, by a person, tells
+ * the whole team: Meeting booked, and the Won statuses (`WON_STATUSES`,
+ * src/lib/deal.ts; the status `won` since unit 4.1b), each worded in
+ * `celebrationTitle`.
+ */
+export const CELEBRATED_STATUSES: readonly string[] = ["meeting_booked", ...WON_STATUSES];
+
+/** Whether a person's move from `from` to `to` is celebrated (a new status, one of `CELEBRATED_STATUSES`). */
+export function isCelebratedMove(from: string | null, to: string | null): boolean {
+  return Boolean(to) && from !== to && CELEBRATED_STATUSES.includes(to as string);
+}
+
+/** "Sara booked a meeting with Bayside Physical Therapy", or "Sara won Bayside Physical Therapy". */
+export function celebrationTitle(repName: string | null, organization: string | null, celebrated: string | null | undefined): string {
+  const who = repName?.trim() || "A teammate";
+  const what = organization?.trim() || "a lead";
+  if (celebrated === "meeting_booked" || !celebrated) return `${who} booked a meeting with ${what}`;
+  if (isWonStatus(celebrated)) return `${who} won ${what}`;
+  return `${who} moved ${what} forward`;
+}
+
+/** Whether a stored status string is one of the Won statuses. */
+function isWonStatus(status: string): boolean {
+  return (WON_STATUSES as ReadonlySet<string>).has(status);
+}
 
 /** Unit 3.2b: an admin's digest line about one rep (rule 9(b)). */
 export interface DigestNotice {
@@ -48,7 +88,7 @@ export interface DigestNotice {
  * Why a notification doesn't open its lead (rule 2: it still shows, and says
  * so): the lead (or its organization) is in Trash, or it is now another rep's.
  */
-export type NotificationBlock = "trash" | "another_rep" | "comment_removed";
+export type NotificationBlock = "trash" | "another_rep" | "comment_removed" | "teammate";
 
 /** One notification, as the bell shows it. */
 export interface LeadNotification {
@@ -83,6 +123,8 @@ export interface LeadNotification {
   followUpPaused?: boolean;
   /** Unit 3.5, `mention`: the record scrolled to the comment (`commentHref`); null when it can't be opened. */
   href?: string | null;
+  /** Unit 4.5b, `celebration`: the status the lead was moved to ("meeting_booked" or "won"). */
+  celebrated?: string | null;
 }
 
 /** The person's notifications for the bell. */
@@ -130,7 +172,7 @@ export function todayForRepHref(repId: string, you: boolean): string {
 }
 
 type TitleFields = Pick<LeadNotification, "kind" | "reviewReason"> &
-  Partial<Pick<LeadNotification, "actorName" | "stepName" | "digest" | "leadName" | "followUpPaused">>;
+  Partial<Pick<LeadNotification, "actorName" | "stepName" | "digest" | "leadName" | "followUpPaused" | "celebrated">>;
 
 /**
  * What happened, in a few words: "Lead assigned to you", "Review item: Email
@@ -141,6 +183,8 @@ export function notificationTitle(n: TitleFields): string {
   if (n.kind === "lead_assigned") return "Lead assigned to you";
   // Unit 3.5 (comments.md rule 3): "<author> mentioned you on <organization>".
   if (n.kind === "mention") return `${n.actorName ?? "Someone"} mentioned you on ${n.leadName ?? "a lead"}`;
+  // Unit 4.5b (reporting.md 16): names the rep and the organization.
+  if (n.kind === "celebration") return celebrationTitle(n.actorName ?? null, n.leadName ?? null, n.celebrated);
   // Unit 5.4 (email-replies.md rule 4): the sender's name (or address).
   // Unit 5.5a (cadences.md 2): "Jane Doe replied, follow-up paused" when the reply paused the follow-up.
   if (n.kind === "email_reply") return n.followUpPaused ? replyPausedTitle(n.actorName ?? null) : replyNotificationTitle(n.actorName ?? null);
@@ -173,6 +217,8 @@ export function notificationByline(
   if (n.kind === "step_due") return when;
   // Unit 3.5: the title names the author already.
   if (n.kind === "mention") return `Comment · ${when}`;
+  // Unit 4.5b: the rep is named in the title already.
+  if (n.kind === "celebration") return `Team celebration · ${when}`;
   return n.actorName ? `By ${n.actorName} · ${when}` : when;
 }
 
@@ -181,10 +227,15 @@ export function notificationByline(
  * 555-0100"), or (unit 3.2b) where a digest line opens ("Ali's tasks on Today").
  */
 export function notificationSubject(
-  n: Pick<LeadNotification, "leadName" | "call"> & { digest?: DigestNotice | null; kind?: LeadNotificationKind },
+  n: Pick<LeadNotification, "leadName" | "call"> & { digest?: DigestNotice | null; kind?: LeadNotificationKind; celebrated?: string | null },
 ): string {
   // Unit 3.5: the title names the organization already; this says where it opens.
   if (n.kind === "mention") return "The comment on the lead's timeline";
+  // Unit 4.5b: the organization is in the title already; the second line says what happened.
+  if (n.kind === "celebration") {
+    if (!n.celebrated || n.celebrated === "meeting_booked") return "Meeting booked";
+    return isWonStatus(n.celebrated) ? "Deal won" : "Team win";
+  }
   if (n.digest) return n.digest.you ? "Your tasks on Today" : `${n.digest.repName}'s tasks on Today`;
   return n.leadName ?? n.call?.label ?? "";
 }
@@ -207,5 +258,6 @@ export function reviewItemHref(reason: ReviewReason, itemId: string): string {
 /** Rule 2: what a notification that can't open its lead says instead. */
 export function notificationBlockedText(blocked: NotificationBlock): string {
   if (blocked === "comment_removed") return "The comment was removed, so this lead can't be opened.";
+  if (blocked === "teammate") return "This is a teammate's lead, so you can't open it.";
   return blocked === "trash" ? "This lead is in Trash, so it can't be opened." : "This lead is now another rep's, so it can't be opened.";
 }
