@@ -5,7 +5,7 @@ import { audit, forecast, settings } from "./planning";
 import { doNotCall, review, trash } from "./records";
 import { apiKeys, callsAndEmails, instantly, justcall, n8n, outreachRemovals, users, webhooks } from "./settings-pages";
 import { addOrganization, importOrganizations } from "./sub-screens";
-import { interested, leadRecord, organizations, overview, today } from "./work";
+import { interested, leadPanel, leadRecord, organizations, overview, today } from "./work";
 
 /**
  * Every screen's first-run tour (unit 3.35, first-run-tours.md rule 8). The
@@ -44,4 +44,6 @@ export const TOURS: TourCatalog = {
   // Unit 3.35d (rule 12): Import and Add organization.
   "organizations/import": importOrganizations,
   "organizations/new": addOrganization,
+  // Unit 3.35c (rule 11): the lead panel.
+  "lead-panel": leadPanel,
 };

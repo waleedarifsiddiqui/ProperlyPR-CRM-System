@@ -14,6 +14,18 @@ export const TOURS_CHANGED_EVENT = "crm:tours-changed";
  */
 export const TOUR_SAVED_EVENT = "crm:tour-saved";
 
+/**
+ * Unit 3.35c: fired on `window` when "Turn off tours" is pressed on a step,
+ * by whichever host showed it (the screen's `TourHost` or the lead panel's
+ * `LeadPanelTour`), so the other host closes a tour it has open (hidden
+ * under the panel) without marking it seen, and starts no more.
+ */
+export const TOURS_OFF_EVENT = "crm:tours-off";
+
+export function announceToursOff() {
+  window.dispatchEvent(new Event(TOURS_OFF_EVENT));
+}
+
 export function announceTourSaved(settings: TourSettings) {
   window.dispatchEvent(new CustomEvent<TourSettings>(TOUR_SAVED_EVENT, { detail: settings }));
 }

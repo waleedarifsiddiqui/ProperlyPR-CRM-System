@@ -16,7 +16,9 @@ import { loadGuide } from "./guide";
  * it too.
  *
  * The anchors are read from the source: every `data-tour="<name>"` in
- * `src/`. The source folder is only read while building or in development;
+ * `src/`; the lead panel's tour (unit 3.35c) looks only inside the panel, so
+ * its anchors must be in the panel's own file (`LEAD_PANEL_FILE`).
+ * The source folder is only read while building or in development;
  * a production server may not have it, and by then the build has passed.
  * Cached for the life of the server (`max`), like the guide.
  */
@@ -24,20 +26,24 @@ import { loadGuide } from "./guide";
 const SRC_DIR = path.join(process.cwd(), "src");
 const APP_DIR = path.join(SRC_DIR, "app", "(app)");
 const SETTINGS_DIR = path.join(APP_DIR, "settings");
+/** Unit 3.35c: the lead panel. Its tour looks only inside the panel, so its anchors are checked against this file. */
+const LEAD_PANEL_FILE = path.join(SRC_DIR, "components", "leads", "lead-slide-over.tsx");
 const ANCHOR_ATTRIBUTE = /data-tour="([^"]*)"/g;
 
 export async function checkToursAtBuild(): Promise<number> {
   "use cache";
   cacheLife("max");
   const readSource = process.env.NEXT_PHASE === "phase-production-build" || process.env.NODE_ENV === "development";
-  const [anchors, settingsSubPages, subScreenPages, guide] = await Promise.all([
+  const [anchors, panelAnchors, settingsSubPages, subScreenPages, guide] = await Promise.all([
     readSource ? findAnchors(SRC_DIR) : Promise.resolve(null),
+    readSource ? anchorsIn(LEAD_PANEL_FILE) : Promise.resolve(null),
     readSource ? findSettingsSubPages() : Promise.resolve(null),
     readSource ? findSubScreenPages() : Promise.resolve(null),
     loadGuide(),
   ]);
   const problems = checkTourCatalog(TOURS, {
     anchors,
+    panelAnchors,
     settingsSubPages,
     subScreenPages,
     helpPages: new Map(guide.map((p) => [p.href, p.section])),
@@ -58,6 +64,11 @@ async function findAnchors(dir: string, found = new Set<string>()): Promise<Set<
     }
   }
   return found;
+}
+
+async function anchorsIn(file: string): Promise<Set<string>> {
+  const text = await readFile(file, "utf8");
+  return new Set(Array.from(text.matchAll(ANCHOR_ATTRIBUTE), (match) => match[1]));
 }
 
 async function findSettingsSubPages(): Promise<string[]> {
