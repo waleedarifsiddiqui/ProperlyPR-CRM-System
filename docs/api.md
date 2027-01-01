@@ -70,7 +70,7 @@ Each key may make **600 requests a minute**: a token bucket of 600 that refills 
 
 Requests without a valid key (none, unknown or revoked) are limited per caller address (30 a minute); beyond that they get `429` and aren't logged. The address is the one the hosting proxy reports (`x-real-ip`, else the first `x-forwarded-for`), as for the N8N endpoint.
 
-Every request is logged (key, method, path with query string, status, milliseconds) and kept 30 days. The key's card on Settings shows its latest 20.
+Every request is logged (key, method, path with query string, status, milliseconds) and kept 30 days. Never put the key in the URL; if one is there by mistake (`ppr_…`, or a parameter named like key, token or secret) it is logged as "[redacted]". The key's card on Settings shows its latest 20.
 
 ## Webhooks
 
@@ -84,7 +84,7 @@ An admin adds a webhook on **Settings → Webhooks**: the URL (https, or http), 
 | `lead.status_changed` | A lead's status changes: a person, a JustCall disposition, Instantly, or the follow-up system moving it on | The lead, plus `previous_status` and `logs_outcome` (true when the change logged a call outcome) |
 | `lead.rep_assigned` | A lead is given to a rep (by a person, the assignment rules, or a call claiming it); not sent when it is unassigned | The lead, plus `previous_assigned_rep_id` |
 | `call.logged` | A call's "call completed" event arrives from JustCall (once per call) | The call |
-| `email.reply_received` | An email from a lead is put on the lead (by the inbox check, or attached from Review) | The email |
+| `email.reply_received` | An email from a lead is put on the lead (by the inbox check, or attached from Review), automatic answers (out-of-office and the like) included | The email |
 
 A lead created with a status and rep sends only `lead.created`, not a status or rep event for the same moment. `data` is the record exactly as the API returns it at the moment of the event.
 

@@ -18,6 +18,7 @@ screens: /settings
 2. Below them, in order:
    - **Sending email** and **Company meetings calendar**: see [Connect the shared mailbox and the company calendar](mailbox-and-calendar.md).
    - **Scheduled jobs** and **Daily digest**: see [The daily digest and the scheduled jobs](digest-and-jobs.md).
+   - **Full export**: every table as CSV files in one zip. See [Download everything in the CRM (full export)](full-export.md).
    - **Follow-up times** and **Follow-up email templates**: see [Change the follow-up times and email templates](follow-up-settings.md).
    - **Company phone** and **Email signature**: see [Set the email signature and company phone](signature-and-phone.md).
    - **Your details**: your own phone number.

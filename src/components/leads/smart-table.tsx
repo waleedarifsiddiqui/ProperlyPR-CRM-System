@@ -294,7 +294,9 @@ export function SmartTable({
       {instantlyResult ? <InstantlyAddPanel result={instantlyResult} onClose={() => setInstantlyResult(null)} /> : null}
       {dialerResult ? <DialerAddPanel result={dialerResult} onClose={() => setDialerResult(null)} /> : null}
 
-      <div className={`mt-3 transition-opacity ${isPending ? "opacity-60" : ""}`} aria-busy={isPending}>
+      {/* Unit 3.32: from md the table scrolls sideways inside this box, with the Organization column pinned, whenever it
+          is wider than the box (the Interested table below 1280 px, or a very long word), so the page itself never does. */}
+      <div className={`mt-3 transition-opacity md:overflow-x-auto ${isPending ? "opacity-60" : ""}`} aria-busy={isPending}>
         {rows.length === 0 ? (
           <EmptyState onClear={() => go({ ...query, ...NO_FILTERS, page: 1 })} />
         ) : (
@@ -325,7 +327,7 @@ export function SmartTable({
                   </th>
                   {workColumns ? (
                     <>
-                      <SortHeader sortKey="organization" query={query} onSort={sortBy} />
+                      <SortHeader sortKey="organization" query={query} onSort={sortBy} className={PINNED_HEADER} />
                       <SortHeader sortKey="status" query={query} onSort={sortBy} />
                       <SortHeader sortKey="rep" query={query} onSort={sortBy} />
                       <SortHeader sortKey="state" query={query} onSort={sortBy} />
@@ -343,6 +345,7 @@ export function SmartTable({
                           sortKey={col.key}
                           query={query}
                           onSort={sortBy}
+                          className={col.key === "organization" ? PINNED_HEADER : ""}
                         />
                       ))}
                       <th scope="col" className="border-b border-ruling px-2 py-2 font-normal max-xl:hidden">
@@ -424,6 +427,9 @@ export function SmartTable({
   );
 }
 
+/** Unit 3.32: the Organization header stays in view when the table scrolls inside its box (the rows' cell does too). */
+const PINNED_HEADER = "md:sticky md:left-0 md:z-1 md:bg-pad";
+
 function SortHeader({
   sortKey,
   query,
@@ -504,13 +510,14 @@ function LeadRow({
           className="size-4 accent-carbon"
         />
       </td>
-      <td className={`${cell} max-md:col-span-2`}>
+      <td className={`${cell} max-md:col-span-2 md:sticky md:left-0 md:z-1 md:bg-inherit`}>
         <div className="flex items-start justify-between gap-2 md:max-xl:flex-col md:max-xl:gap-1">
           <div className="min-w-0">
+            {/* Unit 3.32: wrap-anywhere (not break-words), so a name with no spaces can't widen the card or the row. */}
             <button
               type="button"
               onClick={() => openLead(lead.id)}
-              className="text-left font-semibold break-words underline-offset-2 hover:underline"
+              className="text-left font-semibold wrap-anywhere underline-offset-2 hover:underline"
             >
               {lead.organizationName}
             </button>
@@ -541,9 +548,12 @@ function LeadRow({
         {/* Run 4, R10: the row opens the lead in the slide-over only; no "Full record" link. */}
       </td>
       <td className={`${cell} whitespace-nowrap`} data-cell="status">
-        <StatusTag status={lead.status} />
+        {/* Unit 3.32: on a phone's card the tag truncates rather than run under a long rep name beside it. */}
+        <StatusTag status={lead.status} className="max-md:max-w-full" />
       </td>
-      <td className={`${cell} max-md:text-right max-md:text-sm max-md:text-copy`}>
+      {/* Unit 3.32: a display name with no spaces wraps instead of widening the row; on a phone's card it wraps within
+          8rem, so the Status beside it keeps its room. */}
+      <td className={`${cell} wrap-anywhere max-md:max-w-32 max-md:text-right max-md:text-sm max-md:text-copy md:min-w-24`}>
         {lead.assignedRepName ?? <span className="text-copy">Unassigned</span>}
       </td>
       {/* Run 2 (lead-states.md 2 and 4): the derived state where the imported work tab was. */}
@@ -557,12 +567,14 @@ function LeadRow({
             <span className="text-copy md:hidden">Next step: </span>
             <ObligationLine lead={lead} className="md:line-clamp-3" />
           </td>
-          <td className={`${cell} max-md:text-sm md:whitespace-nowrap`} data-cell="due">
+          {/* Unit 3.32: from md the time and how late it is sit on two lines, each unbroken, so the column stays narrow. */}
+          <td className={`${cell} max-md:text-sm`} data-cell="due">
             <span className="text-copy md:hidden">Due </span>
-            <ObligationDue obligation={obligation} />
+            <ObligationDue obligation={obligation} className="md:*:block md:*:whitespace-nowrap" />
           </td>
-          {/* The Eastern time stays on one line; the lead's line under it may wrap, so the column stays narrow (unit 3.15). */}
-          <td className={`${cell} max-md:text-right max-md:text-sm md:min-w-36`} data-cell="agreed">
+          {/* The lead's line under the Eastern time may wrap, so the column stays narrow (unit 3.15); unit 3.32: below 2xl
+              the Eastern time may wrap too (date, then time), so the table fits its box at 1280-1535 px. */}
+          <td className={`${cell} max-md:text-right max-md:text-sm md:min-w-28 2xl:min-w-36`} data-cell="agreed">
             {lead.agreedTime ? (
               <TwoZoneTime
                 instant={lead.agreedTime}
@@ -581,7 +593,9 @@ function LeadRow({
         <>
           {/* Run 2 (R02): the obligation's due time in Eastern, with how late it is (unit 3.15: Eastern only). */}
           <td className={`${cell} max-md:text-sm md:min-w-28`} data-cell="next">
-            <ObligationDue obligation={obligation} className="md:whitespace-nowrap" />
+            {/* Unit 3.32: below 2xl the time and how late it is sit on two lines (each unbroken), so the table fits its box
+                from 768 px; from 2xl one line as before. */}
+            <ObligationDue obligation={obligation} className="md:*:whitespace-nowrap md:max-2xl:*:block 2xl:whitespace-nowrap" />
             {/* Unit 3.15 (lead-time.md 4): an agreed time (callback, meeting) shows the lead's own time under the Eastern one. */}
             {obligation.dueAt && (obligation.kind === "callback" || obligation.kind === "meeting") ? (
               <span className="block text-sm text-copy" data-zone-time="lead">

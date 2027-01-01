@@ -17,6 +17,7 @@ import type { FollowUpNextStepView, FollowUpStepView, FollowUpTrackSummary, Foll
 import type { FollowUpTemplateKey } from "@/lib/email-templates";
 import { loadAiDraftForStep } from "./ai-draft-follow-up";
 import type { CurrentUser } from "./auth";
+import { canEditLead } from "./lead-access";
 import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
 import { loadFollowUpTimes } from "./follow-up";
@@ -47,16 +48,20 @@ export async function loadLeadFollowUp(reader: Reader, viewer: Pick<CurrentUser,
     .from(leadTracks)
     .leftJoin(starters, eq(leadTracks.startedById, starters.id))
     .where(eq(leadTracks.leadId, leadId))
-    .orderBy(sql`(${leadTracks.status} = 'active') desc`, desc(leadTracks.createdAt))
+    // The running track first: active or (unit 5.5a) paused after a reply.
+    .orderBy(sql`(${leadTracks.status} in ('active', 'paused')) desc`, desc(leadTracks.createdAt))
     .limit(1);
   if (!row) return { state: "none", nextStep: await loadNextStep(reader, viewer, leadId) };
   const track = row.track;
   const variant = track.variant as TrackVariant;
-  // Unit 3.7c: the Meeting booked track goes by the meeting time, the lead's agreed time.
-  const meetingAt =
-    track.kind === "meeting"
-      ? ((await reader.select({ agreedTime: leads.agreedTime }).from(leads).where(eq(leads.id, leadId)).limit(1))[0]?.agreedTime ?? null)
-      : null;
+  // Unit 3.7c: the Meeting booked track goes by the meeting time, the lead's agreed time. Unit 5.5a: the
+  // lead's rep, for who may Resume or End a paused track.
+  const [leadRow] = await reader
+    .select({ agreedTime: leads.agreedTime, assignedRepId: leads.assignedRepId })
+    .from(leads)
+    .where(eq(leads.id, leadId))
+    .limit(1);
+  const meetingAt = track.kind === "meeting" ? (leadRow?.agreedTime ?? null) : null;
   const summary: FollowUpTrackSummary = {
     id: track.id,
     kind: track.kind,
@@ -68,7 +73,7 @@ export async function loadLeadFollowUp(reader: Reader, viewer: Pick<CurrentUser,
     meetingAt: meetingAt?.toISOString() ?? null,
   };
 
-  if (track.status !== "active") {
+  if (track.status !== "active" && track.status !== "paused") {
     return {
       state: "ended",
       track: summary,
@@ -138,6 +143,15 @@ export async function loadLeadFollowUp(reader: Reader, viewer: Pick<CurrentUser,
   return {
     state: "active",
     track: summary,
+    // Unit 5.5a (cadences.md 2): paused after a reply, and whether this person may Resume or End it.
+    paused:
+      track.status === "paused"
+        ? {
+            since: (track.pausedAt ?? track.updatedAt).toISOString(),
+            by: track.pausedBy ?? "Someone",
+            canAct: canEditLead(viewer, leadRow?.assignedRepId ?? null),
+          }
+        : null,
     steps,
     earlierCheckIns: length === null ? track.stepIndex : 0,
     endText: trackEndText(track.kind),
