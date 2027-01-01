@@ -5,6 +5,7 @@ import { meetingWhenText } from "@/lib/meetings";
 import { statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { CalendarNotConnectedError, CalendarReconnectError, markCalendarSynced, withCalendar } from "./calendar-connect";
+import { auditMeetingInTx } from "./audit-lead";
 import { NotFoundError } from "./errors";
 import { GoogleApiError, type GoogleClient } from "./google-api";
 import type { CalendarClient, CalendarEvent } from "./google-calendar";
@@ -212,6 +213,11 @@ async function changeWithMeeting(
   leadId: string,
   change: Parameters<typeof applyLeadChangeInTx>[3],
   work: (tx: Parameters<Parameters<Database["transaction"]>[0]>[0]) => Promise<boolean>,
+  /**
+   * Unit 6.3: the audit row for a lead in Trash, which gets no lead change (and so no `lead.meeting_changed`
+   * row): the meeting's own change, by Google Calendar.
+   */
+  trashAudit: { action: "meeting.moved_in_calendar" | "meeting.cancelled_in_calendar"; meeting: { id: string; leadId: string; title?: string | null }; before: Record<string, unknown>; after: Record<string, unknown> },
 ): Promise<boolean> {
   let applied: AppliedLeadChange | null = null;
   try {
@@ -223,8 +229,18 @@ async function changeWithMeeting(
   } catch (error) {
     if (error instanceof Stale) return false;
     if (!(error instanceof NotFoundError)) throw error;
-    // The lead is in Trash: keep the meeting's own record right, without a timeline row.
-    return db.transaction((tx) => work(tx));
+    // The lead is in Trash: keep the meeting's own record right, without a timeline row (the audit row still).
+    return db.transaction(async (tx) => {
+      const done = await work(tx);
+      if (done) {
+        await auditMeetingInTx(tx, { system: "calendar" }, trashAudit.action, trashAudit.meeting, {
+          before: trashAudit.before,
+          after: trashAudit.after,
+          details: { leadInTrash: true },
+        });
+      }
+      return done;
+    });
   }
   try {
     await publishAppliedChange(db, CALENDAR_ACTOR, leadId, applied);
@@ -258,6 +274,7 @@ async function applyCancelled(db: Database, meeting: Tracked, now: Date): Promis
         .returning({ id: meetings.id });
       return rows.length > 0;
     },
+    { action: "meeting.cancelled_in_calendar", meeting, before: { status: "scheduled" }, after: { status: "cancelled", cancelledAt: now } },
   );
   return done ? "cancelled" : null;
 }
@@ -304,6 +321,12 @@ async function applyMoved(
         .where(and(eq(meetings.id, meeting.id), eq(meetings.status, "scheduled"), eq(meetings.startsAt, meeting.startsAt)))
         .returning({ id: meetings.id });
       return rows.length > 0;
+    },
+    {
+      action: "meeting.moved_in_calendar",
+      meeting,
+      before: { startsAt: meeting.startsAt, endsAt: meeting.endsAt },
+      after: { startsAt: next.start, endsAt: next.end },
     },
   );
   return done ? "moved" : null;

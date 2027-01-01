@@ -313,7 +313,7 @@ export const historyKind = pgEnum("history_kind", [
   // The note is the file's display name ("proposal.pdf"); `lead_files` has the rest.
   "file_added",
   "file_removed",
-  // Unit 6.1 (migration `0057`; done rules platform.md 1-3): a workflow rule acted on the lead after a change
+  // Unit 6.1 (migration `0061`; done rules platform.md 1-3): a workflow rule acted on the lead after a change
   // (notified someone, created a task, added or removed a tag), by "Workflow rules" (`source` `crm`). The note
   // names the rule and the action ("Rule “Hot leads” added tag Hot."). It never changes status, rep or do not call.
   "workflow_rule",
@@ -2729,11 +2729,11 @@ export const leadFiles = pgTable(
 export type LeadFile = typeof leadFiles.$inferSelect;
 
 /**
- * Unit 6.3 (migration 0057; done rule `docs/done/platform.md` 7): the global
+ * Unit 6.3 (migration 0063; done rule `docs/done/platform.md` 7): the global
  * audit log. One row per change made through the CRM, written by `audit()`
  * (src/server/audit.ts) inside the same transaction as the change, so a
  * change and its row commit or roll back together. Kept forever: nothing
- * deletes rows (a trigger from 0057 refuses DELETE, TRUNCATE and any UPDATE
+ * deletes rows (a trigger from 0063 refuses DELETE, TRUNCATE and any UPDATE
  * other than `actor_id`, which a removed user's foreign key sets to null and
  * an account merge moves to the kept account).
  *
