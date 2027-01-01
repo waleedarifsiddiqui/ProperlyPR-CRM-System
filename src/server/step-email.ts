@@ -3,6 +3,7 @@ import type { Database } from "@/db/client";
 import { leadTracks, leads, organizations, tasks } from "@/db/schema";
 import { fillTemplate, FOLLOW_UP_TEMPLATE_INFO, templateValues, type FollowUpTemplateKey } from "@/lib/email-templates";
 import type { StepComposeInfo } from "@/lib/email";
+import { isInviteStep } from "@/lib/follow-up";
 import { isUuid } from "@/lib/lead-query";
 import { leadZone } from "@/lib/lead-zone";
 import { withoutSignOff } from "@/lib/signature";
@@ -49,6 +50,14 @@ export type EmailStep = { ok: true; task: TaskRow; key: FollowUpTemplateKey; tit
 export const STEP_GONE = "That follow-up step is no longer open, so the email isn't tied to it.";
 export const STEP_NOT_YOURS = "That follow-up step is someone else's, so the email isn't tied to it. Only they or an admin can complete it.";
 export const STEP_NO_EMAIL = "That task isn't a follow-up step that sends an email, so there is no template for it.";
+/**
+ * R04/R05 (Run 3): the meeting's invite step is done only by the calendar
+ * invite (Prepare invite), the one matching action: an email is never tied to
+ * it, so sending one can't complete it (and can't send a stale invite after
+ * the meeting's start).
+ */
+export const STEP_IS_INVITE =
+  "That step is the meeting's invitation: it is done by sending the calendar invite (Prepare invite), not by an email, so this email isn't tied to it.";
 
 /**
  * The step a compose is for. `lock`: inside the send's transaction, after the
@@ -71,6 +80,7 @@ export async function readEmailStep(
   if (!row || row.task.status !== "open") return { ok: false, reason: STEP_GONE };
   const step = taskStepInfo(row.task, row.kind, row.variant);
   if (!step?.templateKey) return { ok: false, reason: STEP_NO_EMAIL };
+  if (isInviteStep(row.kind, row.task.trackStep)) return { ok: false, reason: STEP_IS_INVITE };
   if (!canManageTask(user, row.task.ownerId)) return { ok: false, reason: STEP_NOT_YOURS };
   return { ok: true, task: row.task, key: step.templateKey, title: row.task.title };
 }
@@ -162,7 +172,8 @@ export async function openEmailStepOffer(
     .limit(5);
   for (const row of rows) {
     const step = taskStepInfo(row.task, row.kind, row.variant);
-    if (!step?.templateKey || !canManageTask(user, row.task.ownerId)) continue;
+    // R05: the invite step is done by the calendar invite, never by an email.
+    if (!step?.templateKey || isInviteStep(row.kind, row.task.trackStep) || !canManageTask(user, row.task.ownerId)) continue;
     // Units 3.7b and 3.7b-2: say so when opening the step will bring its AI draft rather than the template.
     // The same lookup as the compose panel's (it also finds a draft still tied to an earlier step from the same call).
     const aiDraft = (await loadAiDraftForStep(reader, { taskId: row.task.id, leadId, key: step.templateKey }))?.state === "ready";

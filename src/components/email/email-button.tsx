@@ -4,6 +4,7 @@ import { useRef } from "react";
 import type { LeadSummary } from "@/lib/lead-types";
 import { keepOpenBehind } from "@/components/workspace/modal";
 import { useEmailComposer } from "./email-composer";
+import { AddEmailButton, PrepareInviteButton } from "./email-repair";
 
 /**
  * "Email" on the organization record and the lead slide-over (unit 2.10). It
@@ -11,10 +12,13 @@ import { useEmailComposer } from "./email-composer";
  * it opens the CRM's own compose panel (src/components/email/email-composer.tsx)
  * and nothing outside the CRM.
  *
- * Not shown for a lead with no working email, one that may not be contacted
- * (do not call, paused), one marked do not email or whose Email allowed is
- * No, or one the viewer can't change. That is for people: the server refuses
- * all of those anyway (src/server/email.ts).
+ * Not shown for a lead that may not be contacted (do not call, paused), one
+ * marked do not email or whose Email allowed is No, or one the viewer can't
+ * change. That is for people: the server refuses all of those anyway
+ * (src/server/email.ts). Run 3 (done rule sales-small-fixes.md 2): a lead
+ * with no working email gets "Add email" (or "Confirm this address" when a
+ * published address is waiting) in its place; the meeting's invite step gets
+ * Prepare invite (R05), never an email.
  *
  * Pressed in the slide-over (a modal dialog, which would make the docked
  * panel unusable), the slide-over stays open behind the compose panel but is
@@ -22,9 +26,10 @@ import { useEmailComposer } from "./email-composer";
  * does for the JustCall dock.
  */
 
-type EmailLead = Pick<LeadSummary, "id" | "organizationName" | "personName" | "workingEmail" | "outreachBlock" | "emailAllowed" | "doNotEmail"> & {
-  canEdit?: boolean;
-};
+type EmailLead = Pick<LeadSummary, "id" | "organizationName" | "personName" | "workingEmail" | "outreachBlock" | "emailAllowed" | "doNotEmail"> &
+  Partial<Pick<LeadSummary, "publishedEmailCandidate">> & {
+    canEdit?: boolean;
+  };
 
 export function EmailButton({
   lead,
@@ -41,7 +46,18 @@ export function EmailButton({
    * sales-small-fixes.md 6): it reads "Write email" wherever it is (Today,
    * the bell, Emails due, the record), whichever text it opens with.
    */
-  step?: { taskId: string; title: string } | null;
+  step?: {
+    taskId: string;
+    title: string;
+    /**
+     * Run 3 (R04, R05): the meeting's invite step. It is done by the calendar
+     * invite, not an email: the button is Prepare invite (`meetingAt`, the
+     * agreed time; `now`, the row's clock for "the meeting has started").
+     */
+    invite?: boolean;
+    meetingAt?: string | null;
+    now?: Date;
+  } | null;
   /**
    * Unit 3.26: the step's AI draft is ready; an "AI draft ready" chip shows
    * beside the button.
@@ -53,7 +69,12 @@ export function EmailButton({
   const composer = useEmailComposer();
   const ref = useRef<HTMLButtonElement>(null);
   const email = lead.workingEmail?.trim();
-  if (!composer || !email || lead.outreachBlock || lead.emailAllowed === "no" || lead.doNotEmail || lead.canEdit === false) return null;
+  // A contact stop, do not email, Email allowed No or another rep's lead: no email and no repair from here.
+  if (!composer || lead.outreachBlock || lead.emailAllowed === "no" || lead.doNotEmail || lead.canEdit === false) return null;
+  // Run 3 (R04, R05): the invitation's one action is the calendar invite.
+  if (step?.invite) return <PrepareInviteButton lead={lead} meetingAt={step.meetingAt ?? null} now={step.now} className={className} />;
+  // Run 3 (sales-small-fixes.md 2): "Add email" wherever the Email button is hidden for lack of an address.
+  if (!email) return <AddEmailButton lead={lead} className={className} />;
 
   const button = (
     <button

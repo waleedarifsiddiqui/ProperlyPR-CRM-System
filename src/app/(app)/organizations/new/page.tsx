@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { AddOrganizationForm } from "@/components/organizations/add-organization-form";
 import { PageBody, PageHeader } from "@/components/shell/page";
+import { normalizePhone } from "@/lib/phone";
 import { requireUser } from "@/server/auth";
 import { getCallForNewOrganization } from "@/server/call-review";
 import { canAssignReps } from "@/server/lead-access";
@@ -26,6 +27,11 @@ const DESCRIPTION =
  * admin or the rep who made or took the call (src/server/call-review.ts);
  * otherwise the page says the call isn't available and the form is a plain
  * one.
+ *
+ * Unit 3.9: `?phone=<number>` (the dock's caller card, "Create lead from this
+ * call" during an incoming call from a number no lead has) fills in the phone
+ * of a plain form. Saving it gives the lead the number, so when JustCall's
+ * webhook arrives the call matches the new lead by itself.
  */
 export default function AddOrganizationPage({ searchParams }: PageProps<"/organizations/new">) {
   return (
@@ -41,6 +47,8 @@ async function AddContent({ searchParams }: Pick<PageProps<"/organizations/new">
   const user = await requireUser();
   const params = await searchParams;
   const fromCall = Array.isArray(params.fromCall) ? params.fromCall[0] : params.fromCall;
+  const phoneParam = Array.isArray(params.phone) ? params.phone[0] : params.phone;
+  const phone = fromCall ? null : normalizePhone(phoneParam);
   const [team, call] = await Promise.all([listTeam(), fromCall ? getCallForNewOrganization(fromCall) : null]);
   return (
     <>
@@ -60,6 +68,7 @@ async function AddContent({ searchParams }: Pick<PageProps<"/organizations/new">
         canAssign={canAssignReps(user)}
         team={team}
         fromCall={call?.state === "ready" ? { reason: call.reason, call: call.call } : null}
+        phone={phone}
       />
     </>
   );

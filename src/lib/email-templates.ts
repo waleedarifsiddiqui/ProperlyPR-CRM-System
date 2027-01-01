@@ -86,7 +86,8 @@ export const FOLLOW_UP_TEMPLATE_INFO: Record<FollowUpTemplateKey, { name: string
   },
   "follow_up.meeting.invite": {
     name: "Meeting booked: the email with the invite",
-    usedFor: "Meeting booked follow-up: “Invite and email within 15 min”. The rep sends the calendar invite from their own calendar.",
+    usedFor:
+      "Meeting booked follow-up: “Invite and email within 15 min”. Since Run 3 that step is done by the calendar invite from the company calendar (Prepare invite), so the CRM no longer opens this template (kept as it is).",
   },
   "follow_up.meeting.confirm": {
     name: "Meeting booked: confirm, the day before",

@@ -1,12 +1,14 @@
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { leadEmails, leads, organizations, receivedEmails } from "@/db/schema";
+import { leadEmails, leadStatusHistory, leads, organizations, receivedEmails, tasks } from "@/db/schema";
 import { checkDraft, emailSentNote, type ComposeInfo, type EmailSent } from "@/lib/email";
 import { unfilledMessage, unfilledPlaceholders } from "@/lib/email-templates";
 import { replySubject } from "@/lib/instantly-replies";
 import { isUuid } from "@/lib/lead-query";
 import { isSharedSenderPerson, SHARED_SENDER_EMAIL, SHARED_SENDER_NAME } from "@/lib/shared-sender";
+import { CRM_ACTOR_LABEL } from "@/lib/outreach-removals";
 import { appendSignature } from "@/lib/signature";
+import { formatEasternMoment } from "@/lib/time";
 import { requireUser, type CurrentUser } from "./auth";
 import { loadSignature } from "./company-settings";
 import type { FollowUpResult } from "./follow-up";
@@ -269,6 +271,44 @@ export async function rethrowFailedSend(db: Database, error: unknown): Promise<n
 }
 
 /**
+ * R05-D (Run 3): one timeline entry for a send from a follow-up step that
+ * Gmail refused or didn't answer (nothing was recorded as sent; the step is
+ * still open and still due when it was). By "CRM (automatic)", naming who
+ * pressed Send. Best effort: a failure to write it is logged, and the
+ * original error is what the person sees.
+ */
+async function recordStepSendFailure(db: Database, user: CurrentUser, leadId: string, taskId: unknown, error: Error): Promise<void> {
+  try {
+    if (typeof taskId !== "string" || !isUuid(taskId)) return;
+    const [row] = await db
+      .select({ title: tasks.title, dueAt: tasks.dueAt, status: tasks.status, leadStatus: leads.status })
+      .from(tasks)
+      .innerJoin(leads, eq(tasks.leadId, leads.id))
+      .where(and(eq(tasks.id, taskId), eq(tasks.leadId, leadId)))
+      .limit(1);
+    if (!row || row.status !== "open") return;
+    const why =
+      error instanceof GoogleApiError && error.kind === "timeout"
+        ? `Gmail didn't answer in time, so it may or may not have gone: check the Sent folder of ${SHARED_SENDER_EMAIL} before sending again`
+        : error instanceof GmailReconnectError
+          ? "the shared mailbox needs connecting again"
+          : `Gmail refused it (${error.message.replace(/\.$/, "")})`;
+    await db.insert(leadStatusHistory).values({
+      leadId,
+      kind: "track_step",
+      fromStatus: row.leadStatus,
+      toStatus: row.leadStatus,
+      source: "crm",
+      changedById: null,
+      actorLabel: CRM_ACTOR_LABEL,
+      note: `Send failed: the email from “${row.title}” (sent by ${displayName(user) ?? user.email}) wasn't recorded as sent: ${why}. The step stays open, still due ${formatEasternMoment(row.dueAt)}.`,
+    });
+  } catch (failure) {
+    console.error(`A failed send on lead ${leadId} couldn't be recorded on its timeline.`, failure);
+  }
+}
+
+/**
  * Sends one email to the lead from the shared mailbox (see the module
  * comment). Throws NotFoundError, InvalidInputError, DoNotCallError (and
  * OutreachPausedError), DoNotEmailError (and AddressUnsubscribedError),
@@ -323,7 +363,16 @@ export async function sendLeadEmail(
   if (!(await hasSharedMailbox(db))) throw new GmailNotConnectedError();
 
   // 3. The access token, outside the transaction (a refresh is a Google call).
-  const access = await accessForSending(db, client, now());
+  let access: SharedAccess;
+  try {
+    access = await accessForSending(db, client, now());
+  } catch (error) {
+    // R05-D (Run 3): the mailbox needing reconnecting, found here, is a failed send from the step too.
+    if (fromStep && (error instanceof GoogleApiError || error instanceof GmailReconnectError)) {
+      await recordStepSendFailure(db, user, leadId, fromStep.taskId, error);
+    }
+    throw error;
+  }
 
   // 4. Under the lead's lock: the checks that count, the timeline row, Gmail, Gmail's ids.
   let outcome;
@@ -404,6 +453,11 @@ export async function sendLeadEmail(
       return { applied, toEmail, sentAt, stepOutcome };
     });
   } catch (error) {
+    // R05-D (Run 3): an allowed send that failed at Gmail leaves the step open with its original deadline and
+    // one failure entry on the timeline; a retry that succeeds completes the step once.
+    if (fromStep && (error instanceof GoogleApiError || error instanceof GmailReconnectError)) {
+      await recordStepSendFailure(db, user, leadId, fromStep.taskId, error);
+    }
     return rethrowFailedSend(db, error);
   }
 

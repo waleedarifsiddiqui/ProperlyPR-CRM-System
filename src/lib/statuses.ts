@@ -101,6 +101,13 @@ export const OUTCOME_BUTTONS: readonly LeadStatus[] = [
   "do_not_call",
 ];
 
+/**
+ * R05-E and sales-small-fixes.md 2: Email requested logged on a lead with no
+ * working email and no address given. The outcome buttons ask before saving;
+ * the server refuses it with the same words, so no promise starts blocked.
+ */
+export const EMAIL_REQUESTED_NEEDS_ADDRESS = "Enter the email address they want it sent to: the lead has no working email.";
+
 /** Pipeline order: the order a lead usually travels, left to right. No retired status. */
 export const PIPELINE_ORDER: readonly LeadStatus[] = [
   "new",

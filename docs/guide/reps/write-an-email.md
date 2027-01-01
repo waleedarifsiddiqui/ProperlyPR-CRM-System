@@ -1,0 +1,33 @@
+---
+title: Write and send an email to a lead
+section: reps
+order: 95
+screens: /organizations, /sales-inbox
+---
+You write emails inside the CRM. Every email goes out from Hunza Khan, hunza.k@properlypr.com, and ends with his signature, whoever writes it. The AI can write a first draft for you.
+
+## Steps
+
+1. Open the lead and press **Email**. The email opens at the bottom of the screen, addressed to the lead's working email.
+2. Write the **Subject** and the **Message** yourself, or let the AI draft it:
+   - Press **Draft with AI**.
+   - In **What's this email for?** type one line, for example "send our pricing and two examples of school coverage". Or leave it empty for the natural next email.
+   - Press **Draft**. The AI writes it from the lead's calls, emails, replies and outcomes.
+   - Don't like it? Press **Draft again**, or **Undo** to get your own text back.
+3. Read every word. Change anything that isn't right.
+4. Under the message you see the signature that will be added. You can't change it.
+5. Press **Send** (or Ctrl+Enter).
+
+## What happens next, by itself
+
+- The email shows on the lead's timeline, with you as the sender.
+- Replies arrive in the [Sales inbox](/sales-inbox) within about a minute, and on the lead's timeline. You get a bell notification.
+- If the lead had an open email step, the CRM offers **Use its template** or **Use its AI draft**, so the email also completes that step.
+- Press the minimise button (or Esc) to keep a draft while you look at something else. It waits in the dock.
+
+## If something went wrong
+
+- There is no **Email** button? The lead is do not call, do not email, has "Email allowed" set to No, or its outreach is paused. The panel says which.
+- "hunza.k@properlypr.com is not connected." Nobody can send until Hunza connects it on **Settings**. Tell an admin.
+- "The CRM couldn't draft this email." Your text is untouched. Try again, or write it yourself.
+- "The reply may not have been sent: the connection dropped." Press **Send** again. The CRM won't send it twice.

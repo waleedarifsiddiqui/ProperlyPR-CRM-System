@@ -369,20 +369,17 @@ function TodayRow({
               Meeting {describeTodayDue(row.appointmentAt, now).at}
             </p>
           ) : null}
-          {/* Run 2 (R01): the email can't go yet; the repair opens the lead (Edit details there adds the address). */}
+          {/* Run 2 (R01): the email can't go yet. Run 3: the repair is the row's own "Add email" (or "Confirm this
+              address") beside Call, the same dialog as Emails due's. */}
           {row.blocker ? (
             <p className="mt-0.5 text-[0.9375rem]" data-today-blocker={row.blocker}>
-              <span className="font-semibold text-stop">{row.blocker === "no_email" ? "No working email." : "Do not email."}</span>{" "}
-              {row.blocker === "no_email" ? (
-                <button
-                  type="button"
-                  onClick={() => openLead(lead.id)}
-                  className="min-h-9 font-semibold underline underline-offset-2"
-                  data-today-add-email
-                >
-                  Add email
-                </button>
-              ) : null}
+              <span className="font-semibold text-stop">
+                {row.blocker === "do_not_email"
+                  ? "Do not email."
+                  : lead.publishedEmailCandidate?.trim()
+                    ? "Only a published address, not confirmed yet."
+                    : "No working email."}
+              </span>
             </p>
           ) : null}
           {everyone ? (
@@ -405,8 +402,13 @@ function TodayRow({
           ) : (
             <>
               <CallButton lead={lead} />
+              {/* Run 3: an invitation's action is Prepare invite; a missing address is "Add email" (EmailButton). */}
               {row.kind === "email" || row.emailStep ? (
-                <EmailButton lead={lead} step={row.emailStep} aiDraftReady={row.emailStep?.aiDraftReady} />
+                <EmailButton
+                  lead={lead}
+                  step={row.emailStep ? { ...row.emailStep, ...(row.invite ? { invite: true, meetingAt: row.appointmentAt, now } : {}) } : null}
+                  aiDraftReady={row.emailStep?.aiDraftReady}
+                />
               ) : null}
             </>
           )}
