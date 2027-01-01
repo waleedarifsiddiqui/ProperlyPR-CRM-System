@@ -363,6 +363,40 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 353. **Recheck reads the real clock (Run 3):** the pre-send recheck uses the real clock, not a test clock (no controllable clock without Run 0).
 354. **Stale agreed times from before this release (Run 3):** leads moved to Meeting booked without a time before this release keep an old agreed time that Today, the bell and Emails due show until Meeting booked is logged again. Clean them by a one-off script, or leave?
 355. **Steps that can't be completed by hand (Run 3):** after "keep" the cancelled meeting's later email steps stay, and after Meeting booked at a past time the invite step stays open, until another outcome is logged or an admin deletes the step. OK, or add a way to close them?
+410. **Probability mapping (4.1):** no status matches the user's "Contacted" / "Proposal sent". Map Callback requested or Email requested to 10%? Nothing matches 60%.
+411. **Won status (4.1):** the unit asked whether to add a Won status; built as unit 4.1b (merged 1adf198). Confirm.
+412. **Do-not-call flag in the forecast (4.1):** a lead with the do-not-call flag but a different status counts 0 (worker's judgement). Confirm.
+413. **Nurture and the forecast (4.1):** Not interested becomes Nurture right away. Should Nurture also count as "not counted"?
+414. **Deal columns on the list (4.1):** accept showing the columns from 2xl, or add a column chooser?
+415. **Probability settings audit (4.1):** Settings changes are recorded on each status row (who and when) plus a server log line, not in `user_events`, because that table needs a user as its subject. OK?
+480. **Won as a derived state (4.1b):** Won is built as a new derived state next to Closed for now. Confirm.
+481. **Won with the do-not-call flag (4.1b):** counts at 100% as built; unit 4.1 counted any flagged lead as 0. Which?
+482. **Won and later dispositions (4.1b):** a JustCall disposition logged later (for example No Answer) still moves a lead off Won. Protect Won?
+483. **Won pinned by default (4.1b):** Won is an 8th default pin beyond board-layout rule 2's list; people with saved pins find Won in the Parked rail. OK?
+484. **Help for Won (4.1b):** no Help page names Won (all-features rule 6); left for the back-fill per the orchestrator's decision. Also `lead-states.md`, `follow-up-steps.md`, `work-through-today.md` and `admins/team-today.md` mention Closed for now but not Won.
+485. **Tasks on a Won lead (4.1b):** tasks a person added on a Won lead are hidden from Today and the bell, as for Closed for now. Right?
+470. **Forecast Help pages (4.4):** written in 3.12's format before 3.12 merged; kept at the merge and prerendered. Confirm.
+471. **Team totals for a rep (4.4):** a rep's "Team" totals include unassigned leads and other reps' leads as bare numbers with no links. OK?
+472. **Won so far (4.4):** counts a lead only if it is still Won now, at its current value, on its current rep's row; a lead moved off Won later drops out, and there is no value history. OK, or count the move regardless?
+473. **Forecast periods (4.4):** quarters or years as well as the three months?
+474. **Pending or disabled reps in the Rep filter (4.4):** the chip says "Someone" for pending or disabled accounts linked from Forecast. Show their names?
+475. **Phone-match pauses in the forecast (4.4):** leads paused by a do-not-call phone match whose own flag is off still count as open. Should they count 0?
+476. **Past close dates (4.4):** open leads whose close date is already past sit in no total, only in a footnote. Roll them into this month?
+477. **Who gets the Won credit (4.4):** Won so far goes to the lead's current rep, not to whoever moved it to Won (4.3a counts moves by the person who made them). OK?
+580. **Won and the sticky do-not-call flag in Forecast (batch 3 merge):** same question as 481, seen from the forecast side.
+581. **No Help for deal value or Probability by status (4.1 merge):** left for the back-fill per the orchestrator's decision.
+582. **Merge and the deal fields (batch 3 merge):** the batch review FAILED because the 3.4b merge ignored deal value and expected close date (duplicates.md rule 4); fixed at the merge against the orchestrator's own brief (the user's rule outranks it). The kept lead's filled value wins; blank fields are filled and named in the "Merged from" row. Confirm the fix.
+590. **Won pinned by default (batch 3 merge):** same as 483.
+591. **Help pages and Won (batch 3 merge):** same as 484.
+592. **Won protected from dispositions (batch 3 merge):** same as 482.
+593. **Tasks on Won leads (batch 3 merge):** same as 485.
+600. **Rep Team totals (batch 3 merge):** same as 471.
+601. **Won so far counting (batch 3 merge):** same as 472 and 477.
+602. **Past close dates (batch 3 merge):** same as 476.
+603. **"Someone" chip (batch 3 merge):** same as 474.
+604. **Phone-match pauses (batch 3 merge):** same as 475.
+605. **By-person table on a phone (4.4 merge):** the admin "By person" table scrolls sideways inside its own box at 390 px while the page stays 390 px; 4.4's own design, accepted by its cloud review. Acceptable?
+606. **Restore after a merge that filled deal fields (batch 3 merge):** the merged-away lead keeps its own value in Trash, so restoring it makes Forecast count the deal twice until someone clears one. Should Restore clear the copied values, or the merge clear them on the merged-away lead? Documented in `docs/known-limits.md`.
 
 ## C. Real-world checks (staging or production)
 
