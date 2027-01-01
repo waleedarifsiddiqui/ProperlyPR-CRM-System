@@ -15,6 +15,7 @@ import {
   checkDraft,
   GMAIL_CONNECT_RESULTS,
   GMAIL_RESULT_COOKIE,
+  isGmailConnectResult,
   keptStepText,
   NOT_CONNECTED_MESSAGE,
   readConnectResult,
@@ -29,6 +30,8 @@ import type { InstantlyReplyInfo } from "@/lib/instantly-replies";
 import { SHARED_SENDER_EMAIL, SHARED_SENDER_NOT_CONNECTED } from "@/lib/shared-sender";
 import { useMailboxChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
+import { PopupBlockedNotice, useGoogleConnect } from "@/components/google/use-google-connect";
+import { popupAllowed } from "@/lib/google-popup";
 
 /**
  * Email from the CRM (unit 2.10; docs/done/email.md, rule 7: "create a cool
@@ -65,7 +68,11 @@ import { useToast } from "@/components/workspace/toasts";
  * the browser goes to Google's consent screen (through /api/gmail/connect)
  * and comes back to the same page, with the result in a short-lived cookie
  * (`GMAIL_RESULT_COOKIE`); the panel opens again with the draft and says how
- * it went. It never sends by itself: the person presses Send.
+ * it went. It never sends by itself: the person presses Send. Since unit
+ * 3.36, on a computer Google's screen opens in a popup window instead and the
+ * panel stays open with the draft, then says how it went when the popup
+ * closes (src/components/google/use-google-connect.tsx); the full-page trip
+ * above stays for phones and for the link shown when the popup is blocked.
  *
  * Hydration: the Email buttons read a store that never changes identity
  * (`ComposerStore`), not a context value that changes (the same reason as
@@ -269,7 +276,8 @@ type Phase =
   | { kind: "loading" }
   | { kind: "ready" }
   | { kind: "sending" }
-  | { kind: "connecting" }
+  /** Unit 3.36: `popup` while Google's page is open in a popup window (the panel stays as it is). */
+  | { kind: "connecting"; popup?: boolean }
   | { kind: "error"; message: string; refusal: SendRefusal | "load" };
 
 interface Compose {
@@ -501,16 +509,46 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
 
   const update = useCallback((patch: Partial<Compose>) => setCompose((current) => (current ? { ...current, ...patch } : current)), []);
 
+  // Unit 3.36: Google's page opens in a popup and the panel stays open with the draft; on a phone (or when
+  // the popup is blocked and the person follows the link) it is the full-page trip as before.
+  const { start: startGoogle, blockedHref: googleBlockedHref, clearBlocked: clearGoogleBlocked } = useGoogleConnect();
+  const keepDraft = useCallback(() => {
+    const current = composeRef.current;
+    if (current) saveDraft({ target: current.target, subject: current.subject, body: current.body, stepText: current.stepText, savedAt: Date.now() });
+  }, []);
   const connect = useCallback(() => {
     const current = composeRef.current;
     if (!current) return;
-    saveDraft({ target: current.target, subject: current.subject, body: current.body, stepText: current.stepText, savedAt: Date.now() });
-    update({ phase: { kind: "connecting" }, notice: null });
     const here = `${window.location.pathname}${window.location.search}`;
-    // A full page load: the route answers with a redirect to Google, which the client router can't follow.
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-    window.location.assign(`/api/gmail/connect?returnTo=${encodeURIComponent(here)}`);
-  }, [update]);
+    const href = `/api/gmail/connect?returnTo=${encodeURIComponent(here)}`;
+    if (!popupAllowed(window)) {
+      keepDraft();
+      update({ phase: { kind: "connecting" }, notice: null });
+      // A full page load: the route answers with a redirect to Google, which the client router can't follow.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign(href);
+      return;
+    }
+    const before = current.phase;
+    const started = startGoogle({
+      href,
+      service: "gmail",
+      onResult: (found) => {
+        if (!isGmailConnectResult(found)) return;
+        const good = found === "connected" || found === "connected_no_read";
+        setCompose((now) => {
+          if (!now) return now;
+          const phase: Phase = now.phase.kind === "connecting" ? { kind: "ready" } : now.phase;
+          // The mailbox is stored by now; `mailbox.changed` says the same a moment later.
+          const info = good && now.info ? { ...now.info, connected: true } : now.info;
+          return { ...now, info, phase, notice: { text: GMAIL_CONNECT_RESULTS[found], tone: good ? "good" : "bad" } };
+        });
+      },
+      // Rule 3: as it was before Connect was pressed (the hook says "Google connection cancelled").
+      onCancel: () => setCompose((now) => (now && now.phase.kind === "connecting" ? { ...now, phase: before } : now)),
+    });
+    if (started === "popup") update({ phase: { kind: "connecting", popup: true }, notice: null });
+  }, [keepDraft, startGoogle, update]);
 
   const sendReply = useCallback(
     (current: Compose) => {
@@ -727,6 +765,8 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
           onPickContact={pickContact}
           onSend={send}
           onConnect={connect}
+          googleBlockedHref={googleBlockedHref}
+          onFollowGoogleBlocked={keepDraft}
           onRetryLoad={() => {
             update({ phase: { kind: "loading" } });
             load(compose.target);
@@ -737,6 +777,7 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
           onAiUndo={undoAiDraft}
           onClose={() => {
             aiRequest.current?.cancel();
+            clearGoogleBlocked();
             setCompose(null);
           }}
         />
@@ -804,7 +845,9 @@ function statusLine(compose: Compose): { text: string; tone: "plain" | "good" | 
     };
   }
   if (phase.kind === "sending") return { text: `Sending from ${info?.fromEmail ?? SHARED_SENDER_EMAIL}…`, tone: "plain" };
-  if (phase.kind === "connecting") return { text: "Opening Google… your draft is kept.", tone: "plain" };
+  if (phase.kind === "connecting") {
+    return { text: phase.popup ? "Finish in the Google window. Your draft stays here." : "Opening Google… your draft is kept.", tone: "plain" };
+  }
   if (phase.kind === "loading") return { text: target.leadId ? "Checking this lead and the CRM's mailbox…" : "Checking the CRM's mailbox…", tone: "plain" };
   if (info?.blocked) return { text: info.blocked, tone: "bad" };
   if (notice && (notice.tone === "bad" || info?.connected)) return { text: notice.text, tone: notice.tone };
@@ -1167,6 +1210,8 @@ function ComposePanel({
   onPickContact,
   onSend,
   onConnect,
+  googleBlockedHref,
+  onFollowGoogleBlocked,
   onRetryLoad,
   onUseStep,
   onAiDraft,
@@ -1184,6 +1229,10 @@ function ComposePanel({
   onPickContact: (contactId: string) => void;
   onSend: () => void;
   onConnect: () => void;
+  /** Unit 3.36: the browser blocked Google's popup; the full-page address for the link (rule 4), or null. */
+  googleBlockedHref: string | null;
+  /** Keeps the draft before that link leaves the page. */
+  onFollowGoogleBlocked: () => void;
   onRetryLoad: () => void;
   /** Unit 3.7a-2: "Use its template" for the lead's open email step. */
   onUseStep: (step: { taskId: string; title: string }) => void;
@@ -1336,6 +1385,9 @@ function ComposePanel({
             </button>
           ) : null}
         </div>
+        {googleBlockedHref && needsGoogle ? (
+          <PopupBlockedNotice href={googleBlockedHref} onFollow={onFollowGoogleBlocked} className="mx-3 mt-2" />
+        ) : null}
 
         <form
           className="flex min-h-0 flex-1 flex-col"
@@ -1572,7 +1624,7 @@ function ComposePanel({
               >
                 {needsGoogle ? (
                   phase.kind === "connecting" ? (
-                    "Opening Google…"
+                    phase.popup ? "Finish in the Google window…" : "Opening Google…"
                   ) : (
                     `Connect ${SHARED_SENDER_EMAIL}`
                   )

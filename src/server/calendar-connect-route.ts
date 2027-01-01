@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { CALENDAR_RESULT_COOKIE, CALENDAR_RESULT_MAX_AGE_S, type CalendarConnectResult } from "@/lib/meetings";
+import { isPopupRequest, popupDonePath } from "@/lib/google-popup";
 import { getSessionState } from "./auth";
 import {
   CALENDAR_CONNECT_COOKIE,
@@ -41,7 +42,9 @@ export async function handleCalendarConnectStart(request: NextRequest): Promise<
   if (!user) return seeOther("/sign-in");
   const baseUrl = await crmPublicUrl();
   const secure = (baseUrl ?? "").startsWith("https://");
-  const started = startCalendarConnect(user, { returnTo: request.nextUrl.searchParams.get("returnTo"), baseUrl });
+  // Unit 3.36: the popup way returns to the page that hands the result to the CRM page and closes itself.
+  const returnTo = isPopupRequest(request.nextUrl.searchParams) ? popupDonePath("calendar") : request.nextUrl.searchParams.get("returnTo");
+  const started = startCalendarConnect(user, { returnTo, baseUrl });
   if (!started.ok) return withResult(seeOther(started.redirectTo), started.result, secure);
   const response = seeOther(started.url);
   response.cookies.set(CALENDAR_CONNECT_COOKIE, started.cookie, {

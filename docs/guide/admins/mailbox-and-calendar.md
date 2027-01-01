@@ -9,9 +9,11 @@ Two Google connections make email and meetings work for the whole team. The shar
 ## Steps
 
 1. Sign in to the CRM as hunza.k@properlypr.com. Only that account can connect the mailbox.
-2. On [Settings](/settings), under **Sending email**, press **Connect hunza.k@properlypr.com**. On Google's page, allow sending and leave "View your email messages and settings" ticked, so replies can be read.
-3. Under **Company meetings calendar**, press **Connect the company calendar**. On Google's page, choose hunza.k@properlypr.com and allow the CRM to see when the calendar is busy and add events. Any admin can do this step.
-4. Check each card says connected. The mailbox card also says when the inbox was last checked.
+2. On [Settings](/settings), under **Sending email**, press **Connect hunza.k@properlypr.com**. Google's page opens in a small window over the CRM. Allow sending and leave "View your email messages and settings" ticked, so replies can be read. The window closes by itself when you're done.
+3. Under **Company meetings calendar**, press **Connect the company calendar**. In Google's window, choose hunza.k@properlypr.com and allow the CRM to see when the calendar is busy and add events. Any admin can do this step.
+4. Check each card says connected. You don't need to reload the page. The mailbox card also says when the inbox was last checked.
+
+On a phone, Google's page opens in the same tab instead, and brings you back to Settings when you're done.
 
 ## What happens next, by itself
 
@@ -23,6 +25,8 @@ Two Google connections make email and meetings work for the whole team. The shar
 
 ## If something went wrong
 
+- "Google connection cancelled" You pressed Cancel on Google's page or closed its window before it finished. Nothing changed. Press **Connect** again when you're ready.
+- "Your browser blocked the Google window." Allow pop-ups for the CRM in your browser and press **Connect** again, or press **connect in this tab instead** to do it in this tab.
 - "hunza.k@properlypr.com is not connected." Nobody can send email until it is. Connect it as in step 2.
 - "Reading replies needs hunza.k@properlypr.com to connect again." Press **Connect hunza.k@properlypr.com again** and leave the reading permission ticked.
 - "Google no longer lets the CRM use this calendar." Press **Connect the company calendar** again.

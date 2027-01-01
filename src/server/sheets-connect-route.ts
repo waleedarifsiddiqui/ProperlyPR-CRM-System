@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SHEETS_RESULT_COOKIE, SHEETS_RESULT_MAX_AGE_S, type SheetsConnectionKind, type SheetsConnectResult } from "@/lib/google-sheets";
+import { isPopupRequest, popupDonePath } from "@/lib/google-popup";
 import { getSessionState } from "./auth";
 import { GMAIL_CALLBACK_PATH } from "./gmail-connect";
 import { crmPublicUrl } from "./public-url";
@@ -37,7 +38,9 @@ export async function handleSheetsConnectStart(request: NextRequest): Promise<Ne
   const secure = (baseUrl ?? "").startsWith("https://");
   const kindParam = request.nextUrl.searchParams.get("kind");
   const kind: SheetsConnectionKind = isSheetsConnectKind(kindParam) ? kindParam : "person";
-  const started = startSheetsConnect(user, { kind, returnTo: request.nextUrl.searchParams.get("returnTo"), baseUrl });
+  // Unit 3.36: the popup way returns to the page that hands the result to the CRM page and closes itself.
+  const returnTo = isPopupRequest(request.nextUrl.searchParams) ? popupDonePath("sheets", kind) : request.nextUrl.searchParams.get("returnTo");
+  const started = startSheetsConnect(user, { kind, returnTo, baseUrl });
   if (!started.ok) return withResult(seeOther(started.redirectTo), kind, started.result, secure);
   const response = seeOther(started.url);
   response.cookies.set(SHEETS_CONNECT_COOKIE, started.cookie, {

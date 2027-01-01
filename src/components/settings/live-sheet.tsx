@@ -1,9 +1,18 @@
 "use client";
 
-import { startTransition, useEffect, useState } from "react";
+import { startTransition, useCallback, useEffect, useState } from "react";
 import { disconnectLiveSheetAction, liveSheetCardAction } from "@/app/actions/sheets";
+import { PopupBlockedNotice, popupLinkClick, useGoogleConnect, useGoogleConnectResults } from "@/components/google/use-google-connect";
 import { useToast } from "@/components/workspace/toasts";
-import { LIVE_SHEET_TABS, readSheetsResult, SHEETS_RESULT_COOKIE, sheetsResultText, type LiveSheetView, type SheetsConnectResult } from "@/lib/google-sheets";
+import {
+  isSheetsConnectResult,
+  LIVE_SHEET_TABS,
+  readSheetsResult,
+  SHEETS_RESULT_COOKIE,
+  sheetsResultText,
+  type LiveSheetView,
+  type SheetsConnectResult,
+} from "@/lib/google-sheets";
 import { formatEasternMoment } from "@/lib/time";
 
 /**
@@ -21,11 +30,10 @@ export function LiveSheetCard({ initial }: { initial: LiveSheetView }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const toast = useToast();
+  const google = useGoogleConnect();
 
-  useEffect(() => {
-    const found = readSheetsResult(document.cookie, "live");
-    if (!found) return;
-    document.cookie = `${SHEETS_RESULT_COOKIE}=; Max-Age=0; path=/; SameSite=Lax`;
+  // Say how the trip to Google went and read the card again (no reload).
+  const show = useCallback((found: SheetsConnectResult) => {
     startTransition(async () => {
       setResult(found);
       try {
@@ -36,6 +44,19 @@ export function LiveSheetCard({ initial }: { initial: LiveSheetView }) {
       }
     });
   }, []);
+
+  // Back from Google the full-page way: once; the cookie is cleared at once.
+  useEffect(() => {
+    const found = readSheetsResult(document.cookie, "live");
+    if (!found) return;
+    document.cookie = `${SHEETS_RESULT_COOKIE}=; Max-Age=0; path=/; SameSite=Lax`;
+    show(found);
+  }, [show]);
+
+  // Back from Google in the popup (unit 3.36): the same, without leaving the page.
+  useGoogleConnectResults("sheets", "live", (found) => {
+    if (isSheetsConnectResult(found)) show(found);
+  });
 
   const disconnect = () => {
     setBusy(true);
@@ -59,6 +80,9 @@ export function LiveSheetCard({ initial }: { initial: LiveSheetView }) {
   };
 
   const connectHref = "/api/sheets/connect?kind=live&returnTo=%2Fsettings";
+  // Unit 3.36: Google's page opens in a popup; the card updates when it is done.
+  const openConnect = () => google.start({ href: connectHref, service: "sheets", kind: "live" });
+  const connectLabel = (label: string) => (google.waiting ? "Finish in the Google window…" : label);
   const state = !view.connected ? "not-connected" : view.needsReconnect ? "reconnect" : "connected";
 
   return (
@@ -95,6 +119,8 @@ export function LiveSheetCard({ initial }: { initial: LiveSheetView }) {
         </p>
       ) : null}
 
+      {google.blockedHref ? <PopupBlockedNotice href={google.blockedHref} className="mt-2" /> : null}
+
       {!view.configured ? (
         <p className="mt-2 text-sm text-copy">Google isn&apos;t set up on this server, so the live Sheet can&apos;t be connected.</p>
       ) : view.connected ? (
@@ -115,8 +141,12 @@ export function LiveSheetCard({ initial }: { initial: LiveSheetView }) {
           ) : null}
           <div className="mt-3 flex flex-wrap gap-2">
             {view.needsReconnect && view.canConnect ? (
-              <a href={connectHref} className="inline-flex min-h-11 items-center rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet hover:bg-focus">
-                Connect again
+              <a
+                href={connectHref}
+                onClick={(event) => popupLinkClick(event, openConnect)}
+                className="inline-flex min-h-11 items-center rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet hover:bg-focus"
+              >
+                {connectLabel("Connect again")}
               </a>
             ) : null}
             {view.canDisconnect ? (
@@ -154,10 +184,11 @@ export function LiveSheetCard({ initial }: { initial: LiveSheetView }) {
           </p>
           <a
             href={connectHref}
+            onClick={(event) => popupLinkClick(event, openConnect)}
             data-live-sheet-connect
-            className="mt-3 inline-flex min-h-11 max-w-full items-center rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet hover:bg-focus"
+            className="mt-3 inline-flex min-h-11 max-w-full items-center rounded-chip bg-carbon px-4 text-sm font-semibold break-all text-sheet hover:bg-focus"
           >
-            Connect {view.email}
+            {connectLabel(`Connect ${view.email}`)}
           </a>
         </>
       ) : (
