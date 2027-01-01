@@ -5,6 +5,7 @@ import { importBatches, leadCampaigns, leadDialerCampaigns, leadStatusHistory, l
 import type { ChangeEntry, LeadCampaignView, LeadSummary } from "@/lib/lead-types";
 import type { DialerCampaignView } from "@/lib/sales-dialer";
 import { outreachBlock } from "@/lib/outreach";
+import { obligationColumns, obligationOwnerJoin, obligationOwners, obligationTask, obligationTaskJoin, toObligation, type ObligationRow } from "./obligation";
 
 /**
  * Reading a lead's summary, one timeline entry and an import's reassignments,
@@ -65,10 +66,31 @@ export const summaryColumns = {
   updatedAt: leads.updatedAt,
 };
 
-type SummaryRow = Awaited<ReturnType<typeof summaryQuery>>[number];
+/**
+ * Run 2 (the shared rule): the summary's columns with the lead's obligation
+ * and state (src/server/obligation.ts), as of `now`. The query must also join
+ * `obligationTask` and `obligationOwners` (`summaryQuery` does).
+ */
+export function leadSummaryColumns(now: Date = new Date()) {
+  return { ...summaryColumns, ...obligationColumns(now) };
+}
+
+/** Only for the row type below: the summary columns without the obligation. */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+function baseSummaryQuery(db: Database) {
+  return db
+    .select(summaryColumns)
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .leftJoin(users, eq(leads.assignedRepId, users.id));
+}
+
+type SummaryRow = Awaited<ReturnType<typeof baseSummaryQuery>>[number] & Partial<Omit<ObligationRow, keyof typeof summaryColumns>>;
 
 export function toSummary(row: SummaryRow): LeadSummary {
   return {
+    // Run 2: present whenever the query read `leadSummaryColumns` (every list, Today, the record, live events).
+    ...(row.obKind !== undefined ? { obligation: toObligation(row as SummaryRow & ObligationRow) } : {}),
     id: row.id,
     organizationId: row.organizationId,
     organizationName: row.organizationName,
@@ -100,12 +122,15 @@ export function toSummary(row: SummaryRow): LeadSummary {
   };
 }
 
-export function summaryQuery(db: Database) {
+/** Lead summaries with their obligation (Run 2): the joins `leadSummaryColumns` needs. */
+export function summaryQuery(db: Database, now: Date = new Date()) {
   return db
-    .select(summaryColumns)
+    .select(leadSummaryColumns(now))
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-    .leftJoin(users, eq(leads.assignedRepId, users.id));
+    .leftJoin(users, eq(leads.assignedRepId, users.id))
+    .leftJoin(obligationTask, obligationTaskJoin)
+    .leftJoin(obligationOwners, obligationOwnerJoin);
 }
 
 /**

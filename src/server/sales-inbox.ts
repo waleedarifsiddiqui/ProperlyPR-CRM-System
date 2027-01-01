@@ -1,8 +1,18 @@
 import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
-import { leadEmails, leadTracks, leads, organizations, receivedEmailReads, receivedEmails, tasks, users } from "@/db/schema";
-import { trackStep, type TrackVariant } from "@/lib/follow-up";
+import { leadEmails, leads, organizations, receivedEmailReads, receivedEmails, users } from "@/db/schema";
+import { trackStep, type TrackKind, type TrackVariant } from "@/lib/follow-up";
+import { salesDayBounds } from "@/lib/obligation";
+import { easternDate } from "@/lib/time";
+import {
+  obligationDueAt,
+  obligationKind,
+  obligationOwnerJoin,
+  obligationOwners,
+  obligationTask,
+  obligationTaskJoin,
+} from "./obligation";
 import { isUuid } from "@/lib/lead-query";
 import { senderLine } from "@/lib/mailbox";
 import { outreachBlock } from "@/lib/outreach";
@@ -22,7 +32,6 @@ import {
   type ThreadMessage,
 } from "@/lib/sales-inbox";
 import { SHARED_SENDER_FROM } from "@/lib/shared-sender";
-import { nextEasternMidnight } from "@/lib/time";
 import { requireUser, type CurrentUser } from "./auth";
 import { NotFoundError } from "./errors";
 import { notEmailStopped } from "./contact-stop";
@@ -47,18 +56,19 @@ import { visibleTo } from "./leads";
  * - **Answered (rule 2).** Worked out on every read, never stored: a
  *   `lead_emails` row (an email sent from the CRM, which is how Reply sends)
  *   in the same Gmail thread with `sent_at` after the email's `received_at`.
- * - **Emails due (rule 3).** Open follow-up steps that send an email (Send
- *   info or the call-and-email Follow up, with an email template) due before
- *   the end of today in US Eastern time (so today's and overdue ones), on leads
- *   outside Trash and not Closed for now, as Today lists tasks. Reps: their
- *   own steps; admins: everyone's, or one person's.
+ * - **Emails due (rule 3; Run 2's shared rule).** Each lead's current
+ *   obligation (src/server/obligation.ts) when it is a follow-up step that
+ *   sends an email (Send info, or the call-and-email Follow up, with an email
+ *   template) due before the end of the US Eastern sales day (so today's and
+ *   overdue ones), on leads outside Trash, not Closed for now and not stopped
+ *   (R06: do not call, paused or do not email, `notEmailStopped`), as Today
+ *   lists them. Reps: their own; admins: everyone's, or one person's.
  *
  * Every function starts with `requireUser()`; an email or step outside the
  * person's view is "not found".
  */
 
 const reps = alias(users, "inbox_reps");
-const stepOwners = alias(users, "due_owners");
 const senders = alias(users, "thread_senders");
 
 const NOT_IN_INBOX = "That email isn't in your inbox. Its lead may be another rep's now, or in Trash.";
@@ -354,8 +364,9 @@ export async function markInboxEmailUnread(emailId: unknown): Promise<void> {
 // --- Emails due (rule 3) ---------------------------------------------------------------
 
 /**
- * Rule 3: the follow-up steps that send an email, due today (US Eastern day) or
- * overdue, soonest first (so the most overdue first). Reps: their own steps.
+ * Rule 3: the follow-up steps that send an email and are the lead's current
+ * obligation (Run 2), due today (the US Eastern sales day) or overdue, soonest
+ * first (so the most overdue first). Reps: their own steps.
  * Admins: everyone's, or one person's (`owner`, a user id; anything else is
  * ignored). Each opens the compose panel from the step (its template, or its
  * AI draft when one is ready: `getEmailComposeInfo`'s step), so sending it
@@ -378,17 +389,23 @@ export async function loadEmailsDue(
     const [found] = await db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(eq(users.id, owner)).limit(1);
     if (found) ownerFilter = { id: found.id, name: displayName(found) ?? found.email };
   }
+  // Run 2 (the shared rule, R02): each lead's current obligation (src/server/obligation.ts) when it is an email
+  // to send (an email step, an invite, or a call-and-email step with a template), due before the end of the
+  // Eastern sales day (late ones too). A lead whose obligation is something else (a callback first, a meeting,
+  // a contact stop) isn't listed: Today, the lists and this tab agree on what is next.
+  const T = obligationTask;
   const rows = await db
     .select({
-      taskId: tasks.id,
-      title: tasks.title,
-      dueAt: tasks.dueAt,
-      ownerId: tasks.ownerId,
-      ownerName: stepOwners.name,
-      ownerEmail: stepOwners.email,
-      trackStep: tasks.trackStep,
-      trackKind: leadTracks.kind,
-      trackVariant: leadTracks.variant,
+      taskId: sql<string>`${T.id}`,
+      title: sql<string>`${T.title}`,
+      dueAt: obligationDueAt.mapWith((v: unknown) => new Date(v as string)),
+      ownerId: T.ownerId,
+      ownerName: obligationOwners.name,
+      ownerEmail: obligationOwners.email,
+      trackStep: T.trackStep,
+      trackKind: T.trackKind,
+      trackVariant: T.trackVariant,
+      kind: obligationKind,
       leadId: leads.id,
       organizationName: organizations.name,
       personName: leads.personName,
@@ -401,32 +418,33 @@ export async function loadEmailsDue(
       dncPhoneReviewOpen: summaryColumns.dncPhoneReviewOpen,
       assignedRepId: leads.assignedRepId,
     })
-    .from(tasks)
-    .innerJoin(leads, eq(tasks.leadId, leads.id))
+    .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-    .innerJoin(leadTracks, eq(tasks.trackId, leadTracks.id))
-    .leftJoin(stepOwners, eq(tasks.ownerId, stepOwners.id))
+    .innerJoin(obligationTask, obligationTaskJoin)
+    .leftJoin(obligationOwners, obligationOwnerJoin)
     .where(
       and(
-        eq(tasks.status, "open"),
-        // Email steps are saved as Send info (email) or Follow up (call and email); `trackStep` below confirms each.
-        inArray(tasks.type, ["send_info", "follow_up"]),
-        lt(tasks.dueAt, nextEasternMidnight(now)),
+        // An email to send, or a call-and-email step (a nurture check-in, the meeting's morning call); the step's
+        // template below confirms each. A meeting or a contact stop first means nothing is listed.
+        inArray(obligationKind, ["email", "invite", "nurture_check_in", "follow_up_call"]),
+        inArray(T.type, ["send_info", "follow_up"]),
+        // Before the next US Eastern midnight (unit 3.15): today's and late ones.
+        sql`${obligationDueAt} < ${salesDayBounds(easternDate(now)).end.toISOString()}::timestamptz`,
         ne(leads.status, "closed_for_now"),
         isNull(leads.deletedAt),
         isNull(organizations.deletedAt),
-        // R06: Emails due is a work queue: no step on a stopped contact (do not call, paused, or do not
-        // email). The step stays on the lead's record.
+        // R06 (unit 3.30): Emails due is a work queue: no step on a stopped contact (do not call, paused, or do
+        // not email). The step stays on the lead's record.
         notEmailStopped(),
-        scope === "mine" ? eq(tasks.ownerId, user.id) : ownerFilter ? eq(tasks.ownerId, ownerFilter.id) : undefined,
+        scope === "mine" ? eq(T.ownerId, user.id) : ownerFilter ? eq(T.ownerId, ownerFilter.id) : undefined,
       ),
     )
-    .orderBy(asc(tasks.dueAt), asc(tasks.createdAt), asc(tasks.id))
+    .orderBy(asc(obligationDueAt), asc(T.id))
     .limit(EMAILS_DUE_LIMIT + 1);
 
   const items: DueItem[] = [];
   for (const r of rows.slice(0, EMAILS_DUE_LIMIT)) {
-    const step = r.trackStep === null ? null : trackStep(r.trackKind, r.trackVariant as TrackVariant, r.trackStep);
+    const step = r.trackStep === null || !r.trackKind ? null : trackStep(r.trackKind as TrackKind, r.trackVariant as TrackVariant, r.trackStep);
     if (!step?.templateKey) continue;
     const canEdit = canEditLead(user, r.assignedRepId);
     const lead = {
