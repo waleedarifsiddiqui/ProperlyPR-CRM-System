@@ -136,7 +136,7 @@ export const emailsDue: Tour = {
     {
       anchor: "emails-due-action",
       title: "Send it from here",
-      body: "Press Write email: it opens with the step's template, or the AI draft when the row says AI draft ready. Sending completes the step. A blocked row offers the fix instead, such as Add email.",
+      body: "Press Write email: it opens with the step's template, or the AI draft when the row says AI draft ready. Sending completes the step. A row that can't go yet has no button here: a box on it says why and offers the fix, such as Add email.",
     },
     {
       anchor: "emails-due-lead",
