@@ -3,16 +3,19 @@
 import { refresh } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import type { ActionResult } from "@/lib/lead-types";
-import type { AdminUserRow, UserRole } from "@/lib/user-types";
+import type { AddEmailResult, AdminUserRow, MergeOutcome, UserRole } from "@/lib/user-types";
 import { isExpectedError } from "@/server/errors";
 import {
   addUser,
+  addUserEmail,
   approveUser,
   changeUserRole,
   disableUser,
   enableUser,
+  mergeUserInto,
   rejectUser,
   removeUser,
+  removeUserEmail,
   setCanAssignReps,
 } from "@/server/user-admin";
 
@@ -68,4 +71,18 @@ export async function removeUserAction(userId: string): Promise<ActionResult<{ i
 
 export async function addUserAction(email: string, role: UserRole): Promise<ActionResult<AdminUserRow>> {
   return run(() => addUser(email, role));
+}
+
+/** Unit 3.31: adds an extra sign-in email, or says which account already has it (to offer the merge). */
+export async function addUserEmailAction(userId: string, email: string): Promise<ActionResult<AddEmailResult>> {
+  return run(() => addUserEmail(userId, email));
+}
+
+export async function removeUserEmailAction(userId: string, email: string): Promise<ActionResult<AdminUserRow>> {
+  return run(() => removeUserEmail(userId, email));
+}
+
+/** Unit 3.31: merges the account `mergeId` into `keepId` (everything it owns moves; it is deleted). */
+export async function mergeUserIntoAction(keepId: string, mergeId: string): Promise<ActionResult<MergeOutcome>> {
+  return run(() => mergeUserInto(keepId, mergeId));
 }

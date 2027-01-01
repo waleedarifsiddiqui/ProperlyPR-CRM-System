@@ -120,6 +120,44 @@ export const users = pgTable(
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 
+/**
+ * Unit 3.31 (migration 0045; done rules docs/done/user-emails.md): a person's
+ * extra sign-in emails. `users.email` stays the primary address (shown in the
+ * UI); each row here is one more @properlypr.com Google account that signs in
+ * as the same user. An admin adds and removes them on Settings → Users.
+ *
+ * An address belongs to one person across the whole CRM: `email` is unique
+ * here, and two triggers from migration 0045 refuse an extra email that is
+ * some user's primary address and a user whose primary address is someone's
+ * extra email (Postgres error 23505, like a unique index). Look a person up
+ * by any of their addresses with `findUserByAnyEmail` (src/server/users.ts).
+ * Deleting the person deletes their extra emails.
+ */
+export const userEmails = pgTable(
+  "user_emails",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    /** Stored lowercase; must be an @properlypr.com address, like `users.email`. */
+    email: text("email").notNull().unique(),
+    /** The admin who added it (null for the seed, or once that admin is removed). */
+    addedById: uuid("added_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    index("user_emails_user_idx").on(table.userId),
+    // Done rule 1 in the database as well, the same CHECK as `users_email_properlypr`.
+    check(
+      "user_emails_email_properlypr",
+      sql`${table.email} = lower(${table.email}) AND ${table.email} LIKE ${sql.raw(`'%@${ALLOWED_EMAIL_DOMAIN}'`)}`,
+    ),
+  ],
+);
+
+export type UserEmail = typeof userEmails.$inferSelect;
+
 /** What an admin did to a user account (the Users page history). */
 export const userEventAction = pgEnum("user_event_action", [
   "added",
@@ -130,6 +168,10 @@ export const userEventAction = pgEnum("user_event_action", [
   "disabled",
   "enabled",
   "removed",
+  // Unit 3.31: extra sign-in emails, and merging one account into another.
+  "email_added",
+  "email_removed",
+  "merged",
 ]);
 
 /**
@@ -1792,7 +1834,7 @@ export const notifications = pgTable(
     subjectUserId: uuid("subject_user_id").references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
     forDay: date("for_day", { mode: "string" }),
     details: jsonb("details").$type<NotificationDetails>(),
-    /** Unit 3.5 (migration 0045): the comment a `mention` is about (set null if the row is ever erased). */
+    /** Unit 3.5 (migration 0046): the comment a `mention` is about (set null if the row is ever erased). */
     commentId: uuid("comment_id").references((): AnyPgColumn => leadComments.id, { onDelete: "set null" }),
     ...timestamps,
   },
@@ -2068,7 +2110,7 @@ export const meetings = pgTable(
 // --- Comments with @mentions (unit 3.5; docs/architecture.md, "Comments and mentions (unit 3.5)") ---
 
 /**
- * Unit 3.5 (migration 0045; done rules `docs/done/comments.md`): comments on
+ * Unit 3.5 (migration 0046; done rules `docs/done/comments.md`): comments on
  * a lead, shown on its timeline. A comment never changes the lead (rule 6):
  * nothing here touches `leads`, and writing one doesn't bump its `version`.
  *

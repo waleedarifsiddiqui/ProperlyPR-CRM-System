@@ -12,6 +12,7 @@ import {
   leads,
   organizations,
   reviewItems,
+  userEmails,
   users,
   type NewLead,
   type NewOrganization,
@@ -80,6 +81,12 @@ export const SEED_TEAM = [
   // Approved: leads go only to approved people (see assignRep in src/server/leads.ts).
   { email: "eman@properlypr.com", name: "Eman", role: "rep", status: "approved" },
 ] as const;
+
+/**
+ * Unit 3.31: extra sign-in emails in the mock data (one person, two Google
+ * accounts), so the Team page shows one. Mock addresses only.
+ */
+export const SEED_EXTRA_EMAILS = [{ owner: "hunza@properlypr.com", email: "hunza.khan@properlypr.com" }] as const;
 
 export const WORK_TABS = ["Available", "Cold Call Sequence", "Review", "Follow-up", "Warm leads"] as const;
 
@@ -267,6 +274,14 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
     .select({ id: users.id, email: users.email, name: users.name })
     .from(users)
     .where(inArray(users.email, SEED_TEAM.map((u) => u.email)));
+  // Skipped when the address already signs in as someone (a unique email or a user's primary one).
+  for (const extra of SEED_EXTRA_EMAILS) {
+    const owner = team.find((t) => t.email === extra.owner);
+    const taken = await db.execute(
+      sql`select 1 from ${users} where ${users.email} = ${extra.email} union all select 1 from ${userEmails} where ${userEmails.email} = ${extra.email}`,
+    );
+    if (owner && taken.rows.length === 0) await db.insert(userEmails).values({ userId: owner.id, email: extra.email });
+  }
   const byFirstName = new Map(team.map((u) => [(u.name ?? u.email).split(/\s+/)[0].toLowerCase(), u.id]));
   const repIds = SEED_TEAM.map((u) => team.find((t) => t.email === u.email)!.id);
   const actorFor = (repId: string | null) => repId ?? repIds[0];
