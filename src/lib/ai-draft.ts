@@ -1,5 +1,7 @@
 import { checkDraft, type EmailDraft } from "./email";
-import { SIGN_OFF_NAME, type FollowUpTemplateKey } from "./email-templates";
+import type { FollowUpTemplateKey } from "./email-templates";
+import { SHARED_SENDER_FROM, SHARED_SENDER_NAME } from "./shared-sender";
+import { COMPANY_NAME } from "./signature";
 import { addDays, easternDate, easternInstant, formatEasternDay, formatEasternMoment, formatLongDate } from "./time";
 
 /**
@@ -17,7 +19,8 @@ import { addDays, easternDate, easternInstant, formatEasternDay, formatEasternMo
  *
  * What leaves the CRM, and only to Anthropic: the call's transcript (speaker
  * numbers and what was said), the call's date, the organization's name, the
- * contact's first name, and the company phone the email is signed with.
+ * contact's first name, and the signature the CRM adds under the draft
+ * (Hunza Khan, ProperlyPR, the company phone; unit 3.23).
  * Nothing else: no addresses, phone numbers of the lead, other leads, notes
  * or emails.
  *
@@ -32,6 +35,10 @@ import { addDays, easternDate, easternInstant, formatEasternDay, formatEasternMo
  * no phone while none is set); the rep's name and phone are no longer sent.
  * The same unit adds "Draft with AI" for any email (done rule
  * inbox-templates.md 5) at the end of this file.
+ *
+ * Unit 3.23 (done rule sender-identity.md 2): drafts no longer sign
+ * themselves. They end at the closing line, and the CRM appends Hunza Khan's
+ * signature when the email is sent (`SIGN_OFF_RULE`, `signatureBlock`).
  */
 
 /** The model, exactly (done rule 9's provider is the Claude API). */
@@ -45,24 +52,29 @@ export const AI_DRAFT_MAX_TOKENS = 4000;
 export const TRANSCRIPT_CHAR_LIMIT = 60_000;
 const TRANSCRIPT_HEAD_CHARS = 15_000;
 
-/** The shared mailbox every email goes from (unit 2.15), as the prompt names it. */
-export const DRAFT_SENDER_LINE = "ProperlyPR <hunza.k@properlypr.com>";
+/** The shared mailbox every email goes from (unit 2.15), as the prompt names it: since unit 3.23 "Hunza Khan <hunza.k@properlypr.com>". */
+export const DRAFT_SENDER_LINE = SHARED_SENDER_FROM;
 
 /**
- * Unit 5.2 (done rule follow-up.md 9b): how every draft is written and
- * signed, the same lines in every prompt. As ProperlyPR, never as a person;
- * the company phone (in `<signature>`) under the name only when one is set.
+ * How every draft is written and how it ends, the same lines in every
+ * prompt. Unit 5.2 (done rule follow-up.md 9b): as ProperlyPR ("we"), never
+ * as the rep, never the rep's name or phone. Unit 3.23 (done rule
+ * sender-identity.md 2, superseding 9b's "ProperlyPR" sign-off): the draft
+ * ends at its closing line; the CRM appends Hunza Khan's signature when the
+ * email is sent, so the model writes no signature of its own (and the CRM
+ * takes off one it writes anyway, src/lib/signature.ts `withoutSignOff`).
  */
 export const VOICE_RULE =
-  '- Write on behalf of ProperlyPR, in the first person plural ("we", "us"). Never name the rep or write as one person, and never sign with a person\'s name.';
-export const SIGN_OFF_RULE = `- Sign off as the company: a short closing (such as "Best,"), then "${SIGN_OFF_NAME}" on its own line, then the phone number given in <signature> on the next line, only if one is given. No other phone number or email address.`;
+  '- Write on behalf of ProperlyPR, in the first person plural ("we", "us"). Never name the rep or write as one person.';
+export const SIGN_OFF_RULE = `- End with a short closing on its own line (such as "Best,") and stop there. Write no name, title, company name, phone number, email address or website after it: the CRM adds ${SHARED_SENDER_NAME}'s signature (the one in <signature>) under your closing when the email is sent. No phone number, email address or website anywhere else in the email either.`;
 
-/** The `<signature>` tag every prompt carries: the company and its phone (or that there is none). */
+/** The `<signature>` tag every prompt carries: the signature the CRM adds under the draft (unit 3.23), so the model doesn't write one. */
 export function signatureBlock(companyPhone: string | null): string {
   return [
     "<signature>",
-    `<company>${SIGN_OFF_NAME}</company>`,
-    `<phone>${companyPhone?.trim() ? escapeData(companyPhone) : "not set: leave the phone number out"}</phone>`,
+    `<name>${escapeData(SHARED_SENDER_NAME)}</name>`,
+    `<company>${COMPANY_NAME}</company>`,
+    `<phone>${companyPhone?.trim() ? escapeData(companyPhone) : "not set"}</phone>`,
     "</signature>",
   ].join("\n");
 }
@@ -72,7 +84,7 @@ export const DRAFT_SCHEMA = {
   type: "object",
   properties: {
     subject: { type: "string", description: "The email's subject: one short line." },
-    body: { type: "string", description: "The email's body as plain text, from the greeting to the signature." },
+    body: { type: "string", description: "The email's body as plain text, from the greeting to the closing line; the CRM adds the signature." },
   },
   required: ["subject", "body"],
   additionalProperties: false,
@@ -284,7 +296,7 @@ export function isSignedByRep(draft: { signedAsId: string | null }): boolean {
 }
 
 export const OUTDATED_DRAFT_NOTE =
-  "This step's AI draft was made before emails were signed ProperlyPR and carries a rep's name, so the email starts from the template. Draft with AI writes a new one.";
+  "This step's AI draft was signed with a rep's name (made before emails stopped naming the rep), so the email starts from the template. Draft with AI writes a new one.";
 
 /** "Drafted from the call on Dec 31, 2026, 2:05 PM ET: check it before sending." */
 export function readyNote(callStartedAt: string | null): string {
@@ -397,7 +409,7 @@ export const FOLLOW_UP_DRAFT_SYSTEM_PROMPT = [
   "",
   "What you are given, each in its own tag:",
   "- <step>: which follow-up email this is, what it is for, and the day it will be sent. Write that email.",
-  "- <lead> and <signature>: who the email is for, and how it is signed.",
+  "- <lead> and <signature>: who the email is for, and the signature the CRM adds under your closing (don't write it).",
   "- <history>: the prospect's record with ProperlyPR, newest first: transcripts of phone calls (<call>), emails ProperlyPR already sent them (<email_sent>) and the replies they sent (<reply>), each dated in US Eastern time. <text_not_kept/> means the CRM didn't keep that email's text; only its subject is known.",
   "",
   "How to write it:",
@@ -616,7 +628,7 @@ export const ANY_EMAIL_DRAFT_SYSTEM_PROMPT = [
   "- <instruction>: what the rep says this email is for, in their own words, when they wrote something. Write the email it describes.",
   "- <replying_to>: when the rep is answering an email the prospect sent, which one (its date and subject). Answer it; its text is in <history>.",
   "- <step>: when the email is for a follow-up step, the step's name.",
-  "- <lead> and <signature>: who the email is for, and how it is signed.",
+  "- <lead> and <signature>: who the email is for, and the signature the CRM adds under your closing (don't write it).",
   "- <history>: the prospect's record with ProperlyPR, newest first: transcripts of phone calls (<call>), emails ProperlyPR already sent them (<email_sent>), the replies they sent (<reply>) and the call outcomes logged on the lead (<outcome>, such as No answer or Email requested), each dated in US Eastern time. <text_not_kept/> means the CRM didn't keep that email's text; only its subject is known. It may be empty.",
   "",
   "How to write it:",

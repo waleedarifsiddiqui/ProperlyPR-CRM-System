@@ -25,7 +25,7 @@ import { decryptToken, encryptToken, TokenDecryptError } from "./token-crypto";
  * docs/done/company-calendar.md 1 and 4): one Google Calendar, Hunza's, that
  * an admin connects on Settings. Every meeting the CRM books, from any rep's
  * lead, is created on it with its account as organizer; reps connect nothing.
- * It replaces unit 5.6's per-person connection (migration 0043 dropped
+ * It replaces unit 5.6's per-person connection (migration 0044 dropped
  * `calendar_connections`). The shape is the shared mailbox's (unit 2.15,
  * src/server/gmail-connect.ts): one stored grant, admin-only connect and
  * disconnect.

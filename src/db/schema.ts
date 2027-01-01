@@ -1651,7 +1651,8 @@ export interface AiDraftSources {
  * - `signedAsId`: whose name and phone the draft was signed with, on drafts
  *   made before unit 5.2. Since 5.2 (done rule follow-up.md 9b) every draft is
  *   signed "ProperlyPR" with the company phone, never a rep, so new rows leave
- *   it null; the column stays for the older rows' history.
+ *   it null; the column stays for the older rows' history. Since unit 3.23 a
+ *   draft ends at its closing and Hunza Khan's signature is appended on send.
  * - `subject`/`body` (ready only), `model`, `stopReason` (Claude's), `failure`
  *   (in words, never the transcript), `retryable`, `attempts`, `claimToken` and
  *   `claimedAt` (the run asking now; a stale claim may be retaken), `draftedAt`.
@@ -1858,22 +1859,34 @@ export const notificationSettings = pgTable(
  * Unit 5.2 (migration 0037; done rule follow-up.md 9b): the company's own
  * settings. One row (`id` = 'default'); with no row, nothing is set.
  *
- * - `phone`: the one shared phone number every email the CRM drafts or
- *   prefills is signed with ("ProperlyPR" and this number, never a rep's name
- *   or phone), 10 US digits, set by an admin on Settings → "Company phone".
- *   Null until set: emails are then signed "ProperlyPR" alone.
+ * - `phone`: the one shared phone number (never a rep's), 10 US digits, set
+ *   by an admin on Settings → "Company phone". Since unit 3.23 it is the
+ *   `{company_phone}` in Hunza Khan's signature below. Null until set: the
+ *   signature then leaves its phone line out.
+ * - `signature` (unit 3.23, migration 0043; done rule sender-identity.md 2):
+ *   Hunza Khan's signature, appended to every email the CRM sends, edited by
+ *   an admin on Settings → "Email signature". Plain text, at most 500
+ *   characters; `{company_phone}` in it is the `phone` above. Null until an
+ *   admin saves one: the default in src/lib/signature.ts is used. Since 3.23
+ *   the phone is signed under Hunza's name, not "ProperlyPR" alone.
+ *   `signatureUpdatedAt` / `signatureUpdatedById`: the signature's last save
+ *   (or put-back), kept apart from the phone's `updatedAt` / `updatedById`.
  */
 export const companySettings = pgTable(
   "company_settings",
   {
     id: text("id").primaryKey(),
     phone: text("phone"),
+    signature: text("signature"),
+    signatureUpdatedAt: timestamp("signature_updated_at", { withTimezone: true }),
+    signatureUpdatedById: uuid("signature_updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     updatedById: uuid("updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     ...timestamps,
   },
   (table) => [
     check("company_settings_one", sql`${table.id} = 'default'`),
     check("company_settings_phone_digits", sql`${table.phone} IS NULL OR ${table.phone} ~ '^[0-9]{10}$'`),
+    check("company_settings_signature_length", sql`${table.signature} IS NULL OR char_length(${table.signature}) BETWEEN 1 AND 500`),
   ],
 );
 
@@ -1906,11 +1919,11 @@ export const receivedEmailReads = pgTable(
 );
 
 /**
- * Unit 3.19a (migration 0043; done rules docs/done/company-calendar.md 1, 3
+ * Unit 3.19a (migration 0044; done rules docs/done/company-calendar.md 1, 3
  * and 4): the company meetings calendar, one Google Calendar (Hunza's) that
  * an admin connects on Settings. Every meeting the CRM books goes on it, with
  * its account as organizer; reps connect nothing. It replaces unit 5.6's
- * per-person `calendar_connections` (migration 0043 drops that table, so
+ * per-person `calendar_connections` (migration 0044 drops that table, so
  * every rep's stored calendar permission is gone with the release).
  *
  * At most one row: `slot` is always 'company' (a check constraint) and
@@ -1968,7 +1981,7 @@ export const MEETING_CALENDARS = ["company", "rep"] as const;
  * from the CRM. One row per Google event (`organizerEmail`'s primary
  * calendar, `calendarEventId`).
  *
- * - Since unit 3.19a (migration 0043; company-calendar.md 1) every new
+ * - Since unit 3.19a (migration 0044; company-calendar.md 1) every new
  *   meeting is on the company calendar (`calendar` 'company'):
  *   `organizerEmail` is the company calendar's Google account (the event's
  *   organizer) and `organizerId` is the person who booked it (the booking

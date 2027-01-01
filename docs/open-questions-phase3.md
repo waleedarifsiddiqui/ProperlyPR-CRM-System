@@ -201,6 +201,13 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 236. **Hiding the "Do not call" button (3.30 merge):** today it follows the do-not-call flag when the lead carries one, so it can stay visible for a moment after a click until the record reloads. Hide it whenever the status is Do not call as well, even if an admin cleared the flag?
 237. **Work-tab filter (3.30 merge):** same question as 232, raised again by the merge reviewer; one answer covers both.
 238. **CSV export and paused leads (3.30 merge):** the list export leaves out DNC leads but still includes paused ones (already so before 3.30). Leave paused leads out too?
+171. **Default signature (3.23):** what are Hunza's title and ProperlyPR's website? An admin can type them on Settings → Email signature now; the shipped default has only his name, ProperlyPR and the company phone.
+172. **Instantly replies (3.23):** should campaign replies sent through Instantly carry Hunza Khan's name and signature too? Today they carry neither (Instantly is on the back burner).
+173. **Saved copy of sent emails (3.23):** `lead_emails.body_text` (used as AI history) includes the signature, as sent. Keep that, or store only the rep's text?
+174. **"his" vs "her" (3.23):** `docs/decisions.md` refers to Hunza as "her" while the done rules say "his"; the screen wording follows the rules ("Add Hunza's title (under his name)…"). Which is right?
+175. **320px screens (3.23, pre-existing):** on an iPhone SE the app shell's header is 340px wide, so every screen (the compose panel included) is 20px wider than the screen. Predates this unit. Should a unit fix it?
+176. **Leading spaces in signature lines (3.23 merge):** kept when saved; they make no difference to sent emails. Should the editor strip them?
+177. **Local databases that ran the branch-numbered migration (3.23 merge):** any dev PGlite that applied the branch's original `0040_sender_signature` (the CRM-323 worktree) must be reset before running staging's migrations. Orchestrator note, no decision needed.
 
 ## C. Real-world checks (staging or production)
 

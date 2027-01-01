@@ -11,8 +11,9 @@ import { formatPhone } from "@/lib/phone";
  * for every signed-in person, their own only (the action changes the
  * caller's row and nobody else's). Until unit 5.2 follow-up emails were
  * signed with it and the account's name; since then (done rule follow-up.md
- * 9b) every email is signed "ProperlyPR" with the company phone, and the card
- * says so. The phone is kept on the person's record.
+ * 9b) never; since unit 3.23 (sender-identity.md) every email ends with Hunza
+ * Khan's signature and the company phone, and the card says so. The phone is
+ * kept on the person's record.
  */
 export function YourDetailsCard({ initial }: { initial: { name: string; phone: string | null } }) {
   const id = useId();
@@ -57,7 +58,8 @@ export function YourDetailsCard({ initial }: { initial: { name: string; phone: s
       </h2>
       <p className="mt-1 text-[0.9375rem] leading-relaxed text-copy">
         Your phone number, kept with your account, <span className="font-semibold text-carbon">{saved.name}</span>. Emails
-        aren&apos;t signed with it: every email from the CRM is signed ProperlyPR with the company phone an admin sets.
+        aren&apos;t signed with it: every email from the CRM ends with Hunza Khan&apos;s signature and the company phone an admin
+        sets.
       </p>
       <form onSubmit={onSubmit} noValidate aria-label="Your details" className="mt-3 space-y-3">
         <div>

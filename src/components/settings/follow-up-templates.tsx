@@ -31,8 +31,9 @@ export function FollowUpTemplatesCard({ initial }: { initial: TemplateView[] }) 
       <p className="mt-1 max-w-[70ch] text-[0.9375rem] leading-relaxed text-copy">
         What a follow-up step&apos;s email starts as when the AI hasn&apos;t drafted it (AI drafting isn&apos;t set up, there was
         nothing to draft from, or the draft failed), or when the rep picks the template. The rep reads and edits it before
-        sending; the CRM never sends one by itself. Placeholders are filled from the lead and the company phone; emails are
-        signed ProperlyPR, never with the rep&apos;s name.
+        sending; the CRM never sends one by itself. Placeholders are filled from the lead and the company phone. End a
+        template at its closing (&ldquo;Best,&rdquo;): every email gets Hunza Khan&apos;s signature (Email signature) under it
+        when it is sent, never the rep&apos;s name.
       </p>
       <ul className="mt-3 divide-y divide-ruling border-y border-ruling">
         {initial.map((template) => (
