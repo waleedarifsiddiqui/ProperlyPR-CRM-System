@@ -1,7 +1,6 @@
-// Unit 8.4: the fixed clock, the calendar's evidence for a meeting slot and its connection.
+// Unit 8.4: the fixed clock and the calendar's evidence for a meeting slot.
 import { now as clockNow } from "@/lib/clock";
 import { slotCalendarSql } from "./meeting-state";
-import { companyCalendarState } from "./calendar-connect";
 import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
@@ -564,8 +563,5 @@ export async function loadEmailsDue(
     now: now.toISOString(),
     items,
     truncated: rows.length > EMAILS_DUE_LIMIT,
-    // Unit 8.4: an invitation's calendar blocker (src/lib/meeting-state.ts).
-    calendar: await companyCalendarState(db),
-    viewerIsAdmin: user.role === "admin",
   };
 }

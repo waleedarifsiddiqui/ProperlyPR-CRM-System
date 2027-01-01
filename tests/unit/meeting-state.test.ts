@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { deriveEmailBlock } from "@/lib/email-blockers";
 import { inviteDeadlines } from "@/lib/follow-up";
 import {
   calendarConfirmationText,
   MEETING_STATE_LABELS,
-  meetingBlockers,
   meetingHostLine,
   meetingStateOf,
   needsRecovery,
@@ -65,43 +65,40 @@ describe("meetingStateOf: the four labels beside Meeting booked", () => {
   });
 });
 
-describe("meetingBlockers: every current blocker together", () => {
-  it("no working email and a disconnected calendar: both, the address first; a rep is told only an admin reconnects", () => {
-    const blockers = meetingBlockers({ state: "invite_pending", lead, agreedTime: SLOT, calendar: "reconnect", viewerIsAdmin: false, now: at(11, 50) });
-    expect(blockers.map((b) => [b.kind, b.code, b.repair])).toEqual([
-      ["email", "no_email", "add_email"],
-      ["calendar", "reconnect", "admin_connects_calendar"],
-    ]);
-    expect(blockers[1].text).toMatch(/Only an admin can reconnect it/);
+describe("4A's blockers come from unit 8.3's one list (deriveEmailBlock), not a second one", () => {
+  const system = (calendar: "connected" | "not_connected" | "reconnect", admin = false) => ({
+    sender: "connected" as const,
+    calendar,
+    viewer: { admin, sharedSender: false },
+  });
+  const blockLead = { ...lead, doNotCall: false };
+
+  it("no working email and no company calendar: both, the address first; a rep gets no calendar link, an admin does", () => {
+    const rep = deriveEmailBlock({ lead: blockLead, promise: "invitation", appointmentAt: SLOT, now: at(11, 50), system: system("not_connected") });
+    expect(rep.blockers.map((b) => b.code)).toEqual(["no_email", "calendar"]);
+    expect(rep.action).toBe("add_email");
+    expect(rep.blockers[1].fix).toBeNull();
+    const admin = deriveEmailBlock({ lead: blockLead, promise: "invitation", appointmentAt: SLOT, now: at(11, 50), system: system("not_connected", true) });
+    expect(admin.blockers[1].fix).toMatchObject({ kind: "connect_calendar" });
   });
 
-  it("an admin gets the Settings repair; a permitted address leaves only the calendar", () => {
-    const blockers = meetingBlockers({
-      state: "invite_pending",
-      lead: { ...lead, workingEmail: "ed@example.org" },
-      agreedTime: SLOT,
-      calendar: "not_connected",
-      viewerIsAdmin: true,
+  it("a permitted address leaves only the calendar, and no Prepare invite until it is connected", () => {
+    const block = deriveEmailBlock({
+      lead: { ...blockLead, workingEmail: "ed@example.org" },
+      promise: "invitation",
+      appointmentAt: SLOT,
       now: at(11, 50),
+      system: system("reconnect"),
     });
-    expect(blockers.map((b) => [b.kind, b.code, b.repair])).toEqual([["calendar", "not_connected", "connect_calendar"]]);
+    expect(block.blockers.map((b) => b.code)).toEqual(["calendar"]);
+    expect(block.action).toBe("none");
+    const connected = deriveEmailBlock({ lead: { ...blockLead, workingEmail: "ed@example.org" }, promise: "invitation", appointmentAt: SLOT, now: at(11, 50), system: system("connected") });
+    expect(connected.action).toBe("prepare_invite");
   });
 
-  it("a restriction first, then the missing address too (adding one never grants permission)", () => {
-    const blockers = meetingBlockers({
-      state: "invite_pending",
-      lead: { ...lead, emailAllowed: "no" },
-      agreedTime: SLOT,
-      calendar: "connected",
-      viewerIsAdmin: false,
-      now: at(11, 50),
-    });
-    expect(blockers.map((b) => b.code)).toEqual(["email_not_allowed", "no_email"]);
-  });
-
-  it("nothing once confirmed, and nothing once the start has passed (the actions are Verify outcome and Reschedule)", () => {
-    expect(meetingBlockers({ state: "confirmed", lead, agreedTime: SLOT, calendar: "reconnect", viewerIsAdmin: false, now: at(11, 50) })).toEqual([]);
-    expect(meetingBlockers({ state: "missed_invitation", lead, agreedTime: SLOT, calendar: "reconnect", viewerIsAdmin: false, now: at(15, 30) })).toEqual([]);
+  it("at the start, Verify outcome / Reschedule (4B's 2:35 PM)", () => {
+    const block = deriveEmailBlock({ lead: { ...blockLead, workingEmail: "ed@example.org" }, promise: "invitation", appointmentAt: SLOT, now: new Date(SLOT), system: system("connected") });
+    expect(block.action).toBe("verify_or_reschedule");
   });
 });
 

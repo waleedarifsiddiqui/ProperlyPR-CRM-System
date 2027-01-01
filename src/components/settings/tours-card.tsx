@@ -10,7 +10,9 @@ import type { TourSettings } from "@/lib/tours";
  * Settings → "Tours" (unit 3.35, first-run-tours.md rule 3), beside "Your
  * details": the person's own Tours switch, which turns tours back on after
  * "Turn off tours" on a step, and "Restart tours", which forgets every screen
- * they have seen so each plays its tour again from the start. Both change
+ * they have seen so each plays its tour again from the start. The count and
+ * the restart include the lead panel's tour (unit 3.35c), which is one of the
+ * catalog's screens (`lead-panel`, src/lib/tours.ts). Both change
  * only the caller's own row (src/server/tours.ts). The tour host on the page
  * hears about the change (`TOURS_CHANGED_EVENT`) and checks this screen
  * again at once.
@@ -67,7 +69,7 @@ export function ToursCard({ initial }: { initial: TourSettings }) {
         Tours
       </h2>
       <p id={`${id}-hint`} className="mt-1 text-[0.9375rem] leading-relaxed text-copy">
-        The first time you open a screen, a short tour shows what each part of it is for. You&apos;ve seen{" "}
+        The first time you open a screen, or a lead&apos;s panel, a short tour shows what each part of it is for. You&apos;ve seen{" "}
         <span className="font-semibold text-carbon" data-tours-seen={settings.seenCount}>
           {settings.seenCount} of {settings.total}
         </span>

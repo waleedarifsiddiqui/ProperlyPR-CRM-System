@@ -11,7 +11,7 @@ import { devicePage } from "../helpers/shared-mailbox";
  *
  * - 4A: a 3:30 PM ET appointment with no working email and no company
  *   calendar: the same pending slot ("Time agreed · Invite pending") and both
- *   blockers on Today, Organizations, Interested Leads, Meetings, Sales inbox
+ *   blockers (unit 8.3's one blocker list, `EmailBlockNotice`) on Today, Organizations, Interested Leads, Meetings, Sales inbox
  *   and the lead panel; a permitted address leaves the calendar repair; the
  *   admin reconnects the fake calendar, the rep sends the invite: one event,
  *   one invite, Hunza as host, the rep's credit, Confirmed everywhere after reload.
@@ -32,8 +32,13 @@ import { devicePage } from "../helpers/shared-mailbox";
 test.describe.configure({ mode: "serial" });
 
 const HOST = "hunza.k@properlypr.com";
-/** Friday, January 1, 2027 in US Eastern, as a UTC instant (EST is UTC-5). */
-const et = (h: number, m: number) => new Date(Date.UTC(2027, 0, 1, h + 5, m)).toISOString();
+/**
+ * Tuesday, January 5, 2027 in US Eastern, as a UTC instant (EST is UTC-5). An explicit override of the default
+ * January 1 clock: the rep-workflow specs share one server, and unit 8.1's checks count the whole team's work on
+ * January 1's sales day exactly, so this spec's meetings live on a sales day of their own.
+ */
+const DAY = "2027-01-05";
+const et = (h: number, m: number) => new Date(Date.UTC(2027, 0, 5, h + 5, m)).toISOString();
 
 function letters(count = 8): string {
   return Array.from({ length: count }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
@@ -90,7 +95,7 @@ async function logMeetingBooked(page: Page, lead: Fixture, time: string): Promis
   const status = sheet.getByRole("region", { name: "Status" });
   await status.locator('[data-outcome="meeting_booked"]').first().click();
   const details = status.locator('[data-outcome-details="meeting_booked"]');
-  await details.locator('input[type="date"]').fill("2027-01-01");
+  await details.locator('input[type="date"]').fill(DAY);
   await details.locator('input[type="time"]').fill(time);
   await details.getByRole("button", { name: "Save Meeting booked" }).click();
   await expect(toasts(page)).toContainText(/pending/i);
@@ -162,8 +167,8 @@ test("4A: a 3:30 PM slot with no email and no calendar shows the same pending st
   await expect(sheet.getByRole("region", { name: "Status" }).locator('[data-meeting-state-label="invite_pending"]')).toHaveText("Time agreed · Invite pending");
   const card = sheet.locator(`[data-pending-slot="${lead.leadId}"]`);
   await expect(card.locator('[data-meeting-state-label="invite_pending"]')).toBeVisible();
-  await expect(card.locator('[data-meeting-blocker="no_email"]')).toBeVisible();
-  await expect(card.locator('[data-meeting-blocker="not_connected"]')).toContainText("Only an admin can connect it");
+  await expect(card.locator('[data-email-blocker="no_email"]')).toBeVisible();
+  await expect(card.locator('[data-email-blocker="calendar"]')).toContainText("An admin connects it on Settings");
   await expect(card.locator('[data-meeting-fact="appointment"]')).toContainText("3:30 PM ET");
   await expect(card.locator('[data-meeting-fact="invite-due"]')).toContainText("12:05 PM ET");
   await expect(card.locator("[data-meeting-host]")).toContainText(`Host: Hunza Khan (${HOST}, company calendar) · Booking credit: ${shared.repName}`);
@@ -171,10 +176,14 @@ test("4A: a 3:30 PM slot with no email and no calendar shows the same pending st
 
   // Today: the same state and both blockers on the lead's row.
   await go(page, "/today");
-  const row = page.locator(`[data-today-row][data-lead-row="${lead.leadId}"]`).first();
+  // The lead has two rows: the invite to send (with 8.3's blocker box) and the meeting at its agreed time; both carry the state.
+  const rows = page.locator(`[data-today-row][data-lead-row="${lead.leadId}"]`);
+  await expect(rows.first().locator('[data-meeting-state-label="invite_pending"]')).toBeVisible();
+  const row = rows.filter({ has: page.locator("[data-email-block]") });
+  await expect(row).toHaveCount(1);
   await expect(row.locator('[data-meeting-state-label="invite_pending"]')).toBeVisible();
-  await expect(row.locator('[data-meeting-blocker="no_email"]')).toBeVisible();
-  await expect(row.locator('[data-meeting-blocker="not_connected"]')).toBeVisible();
+  await expect(row.locator('[data-email-blocker="no_email"]')).toBeVisible();
+  await expect(row.locator('[data-email-blocker="calendar"]')).toBeVisible();
   await page.screenshot({ path: "test-results/meeting-state-84/4a-2-today-pending.png", fullPage: true });
 
   // Organizations and Interested Leads: Meeting booked, with the meeting's state beside it.
@@ -189,8 +198,8 @@ test("4A: a 3:30 PM slot with no email and no calendar shows the same pending st
   await go(page, "/meetings");
   const slot = page.locator(`[data-meetings-pending] [data-pending-slot="${lead.leadId}"]`);
   await expect(slot.locator('[data-meeting-state-label="invite_pending"]')).toBeVisible();
-  await expect(slot.locator('[data-meeting-blocker="no_email"]')).toBeVisible();
-  await expect(slot.locator('[data-meeting-blocker="not_connected"]')).toBeVisible();
+  await expect(slot.locator('[data-email-blocker="no_email"]')).toBeVisible();
+  await expect(slot.locator('[data-email-blocker="calendar"]')).toBeVisible();
   await expect(slot.locator("[data-prepare-invite]")).toHaveCount(0);
   await page.screenshot({ path: "test-results/meeting-state-84/4a-3-meetings-pending.png", fullPage: true });
 
@@ -198,8 +207,8 @@ test("4A: a 3:30 PM slot with no email and no calendar shows the same pending st
   await go(page, "/sales-inbox?tab=due");
   const due = page.locator(`[data-due-step][data-lead-row="${lead.leadId}"]`);
   await expect(due.locator('[data-meeting-state-label="invite_pending"]')).toBeVisible();
-  await expect(due.locator("[data-due-blocked]")).toContainText("No working email");
-  await expect(due.locator('[data-meeting-blocker="not_connected"]')).toBeVisible();
+  await expect(due.locator('[data-email-blocker="no_email"]')).toContainText("No working email");
+  await expect(due.locator('[data-email-blocker="calendar"]')).toBeVisible();
 
   // On a phone: nothing scrolls sideways on the screens that show it.
   const phone = await devicePage(browser, "phone");
@@ -224,12 +233,12 @@ test("4A: a 3:30 PM slot with no email and no calendar shows the same pending st
   await form.locator("[data-add-email-save]").click();
   await expect(form).toBeHidden();
   const repaired = sheet.locator(`[data-pending-slot="${lead.leadId}"]`);
-  await expect(repaired.locator('[data-meeting-blocker="no_email"]')).toHaveCount(0);
-  await expect(repaired.locator('[data-meeting-blocker="not_connected"]')).toBeVisible();
+  await expect(repaired.locator('[data-email-blocker="no_email"]')).toHaveCount(0);
+  await expect(repaired.locator('[data-email-blocker="calendar"]')).toBeVisible();
   await page.reload();
   await dismissTour(page);
-  await expect(page.locator(`[data-meetings-pending] [data-pending-slot="${lead.leadId}"] [data-meeting-blocker="not_connected"]`)).toBeVisible();
-  await expect(page.locator(`[data-meetings-pending] [data-pending-slot="${lead.leadId}"] [data-meeting-blocker="no_email"]`)).toHaveCount(0);
+  await expect(page.locator(`[data-meetings-pending] [data-pending-slot="${lead.leadId}"] [data-email-blocker="calendar"]`)).toBeVisible();
+  await expect(page.locator(`[data-meetings-pending] [data-pending-slot="${lead.leadId}"] [data-email-blocker="no_email"]`)).toHaveCount(0);
 
   // An admin reconnects the (fake) company calendar on Settings.
   const admin = await adminPage(browser, et(11, 52));
@@ -250,7 +259,7 @@ test("4A: a 3:30 PM slot with no email and no calendar shows the same pending st
   await setClock(page, et(11, 53));
   await go(page, "/meetings");
   const ready = page.locator(`[data-meetings-pending] [data-pending-slot="${lead.leadId}"]`);
-  await expect(ready.locator("[data-meeting-blockers]")).toHaveCount(0);
+  await expect(ready.locator("[data-email-block]")).toHaveCount(0);
   await ready.locator(`[data-prepare-invite="${lead.leadId}"]`).click();
   await page.locator("[data-invite-form] [data-invite-send]").click();
   await expect(page.locator("[data-invite-form]")).toBeHidden({ timeout: 30_000 });

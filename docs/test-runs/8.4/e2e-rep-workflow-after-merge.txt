@@ -1,0 +1,13 @@
+
+Running 8 tests using 1 worker
+
+  ✓  1 [rep-workflow] › tests/e2e/rep-workflow/meeting-state-84.spec.ts:155:1 › 4A: a 3:30 PM slot with no email and no calendar shows the same pending state and both blockers everywhere; repaired and confirmed, it reads Confirmed everywhere (1.8m)
+  ✓  2 [rep-workflow] › tests/e2e/rep-workflow/meeting-state-84.spec.ts:298:1 › 4B: logged at 2:30 PM for 2:35 PM; dispatch at 2:34 PM sends, at 2:35 and 2:36 PM it can't; at 3:27 PM Today and Meetings offer Verify outcome and Reschedule (1.2m)
+  ✓  3 [rep-workflow] › tests/e2e/rep-workflow/today-repro.spec.ts:19:1 › reproduction: Today → Mine with one overdue manual task (1.9s)
+  ✓  4 [rep-workflow] › tests/e2e/rep-workflow/today.spec.ts:59:1 › 1A — rep walkthrough: one overdue manual task, no overdue sales work (5.5s)
+  ✓  5 [rep-workflow] › tests/e2e/rep-workflow/today.spec.ts:139:1 › 1B — scope and counts: Mine, Everyone, row IDs, Overview's four, no leakage (11.8s)
+  ✓  6 [rep-workflow] › tests/e2e/rep-workflow/today.spec.ts:284:1 › 1C — time: one second before, at and after a deadline; across Eastern midnight in Asia/Karachi (31.5s)
+  ✓  7 [rep-workflow] › tests/e2e/rep-workflow/today.spec.ts:427:1 › 1C — refresh: an item completed in another session leaves Today's rows and counts together; a failed load shows Try again (9.3s)
+  ✓  8 [rep-workflow] › tests/e2e/rep-workflow/today.spec.ts:487:1 › 1D — counting rules: a follow-up shown as a task and a sales row counts once; an unrelated task on the lead counts too; more tasks than a page (5.6s)
+
+  8 passed (4.4m)

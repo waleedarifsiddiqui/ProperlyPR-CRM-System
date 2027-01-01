@@ -49,6 +49,7 @@ import { displayName } from "./lead-summary";
 import { noNextStepWhere, obligationTask, obligationTaskJoin } from "./obligation";
 import { countUnansweredByRep } from "./sales-inbox";
 import { loadTodayWork, overdueByOwner } from "./today-work";
+import { now as clockNow } from "@/lib/clock";
 
 /**
  * The Overview (unit 4.2; done rules docs/done/reporting.md 4, 5, 6 and 17;
@@ -297,16 +298,20 @@ interface FollowUpData {
   unanswered: { byRep: Map<string | null, number>; total: number };
 }
 
+/**
+ * Phase 8 (rep-workflow-fixes.md 1): an overdue-steps number opens Today showing only its rows, the overdue
+ * follow-ups (`overdue=follow-ups`), which is the count it equals (Today's follow-up count, `overdueByOwner`).
+ */
 function followUpHrefs(personId: string | null, own: boolean): Record<FollowUpMetric, string> {
   if (own) {
     return {
-      overdue: "/today",
+      overdue: "/today?overdue=follow-ups",
       noNextStep: organizationsHref({ reps: [personId!], noNextStep: true }),
       unanswered: inboxHref({ unanswered: true, rep: personId }),
     };
   }
   return {
-    overdue: personId ? `/today?${new URLSearchParams({ tasks: "everyone", owner: personId }).toString()}` : "/today?tasks=everyone",
+    overdue: `/today?${new URLSearchParams({ tasks: "everyone", ...(personId ? { owner: personId } : {}), overdue: "follow-ups" }).toString()}`,
     noNextStep: organizationsHref({ reps: personId ? [personId] : [], noNextStep: true }),
     unanswered: inboxHref({ unanswered: true, rep: personId }),
   };
@@ -553,8 +558,9 @@ function goalHref(metric: GoalMetric, window: ListWindow, person: string | "team
 /** The Overview for the signed-in person (see the file comment). */
 export async function getOverview(list: ActivityListParams | null): Promise<OverviewView> {
   const user = await requireUser();
-  // The clock is read after the session (cookies) has made the render dynamic.
-  const now = new Date();
+  // The clock is read after the session (cookies) has made the render dynamic. Phase 8: `now()` (src/lib/clock.ts),
+  // so the e2e test clock freezes the Overview's overdue steps with Today's.
+  const now = clockNow();
   return loadOverview(await getDb(), user, list, now);
 }
 

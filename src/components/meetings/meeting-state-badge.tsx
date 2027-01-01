@@ -1,9 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useState, useTransition } from "react";
 import { verifyMeetingCalendarAction } from "@/app/actions/meeting-state";
-import { AddEmailButton } from "@/components/email/email-repair";
 import { useNow } from "@/components/time/use-now";
 import { useToast } from "@/components/workspace/toasts";
 import type { MeetingOutcome } from "@/lib/meetings";
@@ -14,7 +12,6 @@ import {
   MEETING_STATE_LABELS,
   meetingHostLine,
   meetingStateOf,
-  type MeetingBlocker,
   type MeetingStateKey,
   type SlotCalendar,
 } from "@/lib/meeting-state";
@@ -35,9 +32,8 @@ import { formatEasternMoment } from "@/lib/time";
  * - `MeetingFacts`: the appointment time, the invite's effective deadline
  *   with the 15-minute policy deadline kept beside it, the calendar
  *   confirmation and the attendance outcome, each on its own line.
- * - `MeetingBlockers`: every current blocker together, each with its repair
- *   (the address, or the company calendar: Settings for an admin, "ask an
- *   admin" for a rep).
+ * The blockers themselves are unit 8.3's `EmailBlockNotice`
+ * (src/components/email/email-block-notice.tsx), shown beside these.
  * - `MeetingHost`: the configured host and the booking credit.
  * - `CheckCalendarButton`: reads the meeting back from Google Calendar when
  *   it needs verification.
@@ -138,47 +134,6 @@ export function MeetingFacts({
         {attendance ? MEETING_OUTCOME_LABELS[attendance] : "Not logged (nothing is assumed)"}
       </dd>
     </dl>
-  );
-}
-
-type RepairLead = Parameters<typeof AddEmailButton>[0]["lead"];
-
-/** Every current blocker together, strongest first, each with what fixes it from here. */
-export function MeetingBlockers({
-  blockers,
-  lead,
-  addressButton = true,
-}: {
-  blockers: MeetingBlocker[];
-  lead: RepairLead;
-  /** False where the row already has its own Add email (Today's Email button). */
-  addressButton?: boolean;
-}) {
-  if (blockers.length === 0) return null;
-  const addressRepair = addressButton && blockers.some((b) => b.repair === "add_email" || b.repair === "confirm_address");
-  return (
-    <div className="mt-1" data-meeting-blockers={blockers.length}>
-      <p className="text-sm font-semibold text-stop">
-        {blockers.length === 1 ? "1 blocker" : `${blockers.length} blockers`} before the invite can go:
-      </p>
-      <ul className="mt-0.5 list-disc pl-5 text-sm">
-        {blockers.map((b) => (
-          <li key={`${b.kind}:${b.code}`} className="wrap-break-word" data-meeting-blocker={b.code} data-meeting-blocker-kind={b.kind}>
-            {b.text}{" "}
-            {b.repair === "connect_calendar" ? (
-              <Link href="/settings" className="font-semibold text-carbon underline underline-offset-2" data-calendar-repair="settings">
-                Connect on Settings
-              </Link>
-) : null}
-          </li>
-        ))}
-      </ul>
-      {addressRepair ? (
-        <div className="mt-1.5">
-          <AddEmailButton lead={lead} />
-        </div>
-      ) : null}
-    </div>
   );
 }
 

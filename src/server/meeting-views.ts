@@ -10,8 +10,7 @@ import type { CurrentUser } from "./auth";
 import { companyCalendarEmail, companyCalendarState } from "./calendar-connect";
 import { canEditLead } from "./lead-access";
 import { displayName, summaryColumns } from "./lead-summary";
-// Unit 8.4: the meeting's state (calendar evidence, the policy deadline, the calendar's connection).
-import type { CalendarConnection } from "@/lib/meeting-state";
+// Unit 8.4: the meeting's state (calendar evidence, the policy deadline).
 import { inviteDeadlines } from "@/lib/follow-up";
 import { slotCalendarSql } from "./meeting-state";
 import { now as clockNow } from "@/lib/clock";
@@ -231,14 +230,13 @@ function pendingQuery(db: Database) {
 
 type PendingRow = Awaited<ReturnType<ReturnType<typeof pendingQuery>["limit"]>>[number];
 
-/** Unit 8.4: what every pending slot of one read shares (the company calendar's connection and account). */
+/** Unit 8.4: what every pending slot of one read shares (the company calendar's account, the configured host). */
 interface PendingContext {
-  calendar: CalendarConnection;
   hostEmail: string | null;
 }
 
 async function pendingContext(db: Database): Promise<PendingContext> {
-  return { calendar: await companyCalendarState(db), hostEmail: await companyCalendarEmail(db) };
+  return { hostEmail: await companyCalendarEmail(db) };
 }
 
 function toPending(row: PendingRow, viewer: Pick<CurrentUser, "id" | "role">, now: Date, context: PendingContext): PendingSlotView {
@@ -247,9 +245,7 @@ function toPending(row: PendingRow, viewer: Pick<CurrentUser, "id" | "role">, no
     // Unit 8.4: the meeting's state and its deadlines, blockers and host (src/lib/meeting-state.ts).
     slot: row.slot === "uncertain" ? "uncertain" : "none",
     policyDueAt: row.trackStartedAt && row.agreedTime ? inviteDeadlines(row.agreedTime, row.trackStartedAt).policy.toISOString() : null,
-    calendar: context.calendar,
     hostEmail: context.hostEmail,
-    viewerIsAdmin: viewer.role === "admin",
     started: row.agreedTime!.getTime() <= now.getTime(),
     leadId: row.leadId,
     organizationName: row.organizationName,

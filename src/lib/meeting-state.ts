@@ -1,5 +1,4 @@
 import { COMPANY_CALENDAR_HINT } from "./meetings";
-import { dueBlocker, dueBlockerText, type DueBlocker, type DueLead } from "./sales-inbox";
 import { SHARED_SENDER_EMAIL, SHARED_SENDER_NAME } from "./shared-sender";
 import type { LeadStatus } from "./status-values";
 
@@ -12,6 +11,11 @@ import type { LeadStatus } from "./status-values";
  *
  * Meeting booked stays the sales status (reporting counts it as before); the
  * state is the meeting's, shown beside it:
+ *
+ * The blockers on an owed invite (the address, the permission, the company
+ * calendar ...) are unit 8.3's one list (src/lib/email-blockers.ts,
+ * `deriveEmailBlock`, shown by `EmailBlockNotice`); this file doesn't
+ * redefine them.
  *
  * - **Time agreed · Invite pending**: status Meeting booked with its agreed
  *   time, nothing on the company calendar at that slot yet, the start still
@@ -105,95 +109,6 @@ export function meetingStateOf(input: {
 export function needsRecovery(state: MeetingStateKey | null, agreedTime: string | Date | null, now: Date): boolean {
   if (state === "missed_invitation") return true;
   return state === "needs_verification" && agreedTime !== null && meetingStarted(agreedTime, now);
-}
-
-/** The company calendar's connection, as `companyCalendarState` (src/server/calendar-connect.ts) reads it. */
-export type CalendarConnection = "connected" | "not_connected" | "reconnect" | "not_configured";
-
-export function isCalendarConnection(value: unknown): value is CalendarConnection {
-  return value === "connected" || value === "not_connected" || value === "reconnect" || value === "not_configured";
-}
-
-/** What repairs a blocker from the screen it is on. */
-export type MeetingRepair = "add_email" | "confirm_address" | "connect_calendar" | "admin_connects_calendar" | null;
-
-export interface MeetingBlocker {
-  kind: "email" | "calendar";
-  code: DueBlocker | Exclude<CalendarConnection, "connected">;
-  text: string;
-  repair: MeetingRepair;
-}
-
-const PERMISSION_BLOCKERS: readonly DueBlocker[] = ["contact_stop", "do_not_email", "email_not_allowed"];
-
-const CALENDAR_BLOCKER_TEXT: Record<Exclude<CalendarConnection, "connected">, { admin: string; rep: string }> = {
-  not_connected: {
-    admin: "Company calendar not connected: the invite can't be put on it. Connect it on Settings.",
-    rep: "Company calendar not connected: the invite can't be put on it. Only an admin can connect it (Settings); ask one.",
-  },
-  reconnect: {
-    admin: "Company calendar disconnected: Google no longer lets the CRM use it. Connect it again on Settings.",
-    rep: "Company calendar disconnected: Google no longer lets the CRM use it. Only an admin can reconnect it (Settings); ask one.",
-  },
-  not_configured: {
-    admin: "Google isn't set up on this server, so no invite can go from the CRM.",
-    rep: "Google isn't set up on this server, so no invite can go from the CRM. Ask an admin.",
-  },
-};
-
-type BlockerLead = Pick<DueLead, "outreachBlock" | "doNotCall" | "doNotEmail" | "emailAllowed" | "workingEmail" | "publishedEmailCandidate" | "canEdit">;
-
-/**
- * Every current blocker on the meeting's invite, together (section 4: "Show
- * all current blockers together"): the strongest email restriction first (as
- * the server refuses, `dueBlocker`; unit 8.3 owns those words), then a
- * missing or unconfirmed address when a restriction comes before it (adding
- * an address never grants permission), then the company calendar when it
- * isn't connected. Only while the invite is still owed (pending, or waiting
- * for verification before the start); a confirmed meeting or a passed start
- * has none (the actions are Verify outcome and Reschedule).
- */
-export function meetingBlockers(input: {
-  state: MeetingStateKey | null;
-  lead: BlockerLead;
-  agreedTime: string;
-  calendar: CalendarConnection | null;
-  viewerIsAdmin: boolean;
-  now: Date;
-}): MeetingBlocker[] {
-  const { state, lead, agreedTime, calendar, viewerIsAdmin, now } = input;
-  if (state !== "invite_pending" && state !== "needs_verification") return [];
-  if (meetingStarted(agreedTime, now)) return [];
-  const out: MeetingBlocker[] = [];
-  if (state === "invite_pending") {
-    const first = dueBlocker(lead, "invitation", agreedTime, now);
-    if (first) {
-      out.push({
-        kind: "email",
-        code: first,
-        text: dueBlockerText(first, lead, "invitation"),
-        repair: first === "no_email" ? "add_email" : first === "published_only" ? "confirm_address" : null,
-      });
-      if (PERMISSION_BLOCKERS.includes(first) && !lead.workingEmail?.trim()) {
-        const address: DueBlocker = lead.publishedEmailCandidate?.trim() ? "published_only" : "no_email";
-        out.push({
-          kind: "email",
-          code: address,
-          text: dueBlockerText(address, lead, "invitation"),
-          repair: address === "no_email" ? "add_email" : "confirm_address",
-        });
-      }
-    }
-  }
-  if (calendar && calendar !== "connected" && lead.canEdit) {
-    out.push({
-      kind: "calendar",
-      code: calendar,
-      text: CALENDAR_BLOCKER_TEXT[calendar][viewerIsAdmin ? "admin" : "rep"],
-      repair: calendar === "not_configured" ? null : viewerIsAdmin ? "connect_calendar" : "admin_connects_calendar",
-    });
-  }
-  return out;
 }
 
 /**

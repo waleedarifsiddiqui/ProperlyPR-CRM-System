@@ -73,6 +73,7 @@ export function CallScriptPanel({
     <section
       aria-labelledby={titleId}
       data-call-script-panel={data ? (none ? "none" : data.matched) : load.state}
+      data-tour="dock-script"
       className={`${besideCard ? "max-h-[25dvh]" : "max-h-[35dvh]"} shrink-0 overflow-y-auto border-b border-ruling bg-sheet text-carbon lg:fixed lg:bottom-[4.25rem] lg:z-40 lg:max-h-[calc(100dvh-5.5rem)] lg:rounded-panel lg:border lg:shadow-[0_12px_40px_rgb(18_21_49/0.28)] ${position}`}
     >
       <div className="sticky top-0 z-10 flex min-w-0 items-start gap-2 border-b border-ruling bg-sheet px-3 py-2">

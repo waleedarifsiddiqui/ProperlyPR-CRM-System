@@ -24,3 +24,12 @@ On a config with unit 8.1's isolated `rep-workflow` project (staging after 8.1):
 - Unit (`npm test`): base 195 failed / 1,859; after 195 failed / 1,885 (+26 new tests, all passing). The failing test names are identical (`unit-baseline-failures-7ff980a.txt`).
 - e2e phone + desktop, 6 batches of spec files, fresh server each: base 127 passed / 210 failed / 17 skipped of 354 (`e2e-baseline-7ff980a.tsv`); after the same 127 / 210 / 17 of 354 (`e2e-after.tsv`). Two tests swapped: `users.spec.ts:321` [desktop] failed on base and passed after; `workspace.spec.ts:365` [desktop] failed after (the first-run tour card made `getByRole("dialog")` match two elements) and passed on its rerun, so flaky. Plus the new spec: 2 passed (phone project skips it by design).
 - Lint, typecheck, `PGLITE_DATA_DIR=memory:// npm run build`: exit 0.
+
+## After merging origin/staging 6c39247 (8.1 and 8.3)
+
+8.4's own blocker list was removed: an owed invite's blockers are 8.3's one list (`deriveEmailBlock`, `EmailBlockNotice`), shown beside 8.4's state. The spec now checks 8.3's notice (`[data-email-blocker="no_email"]`, `[data-email-blocker="calendar"]`) and runs on Tuesday, January 5 (an explicit override of the default clock), because the rep-workflow specs share one server and 8.1's 1B counts the whole team's January 1 work exactly.
+
+- `E2E_REP_WORKFLOW=1 npx playwright test tests/e2e/rep-workflow/`: 8 passed (8.4's 4A and 4B, 8.1's repro, 1A, 1B, 1C ×2, 1D); `e2e-rep-workflow-after-merge.txt`.
+- 8.3's `tests/e2e/blocked-emails.spec.ts` with the repo config (its setup projects pass on staging): 12 passed (3A, 3B, 3C on phone and desktop, plus setup and teardown).
+- Unit: 8.4 (25), 8.1 `today-overdue` (12), 8.3 `blocked-emails` (10) and `email-blockers` (21) pass. Full `npm test`: 193 failed / 1,927; no failing test name that wasn't failing on the 7ff980a baseline (2 of those now pass).
+- Lint, typecheck, build: exit 0.

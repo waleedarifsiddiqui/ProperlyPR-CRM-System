@@ -28,7 +28,7 @@ import type { LeadStatus } from "@/lib/status-values";
 import type { TaskInput } from "@/lib/tasks";
 import { dateIn, easternDate, easternInstant, addDays, formatEasternMoment, zoneInstant } from "@/lib/time";
 import { requireUser, type CurrentUser } from "./auth";
-import { companyCalendarEmail, companyCalendarState, withCalendar } from "./calendar-connect";
+import { companyCalendarEmail, withCalendar } from "./calendar-connect";
 import { loadCompanyPhone } from "./company-settings";
 import {
   AddressUnsubscribedError,
@@ -60,7 +60,6 @@ import { assertAddressEmailable, assertAddressNotUnsubscribed, assertEmailAllowe
 import { crmPublicUrl } from "./public-url";
 // Unit 8.4: the fixed clock, calendar writes that reconcile before retrying, and the slot's uncertainty notes.
 import { now as clockNow } from "@/lib/clock";
-import type { CalendarConnection } from "@/lib/meeting-state";
 import { calendarEventIdFor, CalendarUncertainError, createOrAdoptEvent, eventMatchesSlot, isUnclearAnswer, MAX_EVENT_ATTEMPTS } from "./meeting-calendar-write";
 import { isCalendarUncertain, recordCalendarReconciled, recordCalendarUncertain } from "./meeting-state";
 
@@ -1448,14 +1447,4 @@ export async function getTodayMeetings({ now = new Date(nowMs()) }: { now?: Date
     dayEnd: easternInstant(addDays(today, 1)),
     now,
   });
-}
-
-/**
- * Unit 8.4: the company calendar's connection for a signed-in person's screen
- * (Today): whether a pending meeting's invite is blocked by the calendar. No
- * Google call.
- */
-export async function getCompanyCalendarState(): Promise<CalendarConnection> {
-  await requireUser();
-  return companyCalendarState(await getDb());
 }
