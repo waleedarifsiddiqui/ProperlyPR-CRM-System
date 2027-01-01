@@ -5,6 +5,7 @@ import { cleanCommentBody, commentBodyProblem, mentionedIds, type CommentView } 
 import { isUuid } from "@/lib/lead-query";
 import type { ChangeEntry } from "@/lib/lead-types";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { audit } from "./audit";
 import { canReadLead, loadCommentView, mentionHolders } from "./comment-reads";
 import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange, publishNotificationsChanged } from "./events";
@@ -119,6 +120,34 @@ async function publishCommentChange(db: Database, input: { leadId: string; comme
 }
 
 /**
+ * Unit 6.3 (done rule platform.md 7): a comment's audit row, in its
+ * transaction. The record is "Comment on <organization>"; the text is kept
+ * as `text` (at most 2,000 characters, a comment's own limit).
+ */
+async function auditCommentInTx(
+  tx: Tx,
+  user: CurrentUser,
+  action: "comment.added" | "comment.edited" | "comment.removed",
+  comment: { id: string; leadId: string },
+  change: { before?: Record<string, unknown> | null; after?: Record<string, unknown> | null },
+): Promise<void> {
+  const [lead] = await tx
+    .select({ organizationId: leads.organizationId, name: organizations.name })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .where(eq(leads.id, comment.leadId))
+    .limit(1);
+  await audit(tx, {
+    actor: user,
+    action,
+    target: { type: "comment", id: comment.id, label: lead ? `Comment on ${lead.name}` : "Comment" },
+    before: change.before ?? null,
+    after: change.after ?? null,
+    details: { leadId: comment.leadId, ...(lead ? { organizationId: lead.organizationId } : {}) },
+  });
+}
+
+/**
  * Rule 1: writes a comment on a lead the person can see (normally, or
  * through a mention: rule 4 lets them comment). Notifies the people it
  * mentions (rule 3) in the same transaction, and tells open records after
@@ -137,6 +166,7 @@ export async function addComment(leadId: unknown, rawBody: unknown, { now = new 
       .values({ leadId, authorId: user.id, body, mentions, createdAt: now, updatedAt: now })
       .returning({ id: leadComments.id });
     const notified = await notifyMentionsInTx(tx, { leadId, commentId: row.id, authorId: user.id, mentions });
+    await auditCommentInTx(tx, user, "comment.added", { id: row.id, leadId }, { after: { text: body, mentions } });
     return { id: row.id, notified, before };
   });
   publishNotificationsChanged(notified);
@@ -182,6 +212,7 @@ export async function editComment(commentId: unknown, rawBody: unknown, { now = 
     const before = await mentionHolders(tx, row.leadId);
     if (body !== row.body) {
       await tx.update(leadComments).set({ body, mentions, editedAt: now, updatedAt: now }).where(eq(leadComments.id, row.id));
+      await auditCommentInTx(tx, user, "comment.edited", row, { before: { text: row.body }, after: { text: body } });
     }
     const notified = await notifyMentionsInTx(tx, { leadId: row.leadId, commentId: row.id, authorId: user.id, mentions });
     return { leadId: row.leadId, id: row.id, notified, before };
@@ -209,6 +240,7 @@ export async function deleteComment(commentId: unknown, { now = new Date() }: { 
     }
     const before = await mentionHolders(tx, row.leadId);
     await tx.update(leadComments).set({ deletedAt: now, deletedById: user.id, updatedAt: now }).where(eq(leadComments.id, row.id));
+    await auditCommentInTx(tx, user, "comment.removed", row, { before: { text: row.body, deletedAt: null }, after: { deletedAt: now } });
     return { leadId: row.leadId, id: row.id, before };
   });
   const actorName = displayName(user) ?? user.email;

@@ -36,6 +36,7 @@ import {
 import { toCsv, type OrganizationCsvColumn } from "@/lib/csv";
 import { formatPhone } from "@/lib/phone";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { audit, auditActorOf, auditDiff } from "./audit";
 import { InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadsImported, publishNotificationsChanged, type ReassignedLead } from "./events";
 import { canEditLead, type Viewer } from "./lead-access";
@@ -1051,6 +1052,17 @@ async function writePlan(
     const orgSet = orgFill(t, org);
     if (Object.keys(orgSet).length) {
       await tx.update(organizations).set({ ...orgSet, updatedAt: now }).where(eq(organizations.id, e.id));
+      // Unit 6.3: the organization's own fields this file filled in (the lead's go with its change).
+      const changes = auditDiff(org as unknown as Record<string, unknown>, orgSet as Record<string, unknown>);
+      if (changes) {
+        await audit(tx, {
+          actor: auditActorOf(actor),
+          action: "organization.edited",
+          target: { type: "organization", id: e.id, label: org.name },
+          ...changes,
+          details: { importBatchId: batchId, line: t.line },
+        });
+      }
     }
     let leadId = e.lead?.id ?? null;
     const filledKeys: string[] = Object.keys(orgSet);
@@ -1170,6 +1182,35 @@ async function writePlan(
   for (const part of chunks(newOrgs, CHUNK)) await tx.insert(organizations).values(part);
   for (const part of chunks(newLeads, CHUNK)) await tx.insert(leads).values(part);
   for (const part of chunks(history, CHUNK)) await tx.insert(leadStatusHistory).values(part);
+  // Unit 6.3 (done rule platform.md 7): one row per organization and lead this file added, and one for
+  // the file itself, all with the batch's id as the request.
+  const importAuditActor = auditActorOf(actor);
+  const newOrgName = new Map(newOrgs.map((o) => [o.id!, o.name]));
+  await audit(tx, [
+    ...newOrgs.map((o) => ({
+      actor: importAuditActor,
+      action: "organization.created" as const,
+      target: { type: "organization" as const, id: o.id!, label: o.name },
+      after: { ...o, id: undefined, importBatchId: undefined },
+      details: { importBatchId: batchId },
+      requestId: batchId,
+    })),
+    ...newLeads.map((l) => ({
+      actor: importAuditActor,
+      action: "lead.created" as const,
+      target: { type: "lead" as const, id: l.id!, label: newOrgName.get(l.organizationId) ?? "" },
+      after: { ...l, id: undefined, organizationId: undefined },
+      details: { organizationId: l.organizationId, importBatchId: batchId },
+      requestId: batchId,
+    })),
+    {
+      actor: importAuditActor,
+      action: "import.csv",
+      target: { type: "import", id: batchId, label: fileName },
+      details: { ...plan.counts, organizationsAdded: newOrgs.length, leadsAdded: newLeads.length },
+      requestId: batchId,
+    },
+  ]);
   // Unit 3.2a (done rule notifications.md 1(a)): a rep the file gives a new lead is told, unless they imported it themselves.
   notified.push(...(await notifyLeadsAssignedInTx(tx, newAssignments, personId)));
   // Unit 3.2a (rule 1(b)): each item on a lead that has a rep tells that rep.

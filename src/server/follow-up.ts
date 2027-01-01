@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { followUpSettings, leadStatusHistory, leadTracks, leads, meetings, tasks } from "@/db/schema";
+import { followUpSettings, leadStatusHistory, leadTracks, leads, meetings, organizations, tasks, users } from "@/db/schema";
 import {
   decideOutcome,
   DEFAULT_FOLLOW_UP_TIMES,
@@ -39,6 +39,8 @@ import {
   defaultStepsAfterOutcomeInTx,
   moveDefaultStepsToRepInTx,
 } from "./default-steps";
+import { audit, auditDiff } from "./audit";
+import { auditTaskInTx } from "./audit-lead";
 import { ConflictError, InvalidInputError } from "./errors";
 import { publishLeadChange, publishNotificationsChanged, publishTaskChanged } from "./events";
 import { displayName, loadSummary } from "./lead-summary";
@@ -269,6 +271,17 @@ async function writeRow(
     .returning();
   run.wroteRow = true;
   if (fromStatus !== lead.status) run.moveRow = row;
+  // Unit 6.3 (done rule platform.md 7): the follow-up engine's own change, by `system:follow_up`; a row
+  // that moved the lead is a status change.
+  const [org] = await run.tx.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, lead.organizationId)).limit(1);
+  await audit(run.tx, {
+    actor: FOLLOW_UP_AUDIT_ACTOR,
+    action: fromStatus !== lead.status ? "lead.status_changed" : "lead.follow_up",
+    target: { type: "lead", id: lead.id, label: org?.name ?? "" },
+    before: fromStatus !== lead.status ? { status: fromStatus } : null,
+    after: fromStatus !== lead.status ? { status: lead.status } : null,
+    details: { organizationId: lead.organizationId, timelineEntryId: row.id, kind, note },
+  });
 }
 
 /** Moves the lead (as the CRM) to a status; the caller writes the row that says so. */
@@ -323,8 +336,16 @@ async function createStep(run: Run, lead: LeadRow, track: TrackRow): Promise<Tas
     })
     .returning();
   if (ownerId) run.ownerIds.add(ownerId);
+  // Unit 6.3: the step is a task the CRM made, by `system:follow_up`.
+  await auditTaskInTx(run.tx, FOLLOW_UP_AUDIT_ACTOR, "task.created", lead, task, {
+    after: { type: task.type, title: task.title, dueAt: task.dueAt, ownerId, trackStep: step.index },
+    details: { track: track.kind },
+  });
   return task;
 }
+
+/** Unit 6.3: who the audit log says made the follow-up engine's changes. */
+const FOLLOW_UP_AUDIT_ACTOR = { system: "follow_up" } as const;
 
 async function cancelStep(run: Run, step: TaskRow, reason: string): Promise<void> {
   await run.tx
@@ -332,6 +353,10 @@ async function cancelStep(run: Run, step: TaskRow, reason: string): Promise<void
     .set({ status: "cancelled", cancelledAt: run.now, cancelReason: reason, updatedAt: run.now })
     .where(eq(tasks.id, step.id));
   if (step.ownerId) run.ownerIds.add(step.ownerId);
+  await auditTaskInTx(run.tx, FOLLOW_UP_AUDIT_ACTOR, "task.cancelled", { id: step.leadId, organizationId: step.organizationId }, step, {
+    before: { status: step.status },
+    after: { status: "cancelled", cancelReason: reason },
+  });
 }
 
 /** A new track on the lead, with its first step (rule 1). Not interested moves the lead to Nurture here. */
@@ -430,6 +455,11 @@ async function advance(
       .set({ status: "done", completedAt: run.now, completedById: byUserId, updatedAt: run.now })
       .where(eq(tasks.id, step.id));
     if (step.ownerId) run.ownerIds.add(step.ownerId);
+    await auditTaskInTx(run.tx, FOLLOW_UP_AUDIT_ACTOR, "task.completed", lead, step, {
+      before: { status: "open" },
+      after: { status: "done", completedAt: run.now },
+      details: { why },
+    });
   }
   let nextIndex = track.stepIndex + 1;
   let next = trackStep(track.kind, track.variant as TrackVariant, nextIndex);
@@ -676,6 +706,11 @@ export async function followUpAfterChangeInTx(
         .update(tasks)
         .set({ ownerId: lead.assignedRepId, assignedById: input.actorUserId, assignedAt: sql<Date>`now()`, updatedAt: run.now })
         .where(and(eq(tasks.id, step.id), ne(tasks.status, "cancelled")));
+      await auditTaskInTx(tx, FOLLOW_UP_AUDIT_ACTOR, "task.edited", lead, step, {
+        before: { ownerId: step.ownerId },
+        after: { ownerId: lead.assignedRepId },
+        details: { why: "the lead has a new rep" },
+      });
       if (step.ownerId) run.ownerIds.add(step.ownerId);
       run.ownerIds.add(lead.assignedRepId!);
     }
@@ -706,7 +741,7 @@ export async function followUpStepCompletedInTx(
   const run = await startRun(tx, by.id);
   // Unit 5.5a (cadences.md 2): the paused step done by hand (the rep sent the email anyway) resumes the track.
   if (track.status === "paused") {
-    await resumeForCompletedStepInTx(tx, { track, leadId: lead.id, status: lead.status, person: displayName(by) ?? by.email });
+    await resumeForCompletedStepInTx(tx, { track, leadId: lead.id, status: lead.status, person: displayName(by) ?? by.email, actor: by });
     run.wroteRow = true;
   }
   // Completed already by completeTask: `advance` only sets what follows.
@@ -741,7 +776,11 @@ export async function followUpInviteSentInTx(
   // Unit 5.5a (cadences.md 2): the invite sent while the track is paused after a reply does the paused step, as
   // completing it by hand does: the track resumes, then moves on.
   if (track.status === "paused") {
-    await resumeForCompletedStepInTx(tx, { track, leadId: lead.id, status: lead.status, person: "", how: "invite" });
+    // Batch 6 merge: the audit row names the person who sent the invitation; the meetings job has none.
+    const [sender] = input.by
+      ? await tx.select({ id: users.id, email: users.email, name: users.name }).from(users).where(eq(users.id, input.by.id)).limit(1)
+      : [];
+    await resumeForCompletedStepInTx(tx, { track, leadId: lead.id, status: lead.status, person: "", how: "invite", actor: sender });
     run.wroteRow = true;
   }
   await advance(run, lead, track, step, run.now, input.why, input.by?.id ?? null);
@@ -935,9 +974,22 @@ export async function saveFollowUpTimes(input: unknown): Promise<FollowUpTimes> 
   if (!parsed.ok) throw new InvalidInputError(parsed.error);
   const db = await getDb();
   const values = { ...parsed.times, updatedById: user.id, updatedAt: new Date() };
-  await db
-    .insert(followUpSettings)
-    .values({ id: "default", ...values })
-    .onConflictDoUpdate({ target: followUpSettings.id, set: values });
+  await db.transaction(async (tx) => {
+    const [before] = await tx.select().from(followUpSettings).where(eq(followUpSettings.id, "default")).for("update").limit(1);
+    await tx
+      .insert(followUpSettings)
+      .values({ id: "default", ...values })
+      .onConflictDoUpdate({ target: followUpSettings.id, set: values });
+    // Unit 6.3: the times that changed.
+    const changes = auditDiff((before ?? {}) as Record<string, unknown>, { ...parsed.times });
+    if (changes) {
+      await audit(tx, {
+        actor: user,
+        action: "settings.follow_up_times_changed",
+        target: { type: "settings", id: "follow_up_times", label: "Follow-up times" },
+        ...changes,
+      });
+    }
+  });
   return parsed.times;
 }

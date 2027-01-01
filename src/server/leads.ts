@@ -72,6 +72,8 @@ import type { LeadStatus } from "@/lib/status-values";
 import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
 import { clearStaleAgreedTime } from "@/lib/meetings";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { audit, auditFilter } from "./audit";
+import { auditLeadChangeInTx } from "./audit-lead";
 import { checkLeadForDuplicates } from "./duplicates";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange, publishNotificationsChanged } from "./events";
@@ -1116,6 +1118,15 @@ export async function applyLeadChangeInTx(
       ...(options.requestKey ? { requestKey: options.requestKey } : {}),
     })
     .returning();
+  // Unit 6.3 (done rule platform.md 7): the audit row of this change, in this transaction.
+  await auditLeadChangeInTx(tx, system ? { system: user.system, label: systemActorLabel(user) } : user, {
+    triggeredById: system && user.system === "rules" ? user.triggeredById : null,
+    before: lead,
+    after: { ...lead, ...set, ...keepFirstMark, doNotCall, doNotEmail },
+    row,
+    organizationName: current.orgName,
+    organizationRepChanged: organizationRep !== undefined,
+  });
   // Unit 6.2 (done rule platform.md 6): the webhooks' delivery rows, in this
   // transaction, with the lead as it is now (before the follow-up engine
   // below, whose own status moves announce themselves in `moveStatus`).
@@ -2292,6 +2303,18 @@ export async function exportLeadsCsv(
       dealValueInput(r.dealValueCents),
       r.expectedCloseDate ?? "",
     ];
+  });
+  // Unit 6.3 (done rule platform.md 7, "exports"): who downloaded what. The filter, not the rows.
+  await audit(db, {
+    actor: user,
+    action: "export.leads_csv",
+    target: { type: "export", label: options.warm ? "Interested leads" : "Organizations" },
+    details: {
+      filter: selected ? { selectedLeads: selected.length } : auditFilter({ ...query, ...(options.warm ? { list: "interested" } : {}) }),
+      rows: rows.length,
+      truncated: matchingRows > EXPORT_LIMIT,
+      leftOutDoNotCall: dnc,
+    },
   });
   return {
     csv: toCsv([...ORGANIZATION_CSV_COLUMNS, ...LEAD_STATE_CSV_COLUMNS, ...DEAL_CSV_COLUMNS], body),

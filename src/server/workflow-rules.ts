@@ -38,6 +38,8 @@ import {
   type WorkflowRunView,
   type WorkflowTrigger,
 } from "@/lib/workflow-rules";
+import { audit, auditDiff, type AuditActor } from "./audit";
+import { auditTaskInTx } from "./audit-lead";
 import { requireAdmin } from "./auth";
 import { InvalidInputError, NotFoundError } from "./errors";
 import { canViewLead } from "./lead-access";
@@ -164,6 +166,7 @@ export async function runWorkflowRulesInTx(tx: Tx, change: WorkflowChange): Prom
       assignedRepId: leads.assignedRepId,
       workTab: leads.workTab,
       deletedAt: leads.deletedAt,
+      organizationName: organizations.name,
       industry: organizations.industry,
       mailingAddress: organizations.mailingAddress,
     })
@@ -255,6 +258,9 @@ export async function runWorkflowRulesInTx(tx: Tx, change: WorkflowChange): Prom
     if (!claimed) continue;
     ran++;
     const label = `Rule “${rule.name}”`;
+    // Batch 6 merge (done rule platform.md 7): each action the rule performs is an audit row by `system:workflow_rule (<rule>)`.
+    const ruleActor: AuditActor = { system: "workflow_rule", label: rule.name };
+    const ruleDetails = { ruleId: rule.id, ruleName: rule.name, historyId: change.historyId };
     const done: WorkflowActionDone[] = [];
     for (const action of actionsOf(rule)) {
       if (action.kind === "notify") {
@@ -274,6 +280,13 @@ export async function runWorkflowRulesInTx(tx: Tx, change: WorkflowChange): Prom
         });
         notified.add(who.person.id);
         await writeRow(`${label} notified ${name}: “${action.message}”`);
+        await audit(tx, {
+          actor: ruleActor,
+          action: "lead.workflow_notification",
+          target: { type: "lead", id: lead.id, label: lead.organizationName },
+          after: { notified: name, message: action.message },
+          details: { ...ruleDetails, userId: who.person.id, organizationId: lead.organizationId },
+        });
         done.push({ kind: "notify", done: true, text: `Notified ${name}` });
       } else if (action.kind === "task") {
         const who = resolve(action.owner);
@@ -290,7 +303,7 @@ export async function runWorkflowRulesInTx(tx: Tx, change: WorkflowChange): Prom
         const at = easternInstant(day, Math.floor(minutes / 60), minutes % 60);
         const dueAt = at.getTime() < now.getTime() ? now : at;
         const name = displayName(who.person) ?? who.person.email;
-        await tx.insert(tasks).values({
+        const [task] = await tx.insert(tasks).values({
           leadId: lead.id,
           organizationId: lead.organizationId,
           ownerId: who.person.id,
@@ -304,9 +317,13 @@ export async function runWorkflowRulesInTx(tx: Tx, change: WorkflowChange): Prom
           note: `Made by the workflow rule “${rule.name}”.`,
           dueAt,
           status: "open",
-        });
+        }).returning({ id: tasks.id });
         taskOwnerIds.add(who.person.id);
         await writeRow(`${label} created task “${action.title}” (due ${formatEasternInSentence(dueAt)}) for ${name}`);
+        await auditTaskInTx(tx, ruleActor, "task.created", lead, { id: task.id, title: action.title }, {
+          after: { type: "custom", title: action.title, ownerId: who.person.id, owner: name, dueAt },
+          details: ruleDetails,
+        });
         done.push({ kind: "task", done: true, text: `Created task “${action.title}” for ${name}, due ${formatEasternInSentence(dueAt)}` });
       } else if (action.kind === "add_tag" || action.kind === "remove_tag") {
         const tagName = tagById.get(action.tagId);
@@ -326,6 +343,13 @@ export async function runWorkflowRulesInTx(tx: Tx, change: WorkflowChange): Prom
             continue;
           }
           await writeRow(`${label} added tag ${tagName}`);
+          await audit(tx, {
+            actor: ruleActor,
+            action: "lead.tag_added",
+            target: { type: "lead", id: lead.id, label: lead.organizationName },
+            after: { tag: tagName },
+            details: { ...ruleDetails, tagId: action.tagId, organizationId: lead.organizationId },
+          });
           done.push({ kind: "add_tag", done: true, text: `Added tag ${tagName}` });
         } else {
           const removed = await tx
@@ -337,6 +361,13 @@ export async function runWorkflowRulesInTx(tx: Tx, change: WorkflowChange): Prom
             continue;
           }
           await writeRow(`${label} removed tag ${tagName}`);
+          await audit(tx, {
+            actor: ruleActor,
+            action: "lead.tag_removed",
+            target: { type: "lead", id: lead.id, label: lead.organizationName },
+            before: { tag: tagName },
+            details: { ...ruleDetails, tagId: action.tagId, organizationId: lead.organizationId },
+          });
           done.push({ kind: "remove_tag", done: true, text: `Removed tag ${tagName}` });
         }
       }
@@ -452,19 +483,44 @@ export async function createWorkflowRule(raw: unknown): Promise<WorkflowRuleView
   const rule = readInput(raw);
   await checkReferences(rule);
   const db = await getDb();
-  const [{ last }] = await db.select({ last: max(workflowRules.position) }).from(workflowRules);
-  await db.insert(workflowRules).values({
-    name: rule.name,
-    enabled: true,
-    triggerKind: rule.trigger.kind,
-    triggerValue: rule.trigger.value,
-    conditions: rule.conditions,
-    actions: rule.actions,
-    position: (last ?? -1) + 1,
-    createdById: user.id,
-    updatedById: user.id,
+  await db.transaction(async (tx) => {
+    const [{ last }] = await tx.select({ last: max(workflowRules.position) }).from(workflowRules);
+    const [row] = await tx
+      .insert(workflowRules)
+      .values({
+        name: rule.name,
+        enabled: true,
+        triggerKind: rule.trigger.kind,
+        triggerValue: rule.trigger.value,
+        conditions: rule.conditions,
+        actions: rule.actions,
+        position: (last ?? -1) + 1,
+        createdById: user.id,
+        updatedById: user.id,
+      })
+      .returning();
+    // Batch 6 merge (done rule platform.md 7): settings changes are audit rows, in the change's transaction.
+    await audit(tx, {
+      actor: user,
+      action: "workflow_rule.created",
+      target: { type: "workflow_rule", id: row.id, label: row.name },
+      after: auditedRule(row),
+    });
   });
   return listWorkflowRules();
+}
+
+/** A rule's audited fields (batch 6 merge; done rule platform.md 7). */
+function auditedRule(row: WorkflowRuleRow): Record<string, unknown> {
+  return {
+    name: row.name,
+    enabled: row.enabled,
+    triggerKind: row.triggerKind,
+    triggerValue: row.triggerValue,
+    conditions: row.conditions,
+    actions: row.actions,
+    position: row.position,
+  };
 }
 
 /** Saves an edited rule (admins). Its runs so far stay as they were. */
@@ -474,20 +530,27 @@ export async function updateWorkflowRule(ruleId: unknown, raw: unknown): Promise
   const rule = readInput(raw);
   await checkReferences(rule);
   const db = await getDb();
-  const updated = await db
-    .update(workflowRules)
-    .set({
-      name: rule.name,
-      triggerKind: rule.trigger.kind,
-      triggerValue: rule.trigger.value,
-      conditions: rule.conditions,
-      actions: rule.actions,
-      updatedById: user.id,
-      updatedAt: new Date(),
-    })
-    .where(eq(workflowRules.id, ruleId))
-    .returning({ id: workflowRules.id });
-  if (!updated.length) throw new NotFoundError(NOT_FOUND_RULE);
+  await db.transaction(async (tx) => {
+    const [before] = await tx.select().from(workflowRules).where(eq(workflowRules.id, ruleId)).for("update").limit(1);
+    if (!before) throw new NotFoundError(NOT_FOUND_RULE);
+    const [after] = await tx
+      .update(workflowRules)
+      .set({
+        name: rule.name,
+        triggerKind: rule.trigger.kind,
+        triggerValue: rule.trigger.value,
+        conditions: rule.conditions,
+        actions: rule.actions,
+        updatedById: user.id,
+        updatedAt: new Date(),
+      })
+      .where(eq(workflowRules.id, ruleId))
+      .returning();
+    const changes = auditDiff(auditedRule(before), auditedRule(after));
+    if (changes) {
+      await audit(tx, { actor: user, action: "workflow_rule.edited", target: { type: "workflow_rule", id: after.id, label: after.name }, ...changes });
+    }
+  });
   return listWorkflowRules();
 }
 
@@ -497,34 +560,59 @@ export async function setWorkflowRuleEnabled(ruleId: unknown, enabled: unknown):
   if (!isUuid(ruleId)) throw new NotFoundError(NOT_FOUND_RULE);
   if (typeof enabled !== "boolean") throw new InvalidInputError("Choose on or paused.");
   const db = await getDb();
-  const updated = await db
-    .update(workflowRules)
-    .set({ enabled, updatedById: user.id, updatedAt: new Date() })
-    .where(eq(workflowRules.id, ruleId))
-    .returning({ id: workflowRules.id });
-  if (!updated.length) throw new NotFoundError(NOT_FOUND_RULE);
+  await db.transaction(async (tx) => {
+    const [before] = await tx
+      .select({ enabled: workflowRules.enabled })
+      .from(workflowRules)
+      .where(eq(workflowRules.id, ruleId))
+      .for("update")
+      .limit(1);
+    if (!before) throw new NotFoundError(NOT_FOUND_RULE);
+    const [row] = await tx
+      .update(workflowRules)
+      .set({ enabled, updatedById: user.id, updatedAt: new Date() })
+      .where(eq(workflowRules.id, ruleId))
+      .returning({ id: workflowRules.id, name: workflowRules.name });
+    if (before.enabled !== enabled) {
+      await audit(tx, {
+        actor: user,
+        action: enabled ? "workflow_rule.resumed" : "workflow_rule.paused",
+        target: { type: "workflow_rule", id: row.id, label: row.name },
+        before: { enabled: before.enabled },
+        after: { enabled },
+      });
+    }
+  });
   return listWorkflowRules();
 }
 
 /** Deletes a rule and its run log (admins). What it already did on leads (timeline rows, tasks, tags, notifications) stays. */
 export async function deleteWorkflowRule(ruleId: unknown): Promise<WorkflowRuleView[]> {
-  await requireAdmin();
+  const user = await requireAdmin();
   if (!isUuid(ruleId)) throw new NotFoundError(NOT_FOUND_RULE);
   const db = await getDb();
-  const deleted = await db.delete(workflowRules).where(eq(workflowRules.id, ruleId)).returning({ id: workflowRules.id });
-  if (!deleted.length) throw new NotFoundError(NOT_FOUND_RULE);
+  await db.transaction(async (tx) => {
+    const [deleted] = await tx.delete(workflowRules).where(eq(workflowRules.id, ruleId)).returning();
+    if (!deleted) throw new NotFoundError(NOT_FOUND_RULE);
+    await audit(tx, {
+      actor: user,
+      action: "workflow_rule.deleted",
+      target: { type: "workflow_rule", id: deleted.id, label: deleted.name },
+      before: auditedRule(deleted),
+    });
+  });
   return listWorkflowRules();
 }
 
 /** Moves a rule one place up or down the list (admins): rules run in this order. */
 export async function moveWorkflowRule(ruleId: unknown, direction: unknown): Promise<WorkflowRuleView[]> {
-  await requireAdmin();
+  const user = await requireAdmin();
   if (!isUuid(ruleId)) throw new NotFoundError(NOT_FOUND_RULE);
   if (direction !== "up" && direction !== "down") throw new InvalidInputError("Move it up or down.");
   const db = await getDb();
   await db.transaction(async (tx) => {
     const rows = await tx
-      .select({ id: workflowRules.id, position: workflowRules.position })
+      .select({ id: workflowRules.id, name: workflowRules.name, position: workflowRules.position })
       .from(workflowRules)
       .orderBy(asc(workflowRules.position), asc(workflowRules.createdAt), asc(workflowRules.id))
       .for("update");
@@ -539,6 +627,15 @@ export async function moveWorkflowRule(ruleId: unknown, direction: unknown): Pro
       const row = rows.find((r) => r.id === order[i])!;
       if (row.position !== i) await tx.update(workflowRules).set({ position: i }).where(eq(workflowRules.id, order[i]));
     }
+    // Batch 6 merge (done rule platform.md 7): the move, as places in the list counted from 1.
+    await audit(tx, {
+      actor: user,
+      action: "workflow_rule.moved",
+      target: { type: "workflow_rule", id: ruleId, label: rows[at].name },
+      before: { place: at + 1 },
+      after: { place: to + 1 },
+      details: { direction, swappedWith: rows[to].name },
+    });
   });
   return listWorkflowRules();
 }
