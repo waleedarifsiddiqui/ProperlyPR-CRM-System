@@ -11,6 +11,7 @@ screens: /settings
 1. Open [Settings](/settings). The cards at the top open their own pages:
    - **Users**: approve and manage people. See [Approve people and manage the team](users.md).
    - **N8N**: keys for research workflows. See [Give an N8N workflow a key](n8n.md).
+   - **API keys** and **Webhooks**: let other tools read the CRM and hear about changes. See [Let other tools read the CRM: API keys and webhooks](api-and-webhooks.md).
    - **Instantly**: email campaign events and campaign reps. See [Connect Instantly and assign its campaigns](instantly.md).
    - **JustCall**: import a Sales Dialer campaign. See [Import a Sales Dialer campaign's contacts](campaign-import.md).
    - **Leaving outreach**: leads taken out of JustCall and Instantly. See [Check leads taken out of JustCall and Instantly](leaving-outreach.md).
@@ -27,6 +28,7 @@ screens: /settings
    - **Lead rotation**: see [Share out new leads automatically](lead-rotation.md).
    - **Probability by status**: see [Set how much each status counts in the forecast](deal-probability.md).
    - **Your details**: your own phone number.
+   - **Workflow rules**: "when … then …" rules the CRM follows by itself. See [Make a workflow rule](workflow-rules.md).
    - **Tags**: see [Create the tags everyone can use](tags.md).
    - **Follow-up email templates**: see [Change the follow-up times and email templates](follow-up-settings.md).
    - **Calls and emails from the dock**: everyone's calls and emails from the dock to numbers and addresses that are on no lead.

@@ -23,6 +23,7 @@ import { outreachBlock } from "@/lib/outreach";
 import { EXPORT_LIMIT, isUuid, phoneSearchDigits } from "@/lib/lead-query";
 import { addDays, easternInstant, formatEasternCsv } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { audit, auditFilter } from "./audit";
 import { loadLoggedOutcomes } from "./call-outcome";
 import { NotFoundError } from "./errors";
 import { canViewLead } from "./lead-access";
@@ -404,6 +405,13 @@ export async function exportCallsCsv(query: CallQuery): Promise<CallsCsv> {
       dnc ? "" : row.aiSummary,
       view.hasTranscript ? "Yes" : "No",
     ];
+  });
+  // Unit 6.3 (done rule platform.md 7, "exports"): who downloaded what. The filter, not the rows.
+  await audit(db, {
+    actor: user,
+    action: "export.calls_csv",
+    target: { type: "export", label: "Calls" },
+    details: { filter: auditFilter({ ...query, page: 1 }), rows: rows.length, truncated: matchingRows > EXPORT_LIMIT, doNotCallRows },
   });
   return {
     csv: toCsv(CALL_CSV_COLUMNS, body),

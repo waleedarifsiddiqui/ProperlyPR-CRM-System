@@ -17,6 +17,7 @@ import { requireUser, type CurrentUser } from "@/server/auth";
 import { CALL_REVIEW_REASONS, isCallAgentItem, isCallReviewReason, loadCallViews } from "./call-review";
 import { loadDuplicatePairViews, pairOutsideTrashSql } from "./duplicates";
 import { dismissEmailInTx, EMAIL_UNMATCHED, loadEmailReviewViews } from "./email-replies";
+import { audit } from "./audit";
 import { ForbiddenError, NotFoundError } from "./errors";
 import { DNC_CALL_REASON } from "./justcall";
 import { canEditLeadWork, canViewLead } from "./lead-access";
@@ -531,6 +532,8 @@ export async function resolveReviewItem(itemId: string): Promise<{ id: string }>
         assignedRepId: leads.assignedRepId,
         leadDeletedAt: leads.deletedAt,
         organizationDeletedAt: organizations.deletedAt,
+        organizationId: organizations.id,
+        organizationName: organizations.name,
       })
       .from(reviewItems)
       .leftJoin(leads, eq(reviewItems.leadId, leads.id))
@@ -557,6 +560,19 @@ export async function resolveReviewItem(itemId: string): Promise<{ id: string }>
       .update(reviewItems)
       .set({ resolvedAt: new Date(), resolvedById: user.id, updatedAt: new Date() })
       .where(eq(reviewItems.id, itemId));
+    // Unit 6.3 (done rule platform.md 7).
+    await audit(tx, {
+      actor: user,
+      action: "review_item.resolved",
+      target: {
+        type: "review_item",
+        id: item.id,
+        label: `${REVIEW_REASON_LABELS[item.reason] ?? item.reason}${item.organizationName ? `: ${item.organizationName}` : ""}`,
+      },
+      before: { resolvedAt: null },
+      after: { resolvedAt: new Date() },
+      details: { reason: item.reason, leadId: item.leadId, organizationId: item.organizationId },
+    });
     // Unit 5.4: dismissing an email that matched no lead clears its text.
     if (item.reason === EMAIL_UNMATCHED) await dismissEmailInTx(tx, itemId, user.id);
     const name = displayName(user);

@@ -2,11 +2,13 @@ import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
 import { calls, leadContacts, leads, organizations, reviewItems, users, type Call } from "@/db/schema";
 import { callNumberLabel, callPreposition, safeRecordingUrl } from "@/lib/call-review";
-import type { CallCandidateView, CallReviewView } from "@/lib/import-types";
+import { REVIEW_REASON_LABELS, type CallCandidateView, type CallReviewView } from "@/lib/import-types";
+import { formatPhone } from "@/lib/phone";
 import { isUuid } from "@/lib/lead-query";
 import type { LeadSummary } from "@/lib/lead-types";
 import { formatEasternMoment } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { audit, type AuditActor } from "./audit";
 import { ConflictError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { agentLabel, applyCallToLead, type AppliedCallChange, type CallLeadWork } from "./justcall";
 import { canViewLead } from "./lead-access";
@@ -322,11 +324,39 @@ async function alreadySortedOut(db: Database | Tx, user: CurrentUser, byId: stri
   return `Already sorted out by ${by ? displayName(by) : "someone else"} (${when}). Nothing was changed.`;
 }
 
-async function resolveItem(tx: Tx, user: CurrentUser, itemId: string): Promise<void> {
-  await tx
+async function resolveItem(tx: Tx, user: CurrentUser, itemId: string, how: string): Promise<void> {
+  const at = new Date();
+  const [item] = await tx
     .update(reviewItems)
-    .set({ resolvedAt: new Date(), resolvedById: user.id, updatedAt: new Date() })
-    .where(eq(reviewItems.id, itemId));
+    .set({ resolvedAt: at, resolvedById: user.id, updatedAt: at })
+    .where(eq(reviewItems.id, itemId))
+    .returning({ reason: reviewItems.reason });
+  // Unit 6.3 (done rule platform.md 7).
+  await audit(tx, {
+    actor: user,
+    action: "review_item.resolved",
+    target: { type: "review_item", id: itemId, label: item ? (REVIEW_REASON_LABELS[item.reason] ?? item.reason) : "Review item" },
+    before: { resolvedAt: null },
+    after: { resolvedAt: at },
+    details: { reason: item?.reason ?? null, how },
+  });
+}
+
+/** Unit 6.3: the call's own row ("Attached a call to …", "Marked a call wrong number"). */
+async function auditCall(
+  tx: Tx,
+  actor: AuditActor,
+  action: "call.attached" | "call.wrong_number",
+  call: Call,
+  change: { before: Record<string, unknown>; after: Record<string, unknown>; details?: Record<string, unknown> },
+): Promise<void> {
+  const who = call.contactPhone ? formatPhone(call.contactPhone) : "unknown number";
+  await audit(tx, {
+    actor,
+    action,
+    target: { type: "call", id: call.id, label: `Call with ${who}${call.startedAt ? `, ${formatEasternMoment(call.startedAt)}` : ""}` },
+    ...change,
+  });
 }
 
 // --- Attaching -----------------------------------------------------------------
@@ -415,7 +445,12 @@ async function attachLocked(
     // Unit 3.10: which contact of the lead the call was with.
     .set({ leadId, matchStatus: "matched", resolution, contactId: await contactIdForPhone(tx, leadId, call.contactPhone), ...work.set, updatedAt: new Date() })
     .where(eq(calls.id, call.id));
-  await resolveItem(tx, user, item.id);
+  await auditCall(tx, user, "call.attached", call, {
+    before: { leadId: call.leadId, matchStatus: call.matchStatus, resolution: call.resolution },
+    after: { leadId, matchStatus: "matched", resolution },
+    details: { organizationName: target.organizationName },
+  });
+  await resolveItem(tx, user, item.id, "attached");
   return { applied: work.applied, organizationName: target.organizationName };
 }
 
@@ -506,7 +541,8 @@ export async function markCallWrongNumber(itemId: string): Promise<{ itemId: str
   await db.transaction(async (tx) => {
     const { item, call } = await readCallItem(tx, user, { itemId }, { lock: true });
     await tx.update(calls).set({ resolution: "wrong_number", updatedAt: new Date() }).where(eq(calls.id, call.id));
-    await resolveItem(tx, user, item.id);
+    await auditCall(tx, user, "call.wrong_number", call, { before: { resolution: call.resolution }, after: { resolution: "wrong_number" } });
+    await resolveItem(tx, user, item.id, "wrong number");
   });
   return { itemId };
 }
@@ -659,6 +695,12 @@ export async function attachCallsMatchingLeads(
             updatedAt: at,
           })
           .where(eq(reviewItems.id, item.id));
+        // Unit 6.3: the CRM attached it on its own, after `via` (a new lead, a phone saved).
+        await auditCall(tx, person, "call.attached", call, {
+          before: { leadId: null, matchStatus: call.matchStatus, resolution: null },
+          after: { leadId: target.id, matchStatus: "matched", resolution: "attached" },
+          details: { organizationName: target.organizationName, via, reviewItemId: item.id },
+        });
         return work.applied;
       });
       if (!done) continue;

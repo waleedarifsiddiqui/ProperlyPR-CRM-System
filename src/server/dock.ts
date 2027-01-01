@@ -25,6 +25,7 @@ import { formatPhone } from "@/lib/phone";
 import { isSharedSenderPerson, SHARED_SENDER_EMAIL, SHARED_SENDER_NAME } from "@/lib/shared-sender";
 import { appendSignature } from "@/lib/signature";
 import { requireUser, type CurrentUser } from "./auth";
+import { audit } from "./audit";
 import { dialBases, startJustCallCall } from "./click-to-call";
 import { loadSignature } from "./company-settings";
 import { accessForSending, rethrowFailedSend, sendLeadEmail, sendThroughGmail } from "./email";
@@ -243,6 +244,8 @@ export async function startDockCall(input: { number?: unknown; leadId?: unknown 
       throw new ConflictError("That number was just added to a lead. Press Call again.");
     }
     await tx.insert(outreachLog).values({ userId: user.id, userEmail: user.email, channel: "call", phone, at: new Date() });
+    // Unit 6.3 (done rule platform.md 7): a call from the dock to a number no lead has.
+    await audit(tx, { actor: user, action: "dock.call_started", target: { type: "outreach", label: formatPhone(phone) }, details: { phone } });
   });
   return { ...justCallDialTargets(phone, dialBases()), phoneDisplay: formatPhone(phone), matched: null, lead: null };
 }
@@ -371,6 +374,8 @@ export async function sendDockEmail(
         gmailThreadId: sent.threadId,
         at,
       });
+      // Unit 6.3: an email from the dock to an address no lead has. The subject, never the text.
+      await audit(tx, { actor: user, action: "dock.email_sent", target: { type: "outreach", label: email }, details: { subject } });
       await markSharedMailboxUsed(tx, sent.mailboxId, at);
       return at;
     });

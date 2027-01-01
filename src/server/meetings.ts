@@ -42,6 +42,7 @@ import {
 } from "./errors";
 import { GoogleApiError, type GoogleClient } from "./google-api";
 import type { CalendarClient, CalendarEvent, SendUpdates } from "./google-calendar";
+import { auditMeetingInTx } from "./audit-lead";
 import { canEditLead } from "./lead-access";
 import { followUpInviteSentInTx, publishFollowUp, type FollowUpResult } from "./follow-up";
 import {
@@ -404,6 +405,10 @@ export async function bookMeeting(
         await tx.insert(meetings).values(
           meetingRow({ id: meetingId, leadId: lead.id, creditId: user.id, userId: user.id, organizerEmail, event, title, pick, leadEmail: lead.leadEmail, guests, now }),
         );
+        // Unit 6.3 (done rule platform.md 7).
+        await auditMeetingInTx(tx, user, "meeting.booked", { id: meetingId, leadId: lead.id, title }, {
+          after: { startsAt: pick.start, endsAt: pick.end, organizerEmail, guests },
+        });
         // R04/R05 (Run 3): Google sent the invite, so the Meeting booked track's invite step is done (the one
         // matching action), and the reminders whose time has passed are skipped.
         inviteDone = await followUpInviteSentInTx(tx, { leadId: lead.id, by: user, why: inviteSentWhy(lead.leadEmail, guests) });
@@ -627,6 +632,10 @@ export async function rescheduleMeeting(meetingId: string, input: { start?: unkn
           .update(meetings)
           .set({ startsAt: pick.start, endsAt: pick.end, googleUpdated: event.updated, lastCheckedAt: now, updatedAt: now })
           .where(and(eq(meetings.id, meeting.id), eq(meetings.status, "scheduled")));
+        await auditMeetingInTx(tx, user, "meeting.rescheduled", meeting, {
+          before: { startsAt: old.start, endsAt: old.end },
+          after: { startsAt: pick.start, endsAt: pick.end },
+        });
         // R04 (Run 3): the track restarted for the new time; Google's update is the invitation for it, so its
         // invite step is done and the previous slot's reminders are gone (cancelled with the old track).
         inviteDone = await followUpInviteSentInTx(tx, {
@@ -757,6 +766,11 @@ export async function cancelMeeting(meetingId: string, input: { answer?: unknown
         updatedAt: now,
       })
       .where(eq(meetings.id, meeting.id));
+    await auditMeetingInTx(tx, user, "meeting.cancelled", meeting, {
+      before: { status: meeting.status },
+      after: { status: "cancelled", cancelledAt: now },
+      details: { answer },
+    });
   });
 }
 
@@ -787,6 +801,11 @@ export async function answerCancelledMeeting(meetingId: string, input: { answer?
       .where(and(eq(meetings.id, meeting.id), eq(meetings.status, "cancelled")))
       .returning({ id: meetings.id, answered: meetings.cancelAnsweredAt });
     if (!done.length) throw new ConflictError("This meeting changed meanwhile. Reload and try again.");
+    await auditMeetingInTx(tx, user, "meeting.cancellation_answered", meeting, {
+      before: { cancelAnsweredAt: null },
+      after: { cancelAnsweredAt: now },
+      details: { answer },
+    });
   });
 }
 
@@ -828,6 +847,11 @@ export async function logMeetingOutcome(
       .returning({ id: meetings.id });
     // Cancelled meanwhile (the meetings job read a cancellation): nothing is logged.
     if (!done.length) throw new ConflictError("This meeting changed meanwhile. Reload and try again.");
+    await auditMeetingInTx(tx, user, "meeting.outcome_logged", meeting, {
+      before: { outcome: meeting.outcome ?? null },
+      after: { outcome, outcomeAt: now },
+      ...(alsoMissed ? { details: { alsoMissedMeeting: true } } : {}),
+    });
   });
 }
 
@@ -1005,6 +1029,9 @@ async function sendInviteAs(
           await tx.insert(meetings).values(
             meetingRow({ id: meetingId, leadId: lead.id, creditId, userId: user.id, organizerEmail, event, title, pick: { start, end }, leadEmail: lead.leadEmail, guests, now }),
           );
+          await auditMeetingInTx(tx, user, "meeting.booked", { id: meetingId, leadId: lead.id, title }, {
+            after: { startsAt: start, endsAt: end, organizerEmail, guests, organizerId: creditId },
+          });
           inviteDone = await followUpInviteSentInTx(tx, { leadId: lead.id, by: user, why: inviteSentWhy(lead.leadEmail, guests) });
         },
       },
@@ -1069,6 +1096,12 @@ async function moveToAgreed(
             .where(and(eq(meetings.id, meeting.id), eq(meetings.status, "scheduled")))
             .returning({ id: meetings.id });
           if (!moved.length) throw new ConflictError("This meeting changed meanwhile. Reload and try again.");
+          // Unit 6.3: moved to the time agreed with the lead.
+          await auditMeetingInTx(tx, user, "meeting.rescheduled", meeting, {
+            before: { startsAt: old.start, endsAt: old.end },
+            after: { startsAt: start, endsAt: end },
+            details: { why: "moved to the agreed time" },
+          });
           inviteDone = await followUpInviteSentInTx(tx, {
             leadId: lead.id,
             by: user,

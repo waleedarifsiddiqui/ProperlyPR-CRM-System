@@ -25,6 +25,7 @@ import type { DuplicatePairView, DuplicateSideView, ReviewReason } from "@/lib/i
 import { isUuid } from "@/lib/lead-query";
 import { parseAddressState } from "@/lib/lead-zone";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { audit } from "./audit";
 import { ForbiddenError, NotFoundError } from "./errors";
 import { canViewLead } from "./lead-access";
 import { displayName } from "./lead-summary";
@@ -539,6 +540,20 @@ export async function dismissDuplicate(itemId: string): Promise<{ id: string }> 
         updatedAt: at,
       })
       .where(eq(reviewItems.id, itemId));
+    // Unit 6.3 (done rule platform.md 7): the pair, by organization.
+    const names = await tx
+      .select({ id: organizations.id, name: organizations.name })
+      .from(organizations)
+      .where(inArray(organizations.id, [item.pairLowId, item.pairHighId]));
+    const nameOf = (id: string) => names.find((n) => n.id === id)?.name ?? "an organization";
+    await audit(tx, {
+      actor: user,
+      action: "review_item.duplicate_dismissed",
+      target: { type: "review_item", id: itemId, label: `Not a duplicate: ${nameOf(item.pairLowId)} / ${nameOf(item.pairHighId)}` },
+      before: { resolvedAt: null },
+      after: { resolvedAt: at, resolution: "not_duplicate" },
+      details: { organizationIds: [item.pairLowId, item.pairHighId], signals },
+    });
     const [earlier] = await tx
       .select({ id: duplicateDismissals.id, signals: duplicateDismissals.signals })
       .from(duplicateDismissals)

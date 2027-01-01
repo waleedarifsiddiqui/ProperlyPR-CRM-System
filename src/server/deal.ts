@@ -15,6 +15,7 @@ import { statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { easternDate } from "@/lib/time";
 import { requireAdmin, requireUser } from "./auth";
+import { audit, auditDiff } from "./audit";
 import { InvalidInputError } from "./errors";
 import { displayName } from "./lead-summary";
 import { writeLeadChange, type Tx } from "./leads";
@@ -89,6 +90,17 @@ export async function saveStatusProbabilities(input: unknown): Promise<{ view: P
         .values({ status, percent, updatedById: user.id, updatedAt: now })
         .onConflictDoUpdate({ target: statusProbabilities.status, set: { percent, updatedById: user.id, updatedAt: now } });
       changed.push(`${statusLabel(status)} ${before[status]}% → ${percent}%`);
+    }
+    // Unit 6.3 (done rule platform.md 7): the %s that changed, by status.
+    const diff = auditDiff(before as Record<string, unknown>, parsed.percents as Record<string, unknown>);
+    if (diff) {
+      await audit(tx, {
+        actor: user,
+        action: "settings.probabilities_changed",
+        target: { type: "settings", id: "status_probabilities", label: "Probability by status" },
+        ...diff,
+        details: { changes: changed },
+      });
     }
     return { view: await cardView(tx), changed };
   });

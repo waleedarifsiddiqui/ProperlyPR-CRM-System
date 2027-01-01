@@ -12,6 +12,7 @@ import {
 } from "@/lib/meetings";
 import { isSharedSenderAccount } from "@/lib/shared-sender";
 import { requireAdmin, type CurrentUser } from "./auth";
+import { audit } from "./audit";
 import { NotConfiguredError } from "./errors";
 import { GMAIL_CALLBACK_PATH } from "./gmail-connect";
 import { currentGoogleClient, decodeIdToken, GoogleApiError, isFromGoogleFor, type GoogleClient } from "./google-api";
@@ -244,10 +245,19 @@ export async function finishCalendarConnect(
     updatedAt: at,
   };
   try {
-    await db
-      .insert(companyCalendar)
-      .values({ slot: SLOT, ...values })
-      .onConflictDoUpdate({ target: companyCalendar.slot, set: values });
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(companyCalendar)
+        .values({ slot: SLOT, ...values })
+        .onConflictDoUpdate({ target: companyCalendar.slot, set: values });
+      // Unit 6.3: who connected which account; never the tokens.
+      await audit(tx, {
+        actor: user,
+        action: "settings.calendar_connected",
+        target: { type: "settings", id: "company_calendar", label: "Company meetings calendar" },
+        after: { googleEmail: email, scope: grant.scope, connectedAt: at },
+      });
+    });
   } catch (error) {
     console.error("Calendar connect: saving the connection failed", error instanceof Error ? error.name : "error");
     return back("failed");
@@ -317,9 +327,21 @@ export async function companyCalendarState(db: Database | Tx): Promise<"connecte
  * moved or cancelled from the CRM, nor read back, until it is connected again.
  */
 export async function disconnectCompanyCalendar(deps: Deps = {}): Promise<{ wasConnected: boolean; revoked: boolean; kept: boolean }> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   const db = await getDb();
-  const [row] = await db.delete(companyCalendar).returning();
+  const row = await db.transaction(async (tx) => {
+    const [gone] = await tx.delete(companyCalendar).returning();
+    // Unit 6.3: a permanent delete keeps the row as `before`, without its tokens.
+    if (gone) {
+      await audit(tx, {
+        actor: admin,
+        action: "settings.calendar_disconnected",
+        target: { type: "settings", id: "company_calendar", label: "Company meetings calendar" },
+        before: { googleEmail: gone.googleEmail, scope: gone.scope, connectedAt: gone.connectedAt, connectedById: gone.connectedById },
+      });
+    }
+    return gone;
+  });
   if (!row) return { wasConnected: false, revoked: true, kept: false };
   if (isSharedSenderAccount(row.googleEmail)) return { wasConnected: true, revoked: false, kept: true };
   const client = deps.client === undefined ? currentGoogleClient() : deps.client;

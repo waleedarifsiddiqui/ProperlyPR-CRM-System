@@ -460,6 +460,39 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 852. Help back-fill (goal crediting, see 622): a JustCall Appointment Booked that arrives by itself credits nobody; attached on Review or picked on the caller card, it credits the person who attached or picked, not necessarily the rep on the call. Keep that rule, or credit the call's agent?
 853. Help back-fill: the "Meeting booked: the email with the invite" template is still editable on Settings but never used since Run 3. Hide it from the editor, or leave it?
 854. Help back-fill: Meeting booked with a typed time books on Hunza's calendar without checking free/busy (known limit, OQ 342). The guide tells reps to use Book a meeting if a clash is possible. Is that advice right, or should the status path check free/busy?
+680. Texts (3.8 on hold): add a `texts` resource and a `text.received` event when 3.8 resumes? Both are in the user's rules 5 and 6 and were left out by the brief.
+681. Instantly campaign emails and replies (`lead_email_messages`) aren't in `/api/v1/emails`, and an Instantly reply doesn't send `email.reply_received`; only the CRM's Gmail sends and shared-inbox replies do. Include Instantly? Its stand-in rows are replaced when Instantly's copy is read, so their ids aren't stable.
+682. Per-key scopes or rep-level keys: needed? Today a key sees everything an admin sees.
+683. `call.logged` fires when JustCall's "call completed" first arrives for a call. A rep's logged outcome is a `lead.status_changed` with `logs_outcome: true`, not a second `call.logged`. Is that the meaning you want?
+684. `lead.rep_assigned` isn't sent when a lead is unassigned. Should there be an event (or `rep_assigned` with a null rep)?
+685. Webhook URLs: require https and refuse private or localhost addresses in production? (http is allowed today; the by-hand check used a localhost receiver.)
+686. Rate limit: is "600 a minute" as a token bucket (burst of 600, then 10 a second) right, or should it be a strict rolling 600 per minute? A limit shared across instances would need the database.
+687. For a rep, `/settings/api-keys` and `/settings/webhooks` show the not-found page (HTTP 200), where N8N's page shows "Admins only". Keep it, or match N8N?
+688. Should the lead payload (API and webhooks) include 4.1's `deal_value_cents` and `expected_close_date`? Not included today.
+689. `email.reply_received` is also sent for automatic answers (out-of-office and the like) that 5.5a doesn't treat as a reply. Should webhooks skip them, or carry a flag saying it was automatic?
+700. A big bulk selection is several batches, and each gets its own `bulk` row and request id. Should the bulk bar send one selection id, so a whole selection shares one id?
+701. Downloading the audit log's own CSV is logged (`export.audit_csv`). Keep that?
+702. Review items raised by the CRM's own checks, and notification or inbox read marks, are not logged. Should any of them be?
+703. Retention is forever with no archive. Should there be an archive or partition plan once the table is large?
+704. A rep gets the in-shell 404 with HTTP 200, the same as admin Help pages. Is that acceptable?
+705. Comment text is stored in the log (at most 2,000 characters). Keep it, or store only "comment edited" without the text?
+706. A person's own board column (pins) changes are logged as `settings.board_pins_changed`. Keep them, or drop them as noise?
+740. "Lead reopened" = back from Trash, or out of Closed for now or Nurture (not Do not call). Should leaving Not interested count too?
+741. Should "rep assigned" also fire for a lead created with a rep already chosen (Add organization with a rep, a CSV row naming a rep)? Today only an existing lead getting a rep fires it: a person, a call or the rotation.
+742. A rule's task is a Custom task, so it never replaces the follow-up call as the lead's next step. Keep, or let the admin pick the task type?
+743. A notification or task for a named person who can't see the lead is skipped with a run-log note. Keep?
+744. When a change enters a status and the follow-up then moves the lead on (No answer on the last step, then Nurture), "status changed to" rules for either status run, each at most once. Keep?
+745. (new after 4.1b) Won can be a trigger and fires once. Moving a lead out of Won isn't "reopened". Should it be?
+746. (new after 4.1b) A rule's task on a Closed for now or Won lead shows only on the record (with the editor's warning). Keep, show it on Today anyway, or refuse it?
+747. platform.md 1 says "due in N days"; it is built as N business days (Monday to Friday, US Eastern), and 0 on a weekend means the next business day. Keep business days, or count calendar days?
+760. 6.2 merge: email.reply_received fires for automated replies too (as 6.2 built it; same as 689). Keep it?
+761. 6.2 merge: the full export's webhooks.csv contains the whole webhook URL, including any token in its path or query string. Mask it, as the audit label now is?
+762. 6.2 merge: End the track followed by the follow-up engine moving the lead again sends a second lead.status_changed per webhook. By design; confirm.
+770. 6.1 merge: after a user merge the rule Runs log still shows the old person's name in text written earlier, though the rules now point at the kept user. OK?
+771. 6.1 merge: a rule's bell notification is audited as lead.workflow_notification. Confirm.
+780. 6.3 merge: a full export has audit rows for started and downloaded, none for finished. Add one?
+781. 6.3 merge: the webhook audit label hides the path and query string (tokens live there); an edit of only those parts shows "fullAddressChanged", not the old and new values. Confirm the trade-off.
+782. 6.3 merge: when the meetings job closes a paused step because the meeting was already booked, the resume is attributed to system:follow_up. OK?
 
 ## C. Real-world checks (staging or production)
 

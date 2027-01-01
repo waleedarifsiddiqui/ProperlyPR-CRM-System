@@ -18,6 +18,7 @@ import {
   type MailAddress,
 } from "@/lib/mailbox";
 import { SHARED_SENDER_EMAIL } from "@/lib/shared-sender";
+import { audit } from "./audit";
 import { NotFoundError } from "./errors";
 import { publishMailboxChanged, publishTaskChanged } from "./events";
 import { forgetSharedMailbox, GmailNotConnectedError, GmailReconnectError, sharedAccessToken } from "./gmail-connect";
@@ -28,6 +29,7 @@ import { loadSync, updateSync } from "./mailbox-sync";
 import { insertReviewItemsInTx, labelActor, notifyEmailReplyInTx } from "./notifications";
 import { pauseFollowUpForReplyInTx } from "./track-pause";
 import { leadHasEmail } from "./contact-store";
+import { webhookReplyReceivedInTx } from "./webhooks";
 
 /**
  * Replies into the CRM (unit 5.4; done rules docs/done/email-replies.md;
@@ -775,6 +777,8 @@ export async function recordOnLeadInTx(
   if (!pause?.alreadyPaused) {
     addNotified(applied, await notifyEmailReplyInTx(tx, { leadId, sender: actor.label, followUpPaused: Boolean(pause?.paused) }));
   }
+  // Unit 6.2 (done rule platform.md 6): a reply from the lead, now on the lead (the poll, or attached from Review).
+  await webhookReplyReceivedInTx(tx, receivedId);
   return { ...applied, pausedStepOwners: pause?.ownerIds ?? [] };
 }
 
@@ -816,6 +820,13 @@ async function storeForReview(db: Database, head: ReceivedHeaders, body: Body, c
     };
     const { ids } = await insertReviewItemsInTx(tx, [{ reason: "email_unmatched", details }], labelActor("Email"));
     await tx.update(receivedEmails).set({ reviewItemId: ids[0], updatedAt: new Date() }).where(eq(receivedEmails.id, row.id));
+    // Unit 6.3 (done rule platform.md 7): by `system:mailbox`; the subject and sender, never the text.
+    await audit(tx, {
+      actor: { system: "mailbox", label: head.from.email },
+      action: "received_email.stored",
+      target: { type: "received_email", id: row.id, label: head.subject ?? "(no subject)" },
+      details: { from: head.from.email, candidateCount: candidateLeadIds.length, reviewItemId: ids[0] ?? null },
+    });
     return "stored" as const;
   });
 }

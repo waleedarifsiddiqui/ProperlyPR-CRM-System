@@ -36,6 +36,7 @@ import {
 import { toCsv, type OrganizationCsvColumn } from "@/lib/csv";
 import { formatPhone } from "@/lib/phone";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { audit, auditActorOf, auditDiff } from "./audit";
 import { InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadsImported, publishNotificationsChanged, type ReassignedLead } from "./events";
 import { canEditLead, type Viewer } from "./lead-access";
@@ -47,6 +48,7 @@ import { kickOutreachRemovals, queueOutreachRemovalsInTx } from "./outreach-remo
 import { pauseLeadsSharingPhone } from "./outreach";
 import { createPrimaryContactsInTx, phoneHolders } from "./contact-store";
 import { missingPhoneReview, sharedPhoneReview, type PhoneSharer, type ReviewPlan } from "./record-checks";
+import { webhookLeadsCreatedInTx } from "./webhooks";
 
 /**
  * CSV import of organizations (unit 1.4). Every approved user may import
@@ -932,6 +934,8 @@ async function writePlan(
   const notified: string[] = [];
   const noteCancelled = (leadId: string, outcome: AppliedLeadChange, rep: string | null) => {
     if (outcome.tasksCancelled) tasksCancelled.push({ leadId, leadAssignedRepId: rep, ownerIds: outcome.tasksCancelled.ownerIds });
+    // Unit 6.1: tasks the workflow rules made for this change (published with the cancelled ones, after the commit).
+    if (outcome.workflowTaskOwnerIds?.length) tasksCancelled.push({ leadId, leadAssignedRepId: rep, ownerIds: outcome.workflowTaskOwnerIds });
     notified.push(...notifiedBy(outcome));
   };
   const written: WrittenTarget[] = [];
@@ -1056,6 +1060,17 @@ async function writePlan(
     const orgSet = orgFill(t, org);
     if (Object.keys(orgSet).length) {
       await tx.update(organizations).set({ ...orgSet, updatedAt: now }).where(eq(organizations.id, e.id));
+      // Unit 6.3: the organization's own fields this file filled in (the lead's go with its change).
+      const changes = auditDiff(org as unknown as Record<string, unknown>, orgSet as Record<string, unknown>);
+      if (changes) {
+        await audit(tx, {
+          actor: auditActorOf(actor),
+          action: "organization.edited",
+          target: { type: "organization", id: e.id, label: org.name },
+          ...changes,
+          details: { importBatchId: batchId, line: t.line },
+        });
+      }
     }
     let leadId = e.lead?.id ?? null;
     const filledKeys: string[] = Object.keys(orgSet);
@@ -1177,6 +1192,35 @@ async function writePlan(
   // Unit 3.10 (done rule several-contacts.md 5): each new lead's one contact, the primary, from its person.
   for (const part of chunks(newLeads.map((l) => l.id!), CHUNK)) await createPrimaryContactsInTx(tx, part, personId);
   for (const part of chunks(history, CHUNK)) await tx.insert(leadStatusHistory).values(part);
+  // Unit 6.3 (done rule platform.md 7): one row per organization and lead this file added, and one for
+  // the file itself, all with the batch's id as the request.
+  const importAuditActor = auditActorOf(actor);
+  const newOrgName = new Map(newOrgs.map((o) => [o.id!, o.name]));
+  await audit(tx, [
+    ...newOrgs.map((o) => ({
+      actor: importAuditActor,
+      action: "organization.created" as const,
+      target: { type: "organization" as const, id: o.id!, label: o.name },
+      after: { ...o, id: undefined, importBatchId: undefined },
+      details: { importBatchId: batchId },
+      requestId: batchId,
+    })),
+    ...newLeads.map((l) => ({
+      actor: importAuditActor,
+      action: "lead.created" as const,
+      target: { type: "lead" as const, id: l.id!, label: newOrgName.get(l.organizationId) ?? "" },
+      after: { ...l, id: undefined, organizationId: undefined },
+      details: { organizationId: l.organizationId, importBatchId: batchId },
+      requestId: batchId,
+    })),
+    {
+      actor: importAuditActor,
+      action: "import.csv",
+      target: { type: "import", id: batchId, label: fileName },
+      details: { ...plan.counts, organizationsAdded: newOrgs.length, leadsAdded: newLeads.length },
+      requestId: batchId,
+    },
+  ]);
   // Unit 3.2a (done rule notifications.md 1(a)): a rep the file gives a new lead is told, unless they imported it themselves.
   notified.push(...(await notifyLeadsAssignedInTx(tx, newAssignments, personId)));
   // Unit 3.2a (rule 1(b)): each item on a lead that has a rep tells that rep.
@@ -1219,6 +1263,11 @@ async function writePlan(
   // `leads.imported` refresh shows them with their rep; the reps given one are notified.
   const byRules = await assignNewLeadsByRulesInTx(tx, newUnassigned, actor, { after: now });
   notified.push(...byRules.notified);
+  // Unit 6.2 (done rule platform.md 6): one `lead.created` per new lead, after the rules gave it a rep.
+  await webhookLeadsCreatedInTx(
+    tx,
+    newLeads.map((l) => l.id!),
+  );
 
   // Kept on the batch so another server instance can rebuild the live event
   // from the batch id alone (NOTIFY payloads are capped at 8000 bytes; unit 1.10).

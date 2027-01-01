@@ -18,6 +18,7 @@ import {
   type DialerSkipReason,
 } from "@/lib/sales-dialer";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { audit } from "./audit";
 import { DoNotCallError, ForbiddenError, InvalidInputError, NotConfiguredError, NotFoundError, OutreachPausedError } from "./errors";
 import { JustCallApiError, justCallClientFromEnv, NOT_CONFIGURED_MESSAGE, type DialerCampaign, type JustCallClient } from "./justcall-api";
 import { exportOne, NoPhoneError } from "./justcall-export";
@@ -341,10 +342,19 @@ export async function createDialerCampaignAndAdd(
   // Recorded before any lead is added, in its own commit: the Sales Dialer page lists it from now on,
   // and it stays recorded whatever happens to the adds.
   try {
-    await db
-      .insert(dialerCampaignsCreated)
-      .values({ campaignId: campaign.id, name: campaign.name, createdById: user.id })
-      .onConflictDoNothing({ target: dialerCampaignsCreated.campaignId });
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(dialerCampaignsCreated)
+        .values({ campaignId: campaign.id, name: campaign.name, createdById: user.id })
+        .onConflictDoNothing({ target: dialerCampaignsCreated.campaignId });
+      // Unit 6.3 (done rule platform.md 7).
+      await audit(tx, {
+        actor: user,
+        action: "dialer_campaign.created",
+        target: { type: "dialer_campaign", id: String(campaign.id), label: campaign.name },
+        after: { name: campaign.name, agents: creation.agentNames },
+      });
+    });
   } catch (error) {
     console.error("New Sales Dialer campaign: created in JustCall, but not recorded", error instanceof Error ? error.message : error);
     creation.recordError =

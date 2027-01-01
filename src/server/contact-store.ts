@@ -169,7 +169,7 @@ const blank = (v: string | null | undefined) => !v || !v.trim();
  * phone or a working email and no contact yet (a lead with no person at all
  * gets none until one is added); the role is read from the free-text role
  * (`roleFromText`), whose own words are kept in the notes when they aren't
- * one of the four roles. The same rule as migration 0060's backfill.
+ * one of the four roles. The same rule as migration 0064's backfill.
  */
 export async function createPrimaryContactsInTx(reader: Reader, leadIds: string[], createdById: string | null): Promise<void> {
   if (!leadIds.length) return;

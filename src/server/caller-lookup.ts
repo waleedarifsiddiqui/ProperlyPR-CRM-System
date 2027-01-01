@@ -26,6 +26,7 @@ import { isUuid } from "@/lib/lead-query";
 import type { LeadSummary } from "@/lib/lead-types";
 import { normalizePhone } from "@/lib/phone";
 import { requireUser, type CurrentUser } from "./auth";
+import { audit } from "./audit";
 import { applyAttachedCall, attachCallToLead } from "./call-review";
 import { ConflictError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { matchLeads, type CallLeadWork } from "./justcall";
@@ -234,13 +235,22 @@ export async function pickInboundLead(
   if (!lead || !canViewLead(user, lead.assignedRepId)) throw new NotFoundError(gone);
   const now = new Date();
   const sid = callSidOf(callSid);
-  await db
-    .insert(inboundCallPicks)
-    .values({ phone, leadId: lead.id, userId: user.id, pickedAt: now, callSid: sid })
-    .onConflictDoUpdate({
-      target: [inboundCallPicks.userId, inboundCallPicks.phone],
-      set: { leadId: lead.id, pickedAt: now, callSid: sid, updatedAt: now },
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(inboundCallPicks)
+      .values({ phone, leadId: lead.id, userId: user.id, pickedAt: now, callSid: sid })
+      .onConflictDoUpdate({
+        target: [inboundCallPicks.userId, inboundCallPicks.phone],
+        set: { leadId: lead.id, pickedAt: now, callSid: sid, updatedAt: now },
+      });
+    // Unit 6.3 (done rule platform.md 7): which lead the person said an incoming call is about.
+    await audit(tx, {
+      actor: user,
+      action: "call.inbound_lead_picked",
+      target: { type: "lead", id: lead.id, label: lead.organizationName },
+      details: { phone, callSid: sid },
     });
+  });
   const attachedNow = await attachStoredCall(db, user, phone, lead.id, {
     callSid: sid,
     since: typeof since === "string" ? parseInboundSince(since, now) : null,

@@ -7,10 +7,12 @@ import { isUuid } from "@/lib/lead-query";
 import type { TrashChange, TrashItem, TrashPage } from "@/lib/record-sections";
 import type { LeadStatus } from "@/lib/status-values";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { audit } from "./audit";
 import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { canEditOrganization, canViewLead } from "./lead-access";
 import { applyLeadChangeInTx, displayName, publishAppliedChange, type Tx } from "./leads";
 import { createPrimaryContactsInTx } from "./contact-store";
+import { runWorkflowRulesInTx } from "./workflow-rules";
 
 /**
  * Trash (unit 1.7): soft delete and restore. Nothing is ever hard-deleted
@@ -84,6 +86,15 @@ async function trashAs(db: Database, user: CurrentUser, organizationId: string):
       .update(organizations)
       .set({ deletedAt: now, deletedById: user.id, updatedAt: now })
       .where(eq(organizations.id, organizationId));
+    // Unit 6.3: the organization's own row (each lead's came with its change above).
+    await audit(tx, {
+      actor: user,
+      action: "organization.trashed",
+      target: { type: "organization", id: organizationId, label: org.name },
+      before: { deletedAt: null },
+      after: { deletedAt: now },
+      details: { leads: applied.length },
+    });
     return { name: org.name, applied };
   });
 
@@ -140,7 +151,23 @@ async function restoreAs(db: Database, user: CurrentUser, organizationId: string
           changedById: user.id,
         })
         .returning();
-      restored.push({ leadId: lead.id, outcome: { previousAssignedRepId: lead.assignedRepId, row } });
+      // Unit 6.1 (done rule platform.md 1): back from Trash is "lead reopened" for the workflow rules,
+      // run here in the same transaction (Restore doesn't go through applyLeadChangeInTx).
+      const workflow = await runWorkflowRulesInTx(tx, {
+        leadId: lead.id,
+        historyId: row.id,
+        at: row.createdAt,
+        facts: { statusesEntered: [], repBefore: lead.assignedRepId, repAfter: lead.assignedRepId, reopened: true },
+      });
+      restored.push({
+        leadId: lead.id,
+        outcome: {
+          previousAssignedRepId: lead.assignedRepId,
+          row,
+          ...(workflow?.notified.length ? { notified: workflow.notified } : {}),
+          ...(workflow?.taskOwnerIds.length ? { workflowTaskOwnerIds: workflow.taskOwnerIds } : {}),
+        },
+      });
     }
     // Unit 3.10: a lead whose contacts left it (a merge carried them to the survivor) gets its person back
     // as its one contact, the primary (nothing for a lead that still has contacts).
@@ -149,6 +176,25 @@ async function restoreAs(db: Database, user: CurrentUser, organizationId: string
       restored.map((r) => r.leadId),
       user.id,
     );
+    // Unit 6.3: the organization and each lead that came back with it.
+    await audit(tx, [
+      {
+        actor: user,
+        action: "organization.restored",
+        target: { type: "organization", id: organizationId, label: org.name },
+        before: { deletedAt: org.deletedAt },
+        after: { deletedAt: null },
+        details: { leads: restored.length },
+      },
+      ...restored.map((r) => ({
+        actor: user,
+        action: "lead.restored" as const,
+        target: { type: "lead" as const, id: r.leadId, label: org.name },
+        before: { deletedAt: org.deletedAt },
+        after: { deletedAt: null },
+        details: { organizationId, timelineEntryId: r.outcome.row?.id ?? null },
+      })),
+    ]);
     return { name: org.name, restored };
   });
 

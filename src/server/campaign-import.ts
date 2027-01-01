@@ -13,6 +13,7 @@ import { formatPhone, normalizePhone } from "@/lib/phone";
 import { dialerCampaignAddLine } from "@/lib/sales-dialer";
 import { requireAdmin, type CurrentUser } from "@/server/auth";
 import { attachCallsMatchingLeads } from "./call-review";
+import { audit } from "./audit";
 import { InvalidInputError, NotConfiguredError, NotFoundError } from "./errors";
 import { publishLeadsImported, publishNotificationsChanged } from "./events";
 import { takeImportLock } from "./imports";
@@ -32,6 +33,7 @@ import { sharedPhoneReview } from "./record-checks";
 import { findActiveDialerCampaign } from "./sales-dialer";
 import { findUserByAnyEmail } from "./users";
 import { createPrimaryContactsInTx, phoneHolders } from "./contact-store";
+import { webhookLeadsCreatedInTx } from "./webhooks";
 
 /**
  * Campaign contacts into the CRM (unit 2.17; done rules
@@ -526,6 +528,25 @@ async function writePage(tx: Tx, state: RunState, contacts: DialerCampaignContac
       addedById: admin.id,
       addedAt: new Date(),
     });
+    // Unit 6.3 (done rule platform.md 7): the organization and lead this campaign's contact added.
+    await audit(tx, [
+      {
+        actor: admin,
+        action: "organization.created",
+        target: { type: "organization", id: org.id, label: name },
+        after: { name, assignedRepId: repId },
+        details: { importBatchId: state.batchId, campaignId: campaign.id, campaignName: campaign.name },
+        requestId: state.batchId,
+      },
+      {
+        actor: admin,
+        action: "lead.created",
+        target: { type: "lead", id: lead.id, label: name },
+        after: { personName: person || null, phone, status: "new", assignedRepId: repId },
+        details: { organizationId: org.id, campaignId: campaign.id },
+        requestId: state.batchId,
+      },
+    ]);
     newAssignments.push({ leadId: lead.id, repId });
     holders.set(phone, [
       { leadId: lead.id, organizationId: org.id, phone, organizationName: name, doNotCall: false, inTrash: false, paused: false },
@@ -563,6 +584,14 @@ async function writePage(tx: Tx, state: RunState, contacts: DialerCampaignContac
     }
   }
 
+  // Unit 6.3: one row per page of the campaign read, with what it did.
+  await audit(tx, {
+    actor: admin,
+    action: "import.dialer_campaign",
+    target: { type: "dialer_campaign", id: String(campaign.id), label: campaign.name },
+    details: { contacts: contacts.length, created: newAssignments.length, reviewItemsAdded: reviewsAdded, importBatchId: state.batchId },
+    requestId: state.batchId,
+  });
   // The batch counts every contact this run read (it starts with the pages before it was made).
   if (state.batchId) {
     await tx
@@ -582,5 +611,10 @@ async function writePage(tx: Tx, state: RunState, contacts: DialerCampaignContac
   const unassigned = newAssignments.filter((a) => a.repId === null).map((a) => a.leadId);
   const byRules = await assignNewLeadsByRulesInTx(tx, unassigned, admin);
   work.notified.push(...byRules.notified);
+  // Unit 6.2 (done rule platform.md 6): the page's new leads, with the rep they ended up with.
+  await webhookLeadsCreatedInTx(
+    tx,
+    newAssignments.map((a) => a.leadId),
+  );
   return work;
 }

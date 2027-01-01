@@ -1,7 +1,9 @@
 import { connection } from "next/server";
 import { toCsv } from "@/lib/csv";
 import { csvDollars } from "@/lib/forecast";
+import { getDb } from "@/db/client";
 import { apiUser } from "@/server/api-auth";
+import { audit } from "@/server/audit";
 import { getForecastRows } from "@/server/forecast";
 
 /**
@@ -12,7 +14,7 @@ import { getForecastRows } from "@/server/forecast";
  * rows by role). 401 when signed out (`apiUser`). Months are US Eastern
  * calendar months, labelled "January 2027"; money is plain dollars
  * ("12500.00"); Won so far is empty where the page shows "—". The file is
- * named for this month. Reads only.
+ * named for this month. Reads only; the download itself is an audit row (unit 6.3).
  */
 export async function GET() {
   await connection();
@@ -49,6 +51,13 @@ export async function GET() {
         cell.wonSoFar === null ? "" : cell.wonCount,
       ];
     });
+  });
+  // Unit 6.3 (done rule platform.md 7, "exports"): who downloaded the forecast.
+  await audit(await getDb(), {
+    actor: auth.user,
+    action: "export.forecast_csv",
+    target: { type: "export", label: "Forecast" },
+    details: { rows: out.length, months: months.map((m) => m.key) },
   });
   return new Response(toCsv(header, out), {
     headers: {
