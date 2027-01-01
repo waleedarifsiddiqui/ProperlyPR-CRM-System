@@ -28,6 +28,7 @@ What each outcome starts. Day 1 is the day you logged it, in US Eastern. Every c
 ## What happens next, by itself
 
 - Only one step is open at a time. The next one is created when you log or complete the one before.
+- Email steps open with an AI draft when the lead has a call transcript, the meeting emails included. See [Handle an email step](email-step.md). The Meeting booked invite is the one exception: the calendar invite does that step.
 - Step times come from the two times an admin sets, for example 11:00 AM and 3:00 PM US Eastern. "A new time of day" means the other of the two.
 - You get a bell notification when a step is due.
 - **Interested**, **Do not call** and **Closed for now** stop the steps. So does moving the lead to Trash. **Meeting booked** replaces whatever was running.

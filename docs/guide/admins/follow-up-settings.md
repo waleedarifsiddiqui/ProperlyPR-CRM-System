@@ -16,7 +16,7 @@ Two settings shape every follow-up: the times of day when steps are due, and the
    - `{organization}`: the organization's name.
    - `{agreed_time}`: the agreed time, in the lead's own time zone.
    - `{company_phone}`: the company phone.
-   - `{meeting_link}`: left for the rep to replace with the meeting link.
+   - `{meeting_link}`: the Google Meet link of the meeting on the company calendar at the lead's agreed time. When the CRM has none, it stays for the rep to replace.
 5. End the message at its closing, such as "Best,". The signature is added on every email by itself.
 6. Press **Save template**. **Undo changes** drops what you typed. **Put back the default** restores the original text after asking.
 
@@ -24,11 +24,12 @@ Two settings shape every follow-up: the times of day when steps are due, and the
 
 - New steps use the new times. Steps already on Today keep the time they had.
 - A step is due at the first time on its day. A call "at a new time of day" takes whichever of the two times is further from the last call.
-- The AI writes most emails. A template is used when the AI has nothing to draft from, fails, or isn't set up, and for the meeting emails, which have no AI draft.
+- The AI writes most emails, the meeting emails included. A template is used when the AI has nothing to draft from (no call transcript on the lead), fails, or isn't set up.
+- **Meeting booked: the email with the invite** is no longer used: that step is done by the calendar invite, and it has no AI draft either.
 - The rep always reads and edits the email before sending. The CRM never sends a template by itself.
 
 ## If something went wrong
 
 - "The two times must be at least an hour apart." Move one of them.
 - A placeholder is refused? Check the spelling, for example `{frist_name}`. Only the placeholders listed are allowed.
-- Reps say Send is refused? A placeholder with no value, such as `{meeting_link}`, stays in the text until they replace it. That's on purpose.
+- Reps say Send is refused? A placeholder with no value, such as `{meeting_link}` when the meeting isn't on the company calendar, stays in the text until they replace it. That's on purpose.
