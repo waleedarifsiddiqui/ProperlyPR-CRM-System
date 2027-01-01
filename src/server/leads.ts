@@ -7,6 +7,7 @@ import {
   gte,
   ilike,
   inArray,
+  isNotNull,
   isNull,
   like,
   lt,
@@ -80,6 +81,8 @@ import { followUpAfterChangeInTx, publishFollowUp, type FollowUpResult, type Out
 import { loadLeadFollowUp } from "./follow-up-view";
 import { loadLeadMeetings } from "./meeting-views";
 import { loadContactStop, notContactStopped } from "./contact-stop";
+import { loadStatusProbabilities } from "./deal";
+import { dealValueInput } from "@/lib/deal";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -141,6 +144,8 @@ function filtersFor(query: LeadQuery, now: Date, { warm = false }: { warm?: bool
   if (query.statuses.length) conditions.push(inArray(leads.status, query.statuses));
   if (query.states.length) conditions.push(stateWhere(query.states, now));
   if (query.batch && isUuid(query.batch)) conditions.push(eq(organizations.importBatchId, query.batch));
+  // Unit 4.1: "Has deal value".
+  if (query.hasDeal) conditions.push(isNotNull(leads.dealValueCents));
   if (query.reps.length) {
     const ids = query.reps.filter(isUuid);
     conditions.push(
@@ -176,6 +181,9 @@ function orderFor(query: LeadQuery, now: Date): SQL[] {
     due: sql`${obligationDueAt} ${dir} nulls last`,
     agreed: sql`${leads.agreedTime} ${dir} nulls last`,
     updated: sql`${leads.updatedAt} ${dir}`,
+    // Unit 4.1: the deal value and the expected close date, leads without one last.
+    deal: sql`${leads.dealValueCents} ${dir} nulls last`,
+    close: sql`${leads.expectedCloseDate} ${dir} nulls last`,
   };
   return [primary[query.sort], asc(organizations.name), asc(leads.id)];
 }
@@ -464,6 +472,8 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     meetings: meetingsView,
     contactStop,
     canClearDoNotCall: user.role === "admin",
+    // Unit 4.1: the Deal block's probability and weighted value come from the status's % (read now).
+    statusProbabilities: await loadStatusProbabilities(db),
   };
 }
 
@@ -1943,6 +1953,9 @@ const EMAIL_ALLOWED_CSV = { yes: "Yes", no: "No", unknown: "Unknown" } as const;
 /** Run 2 (lead-states.md 2): the columns after the 24 import columns; the import ignores them. */
 const LEAD_STATE_CSV_COLUMNS = ["State", "Current next step", "Current due (ET)", "Current owner"] as const;
 
+/** Unit 4.1: the deal's value (plain dollars, "12500.50") and expected close date (YYYY-MM-DD), last; the import ignores them. */
+const DEAL_CSV_COLUMNS = ["Deal value (USD)", "Expected close date"] as const;
+
 /**
  * The current filter as a CSV in the 24-column organizations format
  * (docs/samples/organizations.csv), all matching rows, not just one page,
@@ -2025,6 +2038,8 @@ export async function exportLeadsCsv(
           nextStep: leads.nextStep,
           dueDate: leads.dueDate,
           agreedTime: leads.agreedTime,
+          dealValueCents: leads.dealValueCents,
+          expectedCloseDate: leads.expectedCloseDate,
         })
         .from(leads)
         .innerJoin(organizations, eq(leads.organizationId, organizations.id))
@@ -2072,10 +2087,13 @@ export async function exportLeadsCsv(
       obligationTitle(obligation),
       obligation.dueAt ? formatEasternCsv(new Date(obligation.dueAt)) : "",
       obligation.ownerName ?? "",
+      // Unit 4.1: the deal.
+      dealValueInput(r.dealValueCents),
+      r.expectedCloseDate ?? "",
     ];
   });
   return {
-    csv: toCsv([...ORGANIZATION_CSV_COLUMNS, ...LEAD_STATE_CSV_COLUMNS], body),
+    csv: toCsv([...ORGANIZATION_CSV_COLUMNS, ...LEAD_STATE_CSV_COLUMNS, ...DEAL_CSV_COLUMNS], body),
     rowCount: rows.length,
     matchingRows,
     truncated: matchingRows > EXPORT_LIMIT,

@@ -16,10 +16,13 @@ import type { LeadStatus } from "./status-values";
 export { DUE_FILTERS, type DueFilter };
 
 /**
+ * Unit 4.1: "deal" sorts by the deal value, "close" by the expected close date
+ * (leads without one last either way).
+ *
  * Run 2 (lead-states.md 4): "state" (the lead's derived state) replaced the
  * imported work tab as a sort key; "due" sorts by the obligation's due time.
  */
-export const SORT_KEYS = ["organization", "status", "rep", "state", "due", "agreed", "updated"] as const;
+export const SORT_KEYS = ["organization", "status", "rep", "state", "due", "agreed", "updated", "deal", "close"] as const;
 export type SortKey = (typeof SORT_KEYS)[number];
 
 export const PAGE_SIZE = 50;
@@ -51,6 +54,11 @@ export interface LeadQuery {
   due: DueFilter | null;
   /** One CSV import (import_batches.id): only the organizations it created. */
   batch: string | null;
+  /**
+   * Unit 4.1: "Has deal value" (`?deal=1`): only leads with a deal value.
+   * Optional so older callers still type-check; missing means off.
+   */
+  hasDeal?: boolean;
   sort: SortKey;
   dir: "asc" | "desc";
   page: number;
@@ -63,6 +71,7 @@ export const EMPTY_QUERY: LeadQuery = {
   reps: [],
   due: null,
   batch: null,
+  hasDeal: false,
   sort: "due",
   dir: "asc",
   page: 1,
@@ -101,6 +110,7 @@ export function parseLeadQuery(source: ParamSource): LeadQuery {
   const due = (DUE_FILTERS as readonly string[]).includes(dueRaw ?? "") ? (dueRaw as DueFilter) : null;
   const batchRaw = getAll(source, "batch")[0];
   const batch = isUuid(batchRaw) ? batchRaw.toLowerCase() : null;
+  const hasDeal = getAll(source, "deal")[0] === "1";
   const sortRaw = getAll(source, "sort")[0];
   const sort = (SORT_KEYS as readonly string[]).includes(sortRaw ?? "")
     ? (sortRaw as SortKey)
@@ -108,7 +118,7 @@ export function parseLeadQuery(source: ParamSource): LeadQuery {
   const dir = getAll(source, "dir")[0] === "desc" ? "desc" : "asc";
   const pageNumber = Number.parseInt(getAll(source, "page")[0] ?? "1", 10);
   const page = Number.isFinite(pageNumber) && pageNumber > 0 ? Math.min(pageNumber, 10_000) : 1;
-  return { q, statuses, states, reps, due, batch, sort, dir, page };
+  return { q, statuses, states, reps, due, batch, hasDeal, sort, dir, page };
 }
 
 /** The URL form of a query; defaults are left out so URLs stay short. */
@@ -120,6 +130,7 @@ export function leadQueryToParams(query: Partial<LeadQuery>): URLSearchParams {
   if (query.reps?.length) params.set("rep", query.reps.join(","));
   if (query.due) params.set("due", query.due);
   if (query.batch) params.set("batch", query.batch);
+  if (query.hasDeal) params.set("deal", "1");
   if (query.sort && query.sort !== EMPTY_QUERY.sort) params.set("sort", query.sort);
   if (query.dir && query.dir !== EMPTY_QUERY.dir) params.set("dir", query.dir);
   if (query.page && query.page > 1) params.set("page", String(query.page));
@@ -164,7 +175,7 @@ export function matchesQuery(
     // Not read since Run 2 (the obligation's due time is): accepted so callers passing a whole summary still fit.
     | "dueDate"
   > &
-    Partial<Pick<LeadSummary, "outreachBlock">>,
+    Partial<Pick<LeadSummary, "outreachBlock" | "dealValueCents">>,
   query: LeadQuery,
   today: string,
   /** R02: Overdue compares the obligation's deadline with this instant (the device's date never matters). */
@@ -182,6 +193,8 @@ export function matchesQuery(
   }
   if (query.statuses.length && !query.statuses.includes(lead.status)) return false;
   if (query.batch && lead.importBatchId !== query.batch) return false;
+  // Unit 4.1: "Has deal value".
+  if (query.hasDeal && typeof lead.dealValueCents !== "number") return false;
   const obligation = obligationOf(lead);
   if (query.states.length && !query.states.includes(obligation.state)) return false;
   if (query.reps.length) {
@@ -200,5 +213,7 @@ export function matchesQuery(
 
 /** Whether any filter (not sort or page) is set. */
 export function hasFilters(query: LeadQuery): boolean {
-  return Boolean(query.q || query.statuses.length || query.states.length || query.reps.length || query.due || query.batch);
+  return Boolean(
+    query.q || query.statuses.length || query.states.length || query.reps.length || query.due || query.batch || query.hasDeal,
+  );
 }

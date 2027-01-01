@@ -535,6 +535,15 @@ export const leads = pgTable(
     doNotEmailReason: text("do_not_email_reason"),
     doNotEmailAt: timestamp("do_not_email_at", { withTimezone: true }),
     doNotEmailById: uuid("do_not_email_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    /**
+     * Deal (unit 4.1, migration `0046`; done rule reporting.md 1): the deal's
+     * value in US cents (0 to $100,000,000) and its expected close date (a
+     * calendar date). Null until someone enters them on the record. The
+     * probability is not stored per lead: it is the status's % from
+     * `status_probabilities`, read at display time (src/lib/deal.ts).
+     */
+    dealValueCents: bigint("deal_value_cents", { mode: "number" }),
+    expectedCloseDate: date("expected_close_date", { mode: "string" }),
     ...timestamps,
     ...softDelete,
   },
@@ -553,6 +562,11 @@ export const leads = pgTable(
     check(
       "leads_do_not_call_flag",
       sql`${table.status} <> 'do_not_call' OR ${table.doNotCall}`,
+    ),
+    // Unit 4.1: a deal value is never negative and at most $100,000,000 (src/lib/deal.ts, DEAL_VALUE_MAX_CENTS).
+    check(
+      "leads_deal_value_range",
+      sql`${table.dealValueCents} IS NULL OR ${table.dealValueCents} BETWEEN 0 AND 10000000000`,
     ),
   ],
 );
@@ -1930,6 +1944,26 @@ export const companySettings = pgTable(
     check("company_settings_phone_digits", sql`${table.phone} IS NULL OR ${table.phone} ~ '^[0-9]{10}$'`),
     check("company_settings_signature_length", sql`${table.signature} IS NULL OR char_length(${table.signature}) BETWEEN 1 AND 500`),
   ],
+);
+
+/**
+ * Unit 4.1 (migration `0046`; done rule reporting.md 2): the probability of
+ * each status, set by an admin on Settings → "Probability by status". One row
+ * per status that has been saved; a status with no row uses its default from
+ * src/lib/deal.ts (`DEFAULT_STATUS_PROBABILITIES`). Whole percent, 0 to 100.
+ * A lead's probability is its status's row, read at display time, so a status
+ * change or a change here moves every lead's weighted value with no write to
+ * the lead. `updatedById` / `updatedAt`: who changed this status's % last.
+ */
+export const statusProbabilities = pgTable(
+  "status_probabilities",
+  {
+    status: leadStatus("status").primaryKey(),
+    percent: integer("percent").notNull(),
+    updatedById: uuid("updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [check("status_probabilities_percent", sql`${table.percent} BETWEEN 0 AND 100`)],
 );
 
 /**

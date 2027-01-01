@@ -64,6 +64,9 @@ export const summaryColumns = {
   importBatchId: organizations.importBatchId,
   version: leads.version,
   updatedAt: leads.updatedAt,
+  /** Unit 4.1: the deal's value (cents) and expected close date. */
+  dealValueCents: leads.dealValueCents,
+  expectedCloseDate: leads.expectedCloseDate,
 };
 
 /**
@@ -119,6 +122,8 @@ export function toSummary(row: SummaryRow): LeadSummary {
     importBatchId: row.importBatchId ?? null,
     version: row.version ?? 1,
     updatedAt: (row.updatedAt ?? new Date(0)).toISOString(),
+    dealValueCents: row.dealValueCents ?? null,
+    expectedCloseDate: row.expectedCloseDate ?? null,
   };
 }
 
