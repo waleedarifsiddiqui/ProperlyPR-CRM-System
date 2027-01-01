@@ -224,8 +224,13 @@ export interface TodayTasks {
   /** The server's "now" when it rendered (ISO), used until the browser's clock is known. */
   now: string;
   tasks: TodayTask[];
-  /** More open tasks exist than were loaded (`TODAY_TASK_LIMIT`). */
+  /** More open tasks due after today exist than were loaded (`TODAY_TASK_LIMIT`). */
   truncated: boolean;
+  /**
+   * Phase 8: more open tasks are due by the end of today than were loaded
+   * (`TODAY_DUE_TASK_LIMIT`, far above any real day); the page says so beside the overdue count.
+   */
+  dueTruncated?: boolean;
   /** The viewer is an admin, so "Everyone's tasks" is offered. */
   canSeeEveryone: boolean;
   /**
@@ -236,8 +241,15 @@ export interface TodayTasks {
   owner?: { id: string; name: string } | null;
 }
 
-/** At most this many open tasks load on Today. */
+/** At most this many open tasks due after today load on Today. */
 export const TODAY_TASK_LIMIT = 300;
+
+/**
+ * Phase 8: at most this many open tasks due by the end of today (overdue or
+ * not) load on Today, apart from the later ones, so the overdue count and its
+ * rows are never cut short by `TODAY_TASK_LIMIT`.
+ */
+export const TODAY_DUE_TASK_LIMIT = 2000;
 
 /** Days after today whose tasks show on Today without "Show all". */
 export const TODAY_LATER_DAYS = 7;

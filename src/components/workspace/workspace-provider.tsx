@@ -5,6 +5,7 @@ import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, u
 import { DialerDockProvider, useDialerDock, type DockStore } from "@/components/dialer/dialer-dock";
 import { EmailComposerProvider, useEmailComposer, type ComposerStore } from "@/components/email/email-composer";
 import { LeadSlideOver } from "@/components/leads/lead-slide-over";
+import { LeadPanelTour } from "@/components/tours/lead-panel-tour";
 import { DOCK_KEYS } from "@/lib/dock";
 import { leadAfterRemoval, sequencePlace } from "@/lib/lead-sequence";
 import { CommandPalette } from "./command-palette";
@@ -265,15 +266,20 @@ function SlideOverHost({ onClose, onOpen }: { onClose: () => void; onOpen: (lead
     if (last && last.pathname === pathname) returnFocusToList(last.leadId, last.ids);
   }, [leadId, ids, pathname]);
 
-  if (!leadId) return null;
   return (
-    <LeadSlideOver
-      key={leadId}
-      leadId={leadId}
-      onClose={onClose}
-      place={place ? { index: place.index, total: place.total } : null}
-      onPrevious={place?.previous ? () => onOpen(place.previous!) : null}
-      onNext={place?.next ? () => onOpen(place.next!) : null}
-    />
+    <>
+      {leadId ? (
+        <LeadSlideOver
+          key={leadId}
+          leadId={leadId}
+          onClose={onClose}
+          place={place ? { index: place.index, total: place.total } : null}
+          onPrevious={place?.previous ? () => onOpen(place.previous!) : null}
+          onNext={place?.next ? () => onOpen(place.next!) : null}
+        />
+      ) : null}
+      {/* Unit 3.35c: the panel's first-run tour, outside the panel so Previous / Next (a new panel each) keep it. */}
+      <LeadPanelTour leadId={leadId} />
+    </>
   );
 }

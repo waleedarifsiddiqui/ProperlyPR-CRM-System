@@ -2,7 +2,8 @@ import type { Tour } from "@/lib/tours";
 
 /**
  * Tours for the work screens: Today, Overview, Organizations, Interested
- * leads and a lead's record (unit 3.35). Each step points at the element with
+ * leads and a lead's record (unit 3.35), and the lead panel that a list row
+ * opens (unit 3.35c). Each step points at the element with
  * `data-tour="<anchor>"`; `admin: true` steps are for admins only. The last
  * step links to `help`. The build checks every anchor and Help page
  * (src/server/tours-check.ts).
@@ -14,12 +15,12 @@ export const today: Tour = {
     {
       anchor: "today-header",
       title: "Your day at a glance",
-      body: "Today's date, how much is overdue, and today's agreed callbacks and meetings. Press a count to see only those rows. Times are US Eastern, with the lead's own time under each.",
+      body: "Today's date and what is overdue, counted two ways: overdue follow-ups (calls, emails, callbacks and meetings) and overdue tasks. Press a count to see only those rows. Below it, today's agreed callbacks and meetings. Times are US Eastern.",
     },
     {
       anchor: "today-work",
       title: "Your work, in the order to do it",
-      body: "Missed agreed times first, then upcoming ones, emails to send, follow-up calls and first calls. Each row has the phone number, a Call button and the outcome buttons, so you can log a call without opening the lead.",
+      body: "Missed agreed times first, then overdue tasks, upcoming agreed times, emails to send, follow-up calls and first calls. Each row has the phone number, a Call button and the outcome buttons, so you can log a call without opening the lead.",
     },
     {
       anchor: "today-scope",
@@ -28,19 +29,20 @@ export const today: Tour = {
       admin: true,
     },
     {
-      anchor: "today-pace",
-      title: "Your pace",
-      body: "How you're doing against your goals today, this week and this month, and your streak. It only shows once an admin has set you a goal.",
+      anchor: "today-tasks",
+      title: "Later and other tasks",
+      body: "Tasks due later, and steps paused after a reply. Overdue tasks are higher up, under missed agreed times. Tick one off when it's done.",
     },
     {
-      anchor: "today-tasks",
-      title: "Other tasks",
-      body: "Tasks that aren't a call or an email on the list above, or that are due later. Tick one off when it's done.",
+      anchor: "today-pace",
+      title: "Your pace",
+      body: "How you're doing against your goals today, this week and this month, and your streak, under your work. It only shows once an admin has set you a goal.",
     },
     {
       anchor: "search",
-      title: "Search and jump",
-      body: "Find any organization, person or phone number and open it in one step. Ctrl K (or / ) opens it from anywhere.",
+      title: "Search, jump to, and the phone's Menu",
+      // Unit 3.35d (rule 12): Today is at the 8-step cap, so Ctrl K and the phone's Menu are told in the top bar's step.
+      body: "Find any organization, person, phone number or screen and open it in one step. Ctrl K (or / ) opens it from anywhere. On a phone, Search is the magnifier at the top, and Menu at the top right holds every screen in the sidebar.",
     },
     {
       anchor: "bell",
@@ -199,6 +201,55 @@ export const leadRecord: Tour = {
       anchor: "record-timeline",
       title: "The timeline",
       body: "Everything that happened on this lead, newest first: calls, emails, status changes, notes and comments.",
+    },
+  ],
+};
+
+/**
+ * Unit 3.35c (rule 11): the lead panel, the slide-over a list row opens. The
+ * same ideas as the record's tour, at the panel's scale and in the panel's
+ * order: the pinned top (who, Call and Email, the outcome buttons, the
+ * script), then Contacts and Outreach below it, and last the controls that
+ * move through the list or close the panel. The anchors are in
+ * src/components/leads/lead-slide-over.tsx (the build checks they are there).
+ */
+export const leadPanel: Tour = {
+  help: "/help/reps/open-a-lead",
+  steps: [
+    {
+      anchor: "panel-header",
+      title: "The lead at a glance",
+      body: "The organization, the person you talk to, the lead's state and its Source: where it came from. New task adds a to-do for this lead. This part stays at the top while you scroll.",
+    },
+    {
+      anchor: "panel-reach",
+      title: "Call or email",
+      body: "The phone number with Call, and Email to write to them from the CRM. No email yet? Press Add email and type the address in.",
+    },
+    {
+      anchor: "panel-status",
+      title: "Log what happened",
+      body: "After every call, type a line in the outcome note if you like, then press the outcome: No answer, Voicemail, Callback requested and the rest. That one click sets up the follow-up.",
+    },
+    {
+      anchor: "panel-script",
+      title: "The call script",
+      body: "When this call has a script, Script opens it here: what to say, with a tick box for each question you ask. It's for calls made in JustCall's own window or app; a call from Call shows it beside the dialer.",
+    },
+    {
+      anchor: "panel-contacts",
+      title: "Contacts",
+      body: "Everyone you talk to at this organization, each with their own Call and Email. Press Add contact to add a gatekeeper or a second decision maker.",
+    },
+    {
+      anchor: "panel-outreach",
+      title: "Outreach and Edit details",
+      body: "Whether the lead may be emailed, and where it is in JustCall and Instantly. Edit details changes the organization's name, phone, email and the rest. Keep scrolling for tags, tasks, notes and the timeline.",
+    },
+    {
+      anchor: "panel-nav",
+      title: "Next lead, or back to the list",
+      body: "Previous and Next move through the list behind the panel, with its filters and sort, without closing it. Close takes you back to the list where you left it.",
     },
   ],
 };

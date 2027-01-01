@@ -22,6 +22,7 @@ Pressing a lead anywhere in the CRM opens its panel on the right, over the page 
 - On a phone, the panel fills the whole screen.
 - Reload the page with a lead open and the same lead, list, page, order and ticked leads come back (**Select all N matching** too). Close it and you are on that list. The ticks stay while this browser tab is open; show the list with other filters or another sort (a chip, the search, a saved view) and they are cleared, as before.
 - Log an outcome that takes the lead out of the list (for example **No answer** on the **New** filter) and the panel moves to the next lead in the list, or the one before it if that was the last. The count drops by one, a tick on that lead goes (it leaves **Select all N matching** too), and when you close the panel you are on that next lead's row. If it was the only one, the panel closes and the list says no leads match.
+- The first time you open a lead's panel, a short tour points out its parts, top to bottom. Skip it whenever you like. See [Follow the tour on each screen, or turn tours off](tours.md).
 
 ## If something went wrong
 

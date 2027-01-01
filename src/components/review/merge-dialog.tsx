@@ -7,6 +7,7 @@ import { useLeadActions } from "@/components/leads/use-lead-actions";
 import { DoNotCallMark, StatusTag } from "@/components/leads/status";
 import { TagChipList } from "@/components/tags/tag-chip";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
+import { OverlayTour } from "@/components/tours/overlay-tour";
 import {
   describeMergeFields,
   fieldsToFill,
@@ -54,6 +55,8 @@ export function MergeDialog({ itemId, onClose }: { itemId: string; onClose: () =
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  // Unit 3.35e: the dialog's element, for its first-run tour (which looks for its parts only inside it).
+  const [dialogElement, setDialogElement] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -102,75 +105,82 @@ export function MergeDialog({ itemId, onClose }: { itemId: string; onClose: () =
   };
 
   return (
-    <div className="fixed inset-0 z-[45] flex items-stretch justify-center bg-carbon/40 sm:items-center sm:p-4" data-merge-backdrop>
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        data-merge-dialog={phase.kind}
-        className="flex max-h-dvh w-full min-w-0 animate-rise flex-col bg-sheet text-carbon sm:max-h-[90dvh] sm:max-w-4xl sm:rounded-panel sm:border sm:border-ruling sm:shadow-[0_16px_40px_rgb(18_21_49/0.3)]"
-      >
-        <header className="flex items-center gap-2 border-b border-ruling py-2 pt-[max(0.5rem,env(safe-area-inset-top))] pr-2 pl-4">
-          <h2 id={titleId} className="min-w-0 flex-1 text-lg font-bold break-words">
-            {phase.kind === "done" ? "Merged" : "Merge two organizations"}
-          </h2>
-          <button
-            ref={closeRef}
-            type="button"
-            onClick={onClose}
-            disabled={busy}
-            aria-label="Close"
-            className="inline-flex size-10 shrink-0 items-center justify-center rounded-chip hover:bg-wash disabled:opacity-40"
-          >
-            <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
-          </button>
-        </header>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-          {phase.kind === "loading" ? <p className="text-sm text-copy">Loading both records…</p> : null}
-          {phase.kind === "failed" ? (
-            <p role="alert" className="text-[0.9375rem] font-semibold text-stop">
-              {phase.error}
-            </p>
-          ) : null}
-          {phase.kind === "choose" ? (
-            <Choose preview={phase.preview} survivorId={survivorId} onPick={setSurvivorId} />
-          ) : null}
-          {phase.kind === "done" ? <Done result={phase.result} onClose={onClose} /> : null}
-        </div>
-        {phase.kind === "choose" ? (
-          <footer className="flex flex-col gap-2 border-t border-ruling px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-end">
-            {problem ? (
-              <p role="alert" className="text-sm font-semibold text-stop sm:mr-auto">
-                {problem}
-              </p>
-            ) : null}
+    <>
+      <div className="fixed inset-0 z-[45] flex items-stretch justify-center bg-carbon/40 sm:items-center sm:p-4" data-merge-backdrop>
+        <section
+          ref={setDialogElement}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+          data-merge-dialog={phase.kind}
+          className="flex max-h-dvh w-full min-w-0 animate-rise flex-col bg-sheet text-carbon sm:max-h-[90dvh] sm:max-w-4xl sm:rounded-panel sm:border sm:border-ruling sm:shadow-[0_16px_40px_rgb(18_21_49/0.3)]"
+        >
+          <header className="flex items-center gap-2 border-b border-ruling py-2 pt-[max(0.5rem,env(safe-area-inset-top))] pr-2 pl-4">
+            <h2 id={titleId} className="min-w-0 flex-1 text-lg font-bold break-words">
+              {phase.kind === "done" ? "Merged" : "Merge two organizations"}
+            </h2>
             <button
+              ref={closeRef}
               type="button"
               onClick={onClose}
               disabled={busy}
-              className="min-h-11 rounded-chip border border-ruling bg-sheet px-4 text-sm font-semibold hover:border-copy disabled:opacity-50"
+              aria-label="Close"
+              className="inline-flex size-10 shrink-0 items-center justify-center rounded-chip hover:bg-wash disabled:opacity-40"
             >
-              Cancel
+              <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <path d="M4 4l8 8M12 4l-8 8" />
+              </svg>
             </button>
-            <button
-              type="button"
-              onClick={merge}
-              disabled={!survivorId || busy}
-              data-merge-confirm
-              className="min-h-11 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet disabled:opacity-50"
-            >
-              {busy
-                ? "Merging…"
-                : survivorId
-                  ? `Merge into ${phase.preview.sides.find((s) => s.organizationId === survivorId)?.name ?? "the one kept"}`
-                  : "Pick the one to keep"}
-            </button>
-          </footer>
-        ) : null}
-      </section>
-    </div>
+          </header>
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+            {phase.kind === "loading" ? <p className="text-sm text-copy">Loading both records…</p> : null}
+            {phase.kind === "failed" ? (
+              <p role="alert" className="text-[0.9375rem] font-semibold text-stop">
+                {phase.error}
+              </p>
+            ) : null}
+            {phase.kind === "choose" ? (
+              <Choose preview={phase.preview} survivorId={survivorId} onPick={setSurvivorId} />
+            ) : null}
+            {phase.kind === "done" ? <Done result={phase.result} onClose={onClose} /> : null}
+          </div>
+          {phase.kind === "choose" ? (
+            <footer className="flex flex-col gap-2 border-t border-ruling px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-end">
+              {problem ? (
+                <p role="alert" className="text-sm font-semibold text-stop sm:mr-auto">
+                  {problem}
+                </p>
+              ) : null}
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={busy}
+                className="min-h-11 rounded-chip border border-ruling bg-sheet px-4 text-sm font-semibold hover:border-copy disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={merge}
+                disabled={!survivorId || busy}
+                data-merge-confirm
+                data-tour="merge-confirm"
+                className="min-h-11 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet disabled:opacity-50"
+              >
+                {busy
+                  ? "Merging…"
+                  : survivorId
+                    ? `Merge into ${phase.preview.sides.find((s) => s.organizationId === survivorId)?.name ?? "the one kept"}`
+                    : "Pick the one to keep"}
+              </button>
+            </footer>
+          ) : null}
+        </section>
+      </div>
+      {/* Unit 3.35e (first-run-tours.md rule 12): the dialog's first-run tour, once both records have loaded. Beside
+          the dialog, not in it; Esc in the tour's card closes only the tour. */}
+      <OverlayTour screen="merge-duplicates" open ready={phase.kind === "choose"} overlay={dialogElement} />
+    </>
   );
 }
 
@@ -204,12 +214,12 @@ function Choose({ preview, survivorId, onPick }: { preview: MergePreview; surviv
 
   return (
     <div className="space-y-4">
-      <p className="text-[0.9375rem] leading-relaxed">
+      <p className="text-[0.9375rem] leading-relaxed" data-tour="merge-intro">
         Pick the one to keep. Its filled fields stay as they are; its empty fields are filled from the other. Everything on the
         other (calls, emails, tasks, follow-up, notes, review items, JustCall and Instantly links, tags) moves to it, and the other
         goes to Trash. {differs.length ? `${differs.length} ${differs.length === 1 ? "field differs" : "fields differ"}, marked below.` : "No field differs."}
       </p>
-      <fieldset className="m-0 grid min-w-0 grid-cols-1 gap-3 border-0 p-0 md:grid-cols-2">
+      <fieldset className="m-0 grid min-w-0 grid-cols-1 gap-3 border-0 p-0 md:grid-cols-2" data-tour="merge-sides">
         <legend className="sr-only">Which organization to keep</legend>
         {[a, b].map((side) => (
           <SideCard
@@ -322,7 +332,7 @@ function Summary({ survivor, other, filled }: { survivor: MergeSideView; other: 
   }
   lines.push(`${other.name} goes to Trash with “Merged into ${survivor.name}” on its timeline. Restoring it later doesn't move anything back.`);
   return (
-    <div className="rounded-panel bg-pad px-3 py-3" data-merge-summary>
+    <div className="rounded-panel bg-pad px-3 py-3" data-merge-summary data-tour="merge-summary">
       <h3 className="text-sm font-semibold">What the merge does</h3>
       <ul className="mt-1 list-disc space-y-1 pl-5 text-[0.9375rem] leading-relaxed">
         {lines.map((line) => (
