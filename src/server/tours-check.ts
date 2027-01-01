@@ -1,7 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { cacheLife } from "next/cache";
-import { checkTourCatalog } from "@/lib/tours";
+import { checkTourCatalog, SUB_SCREEN_TOURS } from "@/lib/tours";
 import { TOURS } from "@/tours";
 import { loadGuide } from "./guide";
 
@@ -10,8 +10,10 @@ import { loadGuide } from "./guide";
  * checks the Help pages. `ToursCheck` (src/components/tours/tours-check.tsx)
  * is in the app layout's static shell, so `next build` calls this while
  * prerendering, and a screen without a tour, a step naming an anchor no
- * element carries, a missing Help page or a new Settings sub-page without a
- * tour fails the build with the list of problems. `next dev` runs it too.
+ * element carries, a missing Help page, a new Settings sub-page without a
+ * tour, or a sub-screen tour (Import, Add organization; unit 3.35d) whose
+ * page is gone fails the build with the list of problems. `next dev` runs
+ * it too.
  *
  * The anchors are read from the source: every `data-tour="<name>"` in
  * `src/`. The source folder is only read while building or in development;
@@ -20,21 +22,24 @@ import { loadGuide } from "./guide";
  */
 
 const SRC_DIR = path.join(process.cwd(), "src");
-const SETTINGS_DIR = path.join(SRC_DIR, "app", "(app)", "settings");
+const APP_DIR = path.join(SRC_DIR, "app", "(app)");
+const SETTINGS_DIR = path.join(APP_DIR, "settings");
 const ANCHOR_ATTRIBUTE = /data-tour="([^"]*)"/g;
 
 export async function checkToursAtBuild(): Promise<number> {
   "use cache";
   cacheLife("max");
   const readSource = process.env.NEXT_PHASE === "phase-production-build" || process.env.NODE_ENV === "development";
-  const [anchors, settingsSubPages, guide] = await Promise.all([
+  const [anchors, settingsSubPages, subScreenPages, guide] = await Promise.all([
     readSource ? findAnchors(SRC_DIR) : Promise.resolve(null),
     readSource ? findSettingsSubPages() : Promise.resolve(null),
+    readSource ? findSubScreenPages() : Promise.resolve(null),
     loadGuide(),
   ]);
   const problems = checkTourCatalog(TOURS, {
     anchors,
     settingsSubPages,
+    subScreenPages,
     helpPages: new Map(guide.map((p) => [p.href, p.section])),
   });
   if (problems.length) {
@@ -63,4 +68,14 @@ async function findSettingsSubPages(): Promise<string[]> {
     if (page?.isFile()) folders.push(entry.name);
   }
   return folders.sort();
+}
+
+/** Unit 3.35d: the sub-screens with a tour of their own (Import, Add organization) whose page is on disk. */
+async function findSubScreenPages(): Promise<string[]> {
+  const found: string[] = [];
+  for (const screen of SUB_SCREEN_TOURS) {
+    const page = await stat(path.join(APP_DIR, ...screen.split("/"), "page.tsx")).catch(() => null);
+    if (page?.isFile()) found.push(screen);
+  }
+  return found;
 }

@@ -40,7 +40,7 @@ async function ImportContent() {
       <Breadcrumb />
       <PageHeader title="Import organizations" description={DESCRIPTION} />
       {admin ? null : (
-        <p className="mt-2 max-w-[65ch] text-[0.9375rem] leading-relaxed text-copy" data-testid="rep-import-note">
+        <p className="mt-2 max-w-[65ch] text-[0.9375rem] leading-relaxed text-copy" data-testid="rep-import-note" data-tour="import-who-gets">
           {REP_NOTE}
         </p>
       )}
