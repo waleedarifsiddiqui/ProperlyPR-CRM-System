@@ -333,8 +333,7 @@ function readyView(draft: DraftRow & { subject: string; body: string }, callStar
     body: draft.body,
     callStartedAt: callAt,
     draftedAt: (draft.draftedAt ?? draft.updatedAt).toISOString(),
-    // Unit 3.37 (ai-models.md rule 3): the note names the model that wrote it.
-    note: readyNote(callAt, draft.model ?? AI_MODEL_DRAFTS),
+    note: readyNote(callAt),
   };
 }
 

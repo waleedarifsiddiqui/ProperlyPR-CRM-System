@@ -12,7 +12,7 @@ You write emails inside the CRM. Every email goes out from Hunza Khan, hunza.k@p
 2. Write the **Subject** and the **Message** yourself, or let the AI draft it:
    - Press **Draft with AI**.
    - In **What's this email for?** type one line, for example "send our pricing and two examples of school coverage". Or leave it empty for the natural next email.
-   - Press **Draft**. The AI writes it from the lead's calls, emails, replies and outcomes. The line above the subject names the AI model that wrote it, for example "Drafted by Claude Opus 5.5".
+   - Press **Draft**. The AI writes it from the lead's calls, emails, replies and outcomes.
    - Don't like it? Press **Draft again**, or **Undo** to get your own text back.
 3. Read every word. Change anything that isn't right.
 4. Under the message you see the signature that will be added. You can't change it.

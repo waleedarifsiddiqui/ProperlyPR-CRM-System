@@ -537,7 +537,7 @@ When a call ends with **Email requested** and JustCall's transcript of that call
 
 1. As an admin, Settings → **Scheduled jobs**: "Draft follow-up emails from call transcripts" is listed. Without the key its summary says it's off.
 2. As a rep, call a test lead you own through JustCall, talk for a minute (ask for "the case studies by Friday"), and set the disposition "ProperlyPR Sales: Email Requested". On the lead, the Follow-up section's step "Send the email within 15 min" says JustCall hasn't sent the transcript yet.
-3. When JustCall's AI report arrives (the call's transcript shows on the lead's Calls panel), within a minute the step shows the **AI draft** chip, "Drafted from the call on … ET: check every word before sending." (since unit 3.37 "Drafted by Claude Opus 5.5 from the call on …"), and its button reads **Email from AI draft** (no reload needed).
+3. When JustCall's AI report arrives (the call's transcript shows on the lead's Calls panel), within a minute the step shows the **AI draft** chip, "Drafted from the call on … ET: check every word before sending.", and its button reads **Email from AI draft** (no reload needed).
 4. Press it: the subject and message are Claude's draft, mentioning what was said, signed with your name (and phone, if saved under Settings → Your details); since unit 5.2, signed "ProperlyPR" with the company phone instead. **Use the template instead** puts the template back; **Use the AI draft again** returns. After editing, switching asks first.
 5. Edit a word and **Send**: the toast ends "Step done: Email requested: Send the email within 15 min."; the email arrives from ProperlyPR <hunza.k@properlypr.com> as edited.
 6. Log **Email requested** in the CRM on a lead with no JustCall call: the step says no call was found and the email starts from the template.
@@ -623,7 +623,7 @@ Every compose panel for an email to a lead (the record, the slide-over, a step, 
 **3. Check it on staging** (needs the real `ANTHROPIC_API_KEY` set on staging):
 
 1. As an admin, Settings → **Company phone**: save a number. The preview reads "Best, ProperlyPR" and the number. As a rep, Settings has no Company phone card, and Your details says the rep's own phone isn't used to sign emails.
-2. As a rep, open a test lead of yours that has a call, an email or a reply on record, press **Email**, then **Draft with AI**. Type "send our pricing and two examples" and press **Draft**: "Drafting…" shows for a few seconds, then the subject and message are filled in, with the **AI draft** note "Drafted from what you asked for and …: check every word before sending." (since unit 3.37 "Drafted by Claude Opus 5.5 from what you asked for and …") Read it: it should use only what is on the lead, say "we", and end "ProperlyPR" and the company phone, with no rep name.
+2. As a rep, open a test lead of yours that has a call, an email or a reply on record, press **Email**, then **Draft with AI**. Type "send our pricing and two examples" and press **Draft**: "Drafting…" shows for a few seconds, then the subject and message are filled in, with the **AI draft** note "Drafted from what you asked for and …: check every word before sending." Read it: it should use only what is on the lead, say "we", and end "ProperlyPR" and the company phone, with no rep name.
 3. Press **Undo**: your earlier text is back. Press **Draft with AI** again with the line empty: the natural next email. Edit a word and **Send**: it arrives from ProperlyPR <hunza.k@properlypr.com> as edited.
 4. In the Sales inbox, open a reply on a test lead and press **Reply**, then **Draft with AI**: the draft answers that email and the subject stays "Re: …".
 5. Open the dock's Email pill, pick a test lead in To, **Draft with AI**: a draft for that lead.
@@ -769,7 +769,7 @@ When JustCall's transcript of a call arrives, the CRM asks the Claude API for a 
 
 ### AI models per feature (unit 3.37)
 
-Call scoring (unit 4.6) now asks Claude Haiku 5.5 (`claude-haiku-5-5`), a much cheaper model, instead of Claude Opus 5.5; the AI email drafts (the Email requested emails and nurture check-ins of 3.7b, the four meeting emails of 3.13, and "Draft with AI" of 5.2) stay on Claude Opus 5.5 (`claude-opus-5-5`). Nothing else changes: the prompts, what is taken out of a transcript, where the results are kept and what reps see are as before (apart from the AI draft's note, which now names the model that wrote it: "Drafted by Claude Opus 5.5 from …"), and there is no new screen or button. How it works: `docs/architecture.md`, "AI models (unit 3.37)".
+Call scoring (unit 4.6) now asks Claude Haiku 5.5 (`claude-haiku-5-5`), a much cheaper model, instead of Claude Opus 5.5; the AI email drafts (the Email requested emails and nurture check-ins of 3.7b, the four meeting emails of 3.13, and "Draft with AI" of 5.2) stay on Claude Opus 5.5 (`claude-opus-5-5`). Nothing else changes: the prompts, what is taken out of a transcript, where the results are kept and what reps see are as before (the note beside an AI draft doesn't name the model: unit 3.37b), and there is no new screen or button. How it works: `docs/architecture.md`, "AI models (unit 3.37)".
 
 **1. Variables (optional).** None is needed: without them the defaults above are used. To change a model without a code change, set on `crm-app`, per environment (`railway variables --set` or the Railway dashboard):
 
@@ -786,7 +786,7 @@ The value is an Anthropic model id exactly as in Anthropic's models list (for ex
 
 1. As an admin, Settings → **Scheduled jobs**: "Score calls for coaching from their transcripts" says it sends the transcript "to Claude Haiku 5.5 (the Claude API)", and "Draft follow-up emails from call transcripts" says it drafts "with Claude Opus 5.5 (the Claude API)". With a variable set, the description names that model instead (for example "Claude Sonnet 5.5").
 2. Make a test call with a transcript (unit 4.6, step 4): its Coaching block appears as before. In the database, `call_scores.model` for that call is `claude-haiku-5-5` (Anthropic's answer names the model that scored it; `SELECT model FROM call_scores ORDER BY updated_at DESC LIMIT 1`).
-3. An AI draft made after the release (unit 3.7b, step 4): its note on the step and in the compose panel reads "Drafted by Claude Opus 5.5 from the call on … ET: check every word before sending.", and `ai_email_drafts.model` is `claude-opus-5-5`, as before. **Draft with AI** (unit 5.2) says "Drafted by Claude Opus 5.5 from …" too.
+3. An AI draft made after the release (unit 3.7b, step 4): its note on the step and in the compose panel reads "Drafted from the call on … ET: check every word before sending." (no model name, unit 3.37b), and `ai_email_drafts.model` is `claude-opus-5-5`, as before. **Draft with AI** (unit 5.2) says "Drafted from …" too.
 
 
 ## Known limits
