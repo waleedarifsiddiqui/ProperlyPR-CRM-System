@@ -3,6 +3,7 @@ import { getDb, type Database } from "@/db/client";
 import { auditLog, leadComments, leadFiles, leads, meetings, n8nKeys, organizations, tasks, users } from "@/db/schema";
 import {
   actionsInGroup,
+  AUDIT_ACTIONS,
   AUDIT_CSV_COLUMNS,
   AUDIT_PAGE_SIZE,
   AUDIT_SYSTEM_SOURCES,
@@ -10,6 +11,7 @@ import {
   describeAuditRow,
   easternAuditValues,
   encodeAuditCursor,
+  type AuditAction,
   type AuditGroup,
   type AuditPage,
   type AuditPersonOption,
@@ -64,7 +66,12 @@ function conditions(query: AuditQuery): SQL[] {
   if (end) where.push(lt(auditLog.at, end));
   if (query.q) {
     const pattern = `%${escapeLike(query.q)}%`;
-    where.push(or(ilike(auditLog.targetLabel, pattern), ilike(auditLog.action, pattern))!);
+    // The action's plain-English label too ("Changed status"), as the list shows it.
+    const lower = query.q.toLowerCase();
+    const labelled = (Object.keys(AUDIT_ACTIONS) as AuditAction[]).filter((a) => AUDIT_ACTIONS[a].label.toLowerCase().includes(lower));
+    where.push(
+      or(ilike(auditLog.targetLabel, pattern), ilike(auditLog.action, pattern), ...(labelled.length ? [inArray(auditLog.action, labelled)] : []))!,
+    );
   }
   return where;
 }

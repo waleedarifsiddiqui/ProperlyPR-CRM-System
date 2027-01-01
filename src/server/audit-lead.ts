@@ -133,7 +133,8 @@ export async function auditLeadChangeInTx(
     details: {
       organizationId: before.organizationId,
       timelineEntryId: row.id,
-      ...(row.note ? { note: row.note } : {}),
+      // Instantly's notes quote the start of a reply (`timelineLine`): an email body is never stored here.
+      ...(row.note && row.source !== "instantly" ? { note: row.note } : {}),
       ...(organizationRepChanged ? { organizationRepChanged: true } : {}),
       ...(triggeredById ? { triggeredById } : {}),
     },

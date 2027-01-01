@@ -676,7 +676,8 @@ async function markLeadsDoNotEmailDirectly(
       target: { type: "lead" as const, id: m.id, label: names.find((n) => n.id === m.organizationId)?.name ?? "" },
       before: { doNotEmail: false },
       after: { doNotEmail: true, doNotEmailReason: reason },
-      details: { organizationId: m.organizationId, note },
+      // Not the timeline note: it quotes the reply (an email body is never stored in the log).
+      details: { organizationId: m.organizationId, event: event.eventType ?? null },
     })),
   );
   return marked.map((m) => m.id);

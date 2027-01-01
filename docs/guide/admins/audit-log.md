@@ -16,7 +16,7 @@ The [Audit log](/audit) lists every change made through the CRM, newest first: w
    - **Record**: the kind of record (Lead, Organization, Task, User, Settings, ...).
    - **Action**: a whole group (for example **All: Users and sign-ins**) or one action.
    - **Date**: days in US Eastern time.
-   - The search box finds records by name and actions by their name (for example "status" or "sign_in").
+   - The search box finds records by name, and actions by what the list calls them (for example "Changed status" or "Signed in").
 5. Under a row, **All changes to this record** shows that record's history only. Press the **Only: …** chip to go back to every record.
 6. Press **Older** at the bottom for the next 50 rows, and **Newest** to come back to the top.
 7. Press **Download CSV** for the rows of the current filter, newest first, at most 10,000 in one file. Times in the file are US Eastern.
@@ -28,7 +28,7 @@ The [Audit log](/audit) lists every change made through the CRM, newest first: w
 - Sign-ins are rows, and so are refused sign-ins (for example a gmail.com address).
 - Downloads are rows: Organizations, Calls, and the audit log's own CSV.
 - A bulk action adds one row per record it changed plus one **Bulk action** row for each batch; they share a request id in the CSV.
-- Nothing is ever removed from the audit log, and nobody can edit a row.
+- Nothing is ever removed from the audit log, and its rows can't be edited. The one exception is the link to the person: it is cleared when a user is removed, and moves to the kept account when two accounts are merged; the name and email shown stay as they were.
 
 ## If something went wrong
 
@@ -36,3 +36,4 @@ The [Audit log](/audit) lists every change made through the CRM, newest first: w
 - The record isn't a link? It no longer exists (for example a deleted task, or a removed user), or it is a setting.
 - The person's name looks old? Rows keep the name and email the person had at the time.
 - Can't find something that was only looked at, not changed? Reads and page views are not recorded.
+- Looking for what an Instantly reply said? The audit log doesn't keep email text; the lead's timeline and its Instantly conversation show it.
