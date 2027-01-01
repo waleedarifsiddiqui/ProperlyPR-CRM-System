@@ -29,5 +29,5 @@ screens: /review
 ## If something went wrong
 
 - "An organization assigned to another rep"? The match belongs to someone else. Ask an admin.
-- **Possible duplicate organization**: the CRM never merges records by itself. If they are the same, tell an admin.
+- **Possible duplicate organization**: the CRM never merges records by itself. See [Handle a possible duplicate](duplicates.md).
 - No usable phone number? Find the number, add it with **Edit details**, then press **Mark resolved**.

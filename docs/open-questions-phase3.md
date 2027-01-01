@@ -455,6 +455,11 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 671. 6.4 full export: the `user_event_action` enum value `data_export` and the `data_exports` table share one migration, not separate files as the brief asked. Safe now (nothing writes `data_export` in a migration; 0050 did the same). Split before merging, or accept as is?
 672. 6.4 merge: the CSVs give times in UTC ISO 8601 (README says so); eastern-times.md rule 1 lists "exports" among places shown in Eastern; the card, zip name and README header are Eastern. Keep UTC in the CSVs, or add Eastern columns? (Same as 668.)
 673. 6.4 merge: PR #28's description said "DONE (UNREVIEWED)" although the local review passed (PASS WITH NOTES, fixes in 15ed266) and the batch-5 merge review passed; the orchestrator prepended a correction to the description.
+850. Help back-fill: resolved by the orchestrator at merge: `docs/known-limits.md` row 21 was updated in the same commit (the only file outside docs/guide/).
+851. Help back-fill: there is no bulk add or remove of tags (not in the bulk bar, not on the server); the tags pages say "one by one". Is bulk tagging wanted?
+852. Help back-fill (goal crediting, see 622): a JustCall Appointment Booked that arrives by itself credits nobody; attached on Review or picked on the caller card, it credits the person who attached or picked, not necessarily the rep on the call. Keep that rule, or credit the call's agent?
+853. Help back-fill: the "Meeting booked: the email with the invite" template is still editable on Settings but never used since Run 3. Hide it from the editor, or leave it?
+854. Help back-fill: Meeting booked with a typed time books on Hunza's calendar without checking free/busy (known limit, OQ 342). The guide tells reps to use Book a meeting if a clash is possible. Is that advice right, or should the status path check free/busy?
 
 ## C. Real-world checks (staging or production)
 
