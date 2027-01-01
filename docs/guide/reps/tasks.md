@@ -12,7 +12,7 @@ A task is a reminder on one lead, for one person, at a set time. Use one wheneve
 2. Pick the **Task**: **Call back**, **Send info**, **Follow up** or **Custom**. For Custom, write a **Title**.
 3. Set **Due (ET)** in US Eastern, or press a quick choice: **In 1 hour**, **Tomorrow 10 AM**, **In 3 days** or **Next week**. The lead's own time shows under it.
 4. Add a **Note (optional)**, then press **Save task**.
-5. When it's done, press **Complete** on the task, in the lead's **Tasks** section or on [Today](/today) under **Later and other tasks**.
+5. When it's done, press **Complete** on the task, in the lead's **Tasks** section or on [Today](/today): under **Overdue tasks** once its due time has passed, otherwise under **Later and other tasks**.
 6. To move it, press **Reschedule** (see [Move a step or task to another time](reschedule.md)). To change it, press **Edit**. To remove it, press **Delete**.
 
 ## What happens next, by itself

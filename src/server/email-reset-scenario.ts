@@ -2,7 +2,7 @@ import { and, asc, eq, isNotNull, notInArray } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { insertLeads, leadSourceColumns } from "@/db/lead-insert";
 import { calls, leadStatusHistory, leadTracks, leads, organizations, tasks } from "@/db/schema";
-import { clockOverride, setClockOverride } from "@/lib/clock";
+import { setTestNow, testNowOverride } from "@/lib/clock";
 import type { CurrentUser } from "./auth";
 import { createPrimaryContactsInTx } from "./contact-store";
 import { applyLeadChangeInTx } from "./leads";
@@ -26,9 +26,10 @@ import { applyLeadChangeInTx } from "./leads";
  *  - a 1:37 PM status entry (No answer → Email requested) that logged no
  *    outcome;
  *  - the 1:38 PM outcome (Email requested logged again by A), made by the
- *    real follow-up engine with its clock fixed at 1:38 PM, so the request is
- *    the engine's own: an Email requested track and its first step, "Send the
- *    email within 15 min", due 1:53 PM ET, owned by A.
+ *    real follow-up engine with the test clock (src/lib/clock.ts) fixed at
+ *    1:38 PM and put back afterwards, so the request is the engine's own: an
+ *    Email requested track and its first step, "Send the email within 15
+ *    min", due 1:53 PM ET, owned by A.
  *
  * The rows the engine wrote are dated 1:38 PM (the database's own `now()`
  * default would otherwise date them at the real time). The status change to
@@ -161,8 +162,9 @@ export async function seedEmailResetScenario(
   const rowsBefore = (await db.select({ id: leadStatusHistory.id }).from(leadStatusHistory).where(eq(leadStatusHistory.leadId, lead.id))).map(
     (r) => r.id,
   );
-  const previous = clockOverride();
-  setClockOverride(T.requestStartedAt);
+  const previous = testNowOverride();
+  // The test clock (src/lib/clock.ts) is only there where the test routes are on (E2E_TEST_ROUTES=1).
+  if (!setTestNow(T.requestStartedAt)) throw new Error("The email-reset fixture needs the test clock (E2E_TEST_ROUTES=1).");
   try {
     await db.transaction((tx) =>
       applyLeadChangeInTx(
@@ -177,7 +179,7 @@ export async function seedEmailResetScenario(
       ),
     );
   } finally {
-    setClockOverride(previous);
+    setTestNow(previous);
   }
 
   // Date the engine's rows at 1:38 PM, keeping their order (a few milliseconds apart, as the engine spaces them).

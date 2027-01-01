@@ -2,7 +2,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { insertLeads, leadSourceColumns } from "@/db/lead-insert";
 import { auditLog, calls, leadEmails, leadStatusHistory, leadTracks, leads, notifications, organizations, tasks, users } from "@/db/schema";
-import { now as clockNow, setClockOverride } from "@/lib/clock";
+import { DEFAULT_TEST_NOW as DEFAULT_TEST_NOW_ISO, now as clockNow, setTestNow } from "@/lib/clock";
 import { parseLeadQuery } from "@/lib/lead-query";
 import { describeDueAt } from "@/lib/obligation";
 import { EMAIL_REQUESTED_NEEDS_ADDRESS } from "@/lib/statuses";
@@ -65,8 +65,8 @@ vi.mock("@/db/client", async (importOriginal) => ({
 
 const db = setupTestDb();
 const T = EMAIL_RESET_TIMES;
-/** The Working rules' default test clock: January 1, 2027, 11:50 AM ET. */
-const DEFAULT_TEST_NOW = new Date("2027-01-01T16:50:00Z");
+/** The Working rules' default test clock: January 1, 2027, 11:50 AM ET (src/lib/clock.ts). */
+const DEFAULT_TEST_NOW = new Date(DEFAULT_TEST_NOW_ISO);
 const SECRET = "test-justcall-secret-email-reset";
 const WEBHOOK_URL = "https://crm.example.test/api/justcall/webhook";
 const ENV = { JUSTCALL_WEBHOOK_SECRET: SECRET, JUSTCALL_WEBHOOK_URL: WEBHOOK_URL };
@@ -96,7 +96,7 @@ function as(user: User) {
 
 /** Sets the fixed clock (server, engine and scheduler read it). */
 function clock(instant: Date) {
-  setClockOverride(instant);
+  expect(setTestNow(instant), "the test clock is on (E2E_TEST_ROUTES=1)").toBe(true);
 }
 
 async function scenario(): Promise<EmailResetScenario & { phone: string }> {
@@ -203,6 +203,8 @@ let fetchCalls: string[] = [];
 
 beforeAll(async () => {
   vi.stubEnv("AUTH_SECRET", "unit-test-auth-secret-0123456789abcdef");
+  // The shared test clock (src/lib/clock.ts) can be fixed only where the test routes are on.
+  vi.stubEnv("E2E_TEST_ROUTES", "1");
   session.db = db();
   admin = await makeUser("reset.admin@properlypr.com", "Reset Admin", "admin");
   // The shared mailbox (hunza.k), connected through the fake Google, for the one test that sends.
@@ -229,14 +231,14 @@ afterAll(() => {
 // Each test has its own two reps, so "exactly one row for B" and "nothing for A" are exact.
 beforeEach(async () => {
   // The Working rules' default test clock; every check below overrides it explicitly (they are deadline tests).
-  setClockOverride(DEFAULT_TEST_NOW);
+  clock(DEFAULT_TEST_NOW);
   reps++;
   repA = await makeUser(`reset.rep.a.${reps}@properlypr.com`, `Reset Rep A${reps}`, "rep");
   repB = await makeUser(`reset.rep.b.${reps}@properlypr.com`, `Reset Rep B${reps}`, "rep");
 });
 
 afterEach(() => {
-  setClockOverride(null);
+  setTestNow(null);
   session.user = null;
   fetchCalls = [];
 });

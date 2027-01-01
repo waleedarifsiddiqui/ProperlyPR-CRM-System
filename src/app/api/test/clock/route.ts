@@ -1,41 +1,30 @@
 import { connection } from "next/server";
-import { clockOverride, setClockOverride } from "@/lib/clock";
+import { setTestNow, testNowOverride } from "@/lib/clock";
 import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
 
 /**
- * End-to-end tests only (see src/server/test-routes.ts; Phase 8's fixed
- * clock, src/lib/clock.ts).
+ * End-to-end tests only (see src/server/test-routes.ts).
  *
- * POST /api/test/clock `{ "now": "<ISO instant>" }` fixes the server's "now"
- * (every read of `now()` from src/lib/clock.ts: the server's queries and the
- * scheduler); `{ "now": null }` puts the real time back. Answers the clock
- * in force. GET answers it without changing it.
- *
- * The override is one value for the whole test server, so a spec that sets
- * it should reset it when it finishes (tests/e2e/helpers/clock.ts).
+ * POST /api/test/clock { now: ISO instant | null } freezes the server's
+ * "now" (`now()` in src/lib/clock.ts) at that instant, or clears it (null) so
+ * the real time is used again. GET answers { now } (the override, or null).
+ * tests/e2e/helpers/clock.ts sets the browser's clock to the same instant.
  */
 export async function POST(request: Request) {
   await connection();
   if (!areTestRoutesEnabled()) return testRouteNotFound();
-  const body = (await request.json().catch(() => null)) as { now?: unknown } | null;
-  if (!body || !("now" in body)) return Response.json({ error: 'send { "now": "<ISO>" } or { "now": null }' }, { status: 400 });
-  if (body.now === null) {
-    setClockOverride(null);
-  } else {
-    const at = typeof body.now === "string" ? new Date(body.now) : null;
-    if (!at || Number.isNaN(at.getTime())) return Response.json({ error: "now must be an ISO instant or null" }, { status: 400 });
-    setClockOverride(at);
+  const body = (await request.json().catch(() => ({}))) as { now?: unknown };
+  let instant: Date | null = null;
+  if (body.now !== null && body.now !== undefined) {
+    instant = typeof body.now === "string" ? new Date(body.now) : new Date(NaN);
+    if (Number.isNaN(instant.getTime())) return Response.json({ error: "now must be an ISO instant or null" }, { status: 400 });
   }
-  return Response.json(answer(), { headers: { "Cache-Control": "no-store" } });
+  setTestNow(instant);
+  return Response.json({ now: testNowOverride()?.toISOString() ?? null });
 }
 
 export async function GET() {
   await connection();
   if (!areTestRoutesEnabled()) return testRouteNotFound();
-  return Response.json(answer(), { headers: { "Cache-Control": "no-store" } });
-}
-
-function answer() {
-  const override = clockOverride();
-  return { now: override ? override.toISOString() : null, fixed: override !== null };
+  return Response.json({ now: testNowOverride()?.toISOString() ?? null });
 }

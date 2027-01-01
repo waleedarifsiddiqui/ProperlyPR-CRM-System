@@ -6,8 +6,8 @@ import { salesDayBounds, type ObligationKind } from "@/lib/obligation";
 import { arrangeTodayWork, FIRST_CALLS_SHOWN, todayRowsInOrder, type TodayWork, type TodayWorkItem, type TodayWorkKind } from "@/lib/today-work";
 import { RESTING_STATUSES } from "@/lib/statuses";
 import { easternDate } from "@/lib/time";
-// Unit 8.5: "now" defaults read the Phase 8 test clock (src/lib/clock.ts; the real time outside tests).
 import { now as clockNow } from "@/lib/clock";
+import { rowTaskIds, todayOverdueCounts, todayTaskQueue, type TodayOverdueCounts } from "@/lib/today-overdue";
 import { aiDraftReadySql } from "./ai-draft-ready";
 import { requireUser, type CurrentUser } from "./auth";
 import { notContactStopped } from "./contact-stop";
@@ -26,6 +26,8 @@ import {
   obligationTaskJoin,
 } from "./obligation";
 import { visibleTo } from "./leads";
+import { loadTodayTasks } from "./task-summary";
+import { throwIfTestFault } from "./test-faults";
 
 /**
  * Today (Run 4's R09, today-sections.md 2), read from Run 2's shared rule
@@ -62,6 +64,8 @@ export interface TodayWorkOptions {
   now?: Date;
   /** False: leave first calls out (they are never overdue), for the sidebar's count. */
   firstCalls?: boolean;
+  /** Rows each section query loads at most (tests only; default ROW_LIMIT). */
+  rowLimit?: number;
 }
 
 /** Today's work for the signed-in person (see the file comment). */
@@ -70,10 +74,17 @@ export async function todayWork(options: TodayWorkOptions = {}): Promise<TodayWo
   return loadTodayWork(await getDb(), user, options);
 }
 
-/** The sidebar's Today badge (today-sections.md 2): how much of the person's own work is past its time. */
-export async function todayOverdueFor(user: CurrentUser): Promise<number> {
-  // The same function as the page, so the badge and Today's header agree; first calls are never overdue.
-  return (await loadTodayWork(await getDb(), user, { firstCalls: false })).overdue;
+/**
+ * The sidebar's Today badge (today-sections.md 2): how much of the person's own work is past its time.
+ * Phase 8 (rep-workflow-fixes.md 1): both of the header's counts, overdue follow-ups and overdue tasks, from the
+ * same loaders and the same rule (`todayOverdueCounts`, src/lib/today-overdue.ts), so the badge and the header agree.
+ */
+export async function todayOverdueFor(user: CurrentUser, now: Date = clockNow()): Promise<TodayOverdueCounts & { total: number }> {
+  const db = await getDb();
+  // First calls are never overdue.
+  const [work, tasks] = await Promise.all([loadTodayWork(db, user, { firstCalls: false, now }), loadTodayTasks(db, user, { now, overdueOnly: true })]);
+  const counts = todayOverdueCounts(work, todayTaskQueue(tasks.tasks, rowTaskIds(todayRowsInOrder(work)), now));
+  return { ...counts, total: counts.followUps + counts.tasks };
 }
 
 /**
@@ -109,8 +120,10 @@ function todayKind(kind: ObligationKind): TodayWorkKind | null {
 export async function loadTodayWork(
   db: Database,
   user: CurrentUser,
-  { everyone = false, ownerId = null, now = clockNow(), firstCalls = true }: TodayWorkOptions = {},
+  { everyone = false, ownerId = null, now = clockNow(), firstCalls = true, rowLimit = ROW_LIMIT }: TodayWorkOptions = {},
 ): Promise<TodayWork> {
+  // Phase 8 (1C): a test can make this read fail, to check Today shows the failure and Try again.
+  throwIfTestFault("today-work");
   const scope = everyone && user.role === "admin" ? "everyone" : "mine";
   let owner: { id: string; name: string } | null = null;
   if (scope === "everyone" && typeof ownerId === "string" && isUuid(ownerId)) {
@@ -119,12 +132,13 @@ export async function loadTodayWork(
   }
   /** Whose work: in Mine, the person; in Everyone, the chosen person or nobody in particular. */
   const whose = scope === "mine" ? user.id : (owner?.id ?? null);
-  const { items, firstCallTotal } = await collectWorkItems(db, {
+  const { items, firstCallTotal, truncated } = await collectWorkItems(db, {
     visible: visibleTo(user),
     whose,
     canView: (assignedRepId) => canViewLead(user, assignedRepId),
     now,
     firstCalls,
+    rowLimit,
   });
   const today = easternDate(now);
 
@@ -147,6 +161,7 @@ export async function loadTodayWork(
     scope,
     canSeeEveryone: user.role === "admin",
     owner,
+    truncated,
     ...arranged,
   };
 }
@@ -160,13 +175,14 @@ interface CollectOptions {
   canView: (assignedRepId: string | null) => boolean;
   now: Date;
   firstCalls: boolean;
+  rowLimit?: number;
 }
 
 /** Today's rows before they are arranged into sections (see the file comment), and the first calls' total. */
 async function collectWorkItems(
   db: Database,
-  { visible, whose, canView, now, firstCalls }: CollectOptions,
-): Promise<{ items: TodayWorkItem[]; firstCallTotal: number }> {
+  { visible, whose, canView, now, firstCalls, rowLimit = ROW_LIMIT }: CollectOptions,
+): Promise<{ items: TodayWorkItem[]; firstCallTotal: number; truncated: boolean }> {
   const today = easternDate(now);
   // The end of the US Eastern sales day (the next Eastern midnight, unit 3.15).
   const { end: dayEnd } = salesDayBounds(today);
@@ -179,7 +195,7 @@ async function collectWorkItems(
     whose ? eq(leads.assignedRepId, whose) : undefined,
   );
 
-  const [meetingRows, owedRows, firstCallRows, firstCallTotal] = await Promise.all([
+  const [meetingFetched, owedFetched, firstCallRows, firstCallTotal] = await Promise.all([
     summaryQuery(db, now)
       .where(
         and(
@@ -191,7 +207,7 @@ async function collectWorkItems(
         ),
       )
       .orderBy(asc(obligationMeetingAt), asc(leads.id))
-      .limit(ROW_LIMIT),
+      .limit(rowLimit + 1),
     summaryQuery(db, now)
       .where(
         and(
@@ -205,7 +221,7 @@ async function collectWorkItems(
         ),
       )
       .orderBy(asc(obligationDueAt), asc(leads.id))
-      .limit(ROW_LIMIT),
+      .limit(rowLimit + 1),
     firstCalls
       ? summaryQuery(db, now)
           .where(firstCallWhere)
@@ -223,6 +239,9 @@ async function collectWorkItems(
       : [],
   ]);
 
+  // Phase 8: one row past the limit is fetched only to tell whether any were left out.
+  const meetingRows = meetingFetched.slice(0, rowLimit);
+  const owedRows = owedFetched.slice(0, rowLimit);
   const items: TodayWorkItem[] = [];
   for (const row of meetingRows) {
     const lead = toSummary(row);
@@ -267,7 +286,9 @@ async function collectWorkItems(
     });
   }
 
-  return { items, firstCallTotal: firstCallTotal[0]?.n ?? 0 };
+  // Phase 8: a section query that hit its limit may have left rows (and so overdue work) out; the page says so.
+  const truncated = meetingFetched.length > rowLimit || owedFetched.length > rowLimit;
+  return { items, firstCallTotal: firstCallTotal[0]?.n ?? 0, truncated };
 }
 
 /**

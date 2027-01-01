@@ -1,12 +1,16 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
-import { expectNoHorizontalOverflow, signInAs } from "./helpers/auth";
-import { resetClock, setClock } from "./helpers/clock";
+import { expect, test, type Page } from "@playwright/test";
+import { expectNoHorizontalOverflow } from "../helpers/auth";
+import { DEFAULT_TEST_NOW, setClock } from "../helpers/clock";
+import { sessionFor } from "./helpers";
 
 /**
  * Unit 8.5, check 5A (done rules docs/done/rep-workflow-fixes.md section 5;
  * second-walkthrough-runs.md R01-A): the email-reset case, through the real
- * application, on the fixed clock (src/lib/clock.ts for the server,
- * Playwright's clock for the browsers).
+ * application, on the fixed clock (the shared test clock, src/lib/clock.ts,
+ * for the server and Playwright's clock for each browser, set together by
+ * tests/e2e/helpers/clock.ts). A Phase 8 rep-workflow walkthrough: it runs
+ * alone, on its own server, one test at a time
+ * (`E2E_REP_WORKFLOW=1 npx playwright test tests/e2e/rep-workflow/email-reset-case.spec.ts`).
  *
  * Fixture (POST /api/test/email-reset, src/server/email-reset-scenario.ts):
  * fresh reps A and B and a fresh admin (tours off), and A's lead with a stale
@@ -19,15 +23,10 @@ import { resetClock, setClock } from "./helpers/clock";
  * 3:29 PM B sees exactly one blocked email, 96 minutes late, on Today, Sales
  * inbox → Emails due, Organizations and Interested Leads, and the panel's
  * Work and Tasks after a hard refresh; A's queue has lost it; no cold call is
- * offered (not a first call, not Never called).
- *
- * The server's clock is one value for the whole test server, so the
- * walkthrough runs in the desktop project only (the phone project would move
- * the same clock at the same time); the phone layout of the two changed
- * screens is checked inside it at 390 px.
+ * offered (not a first call, not Never called). The phone layout of the two
+ * screens the unit changed is checked at 390 px.
  */
 
-const DEFAULT_TEST_NOW = "2027-01-01T16:50:00.000Z"; // the Working rules' default test clock: Jan 1, 2027, 11:50 AM ET
 const AT_215 = "2026-12-31T19:15:00.000Z"; // 2:15 PM ET
 const CHECK_329 = "2026-12-31T20:29:00.000Z"; // 3:29 PM ET
 const DUE_AT = "2026-12-31T18:53:00.000Z"; // 1:53 PM ET
@@ -42,15 +41,9 @@ interface Scenario {
   admin: { id: string; email: string; name: string };
 }
 
-/** A signed-in page for `email` in its own browser context, with the browser's clock fixed at `iso`. */
-async function personAt(browser: Browser, email: string, iso: string): Promise<Page> {
-  const context = await browser.newContext({ baseURL: test.info().project.use.baseURL, viewport: { width: 1366, height: 900 } });
-  const page = await context.newPage();
-  await page.clock.setFixedTime(new Date(iso));
-  await signInAs(page, email);
-  await expect(page).toHaveURL(/\/today$/);
-  return page;
-}
+test.afterEach(async ({ request }) => {
+  await request.post("/api/test/clock", { data: { now: null } });
+});
 
 async function waitForLive(page: Page) {
   await expect(page.locator('[data-live-state="live"]').first()).toBeAttached();
@@ -75,15 +68,15 @@ async function openPanel(page: Page, name: string) {
 test("5A: an email request survives a status change to New and a transfer A → B; at 3:29 PM B has one blocked email, 96 minutes late, everywhere; A has none; no cold call", async ({
   browser,
   request,
-}, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop", "The server's test clock is shared: the walkthrough runs once, in the desktop project (390 px checked inside).");
+}) => {
   test.setTimeout(240_000);
   const tag = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const pages: Page[] = [];
 
   try {
     // The default test clock first; this is a deadline test, so each step below overrides it explicitly.
-    await setClock(request, DEFAULT_TEST_NOW);
+    const fixed = await request.post("/api/test/clock", { data: { now: DEFAULT_TEST_NOW } });
+    expect(await fixed.json()).toEqual({ now: DEFAULT_TEST_NOW });
     const made = await request.post("/api/test/email-reset", { data: { tag } });
     expect(made.ok(), await made.text()).toBe(true);
     const s = (await made.json()) as Scenario;
@@ -91,8 +84,7 @@ test("5A: an email request survives a status change to New and a transfer A → 
     const name = s.organizationName;
 
     // --- 2:15 PM: rep A changes the status to New; the admin transfers the lead to B. -------------------
-    await setClock(request, AT_215);
-    const a = await personAt(browser, s.repA.email, AT_215);
+    const a = (await sessionFor(browser, s.repA.email, { at: AT_215 })).page;
     pages.push(a);
     let sheet = await openPanel(a, name);
     const work = sheet.getByRole("region", { name: "Work" });
@@ -109,7 +101,7 @@ test("5A: an email request survives a status change to New and a transfer A → 
     await expect(work.locator('[data-work="next-step"]')).toHaveText("Email requested: Send the email within 15 min");
     await expect(work.locator('[data-work="due"]')).toHaveText("Email due 1:53 PM ET · 22 minutes late");
 
-    const admin = await personAt(browser, s.admin.email, AT_215);
+    const admin = (await sessionFor(browser, s.admin.email, { at: AT_215 })).page;
     pages.push(admin);
     await admin.goto(`/organizations?q=${encodeURIComponent(name)}`);
     await waitForLive(admin);
@@ -119,8 +111,7 @@ test("5A: an email request survives a status change to New and a transfer A → 
     await expect(toasts(admin)).toContainText(`to ${s.repB.name}.`);
 
     // --- 3:29 PM: B's view. -----------------------------------------------------------------------------
-    await setClock(request, CHECK_329);
-    const b = await personAt(browser, s.repB.email, CHECK_329);
+    const b = (await sessionFor(browser, s.repB.email, { at: CHECK_329 })).page;
     pages.push(b);
 
     // Today: one row, under Emails to send, the original deadline, 96 minutes late, blocked for the address.
@@ -194,7 +185,7 @@ test("5A: an email request survives a status change to New and a transfer A → 
     await expectNoHorizontalOverflow(b);
 
     // --- 3:29 PM: A's queue has lost it. -----------------------------------------------------------------
-    await a.clock.setFixedTime(new Date(CHECK_329));
+    await setClock(a, CHECK_329);
     await a.goto("/today");
     await waitForLive(a);
     await expect(a.locator("[data-today-row]")).toHaveCount(0);
@@ -210,7 +201,7 @@ test("5A: an email request survives a status change to New and a transfer A → 
     }
 
     // --- No cold call: not Never called (so not a first call) in the admin's whole-team views. -----------
-    await admin.clock.setFixedTime(new Date(CHECK_329));
+    await setClock(admin, CHECK_329);
     await admin.goto(`/organizations?state=never_called&q=${encodeURIComponent(name)}`);
     await expect(admin.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(admin.locator(`[data-lead-row="${s.leadId}"]`)).toHaveCount(0);
@@ -222,7 +213,6 @@ test("5A: an email request survives a status change to New and a transfer A → 
     await expect(everyoneRow).toHaveCount(1);
     await expect(everyoneRow.locator("[data-today-owner]")).toHaveText(`Owner: ${s.repB.name}`);
   } finally {
-    await resetClock(request);
     for (const page of pages) await page.context().close();
   }
 });
