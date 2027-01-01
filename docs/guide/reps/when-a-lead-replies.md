@@ -24,7 +24,6 @@ When a lead answers one of your emails, the CRM pauses their follow-up steps so 
 - Logging any outcome on the lead ends the pause the same way as **End the track**, wherever you log it: on the lead, on the board, or as the disposition in JustCall. **Interested**, **Closed for now** and **Do not call** stop the steps.
 - Completing the paused step yourself (for example, you sent the email anyway) resumes the follow-up and moves it on.
 - A lead with no follow-up running gets the reply as usual, and nothing is paused.
-- Only emails pause a follow-up. Text messages don't yet.
 
 ## If something went wrong
 
