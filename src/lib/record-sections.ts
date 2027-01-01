@@ -110,6 +110,19 @@ export type CreateOrganizationResult =
       attachedCall?: boolean;
       /** The Review items the import's checks gave it (unit 2.3c), by reason; empty when there was nothing to review. */
       reviewReasons: ReviewReason[];
+      /** Unit 3.3: added with nobody picked, the assignment rules gave it to this rep (their name). */
+      assignedByRules?: string;
+      /** Unit 3.3: with `assignedByRules`, false when the person who added it can no longer see it (another rep's lead). */
+      visible?: boolean;
     }
   /** Not created yet: these look the same; send again with `acknowledgeDuplicates` to add it anyway. */
   | { state: "duplicates"; duplicates: DuplicateMatch[] };
+
+/**
+ * Unit 3.3: `CreateOrganizationResult` as "Add organization" sends it to the
+ * browser: `lead` is null when the assignment rules gave the new lead to a
+ * rep the person who added it can't see (`visible: false`).
+ */
+export type CreateOrganizationBrowserResult =
+  | (Omit<Extract<CreateOrganizationResult, { state: "created" }>, "lead"> & { lead: LeadSummary | null })
+  | Extract<CreateOrganizationResult, { state: "duplicates" }>;

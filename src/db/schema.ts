@@ -231,6 +231,9 @@ export const historySource = pgEnum("history_source", [
   // Unit 5.6 (migration `0038`): a change to a meeting made in the rep's Google Calendar and read back by the
   // meetings job (moved, cancelled); `actorLabel` is "Google Calendar".
   "calendar",
+  // Unit 3.3 (migration `0046`): the lead assignment rules gave an unassigned lead a rep (round-robin);
+  // `actorLabel` is "The assignment rules" and the row has no `changedById`.
+  "rules",
 ]);
 /**
  * What a timeline entry records: a status change, a note, a change of rep, an
@@ -498,7 +501,7 @@ export const organizations = pgTable(
     // CSV import (unit 1.4): the batch filter and the duplicate checks.
     index("organizations_import_batch_idx").on(table.importBatchId),
     index("organizations_ein_idx").on(table.ein),
-    // Unit 3.4a (migration `0046`): duplicate detection looks a saved organization's keys up
+    // Unit 3.4a (migration `0047`): duplicate detection looks a saved organization's keys up
     // among the organizations outside Trash (src/server/duplicates.ts).
     index("organizations_name_key_idx").on(organizationNameKeySql(table.name)).where(sql`${table.deletedAt} IS NULL`),
     index("organizations_domain_key_idx").on(websiteDomainKeySql(table.domain)).where(sql`${table.deletedAt} IS NULL`),
@@ -658,7 +661,7 @@ export const reviewItems = pgTable(
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     resolvedById: uuid("resolved_by_id").references(() => users.id, { onDelete: "set null" }),
     /**
-     * Unit 3.4a (migration `0046`): a `possible_duplicate` item raised by duplicate
+     * Unit 3.4a (migration `0047`): a `possible_duplicate` item raised by duplicate
      * detection (src/server/duplicates.ts) is about one unordered pair of
      * organizations, stored as (smaller id, larger id). The item itself sits on the
      * organization whose save raised it (`organizationId`, `leadId`: its first lead),
@@ -685,7 +688,7 @@ export const reviewItems = pgTable(
 );
 
 /**
- * Unit 3.4a (done rule duplicates.md 3, migration `0046`): pairs of organizations
+ * Unit 3.4a (done rule duplicates.md 3, migration `0047`): pairs of organizations
  * a person resolved as "Not a duplicate", with the signals present then
  * (`DuplicateSignal`, src/lib/duplicates.ts). Duplicate detection raises the pair
  * again only for a signal not in `signals`; a second "Not a duplicate" adds its
@@ -2017,6 +2020,50 @@ export const companySettings = pgTable(
     check("company_settings_phone_digits", sql`${table.phone} IS NULL OR ${table.phone} ~ '^[0-9]{10}$'`),
     check("company_settings_signature_length", sql`${table.signature} IS NULL OR char_length(${table.signature}) BETWEEN 1 AND 500`),
   ],
+);
+
+/**
+ * Unit 3.3 (migration 0046; done rules docs/done/lead-assignment.md 1-4): the
+ * lead rotation, one row per person the assignment rules have a setting or a
+ * history for (src/server/lead-rotation.ts). No row: the default.
+ *
+ * - `inRotation`: an admin's choice on Settings → "Lead rotation"; true in,
+ *   false out ("on leave"). Null (or no row): the default, reps in and admins
+ *   out. Only approved people ever receive a lead, whatever this says.
+ * - `lastAssignedAt`: the instant the rules last gave them a lead; null if
+ *   never. The rules give the next lead to whoever received one longest ago.
+ * - `changedById` / `changedAt`: the last change to `inRotation`.
+ */
+export const leadRotation = pgTable("lead_rotation", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+  inRotation: boolean("in_rotation"),
+  lastAssignedAt: timestamp("last_assigned_at", { withTimezone: true }),
+  changedById: uuid("changed_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+  changedAt: timestamp("changed_at", { withTimezone: true }),
+  ...timestamps,
+});
+
+/**
+ * Unit 3.3 (migration 0046): one row per lead the assignment rules gave
+ * someone (`userId`), when (`createdAt`). The rotation card's "leads in the
+ * last 30 days" and the rules' tie-break count these. Deleting the person or
+ * the lead deletes its rows.
+ */
+export const ruleAssignments = pgTable(
+  "rule_assignments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    ...timestamps,
+  },
+  (table) => [index("rule_assignments_user_created_idx").on(table.userId, table.createdAt)],
 );
 
 /**

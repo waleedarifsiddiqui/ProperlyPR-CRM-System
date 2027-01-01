@@ -22,8 +22,9 @@ import { kickOutreachRemovals } from "./outreach-removal-queue";
  *  - `note`: a research note on an organization's timeline.
  *  - `signal`: the same, prefixed with a short signal type ("Funding round").
  *  - `organization`: a new organization, through the CSV import's own path
- *    (`importN8nOrganizationInTx`): New, unassigned, the same checks and
- *    Review items; the same EIN, or the same name and domain, fills in the
+ *    (`importN8nOrganizationInTx`): New, with no rep from N8N (unit 3.3: the
+ *    assignment rules then give it the next rep in the rotation, as the
+ *    rules' own change, never N8N's), the same checks and Review items; the same EIN, or the same name and domain, fills in the
  *    organization already in the CRM instead (empty fields only).
  *  - `fill`: empty fields of an existing organization, by the import's rules.
  *
