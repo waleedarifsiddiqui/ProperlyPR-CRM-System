@@ -572,10 +572,11 @@ function BoardCard({
           </>
         }
       >
+        {/* Unit 3.32: wrap-anywhere, so a name with no spaces wraps inside the card instead of being cut off. */}
         <button
           type="button"
           onClick={onOpen}
-          className="text-left font-semibold leading-snug break-words after:absolute after:inset-0 after:rounded-panel after:content-['']"
+          className="text-left font-semibold leading-snug wrap-anywhere after:absolute after:inset-0 after:rounded-panel after:content-['']"
         >
           {lead.organizationName}
         </button>

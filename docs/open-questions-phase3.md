@@ -280,6 +280,9 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 443. Small fixes (3.26): should Today's inline "They answered" outcome buttons pre-fill the published email for Email requested, as the record does? Today's data would need publishedEmailCandidate.
 444. Layout already on staging before 3.26 (merge review 2): every page is 340 px wide at a 320 px window (shell header row); /organizations scrolls sideways at 768 and 1024 px; /interested is 1361 px wide at 1280–1340 px windows (Due and Agreed time columns). Fix in a small layout unit?
 445. Small fixes (3.26): "Open step" from the dock prompt leaves one extra Back entry after closing the slide-over (known limit). Acceptable?
+520. **Interested table at 768–1279 px (3.32):** its eight columns need about 830 px in a 720–736 px box, so the table scrolls about 100 px sideways inside its own box, with the Organization column pinned; the page itself does not scroll. Keep, or hide a column there (e.g. State, or Next step as Organizations does below 1280 px), or switch to the phone cards below 1280 px?
+521. **Wordmark under 360 px (3.32):** the phone header shows "ProperlyPR" without "CRM" under 360 px so Search, the bell and Menu keep their size (truncating instead read "ProperlyP…"). OK?
+522. **Interested time columns (3.32):** from 768 px the Due cell is always two lines (time, then "· N hours late"), and the Agreed time's Eastern line wraps (date, then time) below 1536 px, so the table fits from 1280 px. OK, or keep one line and let the table scroll inside its box at 1280–1340 px?
 
 ## C. Real-world checks (staging or production)
 

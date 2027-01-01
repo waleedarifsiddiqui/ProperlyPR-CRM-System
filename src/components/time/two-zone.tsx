@@ -171,7 +171,7 @@ export function TwoZoneTime({
 
   return (
     <span data-two-zone className="block">
-      <span className={variant === "cell" ? "block md:whitespace-nowrap" : "block"}>
+      <span className={variant === "cell" ? "block 2xl:whitespace-nowrap" : "block"}>
         {prefix}
         <span data-zone-time="et" className={leadClassName}>
           {easternText}
