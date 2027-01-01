@@ -498,8 +498,18 @@ export async function loadLeadNotifications(reader: Reader, viewer: Viewer): Pro
     .where(
       and(
         eq(notifications.userId, viewer.id),
-        // 5.4 added email_reply; 3.2b lead_overdue, step_due and overdue_digest; 3.5 mention; 4.5b celebration.
-        inArray(notifications.kind, ["lead_assigned", "review_item", "email_reply", "lead_overdue", "step_due", "overdue_digest", "mention", "celebration"]),
+        // 5.4 added email_reply; 3.2b lead_overdue, step_due and overdue_digest; 3.5 mention; 4.5b celebration; 6.1 workflow_rule.
+        inArray(notifications.kind, [
+          "lead_assigned",
+          "review_item",
+          "email_reply",
+          "lead_overdue",
+          "step_due",
+          "overdue_digest",
+          "mention",
+          "celebration",
+          "workflow_rule",
+        ]),
         or(
           // About a lead,
           isNotNull(leads.id),
@@ -527,6 +537,7 @@ export async function loadLeadNotifications(reader: Reader, viewer: Viewer): Pro
       followUpPaused: r.details?.followUpPaused === true,
       digest: null,
       celebrated: r.details?.celebrated ?? null,
+      ...(r.kind === "workflow_rule" ? { ruleName: r.details?.ruleName ?? null, ruleMessage: r.details?.message ?? null } : {}),
     };
     if (r.kind === "overdue_digest" && r.subjectId && r.subjectEmail) {
       // Unit 3.2b: no lead; it opens Today filtered to the rep (their own tasks when it is the admin's own steps).

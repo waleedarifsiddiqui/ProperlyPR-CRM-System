@@ -40,11 +40,13 @@ import {
   moveDefaultStepsToRepInTx,
 } from "./default-steps";
 import { ConflictError, InvalidInputError } from "./errors";
-import { publishLeadChange, publishTaskChanged } from "./events";
+import { publishLeadChange, publishNotificationsChanged, publishTaskChanged } from "./events";
 import { displayName, loadSummary } from "./lead-summary";
 import type { Tx } from "./leads";
 import { resumeForCompletedStepInTx } from "./track-pause";
 import { webhookLeadChangedInTx } from "./webhooks";
+import { runWorkflowRulesInTx } from "./workflow-rules";
+import { isReopen } from "@/lib/workflow-rules";
 
 /**
  * The follow-up engine (unit 3.7a-1; done rules `docs/done/follow-up.md` 1,
@@ -119,6 +121,12 @@ export interface FollowUpResult {
   ownerIds: string[];
   /** The engine's own row that moved the lead's status (end of a track, Not interested → Nurture), if any. */
   moveRow: HistoryRow | null;
+  /**
+   * Unit 6.1: people the workflow rules notified for a move this engine made on its own (a step completed,
+   * an invite sent), outside a lead change. `publishFollowUp` publishes `notification.changed` for them;
+   * owners of tasks the rules made are in `ownerIds`.
+   */
+  notified?: string[];
 }
 
 /**
@@ -157,6 +165,8 @@ interface Run {
   fallbackOwnerId: string | null;
   ownerIds: Set<string>;
   moveRow: HistoryRow | null;
+  /** Unit 6.1: people the workflow rules notified (standalone runs only, `rulesForMove`). */
+  notified: Set<string>;
   /** The engine wrote a timeline row (a track started, moved, ended or stopped), even with no step owner to tell. */
   wroteRow: boolean;
 }
@@ -170,12 +180,41 @@ async function startRun(tx: Tx, fallbackOwnerId: string | null): Promise<Run> {
     fallbackOwnerId,
     ownerIds: new Set(),
     moveRow: null,
+    notified: new Set(),
     wroteRow: false,
   };
 }
 
 function resultOf(run: Run): FollowUpResult {
-  return { ownerIds: [...run.ownerIds], moveRow: run.moveRow };
+  return { ownerIds: [...run.ownerIds], moveRow: run.moveRow, ...(run.notified.size ? { notified: [...run.notified] } : {}) };
+}
+
+/**
+ * Unit 6.1 (done rules platform.md 1 and 3): a run that wasn't started by a
+ * lead change (a step completed by hand or by its email, an invite sent, a
+ * step deleted, a missed invitation) and moved the lead's status (the end of
+ * a track: Nurture, Closed for now) runs the workflow rules for that move,
+ * keyed by the engine's own row, as `applyLeadChangeInTx` does for a change.
+ * Runs started by a change (`followUpAfterChangeInTx`) don't call this: the
+ * change runs the rules once for itself and this move together.
+ */
+async function rulesForMove(run: Run, lead: Pick<LeadRow, "id" | "assignedRepId">): Promise<void> {
+  const row = run.moveRow;
+  if (!row || row.fromStatus === null || row.fromStatus === row.toStatus) return;
+  const workflow = await runWorkflowRulesInTx(run.tx, {
+    leadId: lead.id,
+    historyId: row.id,
+    at: row.createdAt,
+    facts: {
+      statusesEntered: [row.toStatus],
+      repBefore: lead.assignedRepId,
+      repAfter: lead.assignedRepId,
+      reopened: isReopen(row.fromStatus, row.toStatus),
+    },
+  });
+  if (!workflow) return;
+  for (const id of workflow.taskOwnerIds) run.ownerIds.add(id);
+  for (const id of workflow.notified) run.notified.add(id);
 }
 
 /** The lead's running track: active, or (unit 5.5a) paused after a reply. At most one (`lead_tracks_one_active`). */
@@ -673,6 +712,7 @@ export async function followUpStepCompletedInTx(
   // Completed already by completeTask: `advance` only sets what follows.
   await advance(run, { ...lead }, track, { ...task, status: "done" }, run.now, input.why ?? `completed by ${displayName(by) ?? by.email}`, by.id);
   if (task.ownerId) run.ownerIds.add(task.ownerId);
+  await rulesForMove(run, lead);
   return resultOf(run);
 }
 
@@ -705,6 +745,7 @@ export async function followUpInviteSentInTx(
     run.wroteRow = true;
   }
   await advance(run, lead, track, step, run.now, input.why, input.by?.id ?? null);
+  await rulesForMove(run, lead);
   return resultOf(run);
 }
 
@@ -786,6 +827,7 @@ export async function recordMissedInvitationInTx(tx: Tx, leadId: string, now: Da
       `${TRACK_LABELS.meeting} follow-up ended; its reminders' times have passed.`,
     ].join(" "),
   );
+  await rulesForMove(run, lead);
   return resultOf(run);
 }
 
@@ -800,6 +842,7 @@ export async function followUpStepDeletedInTx(
   if (!track || track.id !== task.trackId) return null;
   const run = await startRun(tx, by.id);
   await stopTrack(run, { ...lead }, track, null, `its open step was deleted by ${displayName(by) ?? by.email}`);
+  await rulesForMove(run, lead);
   return resultOf(run);
 }
 
@@ -850,6 +893,8 @@ export async function publishFollowUp(
   { publishMove = false }: { publishMove?: boolean } = {},
 ): Promise<void> {
   if (!result) return;
+  // Unit 6.1: people the workflow rules notified for a move the engine made on its own.
+  if (result.notified?.length) publishNotificationsChanged(result.notified);
   if (publishMove && result.moveRow) {
     const summary = await loadSummary(db, leadId);
     if (summary) {

@@ -579,6 +579,8 @@ function ChangeLine({ change, fresh }: { change: ChangeEntry; fresh: boolean }) 
   // Unit 3.6: files on the lead.
   else if (change.kind === "file_added") what = <>added a file to</>;
   else if (change.kind === "file_removed") what = <>removed a file from</>;
+  // Unit 6.1: a workflow rule's action (a notification, a task or a tag).
+  else if (change.kind === "workflow_rule") what = <>ran a workflow rule on</>;
   else if (change.kind === "status_change" && change.fromStatus === change.toStatus) what = <>logged an outcome again on</>;
   else if (change.fromStatus === null) what = <>added</>;
   else what = <>moved</>;
