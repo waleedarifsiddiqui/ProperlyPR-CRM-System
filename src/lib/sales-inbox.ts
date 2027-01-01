@@ -226,6 +226,8 @@ export interface DueItem {
   lead: DueLead;
   /** Why this step's email can't be sent from here now, or null. */
   blocked: string | null;
+  /** Unit 3.26 (done rule sales-small-fixes.md 6): the step's AI draft is ready (the "AI draft ready" chip). */
+  aiDraftReady?: boolean;
 }
 
 export interface EmailsDue {
