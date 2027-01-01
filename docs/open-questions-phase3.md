@@ -576,6 +576,8 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 920. 3.36: a second Connect or Send pressed while a Google popup is open brings that popup forward and drops its own follow-up (a Send to Google Sheet pressed then does not carry on). Should it queue its own follow-up instead?
 921. 3.36: after the blocked-popup fallback from a list page, the list shows no "connected" message (the Help page says to press Send again). Should the list show the result, or resume the send?
 922. 3.36: Send to Google Sheet opens the popup after waiting for the server's answer, so Safari may block it on the first press. Should those pages learn the connection state in advance so the popup opens as part of the click?
+923. 3.37: the rep-visible note beside an AI draft (compose panel, Follow-up step, Draft with AI) now says "Drafted by Claude Opus 5.5 from …". The first reviewer read rule 3 as needing this; if reps should see no model name, the fix is dropping the `model` argument at the three call sites. Keep the model name in the note?
+924. 3.37: an `AI_MODEL_CALL_SCORING` / `AI_MODEL_DRAFTS` override is not checked against Anthropic's model list. A typo makes that feature's requests fail as "Anthropic refused the request": drafts fall back to the template, and calls scored meanwhile fail for good after three tries (re-scoring isn't built). Validate the id, or fall back to the default?
 
 ## C. Real-world checks (staging or production)
 
