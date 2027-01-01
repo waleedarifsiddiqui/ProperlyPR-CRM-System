@@ -623,7 +623,9 @@ function meetingBlock(meeting: MeetingDraftFacts): string[] {
     "<meeting>",
     `<time>${meeting.when ? escapeData(meeting.when) : "not known: the CRM has no time saved for this meeting, so don't state a date or time for it"}</time>`,
     `<status>${meeting.missed ? "missed: the prospect didn't join the meeting at that time" : "booked: the calendar invite was sent"}</status>`,
-    ...(meeting.link ? [`<meet_link>${escapeData(meeting.link)}</meet_link>`] : []),
+    // Not escaped: `meetingFactsFor` passed it through `usableMeetLink` (an https URL with no spaces, quotes or angle
+    // brackets, so it can't leave the tag), and Claude copies it exactly as given, so an "&" must stay "&", not "&amp;".
+    ...(meeting.link ? [`<meet_link>${meeting.link}</meet_link>`] : []),
     "</meeting>",
   ];
 }
