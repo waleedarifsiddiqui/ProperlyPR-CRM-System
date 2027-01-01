@@ -495,6 +495,8 @@ function ChangedToday({ today, initial }: { today: string; initial: ChangeEntry[
         if (easternDate(new Date(event.change.at)) !== today) return;
         // Instantly's email events stay on the lead's timeline (as the server leaves them out).
         if (event.change.kind === "instantly_event") return;
+        // Unit 3.5: a comment isn't a change to the lead (comments.md rule 6).
+        if (event.change.kind === "comment") return;
         setStreamed((list) => (list.some((c) => c.id === event.change.id) ? list : [event.change, ...list].slice(0, 40)));
       },
       [today],
