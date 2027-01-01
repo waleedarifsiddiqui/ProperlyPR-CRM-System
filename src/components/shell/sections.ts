@@ -158,7 +158,8 @@ export function isBuilt(section: Section): boolean {
     section.slug === "meetings" ||
     section.slug === "sales-dialer" ||
     section.slug === "nurture" ||
-    section.slug === "forecast"
+    section.slug === "forecast" ||
+    section.slug === "sales-analytics"
   );
 }
 

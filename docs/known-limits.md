@@ -8,6 +8,11 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 
 | Item | From | Where it goes |
 | --- | --- | --- |
+| Sales Analytics (4.3a): texts sent and received are shown as "—" and count nothing, because SMS isn't built. | 4.3a | 3.8 (on hold) |
+| Sales Analytics (4.3a): lead source and attribution (the second half of roadmap 4.3) is not built; its rule is still to be written. | 4.3a | 4.3b |
+| Sales Analytics (4.3a): "Leads without a next step" is a snapshot taken now (no daily history is stored), so it is "—" for periods that ended before today and for past weeks in the trend. | 4.3a | a nightly snapshot table, if wanted |
+| Sales Analytics (4.3a): query cost not measured at production size (~10,000 leads / ~50,000 calls); no index added (tasks have none on `completed_at`). | 4.3a | measure on staging |
+| Sales Analytics (4.3a): conversions and replies with no person behind them (JustCall, Instantly) count for the lead's rep *now*, so reassigning a lead moves its past counts; pending or disabled people's activity isn't in the team total. | 4.3a | decide with open question 433 |
 | Files (3.6): nothing calls `purgeLeadFiles` yet. Trash has restore but no permanent delete, so "a lead purged from Trash purges its files" (files.md rule 4) has nowhere to run; the helper is built for the permanent delete to call before it deletes the lead row (open question 351). | 3.6 | Trash permanent delete |
 | Help page (3.12): no screenshots or pictures in the guide (help.md rule 7: they go stale; each page links to the live screen instead). Images in the markdown are not rendered. | 3.12 | later, if the user asks |
 | Help page (3.12): the guide covers what was on `staging` at 16d95a1. Pages for units merged after that base (3.17 bulk select, 3.31 user emails, 3.26 rep fixes, 3.3 lead rotation, 3.5 comments, 3.27 default next steps, 3.4a duplicates, 3.6 files, Run 3 / 3.19b, 3.9, 3.4b and later) are not written; an unwritten page is simply absent. | 3.12 | 3.12 part b |
@@ -380,3 +385,4 @@ The full list to go through at the end of Phase 2 is `docs/open-questions-phase2
 | Follow-up tracks: only a status change with a note or a JustCall disposition logged an outcome; a plain status select, a board drag or a bulk change didn't start or move a track ("when i click nurture it doesnt automatically begin the follow up system"). | 3.7e (done rules follow-up.md 1a and 1b) |
 | Tailwind canonical class names (editor hints, 2026-12-31): 67 `break-words` (27 files) and one `-left-[5px]` are flagged by the Tailwind IntelliSense lint as writable as `wrap-break-word` and `-left-1.25`; same CSS either way, `npm run check` is clean. User chose to leave them ("1"); rename during the 7.2 design pass. | 7.2 |
 | Editing an organization could create a duplicate name or EIN with no Review item: duplicate detection now runs on every hand save and N8N fill (name + state, EIN, domain, email). From 1.5. | 3.4a |
+| Sales Analytics (4.3a): the "Won" column was "—" because the CRM had no Won status. It now counts leads moved to Won (`WON_STATUS = "won"` in `src/lib/analytics.ts`). | 4.1b, wired at the batch-4 merge |
