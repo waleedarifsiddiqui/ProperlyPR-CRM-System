@@ -1,12 +1,14 @@
 "use client";
 
-import { startTransition, useEffect, useState } from "react";
+import { startTransition, useCallback, useEffect, useState } from "react";
 import { companyCalendarAction, disconnectCompanyCalendarAction } from "@/app/actions/meetings";
+import { PopupBlockedNotice, popupLinkClick, useGoogleConnect, useGoogleConnectResults } from "@/components/google/use-google-connect";
 import { useToast } from "@/components/workspace/toasts";
 import {
   CALENDAR_CONNECT_RESULTS,
   CALENDAR_RESULT_COOKIE,
   COMPANY_CALENDAR_HINT,
+  isCalendarConnectResult,
   readCalendarResult,
   type CalendarConnectResult,
   type CompanyCalendarView,
@@ -32,12 +34,10 @@ export function CompanyCalendarCard({ initial }: { initial: CompanyCalendarView 
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const toast = useToast();
+  const google = useGoogleConnect();
 
-  // Back from Google: say how it went (once; the cookie is cleared at once) and read the card again.
-  useEffect(() => {
-    const found = readCalendarResult(document.cookie);
-    if (!found) return;
-    document.cookie = `${CALENDAR_RESULT_COOKIE}=; Max-Age=0; path=/; SameSite=Lax`;
+  // Say how the trip to Google went and read the card again (no reload).
+  const show = useCallback((found: CalendarConnectResult) => {
     startTransition(async () => {
       setResult(found);
       try {
@@ -48,6 +48,19 @@ export function CompanyCalendarCard({ initial }: { initial: CompanyCalendarView 
       }
     });
   }, []);
+
+  // Back from Google the full-page way: once; the cookie is cleared at once.
+  useEffect(() => {
+    const found = readCalendarResult(document.cookie);
+    if (!found) return;
+    document.cookie = `${CALENDAR_RESULT_COOKIE}=; Max-Age=0; path=/; SameSite=Lax`;
+    show(found);
+  }, [show]);
+
+  // Back from Google in the popup (unit 3.36): the same, without leaving the page.
+  useGoogleConnectResults("calendar", null, (found) => {
+    if (isCalendarConnectResult(found)) show(found);
+  });
 
   const disconnect = () => {
     setBusy(true);
@@ -77,6 +90,9 @@ export function CompanyCalendarCard({ initial }: { initial: CompanyCalendarView 
   };
 
   const connectHref = "/api/calendar/connect?returnTo=%2Fsettings";
+  // Unit 3.36: Google's page opens in a popup; the card updates when it is done.
+  const openConnect = () => google.start({ href: connectHref, service: "calendar" });
+  const connectLabel = (label: string) => (google.waiting ? "Finish in the Google window…" : label);
   const state = !view.connected ? "not-connected" : view.needsReconnect ? "reconnect" : "connected";
   const { total, upcoming } = view.repCalendarMeetings;
 
@@ -101,6 +117,8 @@ export function CompanyCalendarCard({ initial }: { initial: CompanyCalendarView 
           {CALENDAR_CONNECT_RESULTS.connected}
         </p>
       ) : null}
+
+      {google.blockedHref ? <PopupBlockedNotice href={google.blockedHref} className="mt-2" /> : null}
 
       {!view.configured ? (
         <p className="mt-2 text-sm text-copy">Google isn&apos;t set up on this server, so the company calendar can&apos;t be connected.</p>
@@ -130,8 +148,12 @@ export function CompanyCalendarCard({ initial }: { initial: CompanyCalendarView 
           ) : null}
           <div className="mt-3 flex flex-wrap gap-2">
             {view.needsReconnect ? (
-              <a href={connectHref} className="inline-flex min-h-11 items-center rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet hover:bg-focus">
-                Connect again
+              <a
+                href={connectHref}
+                onClick={(event) => popupLinkClick(event, openConnect)}
+                className="inline-flex min-h-11 items-center rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet hover:bg-focus"
+              >
+                {connectLabel("Connect again")}
               </a>
             ) : null}
             {confirming ? (
@@ -173,10 +195,11 @@ export function CompanyCalendarCard({ initial }: { initial: CompanyCalendarView 
           </p>
           <a
             href={connectHref}
+            onClick={(event) => popupLinkClick(event, openConnect)}
             data-calendar-connect
             className="mt-3 inline-flex min-h-11 max-w-full items-center rounded-chip bg-carbon px-4 text-sm font-semibold break-all text-sheet hover:bg-focus"
           >
-            Connect the company calendar
+            {connectLabel("Connect the company calendar")}
           </a>
         </>
       )}

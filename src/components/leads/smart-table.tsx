@@ -37,7 +37,10 @@ import { ObligationDue, ObligationLine, StateTag } from "./obligation-parts";
 import { leadHalfText, TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
 import { TypedDeleteConfirm } from "@/components/trash/typed-delete-confirm";
 import { useFlashKey, useLiveLeads, useLocalChanges } from "@/components/workspace/live";
-import { describeSheetResult, SendToSheetButton, sendToSheet } from "@/components/sheets/send-to-sheet";
+import { describeSheetResult, needsSheetsConnect, SendToSheetButton, sendToSheet, sheetsConnectHref } from "@/components/sheets/send-to-sheet";
+import { useGoogleConnect } from "@/components/google/use-google-connect";
+import { isSheetsConnectResult, sheetsResultText } from "@/lib/google-sheets";
+import { GOOGLE_POPUP_BLOCKED_MESSAGE, popupAllowed } from "@/lib/google-popup";
 import { useToast } from "@/components/workspace/toasts";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { describeJustCallExport, type JustCallExportResult } from "@/lib/justcall-export";
@@ -717,6 +720,7 @@ function BulkBar({
   const toast = useToast();
   const local = useLocalChanges();
   const router = useRouter();
+  const google = useGoogleConnect();
   const [picking, setPicking] = useState(false);
   const [pickingDialer, setPickingDialer] = useState(false);
   const [status, setStatus] = useState<LeadStatus | "">("");
@@ -1076,6 +1080,27 @@ function BulkBar({
     setBusy(true);
     try {
       const outcome = await sendToSheet("leads", sortParams, ids);
+      if (!outcome.ok && needsSheetsConnect(outcome.code) && popupAllowed(window)) {
+        // Unit 3.36: connect in a popup; once connected, the same selection is sent.
+        const href = sheetsConnectHref();
+        const started = google.start({
+          href,
+          service: "sheets",
+          kind: "person",
+          onResult: (found) => {
+            if (found === "connected") void applySheet();
+            else if (isSheetsConnectResult(found)) toast({ message: sheetsResultText("person", found), tone: "error" });
+          },
+        });
+        if (started === "blocked") {
+          toast({
+            message: `${GOOGLE_POPUP_BLOCKED_MESSAGE} Allow pop-ups for this site and send again, or connect in this tab.`,
+            tone: "error",
+            action: { label: "Connect in this tab", run: () => window.location.assign(href) },
+          });
+        }
+        return;
+      }
       if (!outcome.ok) {
         const toSettings = outcome.code === "not_connected" || outcome.code === "reconnect";
         toast({

@@ -9,8 +9,8 @@ One Google Sheet keeps the team's numbers up to date for everyone: Pipeline, Sal
 ## Steps
 
 1. Sign in to the CRM as social@properlypr.com. Only that account can connect the live Sheet. If it can't sign in, add social@properlypr.com to a person on [Users](users.md) first.
-2. On [Settings](/settings), under **Live reporting Sheet**, press **Connect social@properlypr.com**. On Google's page, choose social@properlypr.com and leave every box ticked.
-3. Back on Settings, the card says it is connected. Under **Scheduled jobs**, press **Run now** on **Refresh the live reporting Sheet**, or wait up to 15 minutes.
+2. On [Settings](/settings), under **Live reporting Sheet**, press **Connect social@properlypr.com**. Google's page opens in a small window over the CRM (in the same tab on a phone). Choose social@properlypr.com and leave every box ticked.
+3. Google's window closes by itself and the card says it is connected, without reloading the page. Under **Scheduled jobs**, press **Run now** on **Refresh the live reporting Sheet**, or wait up to 15 minutes.
 4. Press **Open the live Sheet** on the card to check the four tabs.
 
 ## What happens next, by itself
@@ -23,6 +23,8 @@ One Google Sheet keeps the team's numbers up to date for everyone: Pipeline, Sal
 
 ## If something went wrong
 
+- "Google connection cancelled" Google's window was closed, or Cancel pressed, before it finished. Nothing changed. Press **Connect social@properlypr.com** again.
+- "Your browser blocked the Google window." Allow pop-ups for the CRM and press **Connect** again, or press **connect in this tab instead**.
 - "Only social@properlypr.com, signed in to the CRM as that account, can connect the live Sheet." Sign out and sign in as social@properlypr.com.
 - "Choose social@properlypr.com on Google's page" Connect again and pick that account in Google's list.
 - **Connect again.** Google stopped accepting the permission, for example it was removed at Google. social@properlypr.com presses **Connect again**.
