@@ -45,6 +45,7 @@ import type { LeadStatus } from "./status-values";
  *
  *   New → No answer / Voicemail / Not connected → Not interested
  *       → Email requested / Requested more info → Interested → Meeting booked
+ *       → Won (unit 4.1b: the top; no event maps to it, so a won lead stays Won)
  *
  * A lead whose status is Do not call is never moved by Instantly. A lead
  * flagged do not call with another status follows the ladder like any lead
@@ -169,6 +170,8 @@ export const INSTANTLY_STATUS_RANK: Readonly<Record<Exclude<LeadStatus, "do_not_
   nurture: 2,
   callback_requested: 3,
   missed_meeting: 4,
+  // Unit 4.1b: Won is the top of the ladder, so no Instantly event moves a won lead (none maps to Won).
+  won: 6,
 });
 
 /**

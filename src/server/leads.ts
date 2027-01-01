@@ -55,7 +55,15 @@ import {
   type LeadWorkField,
 } from "@/lib/lead-work";
 import { REPEATABLE_OUTCOMES } from "@/lib/follow-up";
-import { CLOSED_STATUSES, INTERESTED_STATUSES, isChoosableStatus, isLeadStatus, PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
+import {
+  CLOSED_STATUSES,
+  INTERESTED_STATUSES,
+  isChoosableStatus,
+  isLeadStatus,
+  PIPELINE_ORDER,
+  RESTING_STATUSES,
+  statusLabel,
+} from "@/lib/statuses";
 import { parseOrganizationEdit } from "@/lib/organization-record";
 import type { LeadStatus } from "@/lib/status-values";
 import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
@@ -161,8 +169,9 @@ function filtersFor(query: LeadQuery, now: Date, { warm = false }: { warm?: bool
   // do-not-call phone match) is in none of them, whatever its status; search, status and state filters still
   // find it. (Run 2's obligation is already `contact_stop` with nothing due; the stop's own predicate stays.)
   // Closed for now is out of the due filters too, as Today leaves it out (follow-up.md 3), so the lists and
-  // Today agree (R02) even when a person's own task is still open on such a lead.
-  if (query.due && query.due !== "none") conditions.push(notContactStopped(), ne(leads.status, "closed_for_now"));
+  // Today agree (R02) even when a person's own task is still open on such a lead. Unit 4.1b: Won too
+  // (`RESTING_STATUSES`; its obligation already has nothing due).
+  if (query.due && query.due !== "none") conditions.push(notContactStopped(), notInArray(leads.status, [...RESTING_STATUSES]));
   return conditions.length ? and(...conditions) : undefined;
 }
 

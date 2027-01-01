@@ -1,6 +1,6 @@
 import type { LeadSummary } from "./lead-types";
 import { DUE_FILTERS, dueMatches, isLeadState, obligationOf, type DueFilter, type LeadState } from "./obligation";
-import { isChoosableStatus } from "./statuses";
+import { isChoosableStatus, RESTING_STATUSES } from "./statuses";
 import type { LeadStatus } from "./status-values";
 
 /**
@@ -205,8 +205,8 @@ export function matchesQuery(
   // obligation is `contact_stop`, with nothing due; checked here too, as the server's filter does).
   const stopped = lead.doNotCall || Boolean(lead.outreachBlock);
   if (stopped && query.due && query.due !== "none") return false;
-  // Closed for now is in no due filter either, as on Today (the server's `filtersFor`).
-  if (lead.status === "closed_for_now" && query.due && query.due !== "none") return false;
+  // Closed for now and (unit 4.1b) Won are in no due filter either, as on Today (the server's `filtersFor`).
+  if (RESTING_STATUSES.includes(lead.status) && query.due && query.due !== "none") return false;
   // Run 2 (R02): the obligation's due time, as the server's `dueWhere` (src/server/obligation.ts).
   return query.due ? dueMatches(query.due, obligation.dueAt, today, now) : true;
 }

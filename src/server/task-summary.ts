@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { leadTracks, leads, organizations, tasks, users } from "@/db/schema";
@@ -12,6 +12,7 @@ import {
   type TodayTask,
   type TodayTasks,
 } from "@/lib/task-summary";
+import { RESTING_STATUSES } from "@/lib/statuses";
 import { easternDate, nextEasternMidnight } from "@/lib/time";
 import { requireUser } from "@/server/auth";
 import { InvalidInputError } from "./errors";
@@ -69,9 +70,10 @@ function isNewSql(viewerId: string) {
 
 /**
  * Unit 3.7a-1 (done rule follow-up.md 3): a lead in Closed for now is hidden from Today and the bell, so its
- * tasks are left out of both until a new call or outcome reopens it.
+ * tasks are left out of both until a new call or outcome reopens it. Unit 4.1b: a Won lead too (a won deal
+ * needs no next step); see `RESTING_STATUSES`.
  */
-const notClosedForNow = ne(leads.status, "closed_for_now");
+const notResting = notInArray(leads.status, [...RESTING_STATUSES]);
 
 const iso = (value: Date | string) => new Date(value).toISOString();
 
@@ -125,7 +127,7 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
       and(
         eq(tasks.ownerId, viewer.id),
         eq(tasks.status, "open"),
-        notClosedForNow,
+        notResting,
         // R06: the bell counts no call or email work on a stopped contact (its custom tasks stay).
         taskNotStopped(),
         or(lt(tasks.dueAt, endOfToday), sql`${isNew}`),
@@ -272,7 +274,7 @@ export async function getTodayTasks({
     .where(
       and(
         eq(tasks.status, "open"),
-        notClosedForNow,
+        notResting,
         // R06: no call or email work on a stopped contact (its custom tasks stay).
         taskNotStopped(),
         scope === "mine" ? eq(tasks.ownerId, user.id) : ownerFilter ? eq(tasks.ownerId, ownerFilter.id) : undefined,

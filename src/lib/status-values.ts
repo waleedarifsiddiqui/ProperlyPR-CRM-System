@@ -7,6 +7,9 @@
  * requested (with the agreed time, `leads.agreedTime`), Missed meeting,
  * Nurture and Closed for now. New values go at the end: Postgres adds enum
  * values after the existing ones, and the order here is the enum's.
+ *
+ * Unit 4.1b (done rules reporting.md 2 and 3, migration `0047`) adds Won: the
+ * deal is won, and the lead's deal value is the amount won.
  */
 export const LEAD_STATUSES = [
   "new",
@@ -23,6 +26,7 @@ export const LEAD_STATUSES = [
   "missed_meeting",
   "nurture",
   "closed_for_now",
+  "won",
 ] as const;
 
 export type LeadStatus = (typeof LEAD_STATUSES)[number];
