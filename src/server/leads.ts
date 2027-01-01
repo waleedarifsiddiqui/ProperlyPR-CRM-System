@@ -75,7 +75,15 @@ import { requireUser, type CurrentUser } from "@/server/auth";
 import { checkLeadForDuplicates } from "./duplicates";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange, publishNotificationsChanged } from "./events";
-import { labelActor, notifyLeadsAssignedByRulesInTx, notifyLeadsAssignedInTx, personActor, type NotificationActor } from "./notifications";
+import {
+  labelActor,
+  notifyCelebrationInTx,
+  notifyLeadsAssignedByRulesInTx,
+  notifyLeadsAssignedInTx,
+  personActor,
+  type NotificationActor,
+} from "./notifications";
+import { isCelebratedMove } from "@/lib/notifications";
 import { displayName, leadSummaryColumns, loadLeadCampaigns, loadLeadDialerCampaigns, loadSummary, summaryQuery, toSummary } from "./lead-summary";
 import { canAssignReps, canClaimLead, canEditLead, canEditLeadWork, canUnassignLead, isCallClaimant } from "./lead-access";
 import { hasOpenDncPhoneItem, pauseLeadsSharingPhone, unsubscribedAddresses, type PausedLead } from "./outreach";
@@ -1120,12 +1128,21 @@ export async function applyLeadChangeInTx(
   // gave it to them ("Assigned to … by their call"), whoever's action applied
   // it (JustCall's webhook, or a person attaching the call from Review).
   const assignment = { leadId, repId: "assignedRepId" in set ? (set.assignedRepId ?? null) : lead.assignedRepId, previousRepId: lead.assignedRepId };
-  const notified = callClaim
+  const assignedNotified = callClaim
     ? []
     : byRules
       ? // Unit 3.3 (done rule lead-assignment.md 3): the new rep is told, by "the assignment rules".
         await notifyLeadsAssignedByRulesInTx(tx, [assignment], user.triggeredById)
       : await notifyLeadsAssignedInTx(tx, [assignment], system ? null : user.id);
+  // Unit 4.5b (done rule reporting.md 16): a person's logged move to Meeting booked or Won (`options.outcome`:
+  // every person's status change except Undo; never an import, an integration, the assignment rules or the
+  // follow-up engine, all system actors) tells the rest of the team, in this transaction, once per change (a
+  // repeat of the same status isn't a move). Won joins through `CELEBRATED_STATUSES` (src/lib/notifications.ts).
+  const celebrated =
+    !system && options.outcome && row.kind === "status_change" && isCelebratedMove(row.fromStatus, row.toStatus)
+      ? await notifyCelebrationInTx(tx, { leadId, actorId: user.id, celebrated: row.toStatus })
+      : [];
+  const notified = [...new Set([...assignedNotified, ...celebrated])];
   const told = notified.length ? { notified } : {};
   // Unit 3.7a-1 (done rules follow-up.md 1 and 3): the follow-up engine, under
   // this lock and in this transaction, before do not call cancels the lead's
