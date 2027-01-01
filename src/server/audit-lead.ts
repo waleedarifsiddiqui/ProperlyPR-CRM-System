@@ -47,6 +47,9 @@ const LEAD_AUDIT_COLUMNS = [
   // Unit 4.1 (merged into 6.3): the deal.
   "dealValueCents",
   "expectedCloseDate",
+  // Unit 4.3b (merged after 6.3): where the lead came from, which only an admin corrects (and a merge fills).
+  "source",
+  "sourceDetail",
 ] as const satisfies readonly (keyof LeadRow)[];
 
 /** Unit 4.1's Deal block: an edit that changes only these is `lead.deal_changed`. */

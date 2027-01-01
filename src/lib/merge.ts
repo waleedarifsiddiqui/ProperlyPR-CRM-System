@@ -39,6 +39,8 @@ export const MERGE_ORGANIZATION_FIELDS = [
  * either side's mark makes the survivor marked. Unit 4.1's deal value and
  * expected close date are details too (filled like the others, each on its
  * own); the probability is never stored, so it follows the survivor's status.
+ * Unit 4.3b's source (with its detail, as one) is kept from the survivor and
+ * filled from the other only when the survivor's is Unknown (its blank).
  */
 export const MERGE_LEAD_FIELDS = [
   "personName",
@@ -53,6 +55,7 @@ export const MERGE_LEAD_FIELDS = [
   "justcallContactId",
   "dealValueCents",
   "expectedCloseDate",
+  "source",
 ] as const;
 
 export type MergeOrganizationField = (typeof MERGE_ORGANIZATION_FIELDS)[number];
@@ -84,6 +87,7 @@ export const MERGE_FIELD_LABELS: Record<MergeField, string> = {
   justcallContactId: "JustCall contact",
   dealValueCents: "Deal value",
   expectedCloseDate: "Expected close date",
+  source: "Source",
   assignedRepId: "Rep",
 };
 
@@ -98,7 +102,8 @@ export function isBlankMergeValue(field: MergeField, value: MergeValue | undefin
   if (typeof value === "number") return false;
   const text = value.trim();
   if (!text) return true;
-  return field === "emailAllowed" && (text as EmailAllowed) === "unknown";
+  // "Not known yet" and (unit 4.3b) an Unknown source are blank.
+  return (field === "emailAllowed" && (text as EmailAllowed) === "unknown") || (field === "source" && text === "unknown");
 }
 
 /**

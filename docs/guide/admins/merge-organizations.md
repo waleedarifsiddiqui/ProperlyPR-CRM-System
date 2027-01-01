@@ -18,7 +18,7 @@ When the same organization is in the CRM twice, merge the two into one. Everythi
 
 ## What happens next, by itself
 
-- The kept organization keeps its own filled-in fields and its status. Its empty fields are filled from the other. Its name never changes.
+- The kept organization keeps its own filled-in fields and its status. Its empty fields are filled from the other. Its name never changes. Its **Source** counts as empty only when it is **Unknown**: then it takes the other's source.
 - Everything on the other moves to it: calls, emails, tasks, follow-up, notes and the timeline, meetings, Instantly messages, campaign entries, review items, files, comments and tags.
 - If both had a follow-up running, only the kept one's carries on.
 - A do-not-call or do-not-email mark on either side carries over to the kept one.

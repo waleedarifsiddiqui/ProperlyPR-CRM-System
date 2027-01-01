@@ -70,6 +70,8 @@ export const summaryColumns = {
   /** Unit 4.1: the deal's value (cents) and expected close date. */
   dealValueCents: leads.dealValueCents,
   expectedCloseDate: leads.expectedCloseDate,
+  /** Unit 4.3b: where the lead came from (its detail is read by `loadLeadDetail`, shaped for the viewer). */
+  source: leads.source,
 };
 
 /**
@@ -128,6 +130,7 @@ export function toSummary(row: SummaryRow): LeadSummary {
     tags: readTagChips(row.tags),
     dealValueCents: row.dealValueCents ?? null,
     expectedCloseDate: row.expectedCloseDate ?? null,
+    source: row.source ?? "unknown",
   };
 }
 

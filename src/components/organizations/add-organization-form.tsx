@@ -15,6 +15,7 @@ import {
   type OrganizationFormValues,
 } from "@/lib/organization-record";
 import { DUPLICATE_REASON_LABELS, type DuplicateMatch } from "@/lib/record-sections";
+import { parseHandAddSource, SOURCE_DETAIL_MAX, type HandAddSourceChoice } from "@/lib/lead-source";
 import { useLocalChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
 import { CallDetails } from "@/components/review/call-details";
@@ -64,7 +65,10 @@ export function AddOrganizationForm({
   });
   // Unassigned by default (user decision 2026-12-19, unit 2.3c); since unit 3.3 "unassigned" means the assignment rules pick.
   const [rep, setRep] = useState<string>("unassigned");
-  const [error, setError] = useState<{ message: string; field: OrganizationField | null } | null>(null);
+  // Unit 4.3b (lead-source.md 2): "How did this lead come to us?", added by hand unless the person picks Referral.
+  const [howCame, setHowCame] = useState<HandAddSourceChoice>("hand_add");
+  const [referredBy, setReferredBy] = useState("");
+  const [error, setError] = useState<{ message: string; field: OrganizationField | "referredBy" | null } | null>(null);
   const [duplicates, setDuplicates] = useState<DuplicateMatch[] | null>(null);
   const [saving, startSaving] = useTransition();
 
@@ -80,6 +84,12 @@ export function AddOrganizationForm({
       setError({ message: checked.error, field: checked.field });
       return;
     }
+    const source = howCame === "referral" ? { kind: howCame, referredBy } : { kind: howCame };
+    const sourceChecked = parseHandAddSource(source);
+    if (!sourceChecked.ok) {
+      setError({ message: sourceChecked.error, field: "referredBy" });
+      return;
+    }
     setError(null);
     startSaving(async () => {
       const result = await createOrganizationAction({
@@ -87,6 +97,7 @@ export function AddOrganizationForm({
         assignedRepId: rep === "unassigned" ? null : rep,
         acknowledgeDuplicates,
         fromCallId: fromCall?.call.callId ?? null,
+        source,
       });
       if (!result.ok) {
         setError({ message: result.error, field: null });
@@ -166,6 +177,60 @@ export function AddOrganizationForm({
           </div>
         </fieldset>
       ))}
+
+      {/* Unit 4.3b (lead-source.md 2): where the lead came from; the CRM records it as the lead's source. */}
+      <fieldset className="min-w-0" data-how-came>
+        <legend className="text-base font-bold">How did this lead come to us?</legend>
+        <div className="mt-3 flex flex-col gap-1 sm:flex-row sm:gap-5">
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[0.9375rem]">
+            <input
+              type="radio"
+              name={`${formId}-how-came`}
+              value="hand_add"
+              checked={howCame === "hand_add"}
+              onChange={() => setHowCame("hand_add")}
+              className="size-4 accent-carbon"
+            />
+            Added by hand
+          </label>
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[0.9375rem]">
+            <input
+              type="radio"
+              name={`${formId}-how-came`}
+              value="referral"
+              checked={howCame === "referral"}
+              onChange={() => setHowCame("referral")}
+              className="size-4 accent-carbon"
+            />
+            Referral
+          </label>
+        </div>
+        {howCame === "referral" ? (
+          <div className="mt-2 sm:max-w-sm">
+            <label htmlFor={`${formId}-referred-by`} className="text-sm font-semibold">
+              Referred by
+            </label>
+            <input
+              id={`${formId}-referred-by`}
+              value={referredBy}
+              required
+              maxLength={SOURCE_DETAIL_MAX}
+              autoComplete="off"
+              aria-invalid={error?.field === "referredBy" || undefined}
+              placeholder="Who referred them"
+              onChange={(event) => setReferredBy(event.target.value)}
+              className={`mt-1 block min-h-11 w-full min-w-0 rounded-chip border bg-sheet px-3 text-base placeholder:text-copy ${
+                error?.field === "referredBy" ? "border-stop" : "border-ruling"
+              }`}
+            />
+          </div>
+        ) : null}
+        <p className="mt-2 text-sm text-copy">
+          {fromCall
+            ? "Added by hand is recorded as from a call. Pick Referral if someone sent them to us."
+            : "Pick Referral if someone sent them to us, and say who. Only an admin can change this later."}
+        </p>
+      </fieldset>
 
       <fieldset className="min-w-0">
         <legend className="text-base font-bold">Rep</legend>

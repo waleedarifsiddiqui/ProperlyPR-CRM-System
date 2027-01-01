@@ -6,10 +6,10 @@ import { parseOrganizationsCsv } from "../lib/org-import";
 import type { LeadStatus } from "../lib/status-values";
 import { addDays, easternDate, easternInstant } from "../lib/time";
 import type { Database } from "./client";
+import { insertLeads, leadSourceColumns, type LeadSourceColumns } from "./lead-insert";
 import {
   importBatches,
   leadStatusHistory,
-  leads,
   organizations,
   reviewItems,
   userEmails,
@@ -250,9 +250,18 @@ const WON = {
 
 const SAMPLE_CSV = path.join(/*turbopackIgnore: true*/ process.cwd(), "docs", "samples", "organizations.csv");
 
+/** Unit 4.3b: who referred the seeded referrals ("Referral: …" on the lead). */
+const SEED_REFERRERS = [
+  "Maria Lopez (Trenton Rotary Club)",
+  "Pastor James Reed",
+  "Angela Brooks, a current client",
+  "Newark Nonprofit Alliance",
+];
+
 interface PlannedLead {
   org: NewOrganization & { id: string };
-  lead: NewLead & { id: string; status: LeadStatus };
+  /** Unit 4.3b: with its source, as every new lead has (src/db/lead-insert.ts). */
+  lead: NewLead & LeadSourceColumns & { id: string; status: LeadStatus };
   /** Statuses the lead went through before its current one, oldest first. */
   path: LeadStatus[];
   /** How many days ago the lead was imported. */
@@ -324,7 +333,15 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
     const repId = byFirstName.get(row.repName.toLowerCase()) ?? null;
     planned.push({
       org: { id: orgId, ...row.organization, industry: "Nonprofit", assignedRepId: repId, importBatchId: batchId },
-      lead: { id: seedId(`lead:${name}`), organizationId: orgId, ...row.lead, status: "new", assignedRepId: repId },
+      lead: {
+        id: seedId(`lead:${name}`),
+        organizationId: orgId,
+        ...row.lead,
+        status: "new",
+        assignedRepId: repId,
+        // Unit 4.3b: imported from the sample file, as the CSV import records it.
+        ...leadSourceColumns("csv", "organizations.csv", repIds[0]),
+      },
       path: [],
       importedDaysAgo: 19,
       changedToday: false,
@@ -420,6 +437,13 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
         agreedTime,
         doNotCall: status === "do_not_call",
         assignedRepId: repId,
+        // Unit 4.3b: a few referrals and hand-added leads; the rest came before sources were recorded (Unknown),
+        // as the backfill leaves leads with no import batch. By position, so the random draws above don't move.
+        ...(i % 8 === 2
+          ? leadSourceColumns("referral", SEED_REFERRERS[(i >> 3) % SEED_REFERRERS.length], repId ?? repIds[0])
+          : i % 8 === 6
+            ? leadSourceColumns("hand_add", null, repId ?? repIds[0])
+            : leadSourceColumns("unknown", null, null)),
       },
       path: attempts,
       importedDaysAgo: 4 + Math.floor(random() * 20),
@@ -465,6 +489,7 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
         assignedRepId: repId,
         deletedAt: at,
         deletedById: byId,
+        ...leadSourceColumns("unknown", null, null),
       },
       path: [...t.path],
       importedDaysAgo: 9 + i * 3,
@@ -502,6 +527,8 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
         assignedRepId: repId,
         dealValueCents: WON.dealValueCents,
         expectedCloseDate: today,
+        // Unit 4.3b: the won deal came through a referral.
+        ...leadSourceColumns("referral", "Dana Whitfield (board member)", repId),
       },
       path: [...WON.path],
       importedDaysAgo: 21,
@@ -511,7 +538,7 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
 
   // --- Insert ------------------------------------------------------------------------
   await db.insert(organizations).values(planned.map((p) => p.org)).onConflictDoNothing();
-  await db.insert(leads).values(planned.map((p) => p.lead)).onConflictDoNothing();
+  await insertLeads(db, planned.map((p) => p.lead)).onConflictDoNothing();
   // Unit 3.10: each seeded lead's person becomes its one contact, the primary, by migration 0066's rule
   // (the app does the same through src/server/contact-store.ts). Leads that already have one are left alone.
   await db.execute(sql`

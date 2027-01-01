@@ -365,6 +365,8 @@ async function mergeInTx(tx: Tx, user: CurrentUser, itemId: string, survivorId: 
   // The JustCall link comes with when and by whom it was exported; the lead that gave it keeps none,
   // so its move to Trash doesn't take the survivor's contact out of JustCall.
   const justcallFrom = filledSet.has("justcallContactId") ? (otherLeads.find((l) => l.justcallContactId) ?? null) : null;
+  // Unit 4.3b (duplicates.md 4): an Unknown survivor takes the other's source with its detail and who set it, as one.
+  const sourceFrom = filledSet.has("source") ? (otherLeads.find((l) => l.source !== "unknown") ?? null) : null;
 
   const at = new Date();
   const moved = { calls: 0, tasks: 0, emails: 0, timeline: 0, reviewItems: 0, leads: 0 };
@@ -642,8 +644,13 @@ async function mergeInTx(tx: Tx, user: CurrentUser, itemId: string, survivorId: 
   if (survivorLead) {
     const leadSet: Partial<typeof leads.$inferInsert> = {};
     for (const f of MERGE_LEAD_FIELDS) {
-      if (!filledSet.has(f) || f === "justcallContactId") continue;
+      if (!filledSet.has(f) || f === "justcallContactId" || f === "source") continue;
       (leadSet as Record<string, unknown>)[f] = otherValues[f];
+    }
+    if (sourceFrom) {
+      leadSet.source = sourceFrom.source;
+      leadSet.sourceDetail = sourceFrom.sourceDetail;
+      leadSet.sourceSetById = sourceFrom.sourceSetById;
     }
     if (justcallFrom) {
       leadSet.justcallContactId = justcallFrom.justcallContactId;

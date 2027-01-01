@@ -19,6 +19,7 @@ import {
   type MergeSideView,
   type MergeValue,
 } from "@/lib/merge";
+import { isLeadSource, LEAD_SOURCE_LABELS } from "@/lib/lead-source";
 import { formatUsd } from "@/lib/deal";
 import { formatPhone } from "@/lib/phone";
 import { formatLongDate } from "@/lib/time";
@@ -174,6 +175,8 @@ export function MergeDialog({ itemId, onClose }: { itemId: string; onClose: () =
 }
 
 function shownValue(field: MergeField, value: MergeValue, side: MergeSideView): string {
+  // Unit 4.3b: the source by its name ("Unknown" is its blank, filled from the other side).
+  if (field === "source") return isLeadSource(value) ? LEAD_SOURCE_LABELS[value] : "Unknown";
   if (isBlankMergeValue(field, value)) return "Empty";
   if (field === "assignedRepId") return side.repName ?? "A rep";
   if (field === "phone" && typeof value === "string") return formatPhone(value);

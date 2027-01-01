@@ -10,10 +10,10 @@ screens: /organizations
 
 1. Open [Organizations](/organizations). **Table** is a list; **Board** shows the leads by status (see [Use the board](board.md)).
 2. Type in **Search organizations**: a name, a person or a phone number.
-3. Use the filters: **Status**, **State**, **Rep**, **Due** (**Overdue**, **Due today**, **Due today or overdue**, **Due this week**, **No due date**), **Tag** and **Has deal value**. **Due today** includes work that is already late today.
+3. Use the filters: **Status**, **State**, **Rep**, **Due** (**Overdue**, **Due today**, **Due today or overdue**, **Due this week**, **No due date**), **Tag**, **Source** and **Has deal value**. **Due today** includes work that is already late today. **Source** is where the lead came from (**CSV import**, **N8N**, **Campaign import**, **Added by hand**, **Referral**, **API**, **Unknown**); pick several to see any of them. **Clear filters** turns them all off.
 4. Press a column heading to sort by it.
 5. To keep this set of filters, press **Saved views**, type a name under **Save the current filters as**, for example "My overdue calls", and press **Save view**. Next time, press **Saved views** and pick it.
-6. Press **Download CSV** to get the list you see as a spreadsheet.
+6. Press **Download CSV** to get the list you see as a spreadsheet. Its last columns, **Source** and **Source detail**, say where each lead came from.
 7. Tick leads to act on several at once. A bar appears with, for example, **Export to JustCall**, **Add to Sales Dialer** and **Add to Instantly campaign**. To act on every lead that matches, not just this page, see [Select many leads and act on them all at once](select-many.md).
 
 ## What happens next, by itself
@@ -22,6 +22,7 @@ screens: /organizations
 - New leads, status changes and teammates' edits show up without a refresh.
 - Reps see their own leads and unassigned ones. Admins see everyone's.
 - Saved views are kept in this browser only. They hold your filters, never lead data.
+- Every lead has one source, set by the CRM when the lead is added. Leads added before sources were recorded show **Unknown**, unless they came from an import.
 
 ## If something went wrong
 

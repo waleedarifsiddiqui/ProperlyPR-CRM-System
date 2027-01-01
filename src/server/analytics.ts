@@ -4,6 +4,7 @@ import { leads, organizations, users } from "@/db/schema";
 import {
   CONNECTED_CALL_TYPE,
   EMPTY_COUNTS,
+  emptySourceCounts,
   INTERESTED_STATUS,
   LEGACY_CONNECTED_MIN_SECONDS,
   MEETING_STATUS,
@@ -17,7 +18,12 @@ import {
   type DispositionCount,
   type PersonAnalytics,
   type SalesAnalytics,
+  type SourceConversion,
+  type SourceConversionCounts,
+  type SourceConversionRow,
+  sourcesToList,
 } from "@/lib/analytics";
+import { isLeadSource, type LeadSource } from "@/lib/lead-source";
 import { isUuid } from "@/lib/lead-query";
 import { addDays, easternDate, easternInstant } from "@/lib/time";
 import { requireUser, type CurrentUser } from "./auth";
@@ -428,7 +434,7 @@ function teamRow(data: TeamData, kind: "team_total" | "team_average"): Analytics
  * and Team average, both with their trends.
  */
 export async function loadSalesAnalytics(db: Database, user: CurrentUser, period: AnalyticsPeriod, now: Date = new Date()): Promise<SalesAnalytics> {
-  const data = await loadTeamData(db, period, now);
+  const [data, bySource] = await Promise.all([loadTeamData(db, period, now), loadSourceConversion(db, user, period)]);
   let rows: AnalyticsRow[];
   if (user.role === "admin") {
     rows = [...data.listed.map((p) => personRow(data, p, p.id === user.id)), teamRow(data, "team_total")];
@@ -436,7 +442,76 @@ export async function loadSalesAnalytics(db: Database, user: CurrentUser, period
     const self: AnalyticsPerson = data.people.find((p) => p.id === user.id) ?? { id: user.id, name: displayName(user) ?? user.email, role: user.role };
     rows = [personRow(data, self, true), teamRow(data, "team_average")];
   }
-  return { period, viewerRole: user.role, viewerId: user.id, rows, weeks: data.weeks };
+  return { period, viewerRole: user.role, viewerId: user.id, rows, weeks: data.weeks, bySource };
+}
+
+/**
+ * Unit 4.3b (done rule lead-source.md 3; reporting.md 4, 7-9 as 4.3a applies
+ * them): conversion by source for the period, in US Eastern days. Per source:
+ * leads added (`leads.created_at`), and leads moved to Interested, Meeting
+ * booked and Won, each lead once per status, counted as `countsFor` counts
+ * the Conversion group (status changes whose `from_status` differs). Admins:
+ * every lead. Reps: only the leads whose rep they are now, so no one else's
+ * numbers reach them (rule 4). Reads only.
+ */
+export async function loadSourceConversion(db: Database, user: CurrentUser, period: AnalyticsPeriod): Promise<SourceConversion> {
+  const { start, end } = periodBounds(period);
+  const own = user.role !== "admin";
+  const mine = own ? sql`and l.assigned_rep_id = ${user.id}::uuid` : sql``;
+  const moveStatuses = [INTERESTED_STATUS, MEETING_STATUS, ...(WON_STATUS ? [WON_STATUS] : [])];
+  const [addedRows, moveRows] = await Promise.all([
+    db.execute<{ source: string; added: number }>(sql`
+      select l.source, count(*)::int as added
+      from leads l
+      where l.created_at >= ${ts(start)} and l.created_at < ${ts(end)} ${mine}
+      group by l.source`),
+    db.execute<{ source: string; interested: number; meetings: number; won: number }>(sql`
+      select l.source,
+        count(distinct h.lead_id) filter (where h.to_status = ${INTERESTED_STATUS})::int as interested,
+        count(distinct h.lead_id) filter (where h.to_status = ${MEETING_STATUS})::int as meetings,
+        count(distinct h.lead_id) filter (where h.to_status::text = ${WON_STATUS ?? ""})::int as won
+      from lead_status_history h
+      join leads l on l.id = h.lead_id
+      where h.kind = 'status_change'
+        and h.to_status::text in (${sql.join(
+          moveStatuses.map((status) => sql`${status}`),
+          sql`, `,
+        )})
+        and h.from_status is distinct from h.to_status
+        and h.created_at >= ${ts(start)} and h.created_at < ${ts(end)} ${mine}
+      group by l.source`),
+  ]);
+  const bySource = new Map<LeadSource, SourceConversionCounts>();
+  const countsOf = (source: string): SourceConversionCounts | null => {
+    if (!isLeadSource(source)) return null;
+    let counts = bySource.get(source);
+    if (!counts) {
+      counts = emptySourceCounts();
+      bySource.set(source, counts);
+    }
+    return counts;
+  };
+  for (const row of addedRows.rows) {
+    const c = countsOf(row.source);
+    if (c) c.added = num(row.added);
+  }
+  for (const row of moveRows.rows) {
+    const c = countsOf(row.source);
+    if (!c) continue;
+    c.interested = num(row.interested);
+    c.meetingsBooked = num(row.meetings);
+    if (WON_STATUS !== null) c.won = num(row.won);
+  }
+  const all: SourceConversionRow[] = [...bySource].map(([source, counts]) => ({ source, ...counts }));
+  const rows = sourcesToList(all).map((source) => ({ source, ...(bySource.get(source) ?? emptySourceCounts()) }));
+  const total = emptySourceCounts();
+  for (const row of rows) {
+    total.added += row.added;
+    total.interested += row.interested;
+    total.meetingsBooked += row.meetingsBooked;
+    if (total.won !== null) total.won += row.won ?? 0;
+  }
+  return { scope: own ? "own" : "all", rows, total };
 }
 
 /** `loadSalesAnalytics` for the signed-in person. */
