@@ -304,6 +304,10 @@ export const historyKind = pgEnum("history_kind", [
   // outcome logged (held, no-show, rescheduled), or a cancellation answered. The note's first line says what.
   // Booking and rescheduling from the CRM are status changes to Meeting booked (with the meeting time).
   "meeting",
+  // Unit 3.6 (migration `0050`; done rules files.md 4 and 5): a person added a file to the lead or removed one.
+  // The note is the file's display name ("proposal.pdf"); `lead_files` has the rest.
+  "file_added",
+  "file_removed",
 ]);
 /**
  * Why a record is on Review. Unit 2.3c (migration `0010`) adds
@@ -2299,6 +2303,55 @@ export const leadComments = pgTable(
 );
 
 export type LeadComment = typeof leadComments.$inferSelect;
+
+/**
+ * Unit 3.6 (migration 0050; done rules `docs/done/files.md`): a file on a
+ * lead. The bytes are in the storage driver (src/server/file-storage.ts: the
+ * private S3 bucket, or `.data/files/` without the S3 variables) under
+ * `storageKey` (`leads/<leadId>/<fileId>`, never any user text); this row is
+ * the metadata (rule 1).
+ *
+ * - `originalName`: the name as the browser sent it (rule 6: stored as
+ *   given); `displayName`: sanitised for display (src/lib/files.ts).
+ * - `contentType`: the type sniffed from the bytes (src/server/file-sniff.ts),
+ *   never the browser's claim.
+ * - `organizationId`: the lead's organization, so a later organization view
+ *   can list files without a join through leads.
+ * - Removal is soft (rule 4): `deletedAt`/`deletedById`; the purge job
+ *   (`files.purge`) deletes the object 30 days later and sets `purgedAt`.
+ *   `purgeLeadFiles` does the same at once for a lead purged from Trash.
+ */
+export const leadFiles = pgTable(
+  "lead_files",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references((): AnyPgColumn => organizations.id, { onDelete: "cascade" }),
+    uploadedById: uuid("uploaded_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    originalName: text("original_name").notNull(),
+    displayName: text("display_name").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    contentType: text("content_type").notNull(),
+    storageKey: text("storage_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    deletedById: uuid("deleted_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    purgedAt: timestamp("purged_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("lead_files_lead_idx").on(table.leadId, table.createdAt),
+    uniqueIndex("lead_files_storage_key").on(table.storageKey),
+    index("lead_files_purge_idx").on(table.deletedAt).where(sql`${table.deletedAt} IS NOT NULL AND ${table.purgedAt} IS NULL`),
+    check("lead_files_size_range", sql`${table.sizeBytes} > 0 AND ${table.sizeBytes} <= 26214400`),
+    check("lead_files_purged_after_delete", sql`${table.purgedAt} IS NULL OR ${table.deletedAt} IS NOT NULL`),
+  ],
+);
+
+export type LeadFile = typeof leadFiles.$inferSelect;
 export type CompanyCalendar = typeof companyCalendar.$inferSelect;
 export type Meeting = typeof meetings.$inferSelect;
 export type ReceivedEmailRead = typeof receivedEmailReads.$inferSelect;
