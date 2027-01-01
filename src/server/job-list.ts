@@ -77,12 +77,12 @@ export const SCHEDULED_JOBS: readonly JobDefinition[] = [
     leaseMs: 5 * 60_000,
     run: async ({ db, now, trigger }) => runOverdueDigestJob({ db, now, trigger }),
   },
-  // Unit 5.6 (done rule meetings.md 3): meetings moved or cancelled in the reps' own Google Calendars.
+  // Unit 5.6 (done rule meetings.md 3), since unit 3.19a on the company meetings calendar (company-calendar.md 3).
   {
     name: MEETINGS_SYNC_JOB,
     label: "Read meeting changes from Google Calendar",
     description:
-      "About every 2 minutes, reads each booked meeting from its rep's Google Calendar: a new time moves the meeting (and the lead's agreed time); a cancellation is shown on the lead and the rep is asked what to log. The status never changes on its own.",
+      "About every 2 minutes, reads each booked meeting from the company meetings calendar: a new time moves the meeting (and the lead's agreed time); a cancellation is shown on the lead and the lead's rep is asked what to log. The status never changes on its own.",
     next: every(MEETINGS_SYNC_INTERVAL_MS),
     leaseMs: 5 * 60_000,
     run: async ({ db, now }) => {

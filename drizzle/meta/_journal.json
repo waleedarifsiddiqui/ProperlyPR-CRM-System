@@ -313,8 +313,15 @@
     {
       "idx": 44,
       "version": "7",
-      "when": 1798762358698,
-      "tag": "0044_lead_rotation",
+      "when": 1798762064850,
+      "tag": "0044_company_calendar",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1798767492782,
+      "tag": "0045_lead_rotation",
       "breakpoints": true
     }
   ]
