@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { CalendarConnectionCard } from "@/components/settings/calendar-connection";
 import { CompanyPhoneCard } from "@/components/settings/company-phone";
+import { EmailSignatureCard } from "@/components/settings/email-signature";
 import { FollowUpTemplatesCard } from "@/components/settings/follow-up-templates";
 import { FollowUpTimesCard } from "@/components/settings/follow-up-times";
 import { SharedMailboxCard } from "@/components/settings/gmail-connection";
@@ -15,7 +16,7 @@ import { getSection } from "@/components/shell/sections";
 import { ROLE_LABEL } from "@/lib/user-types";
 import { requireUser } from "@/server/auth";
 import { getMyCalendar } from "@/server/calendar-connect";
-import { getCompanyPhone } from "@/server/company-settings";
+import { getCompanyPhone, getEmailSignature } from "@/server/company-settings";
 import { getMyDetails, listFollowUpTemplates } from "@/server/email-templates";
 import { getFollowUpTimes } from "@/server/follow-up";
 import { getSharedMailbox } from "@/server/gmail-connect";
@@ -45,7 +46,7 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar] = await Promise.all([
+  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature] = await Promise.all([
     admin ? getPendingUserCount() : Promise.resolve(null),
     getSharedMailbox(),
     admin ? listScheduledJobs() : Promise.resolve(null),
@@ -55,6 +56,7 @@ async function SettingsIndex() {
     admin ? getDigestMinutes() : Promise.resolve(null),
     admin ? getCompanyPhone() : Promise.resolve(null),
     getMyCalendar(),
+    admin ? getEmailSignature() : Promise.resolve(null),
   ]);
 
   return (
@@ -163,8 +165,11 @@ async function SettingsIndex() {
       {/* Unit 3.2b: when the admin digest of overdue follow-ups goes (admins). */}
       {digestMinutes !== null ? <NotificationDigestCard initial={digestMinutes} /> : null}
 
-      {/* Unit 5.2: the one shared number every email is signed with, "ProperlyPR" and it (admins). */}
+      {/* Unit 5.2: the one shared number; since unit 3.23 it is in Hunza Khan's signature (admins). */}
       {companyPhone ? <CompanyPhoneCard initial={companyPhone} /> : null}
+
+      {/* Unit 3.23: Hunza Khan's signature under every email, beside the company phone it shows (admins). */}
+      {signature && companyPhone ? <EmailSignatureCard initial={signature} companyPhone={companyPhone.phone} /> : null}
 
       {/* Unit 3.7a-2: the person's own phone (everyone, own row); since unit 5.2 no email uses it. */}
       <YourDetailsCard initial={details} />
