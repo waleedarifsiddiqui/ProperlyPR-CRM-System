@@ -46,10 +46,13 @@ async function blockedFixture(page: Page, body: Record<string, unknown>): Promis
   return (await response.json()) as Fixture;
 }
 
-/** The first-run tour card (unit 3.35) shows on every screen for a new person: turn tours off when it appears. */
+/**
+ * The first-run tour card (unit 3.35) shows on each screen for a new person: skip it when it appears (only
+ * that screen's tour is marked seen, so the shared e2e admin's other tours are left as they are).
+ */
 async function dismissTours(page: Page) {
   await page.addLocatorHandler(
-    page.getByRole("button", { name: "Turn off tours" }),
+    page.getByRole("button", { name: "Skip tour" }),
     async (button) => {
       // Behind an open dialog the card can't be clicked; it closes with the dialog, so don't wait for it.
       await button.click({ timeout: 2_000 }).catch(() => {});
@@ -58,12 +61,12 @@ async function dismissTours(page: Page) {
   );
 }
 
-/** Signs in and turns the first-run tours off for this person (they would cover every screen). */
+/** Signs in and skips Today's first-run tour (it would cover the screen). */
 async function signIn(page: Page, email: string) {
   await signInAs(page, email);
   await expect(page).toHaveURL(/\/today$/);
   await page
-    .getByRole("button", { name: "Turn off tours" })
+    .getByRole("button", { name: "Skip tour" })
     .click({ timeout: 10_000 })
     .catch(() => {});
 }
