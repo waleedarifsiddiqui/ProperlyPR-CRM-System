@@ -5,6 +5,8 @@ import { DOCK_REFUSALS } from "@/lib/dock";
 import { isUuid } from "@/lib/lead-query";
 import { DNC_PROPAGATION_SOURCE, outreachBlock, type DncPropagationCause, type OutreachBlock } from "@/lib/outreach";
 import { AddressUnsubscribedError, DoNotCallError, DoNotEmailError, ForbiddenError, NotFoundError, OutreachPausedError } from "./errors";
+import { audit } from "./audit";
+import { auditActorFromHistory } from "./audit-lead";
 import type { Tx } from "./leads";
 import { insertReviewItemsInTx, labelActor, personActor } from "./notifications";
 import { queueOutreachRemovalsInTx } from "./outreach-removal-queue";
@@ -448,6 +450,27 @@ export async function pauseLeadsSharingPhone(tx: Tx, mark: DoNotCallMark): Promi
       })),
     )
     .returning();
+  // Unit 6.3 (done rule platform.md 7): one row per paused lead, by whoever marked the other one.
+  const actor = await auditActorFromHistory(tx, { changedById: mark.markedById, source: mark.via, actorLabel: mark.markedByName });
+  const names = await tx
+    .select({ id: organizations.id, name: organizations.name })
+    .from(organizations)
+    .where(inArray(organizations.id, [...new Set(toPause.map((s) => s.organizationId))]));
+  await audit(
+    tx,
+    toPause.map((s) => ({
+      actor,
+      action: "lead.paused" as const,
+      target: { type: "lead" as const, id: s.id, label: names.find((n) => n.id === s.organizationId)?.name ?? "" },
+      details: {
+        organizationId: s.organizationId,
+        cause,
+        markedLeadId: mark.leadId,
+        markedOrganization: mark.organizationName,
+        timelineEntryId: rows.find((r) => r.leadId === s.id)?.id ?? null,
+      },
+    })),
+  );
   // Unit 2.12: a paused lead leaves JustCall and its Instantly campaigns too;
   // the caller's publish (`publishAppliedChange`) or its own kick runs them.
   await queueOutreachRemovalsInTx(tx, ids, "paused");

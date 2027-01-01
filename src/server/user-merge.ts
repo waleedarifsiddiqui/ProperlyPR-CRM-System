@@ -9,6 +9,7 @@ import {
   receivedEmailReads,
   userEmails,
   users,
+  workflowRules,
   type User,
 } from "@/db/schema";
 
@@ -212,6 +213,43 @@ async function moveCommentMentions(tx: Tx, keepId: string, mergeId: string): Pro
 }
 
 /**
+ * Batch 6 merge (unit 6.1 with 3.31, done rule user-emails.md 1: "nothing he
+ * owns is lost"): a workflow rule names people by id inside JSON, not by
+ * foreign key, so the catalog loop doesn't see them: the "rep assigned to"
+ * trigger (`trigger_value` of a `rep_assigned` rule) and the actions'
+ * `to` (notify) and `owner` (task). The merged id becomes the kept one in
+ * each, in order, so the rule keeps working for the one person. The run log
+ * (`workflow_rule_runs.actions_done`) is history and stays as written.
+ * Returns how many rules changed.
+ */
+async function moveWorkflowRulePeople(tx: Tx, keepId: string, mergeId: string): Promise<number> {
+  const result = await tx.execute<{ n: number }>(sql`
+    with changed as (
+      update ${workflowRules} r set
+        trigger_value = case when r.trigger_kind = 'rep_assigned' and r.trigger_value = ${mergeId}::text then ${keepId}::text else r.trigger_value end,
+        actions = coalesce((
+          select jsonb_agg(
+            case when e.a ->> 'owner' = ${mergeId}::text
+              then jsonb_set(case when e.a ->> 'to' = ${mergeId}::text then jsonb_set(e.a, '{to}', to_jsonb(${keepId}::text)) else e.a end, '{owner}', to_jsonb(${keepId}::text))
+              else case when e.a ->> 'to' = ${mergeId}::text then jsonb_set(e.a, '{to}', to_jsonb(${keepId}::text)) else e.a end
+            end
+            order by e.ord)
+          from jsonb_array_elements(r.actions) with ordinality as e(a, ord)
+        ), r.actions),
+        updated_at = now()
+      where (r.trigger_kind = 'rep_assigned' and r.trigger_value = ${mergeId}::text)
+        or exists (
+          select 1 from jsonb_array_elements(r.actions) as x(a)
+          where x.a ->> 'to' = ${mergeId}::text or x.a ->> 'owner' = ${mergeId}::text
+        )
+      returning 1
+    )
+    select count(*)::int as n from changed
+  `);
+  return Number(result.rows[0]?.n ?? 0);
+}
+
+/**
  * Moves everything `merge` owns to `keep` and deletes `merge`. Both rows must
  * already be locked by the caller's transaction. `actorId` is recorded as
  * who added the merged emails.
@@ -228,6 +266,8 @@ export async function mergeUserRowsInTx(
   const moved: MergeCounts = {};
   const mentions = await moveCommentMentions(tx, keep.id, merge.id);
   if (mentions > 0) moved["lead_comments.mentions"] = mentions;
+  const rulePeople = await moveWorkflowRulePeople(tx, keep.id, merge.id);
+  if (rulePeople > 0) moved["workflow_rules.people"] = rulePeople;
   for (const ref of await userReferences(tx)) {
     // Identifiers come from the catalog, quoted by sql.identifier; the ids are parameters.
     const result = await tx.execute<{ n: number }>(sql`

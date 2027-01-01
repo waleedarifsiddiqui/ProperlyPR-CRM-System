@@ -183,6 +183,10 @@ export function fakeWriteValues(s: FakeSheets, file: FakeSpreadsheet, account: s
     if (!r || !t) return { error: `Unable to parse range: ${range}` };
     const values = (Array.isArray(d.values) ? d.values : []) as (string | number)[][];
     const width = values.reduce((max, v) => Math.max(max, v.length), 0);
+    // Like Google: no cell may hold more than 50,000 characters.
+    if (values.some((row) => row.some((v) => typeof v === "string" && v.length > 50_000))) {
+      return { error: "Your input contains more than the maximum of 50000 characters in a single cell." };
+    }
     if (r.row + values.length > t.rowCount || r.col + width > t.columnCount) {
       return { error: `Range (${range}) exceeds grid limits. Max rows: ${t.rowCount}, max columns: ${t.columnCount}` };
     }

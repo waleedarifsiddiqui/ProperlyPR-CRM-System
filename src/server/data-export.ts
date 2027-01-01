@@ -16,10 +16,11 @@ import {
   type DataExportView,
 } from "@/lib/data-export";
 import { FILE_LINK_TTL_MS, formatFileSize } from "@/lib/files";
-import { SHEET_CELL_LIMIT, sheetCell } from "@/lib/google-sheets";
+import { isCutForSheet, SHEET_CELL_LIMIT, sheetCell } from "@/lib/google-sheets";
 import { isUuid } from "@/lib/lead-query";
 import { formatEastern } from "@/lib/tasks";
 import { easternParts } from "@/lib/time";
+import { audit } from "./audit";
 import { requireAdmin, type CurrentUser } from "./auth";
 import { ConflictError, ForbiddenError, NotFoundError } from "./errors";
 import { exportKeyFor, getExportStorage, type ExportStorage } from "./export-storage";
@@ -627,6 +628,8 @@ export const FULL_EXPORT_TOO_LARGE_FOR_SHEET =
 async function buildSheetExport(db: Database, row: ExportRow): Promise<ExportBuildResult> {
   const startedAt = row.startedAt ?? new Date();
   const mine = and(eq(dataExports.id, row.id), eq(dataExports.status, "running"));
+  // Set once the spreadsheet exists, so a failure after that can say a partly written Sheet is in the Drive.
+  let madeTitle: string | null = null;
   try {
     const [person] = row.requestedById
       ? await db
@@ -652,6 +655,7 @@ async function buildSheetExport(db: Database, row: ExportRow): Promise<ExportBui
 
     let bytes = 0;
     let rowsDone = 0;
+    let cut = 0;
     const progress = async (set: Partial<typeof dataExports.$inferInsert>) => {
       const at = new Date();
       const updated = await db
@@ -675,6 +679,7 @@ async function buildSheetExport(db: Database, row: ExportRow): Promise<ExportBui
       return sheet;
     });
     const made = sheet;
+    madeTitle = title;
     const sheetIdOf = new Map(made.tabs.map((t) => [t.title, t.sheetId]));
 
     let batch: { range: string; values: SheetCellValue[][] }[] = [];
@@ -711,7 +716,17 @@ async function buildSheetExport(db: Database, row: ExportRow): Promise<ExportBui
       await push(table, 0, [table.included.map((column) => column.name)]);
       let written = 0;
       for await (const page of tableRows(db, table, async (soFar) => progress({ rowCount: rowsDone + soFar }), "eastern")) {
-        await push(table, 1 + written, page.map((r) => r.map((v) => sheetCell(v))));
+        await push(
+          table,
+          1 + written,
+          page.map((r) =>
+            r.map((v) => {
+              // Google refuses a cell over 50,000 characters: `sheetCell` cuts it and says so in the cell.
+              if (isCutForSheet(v)) cut += 1;
+              return sheetCell(v);
+            }),
+          ),
+        );
         written += page.length;
       }
       rowsDone += written;
@@ -719,7 +734,7 @@ async function buildSheetExport(db: Database, row: ExportRow): Promise<ExportBui
     await flush();
 
     const doneAt = new Date();
-    const details = { exportId: row.id, step: "made", target: "sheet", tables: tables.length, rows: rowsDone };
+    const details = { exportId: row.id, step: "made", target: "sheet", tables: tables.length, rows: rowsDone, cutCells: cut };
     const marked = await db.transaction(async (tx) => {
       const [done] = await tx
         .update(dataExports)
@@ -743,7 +758,7 @@ async function buildSheetExport(db: Database, row: ExportRow): Promise<ExportBui
     });
     if (!marked) throw new ExportStoppedError();
     return {
-      summary: `Made a full export to a Google Sheet: ${tables.length} tables, ${rowsDone.toLocaleString("en-US")} rows.`,
+      summary: `Made a full export to a Google Sheet: ${tables.length} tables, ${rowsDone.toLocaleString("en-US")} rows${cut ? `; ${cut} ${cut === 1 ? "cell was" : "cells were"} cut at Google's 50,000 characters (the zip has the full text)` : ""}.`,
       exportId: row.id,
       tables: tables.length,
       rows: rowsDone,
@@ -755,13 +770,16 @@ async function buildSheetExport(db: Database, row: ExportRow): Promise<ExportBui
         : error instanceof SheetTooLargeError
           ? FULL_EXPORT_TOO_LARGE_FOR_SHEET
           : jobErrorText(error);
+    const shown = madeTitle
+      ? `${message.slice(0, 200)} A partly written Sheet, ${madeTitle}, is in your Drive: delete it.`
+      : message;
     const at = new Date();
     await db
       .update(dataExports)
-      .set({ status: "failed", error: message, finishedAt: at, lockedUntil: null, currentTable: null, updatedAt: at })
+      .set({ status: "failed", error: shown, finishedAt: at, lockedUntil: null, currentTable: null, updatedAt: at })
       .where(mine)
       .catch(() => undefined);
-    throw new Error(`The full export failed: ${message}`);
+    throw new Error(`The full export failed: ${shown}`);
   }
 }
 
@@ -899,11 +917,24 @@ export async function startDataExport({
     if (!connection) throw new SheetsNotConnectedError();
     if (connection.needsReconnect) throw new SheetsReconnectError();
   }
-  const inserted = await db
-    .insert(dataExports)
-    .values({ requestedById: user.id, status: "requested", publicUrl, target })
-    .onConflictDoNothing()
-    .returning({ id: dataExports.id });
+  const inserted = await db.transaction(async (tx) => {
+    const rows = await tx
+      .insert(dataExports)
+      .values({ requestedById: user.id, status: "requested", publicUrl, target })
+      .onConflictDoNothing()
+      .returning({ id: dataExports.id });
+    // Batch 6 merge (done rules platform.md 7 and 8): the audit row that an export was asked for, and by whom.
+    // Unit 6.5: only a zip export writes this row for now; a Sheet export writes no audit row yet (open question 864).
+    if (rows.length && target === "zip") {
+      await audit(tx, {
+        actor: user,
+        action: "export.full_started",
+        target: { type: "export", id: rows[0].id, label: "Full export (every table, zip)" },
+        details: { exportId: rows[0].id },
+      });
+    }
+    return rows;
+  });
   if (!inserted.length) throw new ConflictError("An export is already running. Wait for it to finish, then start another.");
   return loadOverview(db, now);
 }
@@ -943,12 +974,21 @@ export async function openExportDownload(
   if (row.purgedAt || (row.expiresAt && row.expiresAt <= now)) throw new ExportExpiredError();
   const object = await storage.get(row.storageKey);
   if (!object) throw new NotFoundError("This export's zip is missing from storage. Start a new one.");
-  await db.insert(userEvents).values({
-    actorId: user.id,
-    subjectId: user.id,
-    subjectEmail: user.email,
-    action: "data_export",
-    details: { exportId: row.id, step: "downloaded", madeAt: row.finishedAt?.toISOString() ?? null },
+  await db.transaction(async (tx) => {
+    await tx.insert(userEvents).values({
+      actorId: user.id,
+      subjectId: user.id,
+      subjectEmail: user.email,
+      action: "data_export",
+      details: { exportId: row.id, step: "downloaded", madeAt: row.finishedAt?.toISOString() ?? null },
+    });
+    // Batch 6 merge (done rule platform.md 7, "exports"): the audit row beside the `user_events` one.
+    await audit(tx, {
+      actor: user,
+      action: "export.full_downloaded",
+      target: { type: "export", id: row.id, label: "Full export (every table, zip)" },
+      details: { exportId: row.id, madeAt: row.finishedAt ?? null, tables: row.tableCount, rows: row.rowCount },
+    });
   });
   const made = row.finishedAt ?? row.createdAt;
   return { body: object.body, size: object.size, fileName: exportFileName(made) };

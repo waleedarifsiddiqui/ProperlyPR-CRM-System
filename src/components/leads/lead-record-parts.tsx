@@ -309,6 +309,10 @@ function TimelineItem({ entry, action }: { entry: TimelineEntry; action?: React.
     const { subject, mailbox, rest } = parseInstantlyReplyNote(entry.note);
     what = `Replied via Instantly${mailbox ? ` (${mailbox})` : ""} by ${who}: “${subject}”`;
     note = rest;
+  } else if (entry.kind === "workflow_rule") {
+    // Unit 6.1 (done rule platform.md 2): "Rule “Hot leads” added tag Hot", naming the rule.
+    what = entry.note ?? `${who} ran a workflow rule`;
+    note = null;
   } else if (entry.kind === "file_added" || entry.kind === "file_removed") {
     // Unit 3.6 (done rule files.md 5): "Sehar added proposal.pdf", "Ali removed proposal.pdf".
     what = `${who} ${entry.kind === "file_added" ? "added" : "removed"} ${entry.note ?? "a file"}`;

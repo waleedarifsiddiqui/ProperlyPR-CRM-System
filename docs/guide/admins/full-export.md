@@ -26,6 +26,8 @@ A full export is a copy of everything in the CRM as spreadsheet files: one CSV f
 ## If something went wrong
 
 - "Too large for a Google Sheet" Google allows 10 million cells in one Sheet, and the CRM holds more. Press **Start export** for the zip instead.
+- A cell in the Google Sheet ends with "[cut here: …]"? Google allows 50,000 characters in one cell, so a very long text, such as a long call transcript, is cut there. The zip has the full text.
+- A Google Sheet export failed and says a partly written Sheet is in your Drive? Delete that Sheet, then try again.
 - "Connect Google Sheets on Settings first" Connect your own Google account under **Google Sheets** on [Settings](/settings), then press **Send to Google Sheet** again.
 - The button is greyed out and says **Export running…**? An export is already running, perhaps started by another admin. Only one runs at a time; wait for it to finish.
 - The export shows **Failed:** with a reason? Press **Start export** to try again. "The export stopped before it finished" means the server restarted during it.

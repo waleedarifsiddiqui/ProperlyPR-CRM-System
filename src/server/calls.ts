@@ -23,6 +23,7 @@ import { outreachBlock } from "@/lib/outreach";
 import { EXPORT_LIMIT, isUuid, phoneSearchDigits } from "@/lib/lead-query";
 import { addDays, easternInstant, formatEasternCsv } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { audit, auditFilter } from "./audit";
 import { loadLoggedOutcomes } from "./call-outcome";
 import { NotFoundError } from "./errors";
 import { canViewLead } from "./lead-access";
@@ -352,7 +353,7 @@ export interface CallsExport {
  * the contact details left out (module comment).
  */
 export async function exportCallsCsv(query: CallQuery): Promise<CallsCsv> {
-  const table = await exportCallsTable(query);
+  const table = await exportCallsTable(query, { auditCsv: true });
   return { ...table, csv: toCsv(table.header, table.rows) };
 }
 
@@ -361,7 +362,11 @@ export async function exportCallsCsv(query: CallQuery): Promise<CallsCsv> {
  * Send to Google Sheet share). Runs `requireUser()`; same filter, cap and
  * do-not-call handling as the CSV.
  */
-export async function exportCallsTable(query: CallQuery): Promise<CallsExport> {
+export async function exportCallsTable(
+  query: CallQuery,
+  /** `auditCsv`: unit 6.3's audit row for a CSV download (`export.calls_csv`); Download CSV sets it, Send to Google Sheet doesn't. */
+  { auditCsv = false }: { auditCsv?: boolean } = {},
+): Promise<CallsExport> {
   const user = await requireUser();
   const db = await getDb();
   const where = and(visibleCalls(user), callFilters(user, query));
@@ -417,6 +422,14 @@ export async function exportCallsTable(query: CallQuery): Promise<CallsExport> {
       dnc ? "" : row.aiSummary,
       view.hasTranscript ? "Yes" : "No",
     ];
+  });
+  // Unit 6.3 (done rule platform.md 7, "exports"): who downloaded what. The filter, not the rows.
+  // Only for the CSV download (unit 6.5: the Sheet shares this builder and writes no audit row yet).
+  if (auditCsv) await audit(db, {
+    actor: user,
+    action: "export.calls_csv",
+    target: { type: "export", label: "Calls" },
+    details: { filter: auditFilter({ ...query, page: 1 }), rows: rows.length, truncated: matchingRows > EXPORT_LIMIT, doNotCallRows },
   });
   return {
     header: CALL_CSV_COLUMNS,

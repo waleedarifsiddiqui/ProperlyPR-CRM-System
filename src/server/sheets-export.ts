@@ -9,10 +9,11 @@ import { getSalesAnalytics } from "./analytics";
 import { requireUser, type CurrentUser } from "./auth";
 import { exportCallsTable } from "./calls";
 import { InvalidInputError } from "./errors";
+import { GoogleApiError } from "./google-api";
 import { getForecastRows } from "./forecast";
 import { tabRange, type SheetCellValue, type SpreadsheetInfo } from "./google-sheets";
 import { exportLeadsTable } from "./leads";
-import { withPersonSheets } from "./sheets-connect";
+import { SheetsReconnectError, withPersonSheets } from "./sheets-connect";
 
 /**
  * Send to Google Sheet (unit 6.5; done rule docs/done/google-sheets.md 1):
@@ -29,7 +30,8 @@ import { withPersonSheets } from "./sheets-connect";
  * details). Cells are written with `valueInputOption=RAW`, so nothing in a
  * cell runs as a formula; the CSV's apostrophe guard (`csvCell`) isn't needed
  * and isn't added. The spreadsheet is named like the CSV file, with the
- * Eastern date.
+ * Eastern date. The one difference Google forces: a cell over 50,000
+ * characters is cut, with a note in the cell (`sheetCell`).
  *
  * `sendTablesToSheet` takes several tabs (one spreadsheet, one tab each) and
  * refuses, before calling Google, anything over Google's 10-million-cell limit.
@@ -99,29 +101,39 @@ export async function sendTablesToSheet(
   if (cellCount(tabs) > SHEET_CELL_LIMIT) throw new InvalidInputError(TOO_LARGE_FOR_SHEET);
   // After a 401 the work runs once more with a fresh token: the spreadsheet made the first time is reused.
   let created: SpreadsheetInfo | null = null;
-  return withPersonSheets(db, user, async (token, sheets) => {
-    created ??= await sheets.createSpreadsheet(token, {
-      title,
-      tabs: tabs.map((t) => ({ title: t.title, rowCount: t.rows.length + 1, columnCount: width(t) })),
-    });
-    const spreadsheetId = created.spreadsheetId;
-    // One request per ~2 MB of cells, tabs one after another (a 10,000-row export is a handful of requests).
-    let batch: { range: string; values: SheetCellValue[][] }[] = [];
-    let bytes = 0;
-    for (const tab of tabs) {
-      for (const piece of writeRanges(tab)) {
-        if (batch.length && bytes + piece.bytes > WRITE_BYTES) {
-          await sheets.writeValues(token, spreadsheetId, batch);
-          batch = [];
-          bytes = 0;
+  const made = (): SpreadsheetInfo | null => created;
+  try {
+    return await withPersonSheets(db, user, async (token, sheets) => {
+      created ??= await sheets.createSpreadsheet(token, {
+        title,
+        tabs: tabs.map((t) => ({ title: t.title, rowCount: t.rows.length + 1, columnCount: width(t) })),
+      });
+      const spreadsheetId = created.spreadsheetId;
+      // One request per ~2 MB of cells, tabs one after another (a 10,000-row export is a handful of requests).
+      let batch: { range: string; values: SheetCellValue[][] }[] = [];
+      let bytes = 0;
+      for (const tab of tabs) {
+        for (const piece of writeRanges(tab)) {
+          if (batch.length && bytes + piece.bytes > WRITE_BYTES) {
+            await sheets.writeValues(token, spreadsheetId, batch);
+            batch = [];
+            bytes = 0;
+          }
+          batch.push({ range: piece.range, values: piece.values });
+          bytes += piece.bytes;
         }
-        batch.push({ range: piece.range, values: piece.values });
-        bytes += piece.bytes;
       }
-    }
-    if (batch.length) await sheets.writeValues(token, spreadsheetId, batch);
-    return created;
-  });
+      if (batch.length) await sheets.writeValues(token, spreadsheetId, batch);
+      return created;
+    });
+  } catch (error) {
+    // Made, then a write failed: say so, so the person can delete the partly filled Sheet.
+    const left = `A partly filled Sheet, ${title}, was left in your Drive: delete it and try again.`;
+    if (made() && error instanceof GoogleApiError) throw new GoogleApiError(error.kind, `${error.message} ${left}`, error.status);
+    // Google stopped accepting the permission mid-way (401 twice, or a scope removed).
+    if (made() && error instanceof SheetsReconnectError) throw new SheetsReconnectError(`${error.message} ${left}`);
+    throw error;
+  }
 }
 
 /**

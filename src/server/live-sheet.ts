@@ -106,11 +106,14 @@ export async function pipelineTable(db: Database): Promise<{ header: string[]; r
     .groupBy(leads.assignedRepId, leads.status, leads.doNotCall);
   const statuses = LEAD_STATUSES.filter((s) => s !== "do_not_call");
   const holders = [...new Set(grouped.map((g) => g.repId).filter((id): id is string => id !== null))];
-  const people = await db
-    .select({ id: users.id, name: users.name, email: users.email, role: users.role, status: users.status })
-    .from(users)
-    .where(holders.length ? inArray(users.id, holders) : eq(users.role, "rep"))
-    .orderBy(asc(users.name), asc(users.email));
+  // Whoever holds a lead (any status); approved reps are listed below even with none.
+  const people = holders.length
+    ? await db
+        .select({ id: users.id, name: users.name, email: users.email, role: users.role, status: users.status })
+        .from(users)
+        .where(inArray(users.id, holders))
+        .orderBy(asc(users.name), asc(users.email))
+    : [];
   const approvedReps = await db
     .select({ id: users.id, name: users.name, email: users.email, role: users.role, status: users.status })
     .from(users)
@@ -349,9 +352,15 @@ export async function runLiveSheetJob({ db, now = new Date(), deps = {} }: { db:
       if (!pageToken) break;
     }
     // Forget granted permissions that are gone (removed by hand in Google); re-granted below if still wanted.
-    for (const [email, id] of Object.entries(state.permissionIds)) {
-      if (current.get(email)?.id !== id) delete state.permissionIds[email];
+    // Only when the whole list was read: a permission missing from a partial list may still exist, and its
+    // stored id is what lets a later run remove it when the person is disabled.
+    if (!pageToken) {
+      for (const [email, id] of Object.entries(state.permissionIds)) {
+        if (current.get(email)?.id !== id) delete state.permissionIds[email];
+      }
     }
+    // Known from the stored ids even when the list was cut short: a granted address counts as present.
+    for (const [email, id] of Object.entries(state.permissionIds)) if (!current.has(email)) current.set(email, { id, role: "writer" });
     let changes = 0;
     // Removals first: someone who lost access loses the Sheet before anyone new is added.
     for (const [email, id] of Object.entries(state.permissionIds)) {

@@ -132,11 +132,26 @@ export interface SheetTable {
   rows: readonly (readonly (string | number | null | undefined)[])[];
 }
 
-/** A cell as written to a Sheet: the CSV's value before quoting (numbers stay numbers; empty for nothing). */
+/** Google Sheets refuses a cell holding more than 50,000 characters. */
+export const SHEET_CELL_MAX_CHARS = 50_000;
+
+/**
+ * A cell as written to a Sheet: the CSV's value before quoting (numbers stay
+ * numbers; empty for nothing). Text over Google's 50,000-character limit per
+ * cell (a long call transcript, a long email's HTML) is cut, ending with a
+ * note that says so: the only place a Sheet can differ from the CSV.
+ */
 export function sheetCell(value: string | number | null | undefined): string | number {
   if (value === null || value === undefined) return "";
   if (typeof value === "number") return Number.isFinite(value) ? value : "";
-  return value;
+  if (value.length <= SHEET_CELL_MAX_CHARS) return value;
+  const note = ` … [cut here: ${value.length.toLocaleString("en-US")} characters in all, over Google Sheets' 50,000 per cell; the CSV has the full text]`;
+  return value.slice(0, SHEET_CELL_MAX_CHARS - note.length) + note;
+}
+
+/** Whether `sheetCell` cut this value. */
+export function isCutForSheet(value: string | number | null | undefined): boolean {
+  return typeof value === "string" && value.length > SHEET_CELL_MAX_CHARS;
 }
 
 /** The person's card on Settings: their own connection, and the live Sheet's link (everyone sees it). */

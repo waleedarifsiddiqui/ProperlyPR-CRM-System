@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { followUpSettings, leadStatusHistory, leadTracks, leads, meetings, tasks } from "@/db/schema";
+import { followUpSettings, leadStatusHistory, leadTracks, leads, meetings, organizations, tasks, users } from "@/db/schema";
 import {
   decideOutcome,
   DEFAULT_FOLLOW_UP_TIMES,
@@ -39,11 +39,16 @@ import {
   defaultStepsAfterOutcomeInTx,
   moveDefaultStepsToRepInTx,
 } from "./default-steps";
+import { audit, auditDiff } from "./audit";
+import { auditTaskInTx } from "./audit-lead";
 import { ConflictError, InvalidInputError } from "./errors";
-import { publishLeadChange, publishTaskChanged } from "./events";
+import { publishLeadChange, publishNotificationsChanged, publishTaskChanged } from "./events";
 import { displayName, loadSummary } from "./lead-summary";
 import type { Tx } from "./leads";
 import { resumeForCompletedStepInTx } from "./track-pause";
+import { webhookLeadChangedInTx } from "./webhooks";
+import { runWorkflowRulesInTx } from "./workflow-rules";
+import { isReopen } from "@/lib/workflow-rules";
 
 /**
  * The follow-up engine (unit 3.7a-1; done rules `docs/done/follow-up.md` 1,
@@ -118,6 +123,12 @@ export interface FollowUpResult {
   ownerIds: string[];
   /** The engine's own row that moved the lead's status (end of a track, Not interested → Nurture), if any. */
   moveRow: HistoryRow | null;
+  /**
+   * Unit 6.1: people the workflow rules notified for a move this engine made on its own (a step completed,
+   * an invite sent), outside a lead change. `publishFollowUp` publishes `notification.changed` for them;
+   * owners of tasks the rules made are in `ownerIds`.
+   */
+  notified?: string[];
 }
 
 /**
@@ -156,6 +167,8 @@ interface Run {
   fallbackOwnerId: string | null;
   ownerIds: Set<string>;
   moveRow: HistoryRow | null;
+  /** Unit 6.1: people the workflow rules notified (standalone runs only, `rulesForMove`). */
+  notified: Set<string>;
   /** The engine wrote a timeline row (a track started, moved, ended or stopped), even with no step owner to tell. */
   wroteRow: boolean;
 }
@@ -169,12 +182,41 @@ async function startRun(tx: Tx, fallbackOwnerId: string | null): Promise<Run> {
     fallbackOwnerId,
     ownerIds: new Set(),
     moveRow: null,
+    notified: new Set(),
     wroteRow: false,
   };
 }
 
 function resultOf(run: Run): FollowUpResult {
-  return { ownerIds: [...run.ownerIds], moveRow: run.moveRow };
+  return { ownerIds: [...run.ownerIds], moveRow: run.moveRow, ...(run.notified.size ? { notified: [...run.notified] } : {}) };
+}
+
+/**
+ * Unit 6.1 (done rules platform.md 1 and 3): a run that wasn't started by a
+ * lead change (a step completed by hand or by its email, an invite sent, a
+ * step deleted, a missed invitation) and moved the lead's status (the end of
+ * a track: Nurture, Closed for now) runs the workflow rules for that move,
+ * keyed by the engine's own row, as `applyLeadChangeInTx` does for a change.
+ * Runs started by a change (`followUpAfterChangeInTx`) don't call this: the
+ * change runs the rules once for itself and this move together.
+ */
+async function rulesForMove(run: Run, lead: Pick<LeadRow, "id" | "assignedRepId">): Promise<void> {
+  const row = run.moveRow;
+  if (!row || row.fromStatus === null || row.fromStatus === row.toStatus) return;
+  const workflow = await runWorkflowRulesInTx(run.tx, {
+    leadId: lead.id,
+    historyId: row.id,
+    at: row.createdAt,
+    facts: {
+      statusesEntered: [row.toStatus],
+      repBefore: lead.assignedRepId,
+      repAfter: lead.assignedRepId,
+      reopened: isReopen(row.fromStatus, row.toStatus),
+    },
+  });
+  if (!workflow) return;
+  for (const id of workflow.taskOwnerIds) run.ownerIds.add(id);
+  for (const id of workflow.notified) run.notified.add(id);
 }
 
 /** The lead's running track: active, or (unit 5.5a) paused after a reply. At most one (`lead_tracks_one_active`). */
@@ -229,17 +271,31 @@ async function writeRow(
     .returning();
   run.wroteRow = true;
   if (fromStatus !== lead.status) run.moveRow = row;
+  // Unit 6.3 (done rule platform.md 7): the follow-up engine's own change, by `system:follow_up`; a row
+  // that moved the lead is a status change.
+  const [org] = await run.tx.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, lead.organizationId)).limit(1);
+  await audit(run.tx, {
+    actor: FOLLOW_UP_AUDIT_ACTOR,
+    action: fromStatus !== lead.status ? "lead.status_changed" : "lead.follow_up",
+    target: { type: "lead", id: lead.id, label: org?.name ?? "" },
+    before: fromStatus !== lead.status ? { status: fromStatus } : null,
+    after: fromStatus !== lead.status ? { status: lead.status } : null,
+    details: { organizationId: lead.organizationId, timelineEntryId: row.id, kind, note },
+  });
 }
 
 /** Moves the lead (as the CRM) to a status; the caller writes the row that says so. */
 async function moveStatus(run: Run, lead: LeadRow, to: LeadStatus): Promise<void> {
   if (lead.status === to) return;
+  const from = lead.status;
   await run.tx
     .update(leads)
     .set({ status: to, version: sql`${leads.version} + 1`, updatedAt: new Date() })
     .where(eq(leads.id, lead.id));
   lead.status = to;
   lead.version += 1;
+  // Unit 6.2 (done rule platform.md 6): the CRM's own move is a status change for the webhooks too.
+  await webhookLeadChangedInTx(run.tx, "lead.status_changed", lead.id, { previous_status: from, logs_outcome: false });
 }
 
 /** Adds the track's step as a task for the lead's rep. */
@@ -280,8 +336,16 @@ async function createStep(run: Run, lead: LeadRow, track: TrackRow): Promise<Tas
     })
     .returning();
   if (ownerId) run.ownerIds.add(ownerId);
+  // Unit 6.3: the step is a task the CRM made, by `system:follow_up`.
+  await auditTaskInTx(run.tx, FOLLOW_UP_AUDIT_ACTOR, "task.created", lead, task, {
+    after: { type: task.type, title: task.title, dueAt: task.dueAt, ownerId, trackStep: step.index },
+    details: { track: track.kind },
+  });
   return task;
 }
+
+/** Unit 6.3: who the audit log says made the follow-up engine's changes. */
+const FOLLOW_UP_AUDIT_ACTOR = { system: "follow_up" } as const;
 
 async function cancelStep(run: Run, step: TaskRow, reason: string): Promise<void> {
   await run.tx
@@ -289,6 +353,10 @@ async function cancelStep(run: Run, step: TaskRow, reason: string): Promise<void
     .set({ status: "cancelled", cancelledAt: run.now, cancelReason: reason, updatedAt: run.now })
     .where(eq(tasks.id, step.id));
   if (step.ownerId) run.ownerIds.add(step.ownerId);
+  await auditTaskInTx(run.tx, FOLLOW_UP_AUDIT_ACTOR, "task.cancelled", { id: step.leadId, organizationId: step.organizationId }, step, {
+    before: { status: step.status },
+    after: { status: "cancelled", cancelReason: reason },
+  });
 }
 
 /** A new track on the lead, with its first step (rule 1). Not interested moves the lead to Nurture here. */
@@ -387,6 +455,11 @@ async function advance(
       .set({ status: "done", completedAt: run.now, completedById: byUserId, updatedAt: run.now })
       .where(eq(tasks.id, step.id));
     if (step.ownerId) run.ownerIds.add(step.ownerId);
+    await auditTaskInTx(run.tx, FOLLOW_UP_AUDIT_ACTOR, "task.completed", lead, step, {
+      before: { status: "open" },
+      after: { status: "done", completedAt: run.now },
+      details: { why },
+    });
   }
   let nextIndex = track.stepIndex + 1;
   let next = trackStep(track.kind, track.variant as TrackVariant, nextIndex);
@@ -633,6 +706,11 @@ export async function followUpAfterChangeInTx(
         .update(tasks)
         .set({ ownerId: lead.assignedRepId, assignedById: input.actorUserId, assignedAt: sql<Date>`now()`, updatedAt: run.now })
         .where(and(eq(tasks.id, step.id), ne(tasks.status, "cancelled")));
+      await auditTaskInTx(tx, FOLLOW_UP_AUDIT_ACTOR, "task.edited", lead, step, {
+        before: { ownerId: step.ownerId },
+        after: { ownerId: lead.assignedRepId },
+        details: { why: "the lead has a new rep" },
+      });
       if (step.ownerId) run.ownerIds.add(step.ownerId);
       run.ownerIds.add(lead.assignedRepId!);
     }
@@ -663,12 +741,13 @@ export async function followUpStepCompletedInTx(
   const run = await startRun(tx, by.id);
   // Unit 5.5a (cadences.md 2): the paused step done by hand (the rep sent the email anyway) resumes the track.
   if (track.status === "paused") {
-    await resumeForCompletedStepInTx(tx, { track, leadId: lead.id, status: lead.status, person: displayName(by) ?? by.email });
+    await resumeForCompletedStepInTx(tx, { track, leadId: lead.id, status: lead.status, person: displayName(by) ?? by.email, actor: by });
     run.wroteRow = true;
   }
   // Completed already by completeTask: `advance` only sets what follows.
   await advance(run, { ...lead }, track, { ...task, status: "done" }, run.now, input.why ?? `completed by ${displayName(by) ?? by.email}`, by.id);
   if (task.ownerId) run.ownerIds.add(task.ownerId);
+  await rulesForMove(run, lead);
   return resultOf(run);
 }
 
@@ -697,10 +776,15 @@ export async function followUpInviteSentInTx(
   // Unit 5.5a (cadences.md 2): the invite sent while the track is paused after a reply does the paused step, as
   // completing it by hand does: the track resumes, then moves on.
   if (track.status === "paused") {
-    await resumeForCompletedStepInTx(tx, { track, leadId: lead.id, status: lead.status, person: "", how: "invite" });
+    // Batch 6 merge: the audit row names the person who sent the invitation; the meetings job has none.
+    const [sender] = input.by
+      ? await tx.select({ id: users.id, email: users.email, name: users.name }).from(users).where(eq(users.id, input.by.id)).limit(1)
+      : [];
+    await resumeForCompletedStepInTx(tx, { track, leadId: lead.id, status: lead.status, person: "", how: "invite", actor: sender });
     run.wroteRow = true;
   }
   await advance(run, lead, track, step, run.now, input.why, input.by?.id ?? null);
+  await rulesForMove(run, lead);
   return resultOf(run);
 }
 
@@ -782,6 +866,7 @@ export async function recordMissedInvitationInTx(tx: Tx, leadId: string, now: Da
       `${TRACK_LABELS.meeting} follow-up ended; its reminders' times have passed.`,
     ].join(" "),
   );
+  await rulesForMove(run, lead);
   return resultOf(run);
 }
 
@@ -796,6 +881,7 @@ export async function followUpStepDeletedInTx(
   if (!track || track.id !== task.trackId) return null;
   const run = await startRun(tx, by.id);
   await stopTrack(run, { ...lead }, track, null, `its open step was deleted by ${displayName(by) ?? by.email}`);
+  await rulesForMove(run, lead);
   return resultOf(run);
 }
 
@@ -846,6 +932,8 @@ export async function publishFollowUp(
   { publishMove = false }: { publishMove?: boolean } = {},
 ): Promise<void> {
   if (!result) return;
+  // Unit 6.1: people the workflow rules notified for a move the engine made on its own.
+  if (result.notified?.length) publishNotificationsChanged(result.notified);
   if (publishMove && result.moveRow) {
     const summary = await loadSummary(db, leadId);
     if (summary) {
@@ -886,9 +974,22 @@ export async function saveFollowUpTimes(input: unknown): Promise<FollowUpTimes> 
   if (!parsed.ok) throw new InvalidInputError(parsed.error);
   const db = await getDb();
   const values = { ...parsed.times, updatedById: user.id, updatedAt: new Date() };
-  await db
-    .insert(followUpSettings)
-    .values({ id: "default", ...values })
-    .onConflictDoUpdate({ target: followUpSettings.id, set: values });
+  await db.transaction(async (tx) => {
+    const [before] = await tx.select().from(followUpSettings).where(eq(followUpSettings.id, "default")).for("update").limit(1);
+    await tx
+      .insert(followUpSettings)
+      .values({ id: "default", ...values })
+      .onConflictDoUpdate({ target: followUpSettings.id, set: values });
+    // Unit 6.3: the times that changed.
+    const changes = auditDiff((before ?? {}) as Record<string, unknown>, { ...parsed.times });
+    if (changes) {
+      await audit(tx, {
+        actor: user,
+        action: "settings.follow_up_times_changed",
+        target: { type: "settings", id: "follow_up_times", label: "Follow-up times" },
+        ...changes,
+      });
+    }
+  });
   return parsed.times;
 }

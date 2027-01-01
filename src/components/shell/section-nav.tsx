@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Suspense, useId } from "react";
+import { createContext, Suspense, useContext, useId } from "react";
 import { usePendingUsers } from "@/components/workspace/live";
 import { isBuilt, isInSection, SECTIONS } from "./sections";
 import { useTodayOverdue } from "./use-today-overdue";
@@ -11,9 +11,36 @@ interface NavListProps {
   /** Current pathname, or null while it is not known yet. */
   pathname: string | null;
   onNavigate?: () => void;
+  /** Unit 6.3: admin-only items (`AdminSectionLinks`), rendered after the rest. */
+  adminLinks?: React.ReactNode;
 }
 
-function NavList({ pathname, onNavigate }: NavListProps) {
+/** Unit 6.3: the drawer's "close on navigate", for the admin-only items rendered from the server. */
+const NavigateContext = createContext<(() => void) | undefined>(undefined);
+
+export function useNavNavigate(): (() => void) | undefined {
+  return useContext(NavigateContext);
+}
+
+/** One section's link, styled like the list's (used for the admin-only items, `AdminNavItems`). */
+export function SectionLink({ href, label, active, built }: { href: string; label: string; active: boolean; built: boolean }) {
+  const onNavigate = useNavNavigate();
+  return (
+    <Link
+      href={href}
+      onNavigate={onNavigate}
+      aria-current={active ? "page" : undefined}
+      className={[
+        "flex min-h-10 items-center rounded-chip px-3 py-2 text-[0.9375rem] leading-snug",
+        active ? "bg-carbon font-semibold text-sheet" : built ? "text-carbon hover:bg-wash" : "text-copy hover:bg-wash hover:text-carbon",
+      ].join(" ")}
+    >
+      <span className="min-w-0 break-words">{label}</span>
+    </Link>
+  );
+}
+
+function NavList({ pathname, onNavigate, adminLinks }: NavListProps) {
   // Admins only: people waiting for approval, live over /api/events.
   const pending = usePendingUsers();
   // Run 4 R09 (today-sections.md 2): the person's own overdue work, live, on Today.
@@ -78,6 +105,7 @@ function NavList({ pathname, onNavigate }: NavListProps) {
           </li>
         );
       })}
+      {adminLinks}
       {/* Unit 3.12 (help.md rule 1): Help, after the sections, in the sidebar and the phone menu alike. */}
       <li className="mt-3 border-t border-ruling pt-3">
         <Link
@@ -98,8 +126,8 @@ function NavList({ pathname, onNavigate }: NavListProps) {
 
 const HELP_HREF = "/help";
 
-function ActiveNavList({ onNavigate }: { onNavigate?: () => void }) {
-  return <NavList pathname={usePathname()} onNavigate={onNavigate} />;
+function ActiveNavList({ onNavigate, adminLinks }: { onNavigate?: () => void; adminLinks?: React.ReactNode }) {
+  return <NavList pathname={usePathname()} onNavigate={onNavigate} adminLinks={adminLinks} />;
 }
 
 /**
@@ -108,12 +136,14 @@ function ActiveNavList({ onNavigate }: { onNavigate?: () => void }) {
  * renders without a current section until the pathname is known. Sections
  * planned for later phases are shown in the quieter text colour.
  */
-export function SectionNav({ onNavigate }: { onNavigate?: () => void }) {
+export function SectionNav({ onNavigate, adminLinks }: { onNavigate?: () => void; adminLinks?: React.ReactNode }) {
   return (
     <nav aria-label="Sections">
-      <Suspense fallback={<NavList pathname={null} onNavigate={onNavigate} />}>
-        <ActiveNavList onNavigate={onNavigate} />
-      </Suspense>
+      <NavigateContext value={onNavigate}>
+        <Suspense fallback={<NavList pathname={null} onNavigate={onNavigate} adminLinks={adminLinks} />}>
+          <ActiveNavList onNavigate={onNavigate} adminLinks={adminLinks} />
+        </Suspense>
+      </NavigateContext>
     </nav>
   );
 }

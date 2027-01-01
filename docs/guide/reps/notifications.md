@@ -21,6 +21,7 @@ The bell at the top right (on a phone, between Search and Menu) tells you what n
    - "Name **replied, follow-up paused**": the same, and the lead's follow-up steps are paused until you resume or end them. See [When a lead replies](when-a-lead-replies.md).
    - **Review item**: something on one of your leads needs a look on [Review](/review), for example a wrong number or a **Possible duplicate organization** (see [Handle a possible duplicate](duplicates.md)).
    - **Your call to** a number: a call you made matched no lead. It opens on Review.
+   - "**Rule** name: message", marked **Workflow rule**: a rule an admin set up ran on one of your leads, for example "Rule Hot leads: Call within the hour". It opens the lead. A rule can also give you a task, which shows under **Assigned to you**.
    - **Team celebration**: a teammate booked a meeting or won a deal. See [Contests, your scorecard and celebrations](contests-and-scorecard.md).
 
 ## What happens next, by itself

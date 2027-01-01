@@ -25,5 +25,7 @@ Any list you can download as a CSV can also go straight to a new Google Sheet in
 - "Connect Google Sheets on Settings first" Do step 1, then press **Send to Google Sheet** again.
 - "Connect Google Sheets again on Settings" Google stopped accepting the permission. Press **Connect again** on the **Google Sheets** card.
 - "That Google account isn't one you sign in to the CRM with" Connect again and pick your own properlypr.com account.
+- A cell ends with "[cut here: …]"? Google allows 50,000 characters in one cell, so a very long text is cut there. **Download CSV** has the full text.
+- The error says a partly filled Sheet was left in your Drive? Delete it, then press **Send to Google Sheet** again.
 - "This export is too large for a Google Sheet" Filter the list further, or use **Download CSV**.
 - **Disconnect Google Sheets** only stops the CRM using it. Sheets you already made stay in your Drive.

@@ -19,6 +19,7 @@ import { ProbabilityCard } from "@/components/settings/probability-card";
 import { ScheduledJobsCard } from "@/components/settings/scheduled-jobs";
 import { YourDetailsCard } from "@/components/settings/your-details";
 import { TagsCard } from "@/components/tags/tags-card";
+import { WorkflowRulesCard } from "@/components/settings/workflow-rules";
 import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { isLiveSheetPerson } from "@/lib/google-sheets";
@@ -41,6 +42,7 @@ import { getLeadRotation } from "@/server/lead-rotation";
 import { getDigestMinutes } from "@/server/notification-settings";
 import { getPendingUserCount } from "@/server/user-admin";
 import { listTagsForAdmin } from "@/server/tags";
+import { getWorkflowOptions, listWorkflowRules } from "@/server/workflow-rules";
 
 const section = getSection("settings");
 
@@ -64,8 +66,28 @@ async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
   const canConnectLiveSheet = isLiveSheetPerson(user);
-  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature, rotation, tagList, probabilities, goals, contests, exports, sheets, liveSheet] =
-    await Promise.all([
+  const [
+    pending,
+    mailbox,
+    jobs,
+    followUpTimes,
+    templates,
+    details,
+    digestMinutes,
+    companyPhone,
+    calendar,
+    signature,
+    rotation,
+    tagList,
+    probabilities,
+    goals,
+    contests,
+    exports,
+    workflowRules,
+    workflowOptions,
+    sheets,
+    liveSheet,
+  ] = await Promise.all([
     admin ? getPendingUserCount() : Promise.resolve(null),
     getSharedMailbox(),
     admin ? listScheduledJobs() : Promise.resolve(null),
@@ -86,6 +108,9 @@ async function SettingsIndex() {
     admin ? getContestsSettings() : Promise.resolve(null),
     // Unit 6.4: the Full export card (admins).
     admin ? listDataExports() : Promise.resolve(null),
+    // Unit 6.1: the Workflow rules card and what its editor offers (admins).
+    admin ? listWorkflowRules() : Promise.resolve(null),
+    admin ? getWorkflowOptions() : Promise.resolve(null),
     // Unit 6.5: everyone's own Google Sheets connection (and the live Sheet's link).
     getMySheetsConnection(),
     // Unit 6.5: the live reporting Sheet's connection (admins, and the person who signs in as social@).
@@ -126,6 +151,33 @@ async function SettingsIndex() {
           <span className="text-lg font-bold group-hover:underline group-hover:underline-offset-2">N8N</span>
           <span className="text-[0.9375rem] leading-relaxed text-copy">
             Keys for the N8N workflows that add research: create one per workflow, revoke it, see the latest pushes.
+          </span>
+        </Link>
+      ) : null}
+
+      {/* Unit 6.2: keys for the read-only API, and webhooks (admins; reps see neither card). */}
+      {admin ? (
+        <Link
+          href="/settings/api-keys"
+          className="group flex min-w-0 flex-col gap-1 rounded-panel border border-ruling bg-sheet px-5 py-4 hover:border-copy"
+        >
+          <span className="text-lg font-bold group-hover:underline group-hover:underline-offset-2">API keys</span>
+          <span className="text-[0.9375rem] leading-relaxed text-copy">
+            Keys that let other tools read the CRM through its API: create one per tool, revoke it, see its latest
+            requests.
+          </span>
+        </Link>
+      ) : null}
+
+      {admin ? (
+        <Link
+          href="/settings/webhooks"
+          className="group flex min-w-0 flex-col gap-1 rounded-panel border border-ruling bg-sheet px-5 py-4 hover:border-copy"
+        >
+          <span className="text-lg font-bold group-hover:underline group-hover:underline-offset-2">Webhooks</span>
+          <span className="text-[0.9375rem] leading-relaxed text-copy">
+            URLs the CRM tells when a lead is created, changes status or gets a rep, a call is logged or a lead replies:
+            add one, send a test, see the latest deliveries.
           </span>
         </Link>
       ) : null}
@@ -233,6 +285,9 @@ async function SettingsIndex() {
 
       {/* Unit 3.4b (duplicates.md 6): create, rename, recolour and delete tags (admins). */}
       {tagList ? <TagsCard initial={tagList} /> : null}
+
+      {/* Unit 6.1 (platform.md 1-3): "when … then …" rules on status changes, new reps and reopens (admins). */}
+      {workflowRules && workflowOptions ? <WorkflowRulesCard initial={workflowRules} options={workflowOptions} /> : null}
 
       {/* Unit 3.7a-2: the follow-up email templates, subject and body per step (admins). */}
       {templates ? <FollowUpTemplatesCard initial={templates} /> : null}
