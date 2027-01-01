@@ -19,7 +19,7 @@ import type { AuditAction, AuditSource, AuditTargetType } from "@/lib/audit";
  * (the sign-in callback included) can use it.
  */
 
-/** A transaction handle, or the database itself for writes that are a single statement (downloads, sign-ins). */
+/** A transaction handle, or the database itself for a write that changes nothing else (a download). */
 export type AuditExecutor = Pick<Database, "insert">;
 
 /** A person (the signed-in user) or an integration / the CRM acting on its own. */
@@ -212,8 +212,8 @@ function toRow(entry: AuditEntry): typeof auditLog.$inferInsert {
 
 /**
  * Writes one or more audit rows with `tx`, the transaction of the change
- * they record (or the database, for a download or a sign-in, which change
- * nothing else). Never throws for the content: values are cleaned and cut.
+ * they record (or the database, for a download, which changes nothing
+ * else). Never throws for the content: values are cleaned and cut.
  */
 export async function audit(tx: AuditExecutor, entry: AuditEntry | readonly AuditEntry[]): Promise<void> {
   const entries = Array.isArray(entry) ? (entry as readonly AuditEntry[]) : [entry as AuditEntry];
