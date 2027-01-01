@@ -3,13 +3,14 @@ import type { Database } from "@/db/client";
 import { leadTracks, leads, organizations, tasks } from "@/db/schema";
 import { fillTemplate, FOLLOW_UP_TEMPLATE_INFO, templateValues, type FollowUpTemplateKey } from "@/lib/email-templates";
 import type { StepComposeInfo } from "@/lib/email";
-import { isInviteStep } from "@/lib/follow-up";
+import { isInviteStep, trackStep, type TrackKind, type TrackVariant } from "@/lib/follow-up";
 import { isUuid } from "@/lib/lead-query";
 import { leadZone } from "@/lib/lead-zone";
 import { withoutSignOff } from "@/lib/signature";
 import { loadAiDraftForStep } from "./ai-draft-follow-up";
 import type { CurrentUser } from "./auth";
 import { loadCompanyPhone, loadSignature } from "./company-settings";
+import { ConflictError } from "./errors";
 import { loadTemplate } from "./email-templates";
 import type { Tx } from "./leads";
 import { meetLinkAt } from "./meeting-facts";
@@ -59,6 +60,32 @@ export const STEP_NO_EMAIL = "That task isn't a follow-up step that sends an ema
  */
 export const STEP_IS_INVITE =
   "That step is the meeting's invitation: it is done by sending the calendar invite (Prepare invite), not by an email, so this email isn't tied to it.";
+
+/**
+ * Unit 8.3 (rep-workflow-fixes.md 3B: "replay confirmation … one successful
+ * delivery per obligation"): a send tied to an email step that is done
+ * already. An email step (`action: "email"`) is done only by sending its
+ * email (`completeTask` refuses it by hand, R05), so done means its email
+ * went: a replayed Send (a double click, a stale tab, a retry after a send
+ * that did go) sends nothing again.
+ */
+export const STEP_ALREADY_SENT =
+  "This step's email was sent already, so nothing was sent again. To write to them again, use Email on the lead.";
+
+/** Throws ConflictError(STEP_ALREADY_SENT) when `taskId` is an email step of this lead that is done. */
+export async function assertStepNotSentAlready(reader: Reader, leadId: string, taskId: unknown): Promise<void> {
+  if (typeof taskId !== "string" || !isUuid(taskId)) return;
+  const [row] = await reader
+    .select({ status: tasks.status, trackStep: tasks.trackStep, kind: leadTracks.kind, variant: leadTracks.variant })
+    .from(tasks)
+    .innerJoin(leadTracks, eq(tasks.trackId, leadTracks.id))
+    .where(and(eq(tasks.id, taskId), eq(tasks.leadId, leadId)))
+    .limit(1);
+  if (!row || row.status !== "done" || row.trackStep === null) return;
+  // The invite step is done by the calendar invite, never by an email (`STEP_IS_INVITE`): not this guard's.
+  if (isInviteStep(row.kind, row.trackStep)) return;
+  if (trackStep(row.kind as TrackKind, row.variant as TrackVariant, row.trackStep)?.action === "email") throw new ConflictError(STEP_ALREADY_SENT);
+}
 
 /**
  * The step a compose is for. `lock`: inside the send's transaction, after the

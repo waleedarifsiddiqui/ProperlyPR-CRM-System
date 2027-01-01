@@ -4,10 +4,11 @@ import { useState } from "react";
 import type { PendingSlotView } from "@/lib/meetings";
 import { meetingZone, sameAsEastern } from "@/lib/meetings";
 import { zoneLabel } from "@/lib/lead-zone";
-import { dueAction, dueBlocker, dueBlockerText } from "@/lib/sales-inbox";
 import type { LeadStatus } from "@/lib/status-values";
 import { EASTERN, formatDayIn, formatEasternMoment, formatTimeIn } from "@/lib/time";
-import { AddEmailButton, PrepareInviteButton } from "@/components/email/email-repair";
+import { PrepareInviteButton } from "@/components/email/email-repair";
+import { EmailBlockNotice } from "@/components/email/email-block-notice";
+import { useEmailBlock } from "@/components/email/use-email-system";
 import { OutcomeButtons } from "@/components/leads/outcome-buttons";
 import { useNow } from "@/components/time/use-now";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
@@ -30,8 +31,11 @@ export function PendingSlotCard({ slot, showLead = false }: { slot: PendingSlotV
   const now = clock === null ? null : new Date(clock);
   // The server's reading first (so the first paint is right), then the 15-second clock.
   const started = slot.started || (now !== null && new Date(slot.startsAt).getTime() <= now.getTime());
-  const blocker = started ? "meeting_started" : dueBlocker(slot.lead, "invitation", slot.startsAt, now ?? new Date(0));
-  const action = dueAction("invitation", blocker);
+  // --- Unit 8.3 (rep-workflow-fixes.md 3): the one derivation (src/lib/email-blockers.ts), with the company calendar. ---
+  // The server's "started" counts until the card's clock catches up with it.
+  const at = started ? new Date(Math.max(now?.getTime() ?? 0, new Date(slot.startsAt).getTime())) : (now ?? new Date(0));
+  const block = useEmailBlock({ lead: slot.lead, promise: "invitation", appointmentAt: slot.startsAt, now: at })!;
+  const action = block.action;
   const { zone, known } = meetingZone(slot);
   const forLead = !known
     ? "lead's time unknown"
@@ -82,10 +86,10 @@ export function PendingSlotCard({ slot, showLead = false }: { slot: PendingSlotV
           The meeting started before an invite went out, so none can go now. Verify how it went, or reschedule. Nothing is logged as a
           no-show unless you log it.
         </p>
-      ) : blocker ? (
-        <p className="mt-1 text-sm font-semibold text-stop" data-pending-blocker={blocker}>
-          {dueBlockerText(blocker, slot.lead, "invitation")}
-        </p>
+      ) : block.primary ? (
+        <div data-pending-blocker={block.primary.code}>
+          <EmailBlockNotice block={block} lead={slot.lead} />
+        </div>
       ) : null}
       {slot.lead.canEdit ? (
         <div className="mt-2">
@@ -93,8 +97,6 @@ export function PendingSlotCard({ slot, showLead = false }: { slot: PendingSlotV
             <MissedInviteActions lead={slot.lead} />
           ) : action === "prepare_invite" ? (
             <PrepareInviteButton lead={slot.lead} meetingAt={slot.startsAt} now={now ?? undefined} />
-          ) : action === "add_email" || action === "confirm_address" ? (
-            <AddEmailButton lead={slot.lead} />
           ) : null}
         </div>
       ) : null}

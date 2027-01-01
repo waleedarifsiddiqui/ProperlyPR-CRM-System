@@ -13,7 +13,7 @@ There are two ways. Use the first when you agreed a time on the call. Use the se
 1. **You agreed a time on the call.** Press **Meeting booked** in the outcome buttons. Under **When is the meeting? (ET)**, enter **Date (ET)** and **Time (ET)** in US Eastern. If the lead has no working email, type it in **Email for the invite**. Press **Save Meeting booked**.
 2. **You want a free time.** Open the lead, go to **Meetings** and press **Book a meeting**. Pick a **Length** (15, 30, 45 or 60 minutes). The CRM shows **Free times** on the company calendar over the next two weeks, 9 AM to 5 PM in the lead's own time, each also in US Eastern. Pick one. To invite someone else too, type their address under **Other guests (optional)** and press **Add**. Press **Book meeting**.
 3. Read the message at the bottom of the screen. It says whether the invite went out.
-4. If it says the meeting is pending, the invite is still owed. Fix what it names (usually a missing email with **Add email**), then press **Prepare invite** on the meeting, check the time and the **Length**, and press **Send invite**.
+4. If it says the meeting is pending, the invite is still owed. A box says what is in the way, strongest reason first, with who can fix each thing (usually a missing email, with **Add email**; Email allowed No, which only the lead's rep or an admin changes; or the company calendar, which an admin connects). Once nothing is in the way, press **Prepare invite** on the meeting, check the time and the **Length**, and press **Send invite**.
 
 ## What happens next, by itself
 

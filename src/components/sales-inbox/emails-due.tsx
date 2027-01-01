@@ -3,11 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useMemo, useSyncExternalStore, useTransition } from "react";
 import type { TeamMember } from "@/lib/lead-types";
-import { DUE_PROMISE_LABELS, dueAction, dueBlocker, dueBlockerText, inboxHref, type DueItem, type EmailsDue } from "@/lib/sales-inbox";
+import { DUE_PROMISE_LABELS, inboxHref, type DueItem, type EmailsDue } from "@/lib/sales-inbox";
 import { formatEasternMoment } from "@/lib/time";
 import { overdueFor } from "@/lib/task-summary";
 import { EmailButton } from "@/components/email/email-button";
-import { AddEmailButton, PrepareInviteButton } from "@/components/email/email-repair";
+import { PrepareInviteButton } from "@/components/email/email-repair";
+import { EmailBlockNotice } from "@/components/email/email-block-notice";
+import { useEmailBlock } from "@/components/email/use-email-system";
 import { MissedInviteActions } from "@/components/meetings/pending-slot";
 import { FollowUpChip } from "@/components/leads/follow-up-chip";
 import { FilterMenu } from "@/components/leads/filter-bar";
@@ -135,8 +137,11 @@ function DueRow({ item, now, hydrated }: { item: DueItem; now: Date; hydrated: b
   const lead = item.lead;
   // Run 3 (R04): an invitation whose meeting starts while the page is open turns into Verify or Reschedule at once
   // (the server refuses the stale invite either way).
-  const blocker = dueBlocker(lead, item.promise, item.appointmentAt, now);
-  const action = dueAction(item.promise, blocker);
+  // --- Unit 8.3 (rep-workflow-fixes.md 3): the one derivation Today, the panel, the tasks and Meetings share, with
+  // the sender and the viewer (src/lib/email-blockers.ts). ---
+  const block = useEmailBlock({ lead, promise: item.promise, appointmentAt: item.appointmentAt, now })!;
+  const blocker = block.primary?.code ?? null;
+  const action = block.action;
   const emailLead = {
     id: lead.id,
     organizationName: lead.organizationName,
@@ -200,10 +205,9 @@ function DueRow({ item, now, hydrated }: { item: DueItem; now: Date; hydrated: b
       <p className="mt-0.5 text-sm text-copy" data-due-owner>
         Owner: {item.ownerName ?? "nobody (account removed)"}
       </p>
-      {blocker ? (
-        <p className="mt-2 text-sm font-semibold text-stop" data-due-blocked>
-          {dueBlockerText(blocker, lead, item.promise)}
-        </p>
+      {/* Unit 8.3: the strongest restriction first, then the address, sender or calendar, each with who can fix it. */}
+      {block.primary ? (
+        <EmailBlockNotice block={block} lead={emailLead} />
       ) : item.blocked ? (
         <p className="mt-2 text-sm font-semibold text-stop" data-due-blocked>
           {item.blocked}
@@ -211,14 +215,12 @@ function DueRow({ item, now, hydrated }: { item: DueItem; now: Date; hydrated: b
       ) : null}
       {/* Run 3 (R05): the one valid next action; no generic Complete (only the matching send counts).
           Unit 3.26 (sales-small-fixes.md 6): the email button reads "Write email", with the AI draft chip. */}
-      {action !== "none" ? (
+      {action === "compose" || action === "prepare_invite" || action === "verify_or_reschedule" ? (
         <div className="mt-2 flex flex-wrap items-center gap-2" inert={!hydrated} data-due-next data-tour="emails-due-action">
           {action === "compose" ? (
             <EmailButton lead={emailLead} step={{ taskId: item.taskId, title: item.title }} aiDraftReady={item.aiDraftReady} />
           ) : action === "prepare_invite" ? (
             <PrepareInviteButton lead={emailLead} meetingAt={item.appointmentAt} now={now} />
-          ) : action === "add_email" || action === "confirm_address" ? (
-            <AddEmailButton lead={emailLead} />
           ) : action === "verify_or_reschedule" ? (
             <MissedInviteActions
               lead={{

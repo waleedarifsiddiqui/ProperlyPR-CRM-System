@@ -36,10 +36,9 @@ screens: /today
 
 ## If something went wrong
 
-- A row says **No working email.** The email or invite can't go yet. Press **Add email** on the row, type the address they gave you and press **Save email**. The row's button then works.
-- A row says **Only a published address, not confirmed yet.** Press **Confirm this address**, check it with them, then press **Confirm and use it**.
+- A row's email or invite can't go yet. A box on the row says why, strongest reason first (for example **Email allowed is No on this lead**), then anything else in the way (**No working email**, **Only a published address, not confirmed**, the shared mailbox or the company calendar), each with who can fix it and the button if you may. See [Handle an email step](email-step.md). Once nothing is in the way, the row offers **Write email** or **Prepare invite**.
 - A row says **Outreach paused: see Review**. Its phone number belongs to a do-not-call lead. See [Sort out a Review item](sort-out-review.md).
-- A meeting invite row says **The meeting has started: no invite can go now.** Open the lead and use **Verify outcome** or **Reschedule** on its **Meetings** section.
+- A meeting invite row says **The meeting has started and no invite went out, so none can go now.** Open the lead and use **Verify outcome** or **Reschedule** on its **Meetings** section.
 - A lead you expected is missing? Leads that are do not call, Closed for now, Won or in Trash never show on Today. Search for it with **Search or jump to** at the top.
 - Today says **Today's work didn't load**. Your work couldn't be read just then, so no counts are shown. Press **Try again**. If it keeps happening, reload the page or tell an admin.
 - The list looks out of date? Look at the top of the page. If it says **Reconnecting**, your connection dropped. Reload the page.
