@@ -1,6 +1,9 @@
+import { and, eq } from "drizzle-orm";
 import { connection } from "next/server";
 import { getDb } from "@/db/client";
-import { users } from "@/db/schema";
+import { goals, users } from "@/db/schema";
+import { now as clockNow } from "@/lib/clock";
+import { easternDate } from "@/lib/time";
 import { isAllowedEmail, normaliseEmail } from "@/server/sign-in-policy";
 import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
 import { countPendingUsers } from "@/server/users";
@@ -9,7 +12,8 @@ import { countPendingUsers } from "@/server/users";
  * End-to-end tests only (see src/server/test-routes.ts).
  *
  * POST /api/test/users puts one user into a given state, creating the row if
- * needed: { email, name?, role?: "admin"|"rep", status?: "pending"|"approved"|"disabled", canAssignReps? }.
+ * needed: { email, name?, role?: "admin"|"rep", status?: "pending"|"approved"|"disabled", canAssignReps?,
+ * callsPerDayGoal? (a rep's daily call goal from today, Phase 8), toursEnabled? }.
  * Only @properlypr.com addresses, like everywhere else (the database refuses
  * anything else too).
  *
@@ -34,6 +38,8 @@ export async function POST(request: Request) {
     canAssignReps,
     approvedAt: status === "pending" ? null : new Date(),
     disabledReason: null,
+    // Phase 8: `toursEnabled: false` keeps the first-run tours out of a walkthrough's way.
+    ...(typeof body.toursEnabled === "boolean" ? { toursEnabled: body.toursEnabled } : {}),
   } as const;
 
   const db = await getDb();
@@ -42,6 +48,21 @@ export async function POST(request: Request) {
     .values({ email, ...values })
     .onConflictDoUpdate({ target: users.email, set: { ...values, updatedAt: new Date() } })
     .returning();
+  // Phase 8: a rep's daily call goal (`callsPerDayGoal`), so Today shows their goals block ("Your pace").
+  // Once per person and day: the same person made again by another test keeps one goal.
+  if (typeof body.callsPerDayGoal === "number" && body.callsPerDayGoal > 0 && role === "rep") {
+    const from = easternDate(clockNow());
+    await db
+      .delete(goals)
+      .where(and(eq(goals.scope, "rep"), eq(goals.userId, row.id), eq(goals.metric, "calls_per_day"), eq(goals.effectiveFrom, from)));
+    await db.insert(goals).values({
+      scope: "rep",
+      userId: row.id,
+      metric: "calls_per_day",
+      target: Math.floor(body.callsPerDayGoal),
+      effectiveFrom: from,
+    });
+  }
   return Response.json({ id: row.id, email: row.email, role: row.role, status: row.status });
 }
 

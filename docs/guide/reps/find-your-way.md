@@ -31,7 +31,7 @@ The menu on the left (on a phone, under **Menu**) takes you to every part of the
 
 ## What happens next, by itself
 
-- The count next to **Today** is your overdue work. It changes by itself.
+- The count next to **Today** is your overdue work: overdue follow-ups and overdue tasks together. It changes by itself.
 - At the top, **Live** means changes from your teammates appear without a refresh.
 - Every time in the CRM is US Eastern. Where it helps, the lead's own time shows next to it.
 

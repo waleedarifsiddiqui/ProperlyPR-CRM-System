@@ -11,7 +11,7 @@ screens: /overview
 1. Open [Overview](/overview). Every day on it is a US Eastern calendar day.
 2. Read **Today's activity**: your **Calls**, **Connects**, **Emails sent** and **Meetings booked** today, yesterday and on average over the 7 days before today. The small **team avg** under each number is the team's total divided by the number of people on the team. **Texts** shows **—**: texts come with the SMS unit.
 3. Press a call number to open [Calls](/calls) with your calls for that day, already filtered (**Outgoing**, and **Connected** for connects). Press an email or meeting number to list those emails or leads on the Overview itself; **Hide the list** closes it.
-4. Read **Follow-up health**. **Overdue steps** opens [Today](/today). **Leads without a next step** opens [Organizations](/organizations) with the **No next step** filter. **Replies unanswered** opens the [Sales inbox](/sales-inbox) filtered to unanswered emails on your leads.
+4. Read **Follow-up health**. **Overdue steps** opens [Today](/today) showing only your overdue follow-ups (the same number as Today's **overdue follow-ups**). **Leads without a next step** opens [Organizations](/organizations) with the **No next step** filter. **Replies unanswered** opens the [Sales inbox](/sales-inbox) filtered to unanswered emails on your leads.
 5. Read **Pipeline by status**: how many of your leads are at each status, their weighted value, and the change since last week ended (midnight starting Monday, US Eastern). Press a count or a value to open those leads.
 6. Read **Team goal and leaderboard**: each team goal's progress, your own count and the team average, then your rank on this week's leaderboard. Press **Full leaderboard** for the board.
 

@@ -3,7 +3,8 @@ import { connection } from "next/server";
 import { getDb } from "@/db/client";
 import { insertLeads, leadSourceColumns } from "@/db/lead-insert";
 import { calls, leadCampaigns, leadDialerCampaigns, leadStatusHistory, leadTracks, organizations, reviewItems, tasks, users } from "@/db/schema";
-import { trackStep } from "@/lib/follow-up";
+import { TRACK_KINDS, trackStep, type TrackKind } from "@/lib/follow-up";
+import { now as clockNow } from "@/lib/clock";
 import { isTaskType, TASK_TYPE_LABELS } from "@/lib/tasks";
 import { REVIEW_REASON_LABELS, type ReviewReason } from "@/lib/import-types";
 import { isLeadStatus } from "@/lib/statuses";
@@ -23,11 +24,13 @@ import { createPrimaryContactsInTx } from "@/server/contact-store";
  *         justcallContactId?, instantlyCampaign?: { id, name },
  *         justcallNote? (a timeline row from JustCall; unit 3.1a),
  *         tasks?: { type?, title?, dueAt?, ownerEmail?, createdByEmail? (3.1b), status?: "open" | "done" }[] (unit 3.1a),
- *         followUp?: { kind: "nurture" | "email", step, dueAt?, done? } (a running track and its open step; unit 3.7b-2;
- *                     `done`: that many of the steps before it marked done, unit 3.7d),
+ *         agreedAt? (an exact agreed instant, ISO; wins over agreedTodayAt; Phase 8),
+ *         followUp?: { kind (any track kind, src/lib/follow-up.ts TRACK_KINDS; Phase 8), step, dueAt?, done? } (a running
+ *                     track and its open step; unit 3.7b-2; `done`: that many of the steps before it marked done, unit 3.7d),
  *         dialerCampaigns?: { id, name, addedByEmail?, minutesAgo?, removedReason?, removedMinutesAgo? }[] (rows as 2.16/2.17 write them; unit 2.18),
  *         calls?: { disposition?, minutesAgo?, missed?, callType? }[] (calls JustCall reported on the lead; unit 2.18),
  *         source?, sourceDetail? (where the lead came from, src/lib/lead-source.ts; default csv "fixtures.csv"; unit 4.3b) }
+ * Returns: { leadId, organizationId, name, taskIds (the `tasks` rows, in order), stepTaskId (the followUp's open step, if any) } (Phase 8).
  */
 export async function POST(request: Request) {
   await connection();
@@ -44,12 +47,15 @@ export async function POST(request: Request) {
     const [rep] = await db.select({ id: users.id }).from(users).where(eq(users.email, body.repEmail)).limit(1);
     repId = rep?.id ?? null;
   }
-  const today = easternDate();
+  // Phase 8: the test clock (src/lib/clock.ts), so a fixture made at a frozen "now" is relative to it.
+  const today = easternDate(clockNow());
   let agreedTime: Date | null = null;
   if (typeof body.agreedTodayAt === "string" && /^\d{2}:\d{2}$/.test(body.agreedTodayAt)) {
     const [h, m] = body.agreedTodayAt.split(":").map(Number);
     agreedTime = easternInstant(today, h, m);
   }
+  // Phase 8: an exact agreed instant (ISO), for a callback or a meeting at a given time on any day.
+  if (typeof body.agreedAt === "string" && !Number.isNaN(new Date(body.agreedAt).getTime())) agreedTime = new Date(body.agreedAt);
 
   const [org] = await db
     .insert(organizations)
@@ -130,6 +136,9 @@ export async function POST(request: Request) {
       createdAt: new Date(Date.now() + 1000),
     });
   }
+  /** Phase 8: the ids of the tasks made below (`tasks`, in order) and of the follow-up's open step. */
+  const taskIds: string[] = [];
+  let stepTaskId: string | null = null;
   // Unit 3.1a: tasks on the lead: [{ type?, title?, dueAt (ISO), ownerEmail, status? }].
   if (Array.isArray(body.tasks)) {
     for (const raw of body.tasks as Record<string, unknown>[]) {
@@ -143,35 +152,42 @@ export async function POST(request: Request) {
         typeof raw.createdByEmail === "string"
           ? await db.select({ id: users.id }).from(users).where(eq(users.email, raw.createdByEmail)).limit(1)
           : [owner];
-      await db.insert(tasks).values({
-        leadId: lead.id,
-        organizationId: org.id,
-        ownerId: owner?.id ?? null,
-        createdById: creator?.id ?? null,
-        assignedById: creator?.id ?? null,
-        assignedAt: new Date(),
-        type,
-        title: typeof raw.title === "string" ? raw.title : TASK_TYPE_LABELS[type],
-        dueAt: typeof raw.dueAt === "string" ? new Date(raw.dueAt) : new Date(Date.now() + 86_400_000),
-        status: raw.status === "done" ? "done" : "open",
-        ...(raw.status === "done" ? { completedAt: new Date(), completedById: owner?.id ?? null } : {}),
-      });
+      const [made] = await db
+        .insert(tasks)
+        .values({
+          leadId: lead.id,
+          organizationId: org.id,
+          ownerId: owner?.id ?? null,
+          createdById: creator?.id ?? null,
+          assignedById: creator?.id ?? null,
+          assignedAt: new Date(),
+          type,
+          title: typeof raw.title === "string" ? raw.title : TASK_TYPE_LABELS[type],
+          dueAt: typeof raw.dueAt === "string" ? new Date(raw.dueAt) : new Date(Date.now() + 86_400_000),
+          status: raw.status === "done" ? "done" : "open",
+          ...(raw.status === "done" ? { completedAt: new Date(), completedById: owner?.id ?? null } : {}),
+        })
+        .returning({ id: tasks.id });
+      // Phase 8: the test checks rows by their exact task ids.
+      taskIds.push(made.id);
     }
   }
   // Unit 3.7b-2: a running follow-up track whose open step is `step` (e.g. nurture's first check-in), due `dueAt`
   // (default now), for the rep, as the engine would have left it weeks after the outcome.
   const followUp = body.followUp as { kind?: unknown; step?: unknown; dueAt?: unknown; done?: unknown } | undefined;
-  if (followUp && (followUp.kind === "nurture" || followUp.kind === "email") && typeof followUp.step === "number") {
-    const def = trackStep(followUp.kind, null, followUp.step);
+  // Phase 8: any track kind (a callback's call at the agreed time, a meeting's invite), not only nurture and email.
+  if (followUp && (TRACK_KINDS as readonly unknown[]).includes(followUp.kind) && typeof followUp.step === "number") {
+    const kind = followUp.kind as TrackKind;
+    const def = trackStep(kind, null, followUp.step);
     if (def) {
       const [track] = await db
         .insert(leadTracks)
-        .values({ leadId: lead.id, kind: followUp.kind, dayOne: addDays(today, -40), stepIndex: def.index, startedById: repId })
+        .values({ leadId: lead.id, kind, dayOne: addDays(today, -40), stepIndex: def.index, startedById: repId })
         .returning();
       // Unit 3.7d: earlier steps already done (the Nurture page counts them as check-ins).
       const done = typeof followUp.done === "number" ? Math.min(Math.max(0, Math.floor(followUp.done)), def.index) : 0;
       for (let index = def.index - done; index < def.index; index++) {
-        const earlier = trackStep(followUp.kind, null, index)!;
+        const earlier = trackStep(kind, null, index)!;
         const at = new Date(Date.now() - (def.index - index) * 30 * 86_400_000);
         await db.insert(tasks).values({
           leadId: lead.id,
@@ -187,17 +203,21 @@ export async function POST(request: Request) {
           trackStep: index,
         });
       }
-      await db.insert(tasks).values({
-        leadId: lead.id,
-        organizationId: org.id,
-        ownerId: repId,
-        type: def.taskType,
-        title: def.title,
-        note: def.note,
-        dueAt: typeof followUp.dueAt === "string" ? new Date(followUp.dueAt) : new Date(),
-        trackId: track.id,
-        trackStep: def.index,
-      });
+      const [step] = await db
+        .insert(tasks)
+        .values({
+          leadId: lead.id,
+          organizationId: org.id,
+          ownerId: repId,
+          type: def.taskType,
+          title: def.title,
+          note: def.note,
+          dueAt: typeof followUp.dueAt === "string" ? new Date(followUp.dueAt) : new Date(),
+          trackId: track.id,
+          trackStep: def.index,
+        })
+        .returning({ id: tasks.id });
+      stepTaskId = step.id;
     }
   }
   // Unit 2.18: the lead in JustCall Sales Dialer campaigns, as Add to Sales Dialer (2.16) or the import (2.17)
@@ -250,5 +270,5 @@ export async function POST(request: Request) {
       details: review.details && typeof review.details === "object" ? (review.details as Record<string, unknown>) : {},
     });
   }
-  return Response.json({ leadId: lead.id, organizationId: org.id, name });
+  return Response.json({ leadId: lead.id, organizationId: org.id, name, taskIds, stepTaskId });
 }
