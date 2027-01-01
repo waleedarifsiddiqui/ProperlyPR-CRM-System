@@ -565,6 +565,9 @@ function ChangeLine({ change, fresh }: { change: ChangeEntry; fresh: boolean }) 
   else if (change.kind === "track_ended") what = <>ended the follow-up on</>;
   // Unit 5.6: a meeting moved, cancelled or its outcome logged.
   else if (change.kind === "meeting") what = <>updated a meeting with</>;
+  // Unit 3.6: files on the lead.
+  else if (change.kind === "file_added") what = <>added a file to</>;
+  else if (change.kind === "file_removed") what = <>removed a file from</>;
   else if (change.kind === "status_change" && change.fromStatus === change.toStatus) what = <>logged an outcome again on</>;
   else if (change.fromStatus === null) what = <>added</>;
   else what = <>moved</>;

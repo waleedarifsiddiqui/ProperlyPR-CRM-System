@@ -134,7 +134,10 @@ export type TimelineKind =
   | "track_step"
   | "track_ended"
   // Unit 5.6: a meeting moved or cancelled (in Google Calendar or the CRM), an outcome logged, a cancellation answered.
-  | "meeting";
+  | "meeting"
+  // Unit 3.6: a person added a file to the lead or removed one; the note is the file's display name.
+  | "file_added"
+  | "file_removed";
 
 /**
  * Where a timeline entry came from. `instantly` (unit 2.7): Instantly.ai's

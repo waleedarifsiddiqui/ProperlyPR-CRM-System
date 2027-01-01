@@ -296,6 +296,10 @@ function TimelineItem({ entry, action }: { entry: TimelineEntry; action?: React.
     const { subject, mailbox, rest } = parseInstantlyReplyNote(entry.note);
     what = `Replied via Instantly${mailbox ? ` (${mailbox})` : ""} by ${who}: “${subject}”`;
     note = rest;
+  } else if (entry.kind === "file_added" || entry.kind === "file_removed") {
+    // Unit 3.6 (done rule files.md 5): "Sehar added proposal.pdf", "Ali removed proposal.pdf".
+    what = `${who} ${entry.kind === "file_added" ? "added" : "removed"} ${entry.note ?? "a file"}`;
+    note = null;
   } else if (entry.kind === "dne_cleared") {
     what = `${who} cleared do not email`;
   } else if (entry.kind === "note") {

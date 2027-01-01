@@ -13,6 +13,7 @@ import { LeadMeetings } from "@/components/meetings/lead-meetings";
 import { MoveToTrash } from "@/components/trash/move-to-trash";
 import { useFlashKey, useLeadChanges, useLeadHidden, useTaskChanges } from "@/components/workspace/live";
 import { callBackAction, LeadTasks, NewTaskButton } from "./lead-tasks";
+import { LeadFiles } from "./lead-files";
 import { LeadFollowUp } from "./lead-follow-up";
 import { Modal } from "@/components/workspace/modal";
 import { rememberRecent } from "@/components/workspace/recent";
@@ -431,6 +432,11 @@ function LeadRecord({
           onChanged={onChanged}
         />
       </section>
+
+      {/* Unit 3.6: the lead's files (done rules files.md 2–4); live. */}
+      <div className="mt-5 px-4 sm:px-5">
+        <LeadFiles leadId={lead.id} headingLevel={3} onChanged={onChanged} />
+      </div>
 
       <section aria-label="Notes" className="mt-5 px-4 sm:px-5">
         <LeadNoteForm lead={lead} onAdded={onChanged} />

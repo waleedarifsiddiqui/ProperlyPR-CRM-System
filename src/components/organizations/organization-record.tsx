@@ -26,6 +26,7 @@ import { InstantlyCampaignValue } from "@/components/leads/instantly-campaign";
 import { JustCallValue } from "@/components/leads/justcall-export";
 import { LeadWork } from "@/components/leads/lead-work";
 import { callBackAction, LeadTasks, NewTaskButton } from "@/components/leads/lead-tasks";
+import { LeadFiles } from "@/components/leads/lead-files";
 import { LeadFollowUp } from "@/components/leads/lead-follow-up";
 import { LeadMeetings } from "@/components/meetings/lead-meetings";
 import { OutreachBanner, StoppedAction } from "@/components/leads/outreach-banner";
@@ -277,6 +278,13 @@ function ReadyRecord({
           {lead && calls ? (
             // Unit 2.3: JustCall's calls with this lead, refreshed with the page on live events.
             <LeadCallsPanel data={{ ...calls, doNotCall: lead.doNotCall }} />
+          ) : null}
+
+          {/* Unit 3.6: the lead's files (done rules files.md 2–4); live. */}
+          {lead ? (
+            <div className="rounded-panel bg-sheet p-4 empty:hidden">
+              <LeadFiles leadId={lead.id} />
+            </div>
           ) : null}
 
           {lead ? (
