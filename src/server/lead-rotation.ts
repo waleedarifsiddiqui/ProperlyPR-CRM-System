@@ -13,6 +13,7 @@ import {
   type RotationView,
 } from "@/lib/lead-rotation";
 import { requireAdmin } from "./auth";
+import { audit } from "./audit";
 import { InvalidInputError, NotFoundError } from "./errors";
 import { displayName } from "./lead-summary";
 import { applyLeadChangeInTx, isSystemActor, notifiedBy, publishAppliedChange, type Actor, type AppliedLeadChange, type RulesActor, type Tx } from "./leads";
@@ -323,8 +324,9 @@ export async function setRotationMembership(userId: string, inRotation: boolean)
   return db.transaction(async (tx) => {
     // Waits for an assignment in progress, so a batch never mixes the old and new rotation.
     await tx.execute(ROTATION_LOCK);
-    const [person] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).limit(1);
+    const [person] = await tx.select({ id: users.id, name: users.name, email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
     if (!person) throw new NotFoundError("That person is no longer in the CRM.");
+    const [before] = await tx.select({ inRotation: leadRotation.inRotation }).from(leadRotation).where(eq(leadRotation.userId, userId)).limit(1);
     const now = new Date();
     await tx
       .insert(leadRotation)
@@ -333,6 +335,17 @@ export async function setRotationMembership(userId: string, inRotation: boolean)
         target: leadRotation.userId,
         set: { inRotation, changedById: admin.id, changedAt: now, updatedAt: now },
       });
+    // Unit 6.3: null before means "the default for their role" (never set).
+    if (before?.inRotation !== inRotation) {
+      await audit(tx, {
+        actor: admin,
+        action: "settings.rotation_changed",
+        target: { type: "settings", id: "lead_rotation", label: `Lead rotation: ${person.name?.trim() || person.email}` },
+        before: { inRotation: before?.inRotation ?? null },
+        after: { inRotation },
+        details: { userId },
+      });
+    }
     return loadView(tx);
   });
 }

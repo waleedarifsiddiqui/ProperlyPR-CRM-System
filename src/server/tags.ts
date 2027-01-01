@@ -1,10 +1,11 @@
 import { and, asc, count, eq, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { leadTags, leads, tags } from "@/db/schema";
+import { leadTags, leads, organizations, tags } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
 import type { LeadSummary } from "@/lib/lead-types";
 import { isTagColor, parseTagName, TAG_COLORS, type TagAdminView, type TagChip, type TagColor } from "@/lib/tags";
 import { requireAdmin, requireUser } from "@/server/auth";
+import { audit, auditDiff } from "./audit";
 import { ConflictError, InvalidInputError, NotFoundError } from "./errors";
 import { applyLeadChangeInTx, publishAppliedChange } from "./leads";
 
@@ -94,7 +95,12 @@ export async function createTag(input: { name: unknown; color: unknown }): Promi
   await assertNameFree(name, null);
   const db = await getDb();
   try {
-    const [row] = await db.insert(tags).values({ name, color, createdById: user.id }).returning();
+    const row = await db.transaction(async (tx) => {
+      const [created] = await tx.insert(tags).values({ name, color, createdById: user.id }).returning();
+      // Unit 6.3 (done rule platform.md 7).
+      await audit(tx, { actor: user, action: "settings.tag_created", target: { type: "tag", id: created.id, label: name }, after: { name, color } });
+      return created;
+    });
     return { id: row.id, name: row.name, color, leadCount: 0 };
   } catch (error) {
     if (isNameTaken(error)) throw new ConflictError(`There is already a tag called “${name}”.`);
@@ -104,7 +110,7 @@ export async function createTag(input: { name: unknown; color: unknown }): Promi
 
 /** Renames or recolours a tag (admins). The leads carrying it show the new name and colour. */
 export async function updateTag(tagId: string, input: { name?: unknown; color?: unknown }): Promise<TagAdminView> {
-  await requireAdmin();
+  const user = await requireAdmin();
   if (typeof tagId !== "string" || !isUuid(tagId)) throw new NotFoundError(NOT_FOUND_TAG);
   const set: { name?: string; color?: TagColor; updatedAt: Date } = { updatedAt: new Date() };
   if (input?.name !== undefined) set.name = readName(input.name);
@@ -112,8 +118,17 @@ export async function updateTag(tagId: string, input: { name?: unknown; color?: 
   if (set.name) await assertNameFree(set.name, tagId);
   const db = await getDb();
   try {
-    const [row] = await db.update(tags).set(set).where(eq(tags.id, tagId)).returning();
-    if (!row) throw new NotFoundError(NOT_FOUND_TAG);
+    const row = await db.transaction(async (tx) => {
+      const [before] = await tx.select({ name: tags.name, color: tags.color }).from(tags).where(eq(tags.id, tagId)).for("update").limit(1);
+      const [updated] = await tx.update(tags).set(set).where(eq(tags.id, tagId)).returning();
+      if (!updated || !before) throw new NotFoundError(NOT_FOUND_TAG);
+      // Unit 6.3: the name and colour as they were and are.
+      const changes = auditDiff(before, { name: updated.name, color: updated.color });
+      if (changes) {
+        await audit(tx, { actor: user, action: "settings.tag_changed", target: { type: "tag", id: tagId, label: updated.name }, ...changes });
+      }
+      return updated;
+    });
     const [{ n }] = await db.select({ n: count() }).from(leadTags).where(eq(leadTags.tagId, tagId));
     return { id: row.id, name: row.name, color: isTagColor(row.color) ? row.color : "slate", leadCount: n };
   } catch (error) {
@@ -128,11 +143,11 @@ export async function updateTag(tagId: string, input: { name?: unknown; color?: 
  * is deleted and the person is asked again with the new number.
  */
 export async function deleteTag(tagId: string, expectedCount: number): Promise<{ id: string; removedFrom: number }> {
-  await requireAdmin();
+  const user = await requireAdmin();
   if (typeof tagId !== "string" || !isUuid(tagId)) throw new NotFoundError(NOT_FOUND_TAG);
   const db = await getDb();
   return db.transaction(async (tx) => {
-    const [tag] = await tx.select({ id: tags.id, name: tags.name }).from(tags).where(eq(tags.id, tagId)).for("update").limit(1);
+    const [tag] = await tx.select().from(tags).where(eq(tags.id, tagId)).for("update").limit(1);
     if (!tag) throw new NotFoundError(NOT_FOUND_TAG);
     const [{ n }] = await tx.select({ n: count() }).from(leadTags).where(eq(leadTags.tagId, tagId));
     if (typeof expectedCount !== "number" || !Number.isFinite(expectedCount) || n > expectedCount) {
@@ -141,6 +156,8 @@ export async function deleteTag(tagId: string, expectedCount: number): Promise<{
       );
     }
     await tx.delete(tags).where(eq(tags.id, tagId));
+    // Unit 6.3: a permanent delete keeps the whole row as `before`, and how many leads lost it.
+    await audit(tx, { actor: user, action: "settings.tag_deleted", target: { type: "tag", id: tagId, label: tag.name }, before: { ...tag }, details: { removedFromLeads: n } });
     return { id: tagId, removedFrom: n };
   });
 }
@@ -188,6 +205,23 @@ export async function setLeadTag(leadId: string, tagId: string, on: boolean): Pr
     }));
     if (changes && add) await tx.insert(leadTags).values({ leadId, tagId, addedById: user.id }).onConflictDoNothing();
     if (changes && !add) await tx.delete(leadTags).where(and(eq(leadTags.leadId, leadId), eq(leadTags.tagId, tagId)));
+    if (changes) {
+      // Unit 6.3: the tag on the lead (the lead's own "edit" row changes no column, so it writes none).
+      const [org] = await tx
+        .select({ id: organizations.id, name: organizations.name })
+        .from(leads)
+        .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+        .where(eq(leads.id, leadId))
+        .limit(1);
+      await audit(tx, {
+        actor: user,
+        action: add ? "lead.tag_added" : "lead.tag_removed",
+        target: { type: "lead", id: leadId, label: org?.name ?? "" },
+        before: add ? null : { tag: tag.name },
+        after: add ? { tag: tag.name } : null,
+        details: { tagId, organizationId: org?.id ?? null },
+      });
+    }
     return applied;
   });
   const result = await publishAppliedChange(db, user, leadId, outcome);

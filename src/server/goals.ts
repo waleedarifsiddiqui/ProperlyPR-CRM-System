@@ -50,6 +50,7 @@ import {
 } from "@/lib/goals";
 import { addDays, daysBetween, easternDate, easternInstant } from "@/lib/time";
 import { requireAdmin, requireUser, type CurrentUser } from "./auth";
+import { audit } from "./audit";
 import { InvalidInputError } from "./errors";
 import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
@@ -665,7 +666,18 @@ export async function setGoal(input: unknown, options: { now?: Date } = {}): Pro
   if (current === parsed.target) {
     throw new InvalidInputError(parsed.target === null ? "There is no goal to remove." : "That is already the goal.");
   }
-  await db.insert(goals).values({ scope, userId: repId, metric, target: parsed.target, effectiveFrom: today, setById: admin.id });
+  await db.transaction(async (tx) => {
+    await tx.insert(goals).values({ scope, userId: repId, metric, target: parsed.target, effectiveFrom: today, setById: admin.id });
+    // Unit 6.3 (done rule platform.md 7): the goal as it was and is from today.
+    await audit(tx, {
+      actor: admin,
+      action: "settings.goal_changed",
+      target: { type: "settings", id: `goal:${scope}:${repId ?? "team"}:${metric}`, label: `Goal: ${GOAL_METRIC_INFO[metric].label} (${repId ? await repLabel(tx, repId) : "team"})` },
+      before: { target: current },
+      after: { target: parsed.target },
+      details: { scope, userId: repId, metric, effectiveFrom: today },
+    });
+  });
   return loadGoalsSettings(db, now);
 }
 
@@ -676,10 +688,23 @@ export async function setLeaderboardMetric(input: unknown, options: { now?: Date
   if (!isGoalMetric(input)) throw new InvalidInputError("Choose one of the four goals.");
   const db = await getDb();
   const values = { leaderboardMetric: input, updatedById: admin.id, updatedAt: new Date() };
-  await db
-    .insert(goalSettings)
-    .values({ id: "default", ...values })
-    .onConflictDoUpdate({ target: goalSettings.id, set: values });
+  await db.transaction(async (tx) => {
+    const [before] = await tx.select({ leaderboardMetric: goalSettings.leaderboardMetric }).from(goalSettings).where(eq(goalSettings.id, "default")).for("update").limit(1);
+    await tx
+      .insert(goalSettings)
+      .values({ id: "default", ...values })
+      .onConflictDoUpdate({ target: goalSettings.id, set: values });
+    // Unit 6.3: null before means the default was in use (never saved).
+    if ((before?.leaderboardMetric ?? null) !== input) {
+      await audit(tx, {
+        actor: admin,
+        action: "settings.leaderboard_metric_changed",
+        target: { type: "settings", id: "leaderboard_metric", label: "Leaderboard default metric" },
+        before: { leaderboardMetric: before?.leaderboardMetric ?? null },
+        after: { leaderboardMetric: input },
+      });
+    }
+  });
   return loadGoalsSettings(db, now);
 }
 
@@ -690,11 +715,30 @@ export async function setCelebrations(input: unknown, options: { now?: Date } = 
   if (typeof input !== "boolean") throw new InvalidInputError("Choose on or off.");
   const db = await getDb();
   const values = { celebrationsEnabled: input, updatedById: admin.id, updatedAt: new Date() };
-  await db
-    .insert(goalSettings)
-    .values({ id: "default", ...values })
-    .onConflictDoUpdate({ target: goalSettings.id, set: values });
+  await db.transaction(async (tx) => {
+    const [before] = await tx.select({ celebrationsEnabled: goalSettings.celebrationsEnabled }).from(goalSettings).where(eq(goalSettings.id, "default")).for("update").limit(1);
+    await tx
+      .insert(goalSettings)
+      .values({ id: "default", ...values })
+      .onConflictDoUpdate({ target: goalSettings.id, set: values });
+    // Unit 6.3: null before means the default was in use (never saved).
+    if ((before?.celebrationsEnabled ?? null) !== input) {
+      await audit(tx, {
+        actor: admin,
+        action: "settings.celebrations_changed",
+        target: { type: "settings", id: "celebrations", label: "Celebrations" },
+        before: { celebrationsEnabled: before?.celebrationsEnabled ?? null },
+        after: { celebrationsEnabled: input },
+      });
+    }
+  });
   return loadGoalsSettings(db, now);
+}
+
+/** Unit 6.3: a rep's name for an audit row's record ("Sehar", or the address). */
+async function repLabel(db: Reader, userId: string): Promise<string> {
+  const [row] = await db.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+  return row ? (displayName(row) ?? row.email) : "a removed user";
 }
 
 // --- Unit 4.5b: ramp goals (reporting.md 15) ------------------------------------------------
@@ -749,13 +793,26 @@ export async function setRamp(input: unknown, options: { now?: Date } = {}): Pro
   }
   if (chosen.length === 0) throw new InvalidInputError("Enter a ramp goal for at least one metric.");
   await db.transaction(async (tx) => {
+    const label = await repLabel(tx, repId);
     for (const { metric, target } of chosen) {
       // A ramp already set for this rep and metric stops where the new one starts (kept for the past weeks it covered).
-      await tx
+      const cut = await tx
         .update(goalRamps)
         .set({ endsOn: sql`greatest(${goalRamps.startsOn}, ${startsOn}::date)`, endedAt: now, endedById: admin.id })
-        .where(and(eq(goalRamps.userId, repId), eq(goalRamps.metric, metric), gt(goalRamps.endsOn, startsOn)));
-      await tx.insert(goalRamps).values({ userId: repId, metric, target, startsOn, endsOn, weeks: weeks.weeks, setById: admin.id });
+        .where(and(eq(goalRamps.userId, repId), eq(goalRamps.metric, metric), gt(goalRamps.endsOn, startsOn)))
+        .returning({ id: goalRamps.id });
+      const [row] = await tx
+        .insert(goalRamps)
+        .values({ userId: repId, metric, target, startsOn, endsOn, weeks: weeks.weeks, setById: admin.id })
+        .returning({ id: goalRamps.id });
+      // Unit 6.3 (done rule platform.md 7).
+      await audit(tx, {
+        actor: admin,
+        action: "settings.ramp_set",
+        target: { type: "settings", id: `ramp:${row.id}`, label: `Ramp: ${GOAL_METRIC_INFO[metric].label} (${label})` },
+        after: { target, startsOn, endsOn, weeks: weeks.weeks },
+        details: { userId: repId, metric, endedEarlierRamps: cut.length },
+      });
     }
   });
   return loadGoalsSettings(db, now);
@@ -773,11 +830,28 @@ export async function endRamp(input: unknown, options: { now?: Date } = {}): Pro
   const { userId } = (input ?? {}) as Record<string, unknown>;
   const db = await getDb();
   const repId = await approvedRep(db, userId);
-  const ended = await db
-    .update(goalRamps)
-    .set({ endsOn: sql`greatest(${goalRamps.startsOn}, ${today}::date)`, endedAt: now, endedById: admin.id })
-    .where(and(eq(goalRamps.userId, repId), gt(goalRamps.endsOn, today)))
-    .returning({ id: goalRamps.id });
+  const ended = await db.transaction(async (tx) => {
+    const rows = await tx
+      .update(goalRamps)
+      .set({ endsOn: sql`greatest(${goalRamps.startsOn}, ${today}::date)`, endedAt: now, endedById: admin.id })
+      .where(and(eq(goalRamps.userId, repId), gt(goalRamps.endsOn, today)))
+      .returning({ id: goalRamps.id, metric: goalRamps.metric, endsOn: goalRamps.endsOn });
+    // Unit 6.3: one row per ramp ended (what was its end date is in the history; now it ends today).
+    if (rows.length) {
+      const label = await repLabel(tx, repId);
+      await audit(
+        tx,
+        rows.map((r) => ({
+          actor: admin,
+          action: "settings.ramp_ended" as const,
+          target: { type: "settings" as const, id: `ramp:${r.id}`, label: `Ramp: ${GOAL_METRIC_INFO[r.metric as GoalMetric]?.label ?? r.metric} (${label})` },
+          after: { endsOn: r.endsOn },
+          details: { userId: repId, metric: r.metric },
+        })),
+      );
+    }
+    return rows;
+  });
   if (ended.length === 0) throw new InvalidInputError("There is no ramp to end.");
   return loadGoalsSettings(db, now);
 }

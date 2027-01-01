@@ -19,6 +19,7 @@ import { rankBoard, type GoalMetric } from "@/lib/goals";
 import { isUuid } from "@/lib/lead-query";
 import { addDays, easternDate } from "@/lib/time";
 import { requireAdmin, requireUser, type CurrentUser } from "./auth";
+import { audit, auditDiff } from "./audit";
 import { ConflictError, InvalidInputError, NotFoundError } from "./errors";
 import { activeReps, metricCounts } from "./goals";
 import { displayName } from "./lead-summary";
@@ -150,10 +151,24 @@ export async function settleEndedContests(db: Reader, today: string): Promise<vo
   for (const contest of due) {
     const standings = await standingsFor(db, contest, people.get(contest.id) ?? [], contest.endsOn);
     const result: ContestResult = { standings, cancelled: false, closedOn: today };
-    await db
-      .update(contests)
-      .set({ result, endedAt: new Date() })
-      .where(and(eq(contests.id, contest.id), isNull(contests.endedAt), isNull(contests.cancelledAt)));
+    // Unit 6.3 (done rule platform.md 7): the close and its audit row in one transaction; only the read that
+    // closed it writes the row.
+    await db.transaction(async (tx) => {
+      const closed = await tx
+        .update(contests)
+        .set({ result, endedAt: new Date() })
+        .where(and(eq(contests.id, contest.id), isNull(contests.endedAt), isNull(contests.cancelledAt)))
+        .returning({ id: contests.id, name: contests.name });
+      for (const c of closed) {
+        await audit(tx, {
+          actor: { system: "crm" },
+          action: "contest.ended",
+          target: { type: "contest", id: c.id, label: c.name },
+          after: { endedOn: today },
+          details: { standings: standings.length },
+        });
+      }
+    });
   }
 }
 
@@ -340,8 +355,20 @@ export async function createContest(input: unknown, options: { now?: Date } = {}
       })
       .returning({ id: contests.id });
     await tx.insert(contestParticipants).values(parsed.value.participantIds.map((userId) => ({ contestId: row.id, userId })));
+    // Unit 6.3 (done rule platform.md 7).
+    await audit(tx, {
+      actor: admin,
+      action: "contest.created",
+      target: { type: "contest", id: row.id, label: parsed.value.name },
+      after: { ...contestFields(parsed.value) },
+    });
   });
   return loadContestsSettings(db, now);
+}
+
+/** Unit 6.3: a contest's fields as the audit log keeps them. */
+function contestFields(value: { name: string; metric: string; startsOn: string; endsOn: string; participantIds: readonly string[] }) {
+  return { name: value.name, metric: value.metric, startsOn: value.startsOn, endsOn: value.endsOn, participantIds: [...value.participantIds].sort() };
 }
 
 /** Locks one contest for a change, or `NotFoundError`. */
@@ -375,6 +402,8 @@ export async function updateContest(input: unknown, options: { now?: Date } = {}
     const row = await lockContest(tx, id);
     if (row.cancelledAt) throw new ConflictError("This contest was cancelled, so it can't be edited.");
     if (row.startsOn <= today) throw new ConflictError("This contest has started, so it can't be edited any more. Reload the page.");
+    const [was] = await tx.select({ name: contests.name }).from(contests).where(eq(contests.id, row.id)).limit(1);
+    const wasPeople = (await participantsOf(tx, [row.id])).get(row.id) ?? [];
     await tx
       .update(contests)
       .set({
@@ -388,6 +417,14 @@ export async function updateContest(input: unknown, options: { now?: Date } = {}
       .where(eq(contests.id, row.id));
     await tx.delete(contestParticipants).where(eq(contestParticipants.contestId, row.id));
     await tx.insert(contestParticipants).values(parsed.value.participantIds.map((userId) => ({ contestId: row.id, userId })));
+    // Unit 6.3: the fields that changed.
+    const changes = auditDiff(
+      contestFields({ name: was?.name ?? "", metric: row.metric, startsOn: row.startsOn, endsOn: row.endsOn, participantIds: wasPeople.map((p) => p.id) }),
+      contestFields(parsed.value),
+    );
+    if (changes) {
+      await audit(tx, { actor: admin, action: "contest.edited", target: { type: "contest", id: row.id, label: parsed.value.name }, ...changes });
+    }
   });
   return loadContestsSettings(db, now);
 }
@@ -418,6 +455,15 @@ export async function cancelContest(input: unknown, options: { now?: Date } = {}
       .update(contests)
       .set({ cancelledAt: new Date(), cancelledById: admin.id, updatedById: admin.id, updatedAt: new Date(), result })
       .where(eq(contests.id, row.id));
+    const [named] = await tx.select({ name: contests.name }).from(contests).where(eq(contests.id, row.id)).limit(1);
+    await audit(tx, {
+      actor: admin,
+      action: "contest.cancelled",
+      target: { type: "contest", id: row.id, label: named?.name ?? "Contest" },
+      before: { cancelledAt: null },
+      after: { cancelledAt: new Date() },
+      details: { started: row.startsOn <= today },
+    });
   });
   return loadContestsSettings(db, now);
 }

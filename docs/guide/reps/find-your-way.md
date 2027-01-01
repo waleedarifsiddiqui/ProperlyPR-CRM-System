@@ -13,6 +13,8 @@ The menu on the left (on a phone, under **Menu**) takes you to every part of the
    - [Organizations](/organizations): every lead you can see, as a table or a board.
    - [Interested leads](/interested): your warm leads.
    - [Calls](/calls): every call JustCall reports, with recordings.
+   - [Sales Analytics](/sales-analytics): your own numbers next to the team average.
+   - [Leaderboard](/leaderboard): where you stand on each goal.
    - [Sales Dialer](/sales-dialer): the JustCall campaigns leads were added to.
    - [Sales inbox](/sales-inbox): email replies from leads, and the follow-up emails due today.
    - [Meetings](/meetings): meetings booked on the company calendar.
@@ -20,6 +22,7 @@ The menu on the left (on a phone, under **Menu**) takes you to every part of the
    - [Review](/review): records that need a person to look at them.
    - [Do Not Call](/do-not-call): leads that asked not to be contacted.
    - [Trash](/trash): organizations moved to Trash, which can be restored.
+   - [Forecast](/forecast): the deals you expect to close, month by month.
    - [Settings](/settings): your account and your phone number.
    - [Help](/help): this guide.
 2. At the top of every page: **Search or jump to**, whether live updates are on, the time in US Eastern (ET), and the bell.

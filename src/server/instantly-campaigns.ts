@@ -19,6 +19,7 @@ import { isUuid } from "@/lib/lead-query";
 import { statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { requireAdmin, requireUser, type CurrentUser } from "@/server/auth";
+import { audit } from "./audit";
 import {
   AddressUnsubscribedError,
   DoNotCallError,
@@ -227,6 +228,22 @@ export async function setCampaignReps(campaignId: string, userIds: string[], dep
   }
 
   await db.transaction(async (tx) => {
+    const had = await tx
+      .select({ userId: instantlyCampaignReps.userId })
+      .from(instantlyCampaignReps)
+      .where(eq(instantlyCampaignReps.campaignId, campaignId));
+    const was = had.map((r) => r.userId).sort();
+    const now = name ? [...wanted].sort() : [];
+    // Unit 6.3: the campaign's reps as they were and are (ids; the Users page names them).
+    if (was.join(",") !== now.join(",")) {
+      await audit(tx, {
+        actor: admin,
+        action: "settings.campaign_reps_changed",
+        target: { type: "instantly_campaign", id: campaignId, label: name ?? "Instantly campaign" },
+        before: { repIds: was },
+        after: { repIds: now },
+      });
+    }
     await tx
       .delete(instantlyCampaignReps)
       .where(

@@ -8,7 +8,7 @@ The timeline is the lead's whole story, newest first: every call, email, outcome
 
 ## Steps
 
-1. Open the lead and scroll to the note box under **Tasks**.
+1. Open the lead and scroll to the note box under **Files**. (The box under it, **Add a comment**, is for talking to teammates; see [Comment on a lead and mention a teammate](comments.md).)
 2. In the box **Add a note**, type what you learned, in your own words.
 3. Want a reminder too? Press **Also add a task** and pick its type and due time.
 4. Press **Add note** (or **Add note and task**).
@@ -19,6 +19,7 @@ The timeline is the lead's whole story, newest first: every call, email, outcome
 - The note shows at the top of the timeline with your name and the time in US Eastern.
 - The AI reads your notes and outcomes when it drafts emails for this lead.
 - Lines by **CRM (automatic)** are the follow-up at work, for example "No answer follow-up started". Lines by **JustCall**, **Instantly** or **Google Calendar** come from those services.
+- Lines that start with **Rule** are a workflow rule an admin set up, for example "Rule “Hot leads” added tag Hot" or "Rule “Hot leads” created task …". Rules never change the status, the rep or do not call.
 - A note never changes the lead's status or its follow-up. To do that, log an outcome.
 
 ## If something went wrong

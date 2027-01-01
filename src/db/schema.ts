@@ -3,6 +3,7 @@ import { SHARED_SENDER_EMAIL } from "../lib/shared-sender";
 import { LEAD_STATUSES, type LeadStatus } from "../lib/status-values";
 import type { GoalMetric, GoalScope } from "../lib/goal-values";
 import type { ContestResult } from "../lib/contest-values";
+import type { WorkflowAction, WorkflowActionDone, WorkflowConditions, WorkflowTriggerKind } from "../lib/workflow-rule-types";
 import {
   bigint,
   boolean,
@@ -312,6 +313,10 @@ export const historyKind = pgEnum("history_kind", [
   // The note is the file's display name ("proposal.pdf"); `lead_files` has the rest.
   "file_added",
   "file_removed",
+  // Unit 6.1 (migration `0057`; done rules platform.md 1-3): a workflow rule acted on the lead after a change
+  // (notified someone, created a task, added or removed a tag), by "Workflow rules" (`source` `crm`). The note
+  // names the rule and the action ("Rule “Hot leads” added tag Hot."). It never changes status, rep or do not call.
+  "workflow_rule",
 ]);
 /**
  * Why a record is on Review. Unit 2.3c (migration `0010`) adds
@@ -1965,6 +1970,8 @@ export const NOTIFICATION_KINDS = [
   "mention",
   // Unit 4.5b (reporting.md 16): a teammate moved a lead to Meeting booked or Won.
   "celebration",
+  // Unit 6.1 (docs/done/platform.md 1): a workflow rule's bell notification, "Rule <name>: <message>", opening the lead.
+  "workflow_rule",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -1983,6 +1990,9 @@ export interface NotificationDetails {
   followUpPaused?: boolean;
   /** Unit 4.5b, `celebration`: the status the lead was moved to ("meeting_booked" or a Won status, "won"). */
   celebrated?: string;
+  /** Unit 6.1, `workflow_rule`: the rule's name when it ran, and its message. */
+  ruleName?: string;
+  message?: string;
 }
 
 /**
@@ -2053,10 +2063,10 @@ export const notifications = pgTable(
       .on(table.userId, table.subjectUserId, table.forDay)
       .where(sql`${table.kind} = 'overdue_digest'`),
     // Unit 5.4 adds `email_reply`: an email from the lead arrived ("<name> replied"; `actorLabel` is the sender).
-    // Unit 3.2b adds `step_due` and `overdue_digest`; unit 4.5b `celebration`.
+    // Unit 3.2b adds `step_due` and `overdue_digest`; unit 3.5 `mention`; unit 4.5b `celebration`; unit 6.1 `workflow_rule`.
     check(
       "notifications_kind_known",
-      sql`${table.kind} IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply', 'step_due', 'overdue_digest', 'mention', 'celebration')`,
+      sql`${table.kind} IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply', 'step_due', 'overdue_digest', 'mention', 'celebration', 'workflow_rule')`,
     ),
     check(
       "notifications_digest_fields",
@@ -2639,6 +2649,65 @@ export const leadFiles = pgTable(
 
 export type LeadFile = typeof leadFiles.$inferSelect;
 
+/**
+ * Unit 6.3 (migration 0057; done rule `docs/done/platform.md` 7): the global
+ * audit log. One row per change made through the CRM, written by `audit()`
+ * (src/server/audit.ts) inside the same transaction as the change, so a
+ * change and its row commit or roll back together. Kept forever: nothing
+ * deletes rows (a trigger from 0057 refuses DELETE, TRUNCATE and any UPDATE
+ * other than `actor_id`, which a removed user's foreign key sets to null and
+ * an account merge moves to the kept account).
+ *
+ * - `at`: when (UTC; shown in US Eastern), the statement's clock time, so
+ *   the rows of one transaction keep their order. Rows are immutable, so
+ *   there is no `created_at`/`updated_at` pair: `at` is both.
+ * - `actorId` / `actorLabel`: who. `actorLabel` is copied at the time
+ *   ("Sehar Ali (sehar@properlypr.com)", or `system:justcall`,
+ *   `system:n8n (Prospect research)` for an integration), so the row still
+ *   reads after the person is renamed or removed.
+ * - `action`: what, a dotted name from `AUDIT_ACTIONS` (src/lib/audit.ts):
+ *   `lead.status_changed`, `settings.signature_changed`, `sign_in`, ...
+ * - `targetType` / `targetId` / `targetLabel`: which record. `targetId` is
+ *   text (a uuid, or a settings key such as `follow_up_times`) and has no
+ *   foreign key, so the row outlives the record.
+ * - `before` / `after`: only the fields that changed, each value at most
+ *   2,000 characters; never tokens, secrets, hashes, email bodies or file
+ *   bytes (`cleanAuditValue`).
+ * - `details`: anything else worth keeping (counts, the organization of a
+ *   lead, the reason given).
+ * - `source`: `app` (a person in the CRM), `api` (an integration's request),
+ *   `job` (a scheduled job), `webhook`, `sign_in`.
+ * - `requestId`: ties the rows of one bulk action to its `bulk` row.
+ */
+export const auditLog = pgTable(
+  "audit_log",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    // clock_timestamp(), not now(): rows written in one transaction keep the order they were written in.
+    at: timestamp("at", { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+    actorId: uuid("actor_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    actorLabel: text("actor_label").notNull(),
+    action: text("action").notNull(),
+    targetType: text("target_type").notNull(),
+    targetId: text("target_id"),
+    targetLabel: text("target_label").notNull().default(""),
+    before: jsonb("before").$type<Record<string, unknown>>(),
+    after: jsonb("after").$type<Record<string, unknown>>(),
+    details: jsonb("details").$type<Record<string, unknown>>(),
+    source: text("source").notNull().default("app"),
+    requestId: uuid("request_id"),
+  },
+  (table) => [
+    index("audit_log_at_idx").on(table.at.desc(), table.id.desc()),
+    index("audit_log_actor_idx").on(table.actorId, table.at.desc()),
+    index("audit_log_target_idx").on(table.targetType, table.targetId, table.at.desc()),
+    index("audit_log_action_idx").on(table.action, table.at.desc()),
+    index("audit_log_request_idx").on(table.requestId).where(sql`${table.requestId} IS NOT NULL`),
+  ],
+);
+
+export type AuditLogRow = typeof auditLog.$inferSelect;
+
 // --- Tags (unit 3.4b; done rule duplicates.md 6; docs/architecture.md, "Merge and tags (unit 3.4b)") ---
 
 /**
@@ -2685,6 +2754,85 @@ export const leadTags = pgTable(
   },
   (table) => [primaryKey({ columns: [table.leadId, table.tagId] }), index("lead_tags_tag_idx").on(table.tagId)],
 );
+
+// --- Workflow rules (unit 6.1; docs/architecture.md, "Workflow rules (unit 6.1)") ---
+
+/**
+ * An admin-made "when … then …" rule (done rules docs/done/platform.md 1-3).
+ * Shapes of the JSON columns are in src/lib/workflow-rules.ts, which checks
+ * them on every save; the engine (src/server/workflow-rules.ts) reads them
+ * again defensively.
+ *
+ * - `triggerKind`: `status_changed` (`triggerValue` a status, or null for any
+ *   status), `rep_assigned` (`triggerValue` a user id, or null for anyone),
+ *   `lead_reopened` (`triggerValue` null).
+ * - `conditions`: `{ workTab?, industry?, state?, tagId? }`, all optional, all
+ *   must match.
+ * - `actions`: one to `WORKFLOW_ACTION_MAX` of notify / task / add_tag /
+ *   remove_tag. Never a status, rep or do-not-call change, never email or text.
+ * - `enabled`: false is "paused": the engine skips it.
+ * - `position`: the order the engine runs rules in (and the Settings list).
+ */
+export const workflowRules = pgTable(
+  "workflow_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    triggerKind: text("trigger_kind").$type<WorkflowTriggerKind>().notNull(),
+    triggerValue: text("trigger_value"),
+    conditions: jsonb("conditions").$type<WorkflowConditions>().notNull().default({}),
+    actions: jsonb("actions").$type<WorkflowAction[]>().notNull(),
+    position: integer("position").notNull(),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    updatedById: uuid("updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    index("workflow_rules_position_idx").on(table.position),
+    check("workflow_rules_name_length", sql`char_length(btrim(${table.name})) between 1 and 80`),
+    check("workflow_rules_trigger_known", sql`${table.triggerKind} IN ('status_changed', 'rep_assigned', 'lead_reopened')`),
+    check("workflow_rules_reopened_no_value", sql`${table.triggerKind} <> 'lead_reopened' OR ${table.triggerValue} IS NULL`),
+    check(
+      "workflow_rules_actions_list",
+      sql`jsonb_typeof(${table.actions}) = 'array' AND jsonb_array_length(${table.actions}) BETWEEN 1 AND 10`,
+    ),
+  ],
+);
+
+/**
+ * One row per rule that ran for one change on one lead (unit 6.1, done rule
+ * platform.md 3): the unique index on (rule, history row) is the guard that
+ * the same change never fires the same rule twice, whatever retries or bulk
+ * paths do. `historyId` is the timeline row the triggering change wrote.
+ * `actionsDone`: what each action did or why it was skipped (the Settings
+ * card's "Runs"). `createdAt` is when it ran. Deleting the rule, the lead or
+ * the row deletes the run.
+ */
+export const workflowRuleRuns = pgTable(
+  "workflow_rule_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ruleId: uuid("rule_id")
+      .notNull()
+      .references((): AnyPgColumn => workflowRules.id, { onDelete: "cascade" }),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    historyId: uuid("history_id")
+      .notNull()
+      .references((): AnyPgColumn => leadStatusHistory.id, { onDelete: "cascade" }),
+    actionsDone: jsonb("actions_done").$type<WorkflowActionDone[]>().notNull().default([]),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("workflow_rule_runs_once").on(table.ruleId, table.historyId),
+    index("workflow_rule_runs_rule_idx").on(table.ruleId, table.createdAt),
+  ],
+);
+
+export type WorkflowRuleRow = typeof workflowRules.$inferSelect;
+export type WorkflowRuleRunRow = typeof workflowRuleRuns.$inferSelect;
 
 export type Tag = typeof tags.$inferSelect;
 export type LeadTag = typeof leadTags.$inferSelect;
@@ -2738,6 +2886,141 @@ export const dataExports = pgTable(
 );
 
 export type DataExport = typeof dataExports.$inferSelect;
+
+// --- Public read API and webhooks (unit 6.2; docs/api.md, docs/architecture.md "Public API and webhooks (unit 6.2)") ---
+
+/**
+ * Unit 6.2 (done rule platform.md 4): keys for the read-only `/api/v1/...`
+ * API, made and revoked by an admin on Settings → API keys, the same shape as
+ * `n8n_keys`. Only a SHA-256 hash of the key is stored; the whole key is shown
+ * once. `keyPrefix` (the first characters) tells keys apart. A revoked key is
+ * kept so its requests in `api_requests` still name it. `lastUsedAt` is
+ * written at most once a minute per key.
+ */
+export const apiKeys = pgTable(
+  "api_keys",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    /** SHA-256 of the whole key, hex. */
+    keyHash: text("key_hash").notNull().unique(),
+    /** The first characters of the key ("ppr_AbCdEfGh"), for display. */
+    keyPrefix: text("key_prefix").notNull(),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedById: uuid("revoked_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [index("api_keys_created_idx").on(table.createdAt)],
+);
+
+/**
+ * Unit 6.2 (done rule platform.md 5, "every call logged with the key"): one
+ * row per request to `/api/v1/...`. `keyId` is null for a request without a
+ * valid key. `path` is the path and query string as asked (at most 500
+ * characters). Kept 30 days (the `api.purge` job).
+ */
+export const apiRequests = pgTable(
+  "api_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    keyId: uuid("key_id").references((): AnyPgColumn => apiKeys.id, { onDelete: "cascade" }),
+    method: text("method").notNull(),
+    path: text("path").notNull(),
+    status: integer("status").notNull(),
+    /** How long the answer took, in milliseconds. */
+    ms: integer("ms").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("api_requests_key_idx").on(table.keyId, table.createdAt),
+    index("api_requests_created_idx").on(table.createdAt),
+  ],
+);
+
+/** Unit 6.2: the events a webhook can subscribe to (docs/api.md). */
+export const WEBHOOK_EVENTS = [
+  "lead.created",
+  "lead.status_changed",
+  "lead.rep_assigned",
+  "call.logged",
+  "email.reply_received",
+] as const;
+
+/**
+ * Unit 6.2 (done rule platform.md 6): a URL an admin registered on Settings →
+ * Webhooks, with the events it gets. `secretEncrypted` is the signing secret,
+ * AES-256-GCM under a key derived from AUTH_SECRET (src/server/token-crypto.ts),
+ * bound to the webhook's id; `secretPrefix` is its first characters, for
+ * display. A paused webhook (`active` false) gets no new events, and its
+ * pending deliveries wait.
+ */
+export const webhooks = pgTable(
+  "webhooks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    url: text("url").notNull(),
+    secretEncrypted: text("secret_encrypted").notNull(),
+    secretPrefix: text("secret_prefix").notNull(),
+    events: text("events").array().notNull(),
+    active: boolean("active").notNull().default(true),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [check("webhooks_url_http", sql`${table.url} ~* '^https?://'`)],
+);
+
+/**
+ * Unit 6.2: one event for one webhook. Written in the same transaction as the
+ * change it announces (src/server/webhooks.ts, `enqueueWebhookEventInTx`), or
+ * by Send test; posted by the `webhooks.deliver` job outside any transaction.
+ *
+ * - `eventId`: the payload's `id`, the same for every webhook that got the
+ *   event (receivers can drop repeats by it).
+ * - `status`: `pending` (to be tried at `nextAt`), `delivered` (a 2xx) or
+ *   `failed` (no 2xx within 24 hours of `createdAt`, or a test that failed).
+ * - `attempts`, `lastAttemptAt`, `responseStatus` (null when no answer:
+ *   timeout, refused connection), `responseBody` (the first 500 characters),
+ *   `lastError` (why, in words, when there was no 2xx).
+ * - `lockedUntil`: a sender holds it while posting, so two senders (the
+ *   timer and Retry now) never post it at once.
+ * Kept 30 days (the `api.purge` job).
+ */
+export const webhookDeliveries = pgTable(
+  "webhook_deliveries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    webhookId: uuid("webhook_id")
+      .notNull()
+      .references((): AnyPgColumn => webhooks.id, { onDelete: "cascade" }),
+    eventId: uuid("event_id").notNull(),
+    event: text("event").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    test: boolean("test").notNull().default(false),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAt: timestamp("next_at", { withTimezone: true }),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
+    responseStatus: integer("response_status"),
+    responseBody: text("response_body"),
+    lastError: text("last_error"),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index("webhook_deliveries_webhook_idx").on(table.webhookId, table.createdAt),
+    index("webhook_deliveries_due_idx").on(table.nextAt).where(sql`${table.status} = 'pending'`),
+    index("webhook_deliveries_created_idx").on(table.createdAt),
+    check("webhook_deliveries_status_known", sql`${table.status} IN ('pending', 'delivered', 'failed')`),
+  ],
+);
+
+export type ApiKey = typeof apiKeys.$inferSelect;
+export type ApiRequest = typeof apiRequests.$inferSelect;
+export type Webhook = typeof webhooks.$inferSelect;
+export type WebhookDelivery = typeof webhookDeliveries.$inferSelect;
 export type CompanyCalendar = typeof companyCalendar.$inferSelect;
 export type Meeting = typeof meetings.$inferSelect;
 export type ReceivedEmailRead = typeof receivedEmailReads.$inferSelect;

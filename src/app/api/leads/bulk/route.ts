@@ -1,9 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { connection, type NextRequest } from "next/server";
 import { unstable_rethrow } from "next/navigation";
 import { BATCH_REQUEST_MAX } from "@/lib/bulk-selection";
 import type { ActionResult } from "@/lib/lead-types";
 import { isLeadStatus } from "@/lib/statuses";
 import { apiUser, jsonError, sameOrigin } from "@/server/api-auth";
+import { audit, withAuditRequest } from "@/server/audit";
+import type { CurrentUser } from "@/server/auth";
+import { getDb } from "@/db/client";
 import { isExpectedError } from "@/server/errors";
 import { InstantlyApiError } from "@/server/instantly-api";
 import { addLeadsToInstantlyCampaign } from "@/server/instantly-campaigns";
@@ -88,6 +92,56 @@ async function run(action: string, body: Record<string, unknown>): Promise<unkno
   }
 }
 
+/** How many records a batch's result says were changed and refused, where it says so. */
+function counts(data: unknown): { done?: number; refused?: number } {
+  if (Array.isArray(data)) return { done: data.length };
+  if (!data || typeof data !== "object") return {};
+  const out: { done?: number; refused?: number } = {};
+  for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+    if (!Array.isArray(value)) continue;
+    if (key === "refused" || key === "skipped" || key === "failed") out.refused = (out.refused ?? 0) + value.length;
+    else if (key === "changed" || key === "moved" || key === "restored" || key === "exported" || key === "added") out.done = (out.done ?? 0) + value.length;
+  }
+  return out;
+}
+
+/**
+ * Unit 6.3: the one `bulk` row of a batch (the records' own rows were written with their changes).
+ * Written after the batch, on its own: the batch's changes are already committed either way.
+ */
+async function auditBatch(
+  user: CurrentUser,
+  requestId: string,
+  action: string,
+  body: Record<string, unknown>,
+  data: unknown,
+  error: string | null,
+): Promise<void> {
+  const ids = strings(body.leadIds) ?? strings(body.organizationIds) ?? [];
+  try {
+    await audit(await getDb(), {
+      actor: user,
+      action: "bulk",
+      target: { type: "bulk", label: `${action} (${ids.length})` },
+      details: {
+        operation: action,
+        count: ids.length,
+        recordType: strings(body.organizationIds) ? "organization" : "lead",
+        ...(typeof body.toStatus === "string" ? { toStatus: body.toStatus } : {}),
+        ...(body.repId !== undefined ? { repId: body.repId } : {}),
+        ...(typeof body.campaignId === "string" ? { campaignId: body.campaignId } : {}),
+        ...(typeof body.name === "string" ? { campaignName: body.name } : {}),
+        ...counts(data),
+        ...(error ? { error } : {}),
+      },
+      requestId,
+    });
+  } catch (auditError) {
+    // The batch itself is done; its records' rows are in. Say so in the server log rather than fail the response.
+    console.error(`Bulk ${action}: the bulk audit row wasn't written`, auditError instanceof Error ? auditError.message : auditError);
+  }
+}
+
 export async function POST(request: NextRequest) {
   await connection();
   if (!sameOrigin(request)) return jsonError("Bulk actions can only be run from the CRM itself.", 403);
@@ -105,11 +159,15 @@ export async function POST(request: NextRequest) {
     return jsonError("Send the batch as JSON.", 400);
   }
   const action = typeof body.action === "string" ? body.action : "";
+  // Unit 6.3 (done rule platform.md 7): each record's own audit row carries this batch's id, and so
+  // does the one `bulk` row written after it.
+  const requestId = randomUUID();
   let result: ActionResult<unknown>;
   try {
-    const data = await run(action, body);
+    const data = await withAuditRequest(requestId, () => run(action, body));
     if (data === undefined) return jsonError(`That batch couldn't be read (at most ${BATCH_REQUEST_MAX} at a time).`, 400);
     result = { ok: true, data };
+    await auditBatch(auth.user, requestId, action, body, data, null);
   } catch (error) {
     unstable_rethrow(error);
     // The same messages each Server Action shows: provider errors only where that action shows them.
@@ -123,6 +181,7 @@ export async function POST(request: NextRequest) {
       console.error(`Bulk ${action} failed`, error instanceof Error ? error.message : error);
       result = { ok: false, error: FAILED[action] ?? "That didn't work. Check your connection and try again." };
     }
+    await auditBatch(auth.user, requestId, action, body, null, result.error);
   }
   return Response.json(result, { headers: { "Cache-Control": "no-store" } });
 }

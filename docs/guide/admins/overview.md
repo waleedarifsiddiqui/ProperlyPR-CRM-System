@@ -1,7 +1,7 @@
 ---
 title: Read the team's Overview
 section: admins
-order: 127
+order: 126
 screens: /overview
 ---
 [Overview](/overview) shows the whole team at a glance: today's activity with a per-person breakdown, the pipeline by status, each person's follow-up health, the team goals and the top three on this week's leaderboard. Every number opens the list behind it.

@@ -16,6 +16,13 @@ export interface Section {
   group: SectionGroup;
   description: string;
   phase: 1 | 2 | 3 | 4 | null;
+  /**
+   * Unit 6.3: admins only. Left out of `SECTIONS` (the sidebar's list for
+   * everyone, and the command palette's); the sidebar shows `ADMIN_SECTIONS`
+   * to admins only (`AdminSectionLinks`), and the page itself answers
+   * not-found to anyone else.
+   */
+  adminOnly?: boolean;
 }
 
 const GROUP_OF: Record<string, SectionGroup> = {
@@ -35,6 +42,7 @@ const GROUP_OF: Record<string, SectionGroup> = {
   trash: "records",
   forecast: "planning",
   settings: "planning",
+  audit: "planning",
 };
 
 const list = [
@@ -135,18 +143,31 @@ const list = [
     description: "Users and roles: approve new sign-ins, add or remove users, and change permissions.",
     phase: 1,
   },
+  {
+    slug: "audit",
+    label: "Audit log",
+    description: "Every change made through the CRM: who, what, which record, before and after, and when. Admins only.",
+    phase: null,
+    adminOnly: true,
+  },
 ] as const satisfies ReadonlyArray<Omit<Section, "href" | "group">>;
 
 export type SectionSlug = (typeof list)[number]["slug"];
 
-export const SECTIONS: readonly Section[] = list.map((section) => ({
+const ALL_SECTIONS: readonly Section[] = list.map((section) => ({
   ...section,
   href: `/${section.slug}` as const,
   group: GROUP_OF[section.slug] ?? "planning",
 }));
 
+/** The sections everyone sees (the sidebar and the command palette). */
+export const SECTIONS: readonly Section[] = ALL_SECTIONS.filter((s) => !s.adminOnly);
+
+/** Unit 6.3: sections only admins see in the sidebar (the Audit log), after the rest. */
+export const ADMIN_SECTIONS: readonly Section[] = ALL_SECTIONS.filter((s) => s.adminOnly);
+
 export function getSection(slug: SectionSlug): Section {
-  const section = SECTIONS.find((s) => s.slug === slug);
+  const section = ALL_SECTIONS.find((s) => s.slug === slug);
   if (!section) throw new Error(`Unknown section: ${slug}`);
   return section;
 }
@@ -155,7 +176,8 @@ export function getSection(slug: SectionSlug): Section {
  * Sections built so far (phase 1, plus Calls from unit 2.3, the Sales inbox
  * with its Emails due tab from unit 5.1, Meetings from unit 5.6, the
  * Sales Dialer page from unit 2.18, Nurture from unit 3.7d, Forecast from
- * unit 4.4, the Leaderboard from unit 4.5a and the Overview from unit 4.2);
+ * unit 4.4, the Leaderboard from unit 4.5a, the Audit log from unit 6.3 and
+ * the Overview from unit 4.2);
  * the rest are placeholders.
  */
 export function isBuilt(section: Section): boolean {
@@ -170,6 +192,7 @@ export function isBuilt(section: Section): boolean {
     section.slug === "forecast" ||
     section.slug === "sales-analytics" ||
     section.slug === "leaderboard" ||
+    section.slug === "audit" ||
     section.slug === "overview"
   );
 }

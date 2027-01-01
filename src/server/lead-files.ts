@@ -19,13 +19,14 @@ import {
 } from "@/lib/files";
 import { isUuid } from "@/lib/lead-query";
 import { requireUser, type CurrentUser } from "./auth";
+import { audit, type AuditActor } from "./audit";
 import { ForbiddenError, InvalidInputError, NotConfiguredError, NotFoundError } from "./errors";
 import { FileSniffer, HEAD_BYTES, sniffHead } from "./file-sniff";
 import { getFileStorage, storageKeyFor, type FileStorage } from "./file-storage";
 import { mentionAccess } from "./comment-reads";
 import { canEditLead, canViewLead } from "./lead-access";
 import { displayName } from "./lead-summary";
-import { writeLeadChange } from "./leads";
+import { writeLeadChange, type Tx } from "./leads";
 
 /**
  * Files on a lead (unit 3.6; done rules `docs/done/files.md`;
@@ -360,6 +361,10 @@ export async function uploadLeadFile(input: UploadInput, { storage = getFileStor
             })
             .returning({ createdAt: leadFiles.createdAt });
           createdAt = row.createdAt;
+          // Unit 6.3: the file's metadata, never its bytes or storage key.
+          await auditFileInTx(tx, user, "file.uploaded", { id: fileId, leadId: lead.id, displayName: shownName }, {
+            after: { name: shownName, originalName, sizeBytes: size, contentType: mime },
+          });
         },
       },
     );
@@ -389,6 +394,36 @@ function logDeleteFailure(key: string) {
     // Never the file's name; the key is two ids.
     console.warn(`Files: couldn't delete ${key} after a refused upload`, error instanceof Error ? error.name : "error");
   };
+}
+
+// --- audit ----------------------------------------------------------------------------------
+
+/**
+ * Unit 6.3 (done rule platform.md 7): a file's audit row, in the transaction
+ * of its change. The record is "<file name> (<organization>)"; only
+ * metadata is kept (name, size, type), never the bytes or the storage key.
+ */
+async function auditFileInTx(
+  tx: Tx,
+  actor: AuditActor,
+  action: "file.uploaded" | "file.removed" | "file.purged",
+  file: { id: string; leadId: string; displayName: string },
+  change: { before?: Record<string, unknown> | null; after?: Record<string, unknown> | null },
+): Promise<void> {
+  const [lead] = await tx
+    .select({ organizationId: leads.organizationId, name: organizations.name })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .where(eq(leads.id, file.leadId))
+    .limit(1);
+  await audit(tx, {
+    actor,
+    action,
+    target: { type: "file", id: file.id, label: lead ? `${file.displayName} (${lead.name})` : file.displayName },
+    before: change.before ?? null,
+    after: change.after ?? null,
+    details: { leadId: file.leadId, ...(lead ? { organizationId: lead.organizationId } : {}) },
+  });
 }
 
 // --- removing -------------------------------------------------------------------------------
@@ -426,6 +461,7 @@ export async function removeLeadFile(fileId: string): Promise<{ leadId: string }
           .returning({ id: leadFiles.id });
         // Someone else removed it a moment ago: this removal writes nothing (the timeline row rolls back).
         if (!removed.length) throw new NotFoundError("That file was already removed.");
+        await auditFileInTx(tx, user, "file.removed", file, { before: { deletedAt: null }, after: { deletedAt: now } });
       },
     },
   );
@@ -553,10 +589,20 @@ async function purgeRows(
   for (const row of rows) {
     try {
       await storage.delete(row.storageKey);
-      await db
-        .update(leadFiles)
-        .set({ purgedAt: now, ...(row.deletedAt ? {} : { deletedAt: now }) })
-        .where(and(eq(leadFiles.id, row.id), isNull(leadFiles.purgedAt)));
+      await db.transaction(async (tx) => {
+        const done = await tx
+          .update(leadFiles)
+          .set({ purgedAt: now, ...(row.deletedAt ? {} : { deletedAt: now }) })
+          .where(and(eq(leadFiles.id, row.id), isNull(leadFiles.purgedAt)))
+          .returning({ id: leadFiles.id, leadId: leadFiles.leadId, displayName: leadFiles.displayName, sizeBytes: leadFiles.sizeBytes });
+        // Unit 6.3: the bytes are gone for good; the row (metadata) stays, and the log says when.
+        for (const file of done) {
+          await auditFileInTx(tx, { system: "jobs", label: null }, "file.purged", file, {
+            before: { purgedAt: null },
+            after: { purgedAt: now },
+          });
+        }
+      });
       purged++;
     } catch (error) {
       // One failure doesn't stop the rest; the row stays unpurged, so the next run tries it again.
