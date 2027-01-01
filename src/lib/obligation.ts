@@ -18,7 +18,11 @@ import { addDays, easternDate, easternInstant, formatEasternTime, formatShortDat
  * (mirroring the server's SQL, as `matchesQuery` already does for filters).
  */
 
-/** A lead's state (lead-states.md rule 2), exactly one per lead. In filter order. */
+/**
+ * A lead's state (lead-states.md rule 2), exactly one per lead. In filter
+ * order. Unit 4.1b adds Won (status Won: the deal is won, nothing is owed),
+ * next to Closed for now (open question 480).
+ */
 export const LEAD_STATES = [
   "never_called",
   "in_follow_up",
@@ -26,6 +30,7 @@ export const LEAD_STATES = [
   "email_due",
   "meeting",
   "interested",
+  "won",
   "nurture",
   "closed_for_now",
   "review",
@@ -41,6 +46,7 @@ export const LEAD_STATE_LABELS: Record<LeadState, string> = {
   email_due: "Email due",
   meeting: "Meeting",
   interested: "Interested",
+  won: "Won",
   nurture: "Nurture",
   closed_for_now: "Closed for now",
   review: "Review",

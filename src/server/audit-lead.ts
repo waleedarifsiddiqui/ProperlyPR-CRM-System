@@ -42,7 +42,17 @@ const LEAD_AUDIT_COLUMNS = [
   "justcallContactId",
   "justcallExportedAt",
   "deletedAt",
+  // Unit 4.1 (merged into 6.3): the deal.
+  "dealValueCents",
+  "expectedCloseDate",
 ] as const satisfies readonly (keyof LeadRow)[];
+
+/** Unit 4.1's Deal block: an edit that changes only these is `lead.deal_changed`. */
+const DEAL_COLUMNS: ReadonlySet<string> = new Set(["dealValueCents", "expectedCloseDate"]);
+
+function comparableValue(value: unknown): string {
+  return value instanceof Date ? value.toISOString() : JSON.stringify(value ?? null);
+}
 
 const ACTION_OF_KIND: Partial<Record<HistoryKind, AuditAction>> = {
   status_change: "lead.status_changed",
@@ -82,6 +92,11 @@ export function leadAuditAction(kind: HistoryKind, before: LeadRow, after: Recor
     return "lead.outcome_logged";
   }
   if ((kind === "note" || kind === "instantly_event") && after.doNotEmail === true && !before.doNotEmail) return "lead.do_not_email_marked";
+  if (kind === "edit") {
+    const was = before as unknown as Record<string, unknown>;
+    const changed = LEAD_AUDIT_COLUMNS.filter((k) => k in after && comparableValue(after[k]) !== comparableValue(was[k]));
+    if (changed.length && changed.every((k) => DEAL_COLUMNS.has(k))) return "lead.deal_changed";
+  }
   return ACTION_OF_KIND[kind] ?? "lead.changed";
 }
 

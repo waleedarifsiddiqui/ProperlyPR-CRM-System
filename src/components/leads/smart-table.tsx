@@ -30,7 +30,8 @@ import { formatPhone } from "@/lib/phone";
 import type { TrashChange } from "@/lib/record-sections";
 import { PIPELINE_ORDER, STATUS_META, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
-import { easternDate } from "@/lib/time";
+import { easternDate, formatLongDate } from "@/lib/time";
+import { formatUsd } from "@/lib/deal";
 import { isWarmLead, obligationOf } from "@/lib/obligation";
 import { ObligationDue, ObligationLine, StateTag } from "./obligation-parts";
 import { leadHalfText, TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
@@ -43,7 +44,7 @@ import { describeInstantlyAdd, type InstantlyAddResult } from "@/lib/instantly-c
 import { bulkRequest, type BatchData } from "./bulk-request";
 import { BulkProgress, BulkSummaryPanel } from "./bulk-result";
 import { CallButton } from "./click-to-call";
-import { FilterBar, useQueryNavigation } from "./filter-bar";
+import { FilterBar, NO_FILTERS, useQueryNavigation } from "./filter-bar";
 import { CampaignPicker, InstantlyAddPanel } from "./instantly-campaign";
 import { JustCallExportPanel, JustCallMark } from "./justcall-export";
 import { DialerAddPanel, DialerCampaignPicker } from "./sales-dialer";
@@ -118,6 +119,8 @@ const SORT_LABELS: Record<SortKey, string> = {
   due: "Due",
   agreed: "Agreed time",
   updated: "Last change",
+  deal: "Deal value",
+  close: "Expected close",
 };
 
 export function SmartTable({
@@ -261,6 +264,7 @@ export function SmartTable({
           statusOptions={statusOptions}
           batches={batches}
           tags={tags}
+          dealFilter={!workColumns}
         />
         <div className="mt-0 flex flex-wrap items-center gap-2 sm:mt-5">
           <SavedViews userId={userId} basePath={basePath} params={params} />
@@ -292,7 +296,7 @@ export function SmartTable({
 
       <div className={`mt-3 transition-opacity ${isPending ? "opacity-60" : ""}`} aria-busy={isPending}>
         {rows.length === 0 ? (
-          <EmptyState onClear={() => go({ ...query, q: "", statuses: [], states: [], reps: [], due: null, batch: null, page: 1 })} />
+          <EmptyState onClear={() => go({ ...query, ...NO_FILTERS, page: 1 })} />
         ) : (
           <>
             {/* Unit 3.17: phones have no header row, so the page's select-all sits above the cards. */}
@@ -344,6 +348,10 @@ export function SmartTable({
                       <th scope="col" className="border-b border-ruling px-2 py-2 font-normal max-xl:hidden">
                         Next step
                       </th>
+                      {/* Unit 4.1: the deal, on wide windows only (the table has no column choices). From 2xl, not xl:
+                          at 1280-1440 px the two extra columns pushed the table past the page's width. */}
+                      <SortHeader sortKey="deal" query={query} onSort={sortBy} className="max-2xl:hidden" />
+                      <SortHeader sortKey="close" query={query} onSort={sortBy} className="max-2xl:hidden" />
                     </>
                   )}
                   <th scope="col" className="border-b border-ruling px-2 py-2 font-normal max-xl:hidden">
@@ -584,6 +592,13 @@ function LeadRow({
           <td className={`${cell} max-w-56 max-xl:hidden`} data-cell="next-step">
             <ObligationLine lead={lead} className="line-clamp-2" />
           </td>
+          {/* Unit 4.1: the deal's value and expected close date (a calendar date, no time). */}
+          <td className={`${cell} whitespace-nowrap tabular-nums max-2xl:hidden`} data-cell="deal-value">
+            {typeof lead.dealValueCents === "number" ? formatUsd(lead.dealValueCents) : <NoneDash />}
+          </td>
+          <td className={`${cell} whitespace-nowrap tabular-nums max-2xl:hidden`} data-cell="expected-close">
+            {lead.expectedCloseDate ? formatLongDate(lead.expectedCloseDate) : <NoneDash />}
+          </td>
         </>
       )}
       {/* Unit 3.26 (sales-small-fixes.md 5): from xl, the Call icon beside the number already on the row
@@ -595,6 +610,16 @@ function LeadRow({
         </span>
       </td>
     </tr>
+  );
+}
+
+/** An empty deal cell: a dash on screen, "None" for screen readers. */
+function NoneDash() {
+  return (
+    <span className="text-copy">
+      <span aria-hidden="true">—</span>
+      <span className="sr-only">None</span>
+    </span>
   );
 }
 

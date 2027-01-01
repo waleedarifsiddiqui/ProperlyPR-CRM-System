@@ -7,9 +7,11 @@ import {
   gte,
   ilike,
   inArray,
+  isNotNull,
   isNull,
   like,
   lt,
+  lte,
   ne,
   notInArray,
   or,
@@ -54,7 +56,16 @@ import {
   type LeadWorkField,
 } from "@/lib/lead-work";
 import { REPEATABLE_OUTCOMES } from "@/lib/follow-up";
-import { CLOSED_STATUSES, EMAIL_REQUESTED_NEEDS_ADDRESS, INTERESTED_STATUSES, isChoosableStatus, isLeadStatus, PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
+import {
+  CLOSED_STATUSES,
+  EMAIL_REQUESTED_NEEDS_ADDRESS,
+  INTERESTED_STATUSES,
+  isChoosableStatus,
+  isLeadStatus,
+  PIPELINE_ORDER,
+  RESTING_STATUSES,
+  statusLabel,
+} from "@/lib/statuses";
 import { parseOrganizationEdit } from "@/lib/organization-record";
 import type { NextStepView } from "@/lib/next-step";
 import type { LeadStatus } from "@/lib/status-values";
@@ -89,6 +100,8 @@ import { loadLeadMeetings } from "./meeting-views";
 import { loadContactStop, notContactStopped } from "./contact-stop";
 import { loadLeadComments, loadMentionChoices, mentionAccess } from "./comment-reads";
 import { leadHasAnyTag } from "./tag-query";
+import { loadStatusProbabilities } from "./deal";
+import { dealValueInput, NOT_COUNTED_STATUSES, WON_STATUSES } from "@/lib/deal";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -122,6 +135,18 @@ export function visibleTo(user: Pick<CurrentUser, "id" | "role">): SQL {
   return and(...conditions)!;
 }
 
+/**
+ * Unit 4.4: the leads the Forecast counts as open, in SQL (the list's
+ * `?forecast=open` and src/server/forecast.ts). Mirrors `isOpenInForecast`
+ * (src/lib/forecast.ts), which reads `forecastValue`: not a status that
+ * counts 0 (`NOT_COUNTED_STATUSES`), not Won (`WON_STATUSES`), not carrying
+ * the do-not-call flag. Trash is left out by `visibleTo`.
+ */
+export function openInForecastWhere(): SQL {
+  const excluded = [...NOT_COUNTED_STATUSES, ...WON_STATUSES];
+  return and(excluded.length ? notInArray(leads.status, excluded) : undefined, eq(leads.doNotCall, false))!;
+}
+
 function escapeLike(text: string): string {
   return text.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
@@ -153,6 +178,16 @@ function filtersFor(query: LeadQuery, now: Date, { warm = false }: { warm?: bool
   // Unit 3.4b (done rule duplicates.md 6): any of the chosen tags.
   const tagIds = (query.tags ?? []).filter(isUuid);
   if (tagIds.length) conditions.push(leadHasAnyTag(tagIds));
+  // Unit 4.1: "Has deal value".
+  if (query.hasDeal) conditions.push(isNotNull(leads.dealValueCents));
+  // Unit 4.4: the Forecast's links (no deal value, open in the forecast, the expected close date).
+  else if (query.noDeal) conditions.push(isNull(leads.dealValueCents));
+  if (query.openInForecast) conditions.push(openInForecastWhere());
+  if (query.closeNone) conditions.push(isNull(leads.expectedCloseDate));
+  else {
+    if (query.closeFrom) conditions.push(gte(leads.expectedCloseDate, query.closeFrom));
+    if (query.closeTo) conditions.push(lte(leads.expectedCloseDate, query.closeTo));
+  }
   if (query.reps.length) {
     const ids = query.reps.filter(isUuid);
     conditions.push(
@@ -168,8 +203,9 @@ function filtersFor(query: LeadQuery, now: Date, { warm = false }: { warm?: bool
   // do-not-call phone match) is in none of them, whatever its status; search, status and state filters still
   // find it. (Run 2's obligation is already `contact_stop` with nothing due; the stop's own predicate stays.)
   // Closed for now is out of the due filters too, as Today leaves it out (follow-up.md 3), so the lists and
-  // Today agree (R02) even when a person's own task is still open on such a lead.
-  if (query.due && query.due !== "none") conditions.push(notContactStopped(), ne(leads.status, "closed_for_now"));
+  // Today agree (R02) even when a person's own task is still open on such a lead. Unit 4.1b: Won too
+  // (`RESTING_STATUSES`; its obligation already has nothing due).
+  if (query.due && query.due !== "none") conditions.push(notContactStopped(), notInArray(leads.status, [...RESTING_STATUSES]));
   return conditions.length ? and(...conditions) : undefined;
 }
 
@@ -188,6 +224,9 @@ function orderFor(query: LeadQuery, now: Date): SQL[] {
     due: sql`${obligationDueAt} ${dir} nulls last`,
     agreed: sql`${leads.agreedTime} ${dir} nulls last`,
     updated: sql`${leads.updatedAt} ${dir}`,
+    // Unit 4.1: the deal value and the expected close date, leads without one last.
+    deal: sql`${leads.dealValueCents} ${dir} nulls last`,
+    close: sql`${leads.expectedCloseDate} ${dir} nulls last`,
   };
   return [primary[query.sort], asc(organizations.name), asc(leads.id)];
 }
@@ -488,6 +527,8 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     comments: await loadLeadComments(db, user, leadId),
     mentionChoices: await loadMentionChoices(db),
     mentionAccess: viaMention ? { authorName: viaMention.authorName } : null,
+    // Unit 4.1: the Deal block's probability and weighted value come from the status's % (read now).
+    statusProbabilities: await loadStatusProbabilities(db),
   };
 }
 
@@ -2054,6 +2095,9 @@ const EMAIL_ALLOWED_CSV = { yes: "Yes", no: "No", unknown: "Unknown" } as const;
 /** Run 2 (lead-states.md 2): the columns after the 24 import columns; the import ignores them. */
 const LEAD_STATE_CSV_COLUMNS = ["State", "Current next step", "Current due (ET)", "Current owner"] as const;
 
+/** Unit 4.1: the deal's value (plain dollars, "12500.50") and expected close date (YYYY-MM-DD), last; the import ignores them. */
+const DEAL_CSV_COLUMNS = ["Deal value (USD)", "Expected close date"] as const;
+
 /**
  * The current filter as a CSV in the 24-column organizations format
  * (docs/samples/organizations.csv), all matching rows, not just one page,
@@ -2136,6 +2180,8 @@ export async function exportLeadsCsv(
           nextStep: leads.nextStep,
           dueDate: leads.dueDate,
           agreedTime: leads.agreedTime,
+          dealValueCents: leads.dealValueCents,
+          expectedCloseDate: leads.expectedCloseDate,
         })
         .from(leads)
         .innerJoin(organizations, eq(leads.organizationId, organizations.id))
@@ -2183,6 +2229,9 @@ export async function exportLeadsCsv(
       obligationTitle(obligation),
       obligation.dueAt ? formatEasternCsv(new Date(obligation.dueAt)) : "",
       obligation.ownerName ?? "",
+      // Unit 4.1: the deal.
+      dealValueInput(r.dealValueCents),
+      r.expectedCloseDate ?? "",
     ];
   });
   // Unit 6.3 (done rule platform.md 7, "exports"): who downloaded what. The filter, not the rows.
@@ -2198,7 +2247,7 @@ export async function exportLeadsCsv(
     },
   });
   return {
-    csv: toCsv([...ORGANIZATION_CSV_COLUMNS, ...LEAD_STATE_CSV_COLUMNS], body),
+    csv: toCsv([...ORGANIZATION_CSV_COLUMNS, ...LEAD_STATE_CSV_COLUMNS, ...DEAL_CSV_COLUMNS], body),
     rowCount: rows.length,
     matchingRows,
     truncated: matchingRows > EXPORT_LIMIT,

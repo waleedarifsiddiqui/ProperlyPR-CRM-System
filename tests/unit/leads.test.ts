@@ -236,7 +236,7 @@ describe("changeLeadStatus", () => {
   it("refuses an unknown status, a bad id and a missing lead", async () => {
     const lead = await leadOf(eman.id);
     // @ts-expect-error: not a status
-    await expect(changeLeadStatus(lead.id, "won")).rejects.toBeInstanceOf(InvalidInputError);
+    await expect(changeLeadStatus(lead.id, "lost")).rejects.toBeInstanceOf(InvalidInputError);
     await expect(changeLeadStatus("not-a-uuid", "interested")).rejects.toBeInstanceOf(NotFoundError);
     await expect(
       changeLeadStatus("00000000-0000-4000-8000-000000000000", "interested"),

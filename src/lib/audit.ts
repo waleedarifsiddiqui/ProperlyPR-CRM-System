@@ -102,6 +102,7 @@ export const AUDIT_ACTIONS = {
   "lead.meeting_changed": { group: "leads", label: "Changed a meeting" },
   "lead.follow_up": { group: "leads", label: "Follow-up track changed" },
   "lead.changed": { group: "leads", label: "Changed the lead" },
+  "lead.deal_changed": { group: "leads", label: "Changed the deal" },
   "lead.tag_added": { group: "leads", label: "Added a tag" },
   "lead.tag_removed": { group: "leads", label: "Removed a tag" },
   "dock.call_started": { group: "leads", label: "Called a number no lead has (dock)" },
@@ -176,6 +177,7 @@ export const AUDIT_ACTIONS = {
   "settings.board_pins_changed": { group: "settings", label: "Changed their board columns" },
   "settings.removal_retried": { group: "settings", label: "Retried a removal from outreach" },
   "settings.job_run": { group: "settings", label: "Ran a scheduled job" },
+  "settings.probabilities_changed": { group: "settings", label: "Changed the probability by status" },
   "settings.tag_created": { group: "settings", label: "Created a tag" },
   "settings.tag_changed": { group: "settings", label: "Changed a tag" },
   "settings.tag_deleted": { group: "settings", label: "Deleted a tag" },
@@ -186,6 +188,7 @@ export const AUDIT_ACTIONS = {
   "import.dialer_campaign": { group: "data", label: "Imported Sales Dialer campaign contacts" },
   "export.leads_csv": { group: "data", label: "Downloaded organizations (CSV)" },
   "export.calls_csv": { group: "data", label: "Downloaded calls (CSV)" },
+  "export.forecast_csv": { group: "data", label: "Downloaded the forecast (CSV)" },
   "export.audit_csv": { group: "data", label: "Downloaded the audit log (CSV)" },
   "dialer_campaign.created": { group: "data", label: "Created a Sales Dialer campaign" },
   bulk: { group: "data", label: "Bulk action" },
@@ -261,6 +264,7 @@ export function easternAuditValues(value: unknown): unknown {
 
 function valueText(field: string, value: unknown): string {
   if (value === null || value === undefined || value === "") return "none";
+  if (field === "dealValueCents" && typeof value === "number") return formatAuditValue(field, value);
   if (isAuditInstant(value)) return formatEasternMoment(value);
   if ((field === "status" || field === "toStatus" || field === "fromStatus") && isLeadStatus(value)) return statusLabel(value);
   if (typeof value === "boolean") return value ? "yes" : "no";
@@ -308,6 +312,9 @@ export function describeAuditRow(row: Pick<AuditRowView, "action" | "before" | "
 
 /** "workingEmail" → "working email". */
 export function fieldLabel(field: string): string {
+  // Unit 4.1: the deal value is stored in cents but shown in dollars; a probability row's fields are statuses.
+  if (field === "dealValueCents") return "deal value";
+  if (isLeadStatus(field)) return statusLabel(field);
   return field
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/_/g, " ")
@@ -317,6 +324,10 @@ export function fieldLabel(field: string): string {
 /** A value as the expanded before/after shows it. */
 export function formatAuditValue(field: string, value: unknown): string {
   if (value === null || value === undefined) return "(empty)";
+  // Unit 4.1's deal value is stored in cents.
+  if (field === "dealValueCents" && typeof value === "number") {
+    return "$" + (value / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
   // Done rule eastern-times.md 1: a stored instant is shown in US Eastern ("Jan 5, 2027, 10:00 AM ET").
   if (isAuditInstant(value)) return formatEasternMoment(value);
   if (typeof value === "string" && (field === "status" || field === "fromStatus" || field === "toStatus") && isLeadStatus(value)) {
