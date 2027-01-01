@@ -1,7 +1,7 @@
 import { formatTimeOfDay, parseTimeOfDay, timeInputValue } from "./follow-up";
 import { STATE_NAMES } from "./lead-zone";
 import { isUuid } from "./lead-query";
-import { isChoosableStatus, isLeadStatus, statusLabel } from "./statuses";
+import { isChoosableStatus, isLeadStatus, RESTING_STATUSES, statusLabel } from "./statuses";
 import type { LeadStatus } from "./status-values";
 import type { TagChip } from "./tags";
 import type {
@@ -63,6 +63,17 @@ export const REOPEN_FROM_STATUSES: ReadonlySet<LeadStatus> = new Set<LeadStatus>
 /** A status change that reopens the lead: out of Closed for now or Nurture, into anything but those and Do not call. */
 export function isReopen(from: LeadStatus, to: LeadStatus): boolean {
   return REOPEN_FROM_STATUSES.has(from) && !REOPEN_FROM_STATUSES.has(to) && to !== "do_not_call";
+}
+
+/**
+ * Statuses whose leads' tasks Today and the bell leave out (staging's
+ * `RESTING_STATUSES`, units 3.7a-1 and 4.1b: Closed for now and Won). A
+ * rule's task on such a lead is saved and shows on the lead's record, but
+ * not on Today or in the bell; the editor warns when a rule's trigger is
+ * one of them and it has a task action.
+ */
+export function triggerLandsOnResting(trigger: WorkflowTrigger): boolean {
+  return trigger.kind === "status_changed" && trigger.value !== null && (RESTING_STATUSES as readonly string[]).includes(trigger.value);
 }
 
 export interface WorkflowTrigger {
@@ -348,7 +359,7 @@ export function describeConditions(conditions: WorkflowConditions, names: Workfl
 
 /** "business day" / "2 business days". */
 function businessDaysText(n: number): string {
-  if (n === 0) return "today";
+  if (n === 0) return "today (the next business day on a weekend)";
   return n === 1 ? "in 1 business day" : `in ${n} business days`;
 }
 

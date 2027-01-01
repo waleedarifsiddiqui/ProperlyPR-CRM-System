@@ -92,10 +92,10 @@ Built after phase 5 and the rest of phase 3 (user, 2026-12-31: "build 5 before 4
 
 | # | Unit | Status |
 | --- | --- | --- |
-| 4.1 | Deal value, expected close date and probability on the lead, so reporting and forecast have numbers to work with | todo; rules `docs/done/reporting.md` (user, 2026-12-31) |
+| 4.1 | Deal value, expected close date and probability on the lead, so reporting and forecast have numbers to work with | done; merged b93343d (PR #21, cloud; PASS WITH NOTES) with 4.1b Won status merged 1adf198 (PR #23; PASS WITH NOTES); batch-3 merge review FAIL (merge ignored deal fields) -> fixed -> PASS WITH NOTES; OQs 410-415, 480-485, 580-593, 606 |
 | 4.2 | Overview | todo; rules `docs/done/reporting.md` (user, 2026-12-31) |
 | 4.3 | Sales Analytics: pipeline conversion, activity per rep (calls, outcomes, talk time from phase 2); covers JustCall's team analytics so reps and admins need not open JustCall (user 2026-12-31); plus lead source and attribution (added 2026-12-31, same gap check): every lead records where it came from (CSV batch, N8N, campaign import, hand-add, referral, API) from the moment this lands, existing leads backfilled from their import batch where known, and conversion is reported by source | todo; rules `docs/done/reporting.md` (user, 2026-12-31; the source rule to be added when briefed) |
-| 4.4 | Forecast (uses 4.1) | todo; rules `docs/done/reporting.md` (user, 2026-12-31) |
+| 4.4 | Forecast (uses 4.1) | done; merged cb41f1c (PR #26, cloud; PASS WITH NOTES x2); batch-3 merge review PASS WITH NOTES; OQs 470-477, 600-605 |
 | 4.5 | Goals / quotas per rep and team, leaderboard | todo; rules `docs/done/reporting.md` (user, 2026-12-31) |
 | 4.6 | AI call scoring and coaching (added 2026-12-31 from the gap check; user: "add 1 and 2 3 4"): from each JustCall transcript the CRM (Claude API, as 3.7b) writes a short summary, the objections heard, whether the script's qualifying questions were asked, and the talk/listen ratio; shown on the call to the rep and the admin, and per rep on Sales Analytics; never changes the lead. Rules to be written when briefed | todo (after 4.5) |
 

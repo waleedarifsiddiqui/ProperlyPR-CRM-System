@@ -13,7 +13,7 @@ import {
 import { useToast } from "@/components/workspace/toasts";
 import type { ActionResult } from "@/lib/lead-types";
 import { isChoosableStatus, statusLabel } from "@/lib/statuses";
-import { LEAD_STATUSES } from "@/lib/status-values";
+import { LEAD_STATUSES, type LeadStatus } from "@/lib/status-values";
 import { formatEastern } from "@/lib/tasks";
 import {
   describeAction,
@@ -22,6 +22,7 @@ import {
   describeWorkflowRule,
   namesFrom,
   parseWorkflowRuleInput,
+  triggerLandsOnResting,
   WORKFLOW_ACTION_MAX,
   WORKFLOW_DUE_DAYS_MAX,
   WORKFLOW_MESSAGE_MAX,
@@ -789,6 +790,12 @@ function RuleEditor({
                   <p className="text-sm text-copy sm:col-span-2">
                     Business days are Monday to Friday, US Eastern. With no time, it is due at the first follow-up time on Settings.
                   </p>
+                  {triggerLandsOnResting({ kind: draft.triggerKind, value: draft.triggerValue || null }) ? (
+                    <p role="note" className="text-sm font-semibold text-stop sm:col-span-2" data-workflow-resting-warning>
+                      Leads in {statusLabel(draft.triggerValue as LeadStatus)} are left off Today and the bell, so this task will only show on
+                      the lead&apos;s record.
+                    </p>
+                  ) : null}
                 </div>
               ) : (
                 <div className="mt-2 min-w-0 sm:max-w-xs">

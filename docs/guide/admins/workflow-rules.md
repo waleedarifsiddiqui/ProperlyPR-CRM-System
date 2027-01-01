@@ -29,7 +29,9 @@ A workflow rule is a "when … then …" instruction the CRM follows by itself. 
 - A rule runs once for each change that matches it, the moment the change is saved, whoever made it: a rep, a bulk change, the lead rotation, JustCall or an import.
 - Each action shows on the lead's timeline with the rule's name, like "Rule “Hot leads” added tag Hot".
 - A notification appears in the person's bell as "Rule Hot leads: Call within the hour" and opens the lead.
-- A task is a normal task. It shows on the lead, on its owner's Today and in the bell. Business days are Monday to Friday, US Eastern. With no time, the task is due at the first follow-up time set on Settings; if that time has passed, it is due now.
+- A task is a normal task. It shows on the lead, on its owner's Today and in the bell. Business days are Monday to Friday, US Eastern; due in 0 days is today, or the next business day on a weekend. With no time, the task is due at the first follow-up time set on Settings; if that time has passed, it is due now.
+- Leads in Closed for now or Won are left off Today and the bell, so a task a rule makes on such a lead (for example on "status changes to Won") shows only on the lead's record. The editor says so when you pick one of those statuses.
+- The status toast's **Undo** is a status change of its own: it can run rules for the status it puts back, and it doesn't take back the tags, tasks or notifications the first change's rules made.
 - Logging the same status again does not run a rule a second time, and a rule's own actions never start another rule.
 - Rules never change a status, a rep or do not call, and never send an email or a text.
 

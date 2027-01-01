@@ -1,10 +1,11 @@
-import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { leadEmails, leads, organizations, receivedEmailReads, receivedEmails, users } from "@/db/schema";
 import { trackStep, type TrackKind, type TrackVariant } from "@/lib/follow-up";
 import { salesDayBounds } from "@/lib/obligation";
 import type { LeadStatus } from "@/lib/status-values";
+import { RESTING_STATUSES } from "@/lib/statuses";
 import { easternDate } from "@/lib/time";
 import {
   obligationDueAt,
@@ -452,7 +453,8 @@ export async function loadEmailsDue(
         inArray(T.type, ["send_info", "follow_up"]),
         // Before the next US Eastern midnight (unit 3.15): today's and late ones.
         sql`${dueAtSql} < ${salesDayBounds(easternDate(now)).end.toISOString()}::timestamptz`,
-        ne(leads.status, "closed_for_now"),
+        // Closed for now and (unit 4.1b) Won: off the work queues (`RESTING_STATUSES`).
+        notInArray(leads.status, [...RESTING_STATUSES]),
         isNull(leads.deletedAt),
         isNull(organizations.deletedAt),
         // R06 (unit 3.30) kept stopped contacts out of this queue; R05-C lists their open email steps as blocked

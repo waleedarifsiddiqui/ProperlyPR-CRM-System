@@ -14,7 +14,7 @@ import {
   workflowRules,
   type WorkflowRuleRow,
 } from "@/db/schema";
-import { addBusinessDays } from "@/lib/default-steps";
+import { addBusinessDays, isBusinessDay } from "@/lib/default-steps";
 import { DEFAULT_FOLLOW_UP_TIMES, parseTimeOfDay, type FollowUpTimes } from "@/lib/follow-up";
 import { parseAddressState } from "@/lib/lead-zone";
 import { isUuid } from "@/lib/lead-query";
@@ -283,7 +283,10 @@ export async function runWorkflowRulesInTx(tx: Tx, change: WorkflowChange): Prom
         }
         times ??= await followUpTimesIn(tx);
         const minutes = (action.time ? parseTimeOfDay(action.time) : null) ?? times.firstSlotMinutes;
-        const day = addBusinessDays(easternDate(now), Math.max(0, Math.floor(Number(action.dueInDays) || 0)));
+        // N business days on (Monday to Friday, US Eastern); 0 is today, or the next business day on a weekend.
+        const today = easternDate(now);
+        const days = Math.max(0, Math.floor(Number(action.dueInDays) || 0));
+        const day = days === 0 && !isBusinessDay(today) ? addBusinessDays(today, 1) : addBusinessDays(today, days);
         const at = easternInstant(day, Math.floor(minutes / 60), minutes % 60);
         const dueAt = at.getTime() < now.getTime() ? now : at;
         const name = displayName(who.person) ?? who.person.email;

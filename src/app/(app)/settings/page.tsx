@@ -10,6 +10,7 @@ import { LeadRotationCard } from "@/components/settings/lead-rotation";
 import { SharedMailboxCard } from "@/components/settings/gmail-connection";
 import { NotificationDigestCard } from "@/components/settings/notification-digest";
 import { PendingCount } from "@/components/settings/pending-count";
+import { ProbabilityCard } from "@/components/settings/probability-card";
 import { ScheduledJobsCard } from "@/components/settings/scheduled-jobs";
 import { YourDetailsCard } from "@/components/settings/your-details";
 import { TagsCard } from "@/components/tags/tags-card";
@@ -20,6 +21,7 @@ import { ROLE_LABEL } from "@/lib/user-types";
 import { requireUser } from "@/server/auth";
 import { getCompanyCalendar } from "@/server/calendar-connect";
 import { getCompanyPhone, getEmailSignature } from "@/server/company-settings";
+import { getProbabilityCard } from "@/server/deal";
 import { getMyDetails, listFollowUpTemplates } from "@/server/email-templates";
 import { getFollowUpTimes } from "@/server/follow-up";
 import { describeFileStorage } from "@/server/file-storage";
@@ -66,6 +68,7 @@ async function SettingsIndex() {
     signature,
     rotation,
     tagList,
+    probabilities,
     workflowRules,
     workflowOptions,
   ] = await Promise.all([
@@ -82,6 +85,7 @@ async function SettingsIndex() {
     admin ? getLeadRotation() : Promise.resolve(null),
     // Unit 3.4b: the Tags card (admins).
     admin ? listTagsForAdmin() : Promise.resolve(null),
+    admin ? getProbabilityCard() : Promise.resolve(null),
     // Unit 6.1: the Workflow rules card and what its editor offers (admins).
     admin ? listWorkflowRules() : Promise.resolve(null),
     admin ? getWorkflowOptions() : Promise.resolve(null),
@@ -204,6 +208,9 @@ async function SettingsIndex() {
 
       {/* Unit 3.3: the lead rotation the assignment rules give new leads out by (admins). */}
       {rotation ? <LeadRotationCard initial={rotation} /> : null}
+
+      {/* Unit 4.1: each status's probability, for the deal's weighted value (admins). */}
+      {probabilities ? <ProbabilityCard initial={probabilities} /> : null}
 
       {/* Unit 3.7a-2: the person's own phone (everyone, own row); since unit 5.2 no email uses it. */}
       <YourDetailsCard initial={details} />
