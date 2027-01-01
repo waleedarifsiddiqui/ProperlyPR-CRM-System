@@ -37,7 +37,12 @@ function RepPace({ lines, streak, hasCallGoal }: { lines: MyGoalLine[]; streak: 
           <li key={line.metric} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2" data-pace-metric={line.metric}>
             <span className="min-w-0 text-[0.9375rem]">
               <span className="text-copy">{line.label}: </span>
-              {line.pace ? (
+              {/* A monthly goal's line is its progress ("2 of 5 deals this month"): shown once, as the count. */}
+              {line.pace.state === "progress" ? (
+                <span className="font-semibold" data-pace-state="progress">
+                  <Count text={line.pace.progress} href={line.href} strong />
+                </span>
+              ) : (
                 <span
                   className={`font-semibold ${line.pace.state === "behind" ? "text-carbon" : ""}`}
                   data-pace-state={line.pace.state}
@@ -45,14 +50,10 @@ function RepPace({ lines, streak, hasCallGoal }: { lines: MyGoalLine[]; streak: 
                 >
                   {line.pace.text}
                 </span>
-              ) : (
-                <span className="font-semibold text-copy" data-pace-state="unavailable">
-                  {line.unavailable}
-                </span>
               )}
               {line.metric === "calls_per_day" && streak ? <StreakChip streak={streak} /> : null}
             </span>
-            {line.pace ? <Count text={line.pace.progress} href={line.href} /> : null}
+            {line.pace.state === "progress" ? null : <Count text={line.pace.progress} href={line.href} />}
           </li>
         ))}
         {!hasCallGoal && streak && streak.days > 0 ? (
@@ -86,8 +87,8 @@ function StreakChip({ streak }: { streak: Streak }) {
   );
 }
 
-function Count({ text, href }: { text: string; href: string | null }) {
-  const className = "shrink-0 text-sm text-copy tabular-nums";
+function Count({ text, href, strong = false }: { text: string; href: string | null; strong?: boolean }) {
+  const className = strong ? "tabular-nums" : "shrink-0 text-sm text-copy tabular-nums";
   return href ? (
     <Link href={href} className={`${className} underline-offset-2 hover:underline`} data-pace-count>
       {text}
@@ -100,8 +101,6 @@ function Count({ text, href }: { text: string; href: string | null }) {
 }
 
 function TeamGoals({ lines }: { lines: TeamGoalLine[] }) {
-  const counted = lines.filter((l) => !l.unavailable);
-  const waiting = lines.filter((l) => l.unavailable);
   return (
     <section aria-labelledby="team-goals-title" className="mt-4 rounded-panel bg-sheet px-4 py-3 sm:px-5" data-pace="admin">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -118,21 +117,10 @@ function TeamGoals({ lines }: { lines: TeamGoalLine[] }) {
         </span>
       </div>
       <div className="mt-2 grid gap-4 md:grid-cols-2">
-        {counted.map((line) => (
+        {lines.map((line) => (
           <TeamLine key={line.metric} line={line} />
         ))}
       </div>
-      {waiting.length ? (
-        <p className="mt-3 text-sm text-copy" data-team-goal-unavailable>
-          {waiting.map((l, i) => (
-            <span key={l.metric}>
-              {i > 0 ? " · " : ""}
-              {l.label}: {l.target !== null ? `goal ${formatGoalNumber(l.metric, l.target)}, ` : ""}
-              {l.unavailable}
-            </span>
-          ))}
-        </p>
-      ) : null}
     </section>
   );
 }
@@ -185,7 +173,7 @@ function TeamLine({ line }: { line: TeamGoalLine }) {
       ) : (
         <ul aria-label={`${line.label} by rep`} className="mt-2 space-y-1">
           {line.reps.map((rep) => (
-            <li key={rep.id} className="grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)_4.5rem] items-center gap-2 text-sm" data-team-rep={rep.id}>
+            <li key={rep.id} className="grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)_minmax(4.5rem,auto)] items-center gap-2 text-sm" data-team-rep={rep.id}>
               <span className="truncate" title={rep.name}>
                 {rep.name}
               </span>

@@ -190,7 +190,6 @@ function GoalCell({
           <p className="text-base font-semibold tabular-nums">{targetText(metric, cell.target)}</p>
           <p className="text-xs text-copy" data-goal-since={cell.since ?? "never"}>
             {cell.since ? `since ${cell.since === today ? "today" : formatLongDate(cell.since)}` : "never set"}
-            {info.unavailable ? ` · ${info.unavailable}` : ""}
           </p>
           <div className="mt-1 flex flex-wrap gap-x-3">
             <button

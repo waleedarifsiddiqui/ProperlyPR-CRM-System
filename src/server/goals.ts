@@ -1,6 +1,7 @@
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { calls, goalSettings, goals, leadStatusHistory, users } from "@/db/schema";
+import { calls, goalSettings, goals, leads, leadStatusHistory, organizations, users } from "@/db/schema";
+import { WON_STATUSES } from "@/lib/deal";
 import { isUuid } from "@/lib/lead-query";
 import {
   computeStreak,
@@ -64,10 +65,17 @@ import { displayName } from "./lead-summary";
  *   logging Meeting booked again on a lead already in it (a reschedule) is
  *   not a new meeting. A JustCall "Appointment Booked" disposition has no
  *   author in the CRM, so it isn't credited to anyone.
- * - **Deals won** and **revenue** (per month): nothing is counted. The CRM
- *   has no Won status yet, and revenue needs deal values (unit 4.1, not on
- *   staging at this unit's base); both show why instead of a number
- *   (`GOAL_METRIC_INFO[...].unavailable`).
+ * - **Deals won** (per month): leads whose status the rep changed to Won
+ *   (unit 4.1b; `WON_STATUSES` in src/lib/deal.ts) from another status
+ *   (`lead_status_history`, kind `status_change`, `changedById` the rep),
+ *   during the period, credited like meetings booked. Each lead counts once
+ *   per rep, and only while it is still Won and not in Trash (a Won put back
+ *   with the toast's Undo, or moved on, no longer counts; the same rule as
+ *   the Forecast's "Won so far", src/server/forecast.ts).
+ * - **Revenue** (per month): the sum of those won leads' deal values
+ *   (`leads.deal_value_cents`, unit 4.1), in whole US dollars (the cents
+ *   summed, then rounded). A won lead with no deal value counts $0 toward
+ *   revenue (it still counts as a deal won).
  */
 
 type Reader = Database;
@@ -113,12 +121,11 @@ function instants(range: DateRange): { start: Date; end: Date } {
 
 /**
  * Each rep's count of one metric over an Eastern date range (see the file
- * comment for what counts). Reps with nothing have no entry. Deals won and
- * revenue count nothing (not available yet).
+ * comment for what counts). Reps with nothing have no entry.
  */
 async function metricCounts(db: Reader, metric: GoalMetric, range: DateRange, userIds: readonly string[]): Promise<Map<string, number>> {
   const result = new Map<string, number>();
-  if (userIds.length === 0 || GOAL_METRIC_INFO[metric].unavailable) return result;
+  if (userIds.length === 0) return result;
   const { start, end } = instants(range);
   if (metric === "calls_per_day") {
     const rows = await db
@@ -135,6 +142,40 @@ async function metricCounts(db: Reader, metric: GoalMetric, range: DateRange, us
       )
       .groupBy(calls.agentUserId);
     for (const row of rows) if (row.userId) result.set(row.userId, Number(row.n));
+    return result;
+  }
+  if (metric === "deals_won_per_month" || metric === "revenue_per_month") {
+    const won = [...WON_STATUSES];
+    // One row per (rep, lead): a lead won twice in the month by the same rep counts once.
+    const rows = await db
+      .selectDistinct({ userId: leadStatusHistory.changedById, leadId: leads.id, cents: leads.dealValueCents })
+      .from(leadStatusHistory)
+      .innerJoin(leads, eq(leadStatusHistory.leadId, leads.id))
+      .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+      .where(
+        and(
+          eq(leadStatusHistory.kind, "status_change"),
+          inArray(leadStatusHistory.toStatus, won),
+          sql`${leadStatusHistory.fromStatus} is distinct from ${leadStatusHistory.toStatus}`,
+          inArray(leadStatusHistory.changedById, [...userIds]),
+          gte(leadStatusHistory.createdAt, start),
+          lt(leadStatusHistory.createdAt, end),
+          // Still Won and not in Trash, as the Forecast's "Won so far".
+          inArray(leads.status, won),
+          isNull(leads.deletedAt),
+          isNull(organizations.deletedAt),
+        ),
+      );
+    const cents = new Map<string, number>();
+    for (const row of rows) {
+      if (!row.userId) continue;
+      result.set(row.userId, (result.get(row.userId) ?? 0) + 1);
+      cents.set(row.userId, (cents.get(row.userId) ?? 0) + Number(row.cents ?? 0));
+    }
+    if (metric === "revenue_per_month") {
+      // Whole US dollars; a won lead with no deal value adds nothing.
+      for (const [id, c] of cents) result.set(id, Math.round(c / 100));
+    }
     return result;
   }
   // meetings_per_week
@@ -215,7 +256,11 @@ function listHref(metric: GoalMetric, range: DateRange, userId: string | null, v
     // The Meetings page lists meetings booked on the company calendar; admins can narrow it to who booked them.
     return viewer.role === "admin" && userId ? `/meetings?organizer=${userId}` : "/meetings";
   }
-  return null;
+  // Deals won and revenue: the Organizations list filtered to Won (and to the rep's leads). It lists the
+  // leads Won now, whenever they were won, by the lead's rep; the month and who made the change aren't filters.
+  const params = new URLSearchParams({ status: [...WON_STATUSES].join(",") });
+  if (userId) params.set("rep", userId);
+  return `/organizations?${params.toString()}`;
 }
 
 
@@ -243,13 +288,12 @@ export async function loadTodayPace(db: Reader, user: CurrentUser, now: Date): P
       if (metric === "calls_per_day") callGoal = target;
       if (target === null) continue;
       const range = periodRange(info.period, today);
-      const done = info.unavailable ? 0 : ((await metricCounts(db, metric, range, [user.id])).get(user.id) ?? 0);
+      const done = (await metricCounts(db, metric, range, [user.id])).get(user.id) ?? 0;
       lines.push({
         metric,
         label: info.label,
-        unavailable: info.unavailable,
         target,
-        pace: info.unavailable ? null : paceFor(metric, target, done, today),
+        pace: paceFor(metric, target, done, today),
         href: listHref(metric, range, user.id, user),
       });
     }
@@ -273,16 +317,15 @@ export async function loadTodayPace(db: Reader, user: CurrentUser, now: Date): P
       name: r.name,
       count: counts.get(r.id) ?? 0,
       goal: repGoals[i],
-      href: info.unavailable ? null : listHref(metric, range, r.id, user),
+      href: listHref(metric, range, r.id, user),
     }));
     lines.push({
       metric,
       label: info.label,
-      unavailable: info.unavailable,
       when: RANGE_LABEL[info.period],
       target,
       total: rows.reduce((sum, r) => sum + r.count, 0),
-      href: info.unavailable ? null : listHref(metric, range, null, user),
+      href: listHref(metric, range, null, user),
       reps: rows.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
     });
   }
@@ -316,18 +359,16 @@ export async function getLeaderboard(input: { period?: unknown; metric?: unknown
   );
   const ranked = rankBoard(reps.map((r) => ({ id: r.id, name: r.name, count: counts.get(r.id) ?? 0 })));
   const total = ranked.reduce((sum, r) => sum + r.count, 0);
-  const unavailable = GOAL_METRIC_INFO[metric].unavailable;
   const base: LeaderboardBase = {
     period,
     metric,
     defaultMetric,
     range,
-    unavailable,
     size: ranked.length,
     average: ranked.length ? Math.round((total / ranked.length) * 10) / 10 : 0,
     total,
   };
-  const href = (id: string) => (unavailable ? null : listHref(metric, range, id, user));
+  const href = (id: string) => listHref(metric, range, id, user);
   if (user.role === "admin") {
     return { ...base, kind: "admin", entries: ranked.map((r) => ({ rank: r.rank, id: r.id, name: r.name, count: r.count, href: href(r.id) })) };
   }

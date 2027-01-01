@@ -30,11 +30,7 @@ export function LeaderboardView({ board }: { board: Board }) {
         {info.countLabel}, {LEADERBOARD_PERIOD_LABEL[board.period].toLowerCase()} ({span}, US Eastern).
         {board.metric === board.defaultMetric ? "" : ` The default is ${GOAL_METRIC_INFO[board.defaultMetric].countLabel.toLowerCase()}.`}
       </p>
-      {board.unavailable ? (
-        <p className="mt-4 rounded-panel bg-sheet px-4 py-3 text-[0.9375rem]" data-leaderboard-unavailable>
-          <span className="font-semibold">{info.countLabel}:</span> {board.unavailable}. Nothing is counted for it yet.
-        </p>
-      ) : board.kind === "admin" ? (
+      {board.kind === "admin" ? (
         <AdminBoard board={board} />
       ) : (
         <RepBoard board={board} />

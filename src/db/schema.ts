@@ -2337,7 +2337,7 @@ export const meetings = pgTable(
 );
 
 /**
- * Unit 4.5a (migration 0053; done rules docs/done/reporting.md 11–13): the
+ * Unit 4.5a (migration 0055; done rules docs/done/reporting.md 11–13): the
  * quotas an admin sets on Settings → "Goals and quotas", per rep and for the
  * team, with their history. A row is never edited or deleted by the app: a
  * change inserts a new row with the date it applies from
@@ -2379,7 +2379,7 @@ export const goals = pgTable(
 );
 
 /**
- * Unit 4.5a (migration 0053; reporting.md 13, "admins pick the default"): the
+ * Unit 4.5a (migration 0055; reporting.md 13, "admins pick the default"): the
  * leaderboard's default metric, one row (id 'default'), set on Settings →
  * "Goals and quotas". No row: calls per day. Kept apart from
  * `company_settings`, whose `updatedAt` is the company phone's "last saved".
