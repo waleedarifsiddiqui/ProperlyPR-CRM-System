@@ -3,11 +3,11 @@ import { getDb, type Database } from "@/db/client";
 import { dialerCampaignsCreated, leadDialerCampaigns, leads, organizations } from "@/db/schema";
 import type { LeadSummary } from "@/lib/lead-types";
 import { isUuid } from "@/lib/lead-query";
+import { isOneOfTheirEmails } from "@/lib/user-emails";
 import {
   canUseDialerCampaign,
   DIALER_CAMPAIGN_CACHE_MS,
   dialerCampaignAddLine,
-  emailMatchKey,
   isActiveDialerCampaign,
   NEW_DIALER_CAMPAIGN_NAME_MAX,
   SALES_DIALER_ADD_LIMIT,
@@ -333,7 +333,8 @@ export async function createDialerCampaignAndAdd(
   creation.created = true;
   creation.name = campaign.name;
   creation.agentNames = campaign.agents.map((a) => a.name ?? a.email);
-  creation.assignedToYou = campaign.agents.some((a) => emailMatchKey(a.email) === emailMatchKey(user.email) && emailMatchKey(user.email) !== "");
+  // Any of the person's sign-in emails (unit 3.31, user-emails.md rule 2).
+  creation.assignedToYou = campaign.agents.some((a) => isOneOfTheirEmails(user, a.email));
   // The picker's list is a minute old at most; the new campaign should be in it next time.
   resetDialerCampaignCache();
 
