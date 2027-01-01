@@ -19,6 +19,7 @@ import { DELETE_WORD, isDeleteConfirmed, previewNames } from "@/lib/delete-confi
 export function TypedDeleteConfirm({
   title,
   names,
+  total,
   detail,
   actionLabel,
   busyLabel,
@@ -31,6 +32,8 @@ export function TypedDeleteConfirm({
   title: string;
   /** Organization names, one per organization; the first few are shown, the rest counted. */
   names: string[];
+  /** Unit 3.17: how many organizations, when `names` holds only the first few (a selection across pages). */
+  total?: number;
   /** What happens, and how to undo it if it can be undone. */
   detail: string;
   actionLabel: string;
@@ -43,7 +46,7 @@ export function TypedDeleteConfirm({
   const id = useId();
   const [typed, setTyped] = useState("");
   const ready = isDeleteConfirmed(typed);
-  const which = previewNames(names);
+  const which = previewNames(names, 3, total ?? names.length);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

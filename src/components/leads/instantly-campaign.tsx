@@ -13,6 +13,7 @@ import type { ActionResult, LeadDetail } from "@/lib/lead-types";
 import { formatEasternMoment } from "@/lib/time";
 import { RemovalStatusLine, useRefreshOnRemoval } from "@/components/leads/outreach-removal";
 import { useLocalChanges } from "@/components/workspace/live";
+import { SkippedList } from "./bulk-result";
 import { closeDialogOf, Modal } from "@/components/workspace/modal";
 import { useToast } from "@/components/workspace/toasts";
 
@@ -290,16 +291,7 @@ export function InstantlyAddPanel({ result, onClose }: { result: InstantlyAddRes
         </button>
       </div>
       {result.stopped ? <p className="mt-2 text-sm font-semibold wrap-break-word text-stop">{result.stopped}</p> : null}
-      {skipped.length ? (
-        <ul className="mt-3 divide-y divide-ruling border-y border-ruling text-[0.9375rem]">
-          {skipped.map((item) => (
-            <li key={item.leadId} className="py-2" data-instantly-skipped={item.reason ?? undefined}>
-              <span className="font-semibold wrap-break-word">{item.organizationName ?? "A lead you can't see"}</span>
-              <span className="block text-sm wrap-break-word text-copy">{instantlySkipText(item)}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <SkippedList items={skipped} textOf={instantlySkipText} dataAttribute="data-instantly-skipped" />
       <p className="mt-2 text-sm text-copy">
         Do-not-call, paused and do-not-email leads, leads whose Email allowed is No and addresses that unsubscribed are never
         added to a campaign.

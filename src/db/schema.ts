@@ -120,6 +120,44 @@ export const users = pgTable(
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 
+/**
+ * Unit 3.31 (migration 0045; done rules docs/done/user-emails.md): a person's
+ * extra sign-in emails. `users.email` stays the primary address (shown in the
+ * UI); each row here is one more @properlypr.com Google account that signs in
+ * as the same user. An admin adds and removes them on Settings → Users.
+ *
+ * An address belongs to one person across the whole CRM: `email` is unique
+ * here, and two triggers from migration 0045 refuse an extra email that is
+ * some user's primary address and a user whose primary address is someone's
+ * extra email (Postgres error 23505, like a unique index). Look a person up
+ * by any of their addresses with `findUserByAnyEmail` (src/server/users.ts).
+ * Deleting the person deletes their extra emails.
+ */
+export const userEmails = pgTable(
+  "user_emails",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    /** Stored lowercase; must be an @properlypr.com address, like `users.email`. */
+    email: text("email").notNull().unique(),
+    /** The admin who added it (null for the seed, or once that admin is removed). */
+    addedById: uuid("added_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    index("user_emails_user_idx").on(table.userId),
+    // Done rule 1 in the database as well, the same CHECK as `users_email_properlypr`.
+    check(
+      "user_emails_email_properlypr",
+      sql`${table.email} = lower(${table.email}) AND ${table.email} LIKE ${sql.raw(`'%@${ALLOWED_EMAIL_DOMAIN}'`)}`,
+    ),
+  ],
+);
+
+export type UserEmail = typeof userEmails.$inferSelect;
+
 /** What an admin did to a user account (the Users page history). */
 export const userEventAction = pgEnum("user_event_action", [
   "added",
@@ -130,6 +168,10 @@ export const userEventAction = pgEnum("user_event_action", [
   "disabled",
   "enabled",
   "removed",
+  // Unit 3.31: extra sign-in emails, and merging one account into another.
+  "email_added",
+  "email_removed",
+  "merged",
 ]);
 
 /**
@@ -456,7 +498,7 @@ export const organizations = pgTable(
     // CSV import (unit 1.4): the batch filter and the duplicate checks.
     index("organizations_import_batch_idx").on(table.importBatchId),
     index("organizations_ein_idx").on(table.ein),
-    // Unit 3.4a (migration `0045`): duplicate detection looks a saved organization's keys up
+    // Unit 3.4a (migration `0046`): duplicate detection looks a saved organization's keys up
     // among the organizations outside Trash (src/server/duplicates.ts).
     index("organizations_name_key_idx").on(organizationNameKeySql(table.name)).where(sql`${table.deletedAt} IS NULL`),
     index("organizations_domain_key_idx").on(websiteDomainKeySql(table.domain)).where(sql`${table.deletedAt} IS NULL`),
@@ -616,7 +658,7 @@ export const reviewItems = pgTable(
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     resolvedById: uuid("resolved_by_id").references(() => users.id, { onDelete: "set null" }),
     /**
-     * Unit 3.4a (migration `0045`): a `possible_duplicate` item raised by duplicate
+     * Unit 3.4a (migration `0046`): a `possible_duplicate` item raised by duplicate
      * detection (src/server/duplicates.ts) is about one unordered pair of
      * organizations, stored as (smaller id, larger id). The item itself sits on the
      * organization whose save raised it (`organizationId`, `leadId`: its first lead),
@@ -643,7 +685,7 @@ export const reviewItems = pgTable(
 );
 
 /**
- * Unit 3.4a (done rule duplicates.md 3, migration `0045`): pairs of organizations
+ * Unit 3.4a (done rule duplicates.md 3, migration `0046`): pairs of organizations
  * a person resolved as "Not a duplicate", with the signals present then
  * (`DuplicateSignal`, src/lib/duplicates.ts). Duplicate detection raises the pair
  * again only for a signal not in `signals`; a second "Not a duplicate" adds its

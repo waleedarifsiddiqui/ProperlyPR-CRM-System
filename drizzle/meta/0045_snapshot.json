@@ -1,5 +1,5 @@
 {
-  "id": "6f65338f-8c04-48c0-b865-8c85115dfe01",
+  "id": "404e3476-12fe-42aa-955f-658260aaec8a",
   "prevId": "cb424ea2-d016-4899-879b-3135e648b4bf",
   "version": "7",
   "dialect": "postgresql",
@@ -1020,169 +1020,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.duplicate_dismissals": {
-      "name": "duplicate_dismissals",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "low_organization_id": {
-          "name": "low_organization_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "high_organization_id": {
-          "name": "high_organization_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "signals": {
-          "name": "signals",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "dismissed_by_id": {
-          "name": "dismissed_by_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "review_item_id": {
-          "name": "review_item_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "duplicate_dismissals_pair": {
-          "name": "duplicate_dismissals_pair",
-          "columns": [
-            {
-              "expression": "low_organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "high_organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "duplicate_dismissals_high_idx": {
-          "name": "duplicate_dismissals_high_idx",
-          "columns": [
-            {
-              "expression": "high_organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "duplicate_dismissals_low_organization_id_organizations_id_fk": {
-          "name": "duplicate_dismissals_low_organization_id_organizations_id_fk",
-          "tableFrom": "duplicate_dismissals",
-          "tableTo": "organizations",
-          "columnsFrom": [
-            "low_organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "duplicate_dismissals_high_organization_id_organizations_id_fk": {
-          "name": "duplicate_dismissals_high_organization_id_organizations_id_fk",
-          "tableFrom": "duplicate_dismissals",
-          "tableTo": "organizations",
-          "columnsFrom": [
-            "high_organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "duplicate_dismissals_dismissed_by_id_users_id_fk": {
-          "name": "duplicate_dismissals_dismissed_by_id_users_id_fk",
-          "tableFrom": "duplicate_dismissals",
-          "tableTo": "users",
-          "columnsFrom": [
-            "dismissed_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "duplicate_dismissals_review_item_id_review_items_id_fk": {
-          "name": "duplicate_dismissals_review_item_id_review_items_id_fk",
-          "tableFrom": "duplicate_dismissals",
-          "tableTo": "review_items",
-          "columnsFrom": [
-            "review_item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "duplicate_dismissals_pair_ordered": {
-          "name": "duplicate_dismissals_pair_ordered",
-          "value": "\"duplicate_dismissals\".\"low_organization_id\" < \"duplicate_dismissals\".\"high_organization_id\""
-        },
-        "duplicate_dismissals_signals_known": {
-          "name": "duplicate_dismissals_signals_known",
-          "value": "cardinality(\"duplicate_dismissals\".\"signals\") > 0 AND \"duplicate_dismissals\".\"signals\" <@ ARRAY['email', 'domain', 'name_state', 'name_city', 'ein']::text[]"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.email_templates": {
@@ -5084,54 +4921,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "organizations_name_key_idx": {
-          "name": "organizations_name_key_idx",
-          "columns": [
-            {
-              "expression": "nullif(regexp_replace(btrim(translate(regexp_replace(regexp_replace(\"name\", '[''’.]', '', 'g'), '[^A-Za-z0-9]+', ' ', 'g'), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')), '( (llc|inc|corp|corporation|co|company|ltd|limited))+$', ''), '')",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"organizations\".\"deleted_at\" IS NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "organizations_domain_key_idx": {
-          "name": "organizations_domain_key_idx",
-          "columns": [
-            {
-              "expression": "nullif(regexp_replace(regexp_replace(regexp_replace(regexp_replace(translate(btrim(\"domain\"), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), '^[a-z][a-z0-9+.-]*://', ''), '[/?#].*$', ''), ':[0-9]*$', ''), '^www[.]', ''), '')",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"organizations\".\"deleted_at\" IS NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "organizations_website_key_idx": {
-          "name": "organizations_website_key_idx",
-          "columns": [
-            {
-              "expression": "nullif(regexp_replace(regexp_replace(regexp_replace(regexp_replace(translate(btrim(\"website\"), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), '^[a-z][a-z0-9+.-]*://', ''), '[/?#].*$', ''), ':[0-9]*$', ''), '^www[.]', ''), '')",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"organizations\".\"deleted_at\" IS NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -6023,18 +5812,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "pair_low_id": {
-          "name": "pair_low_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pair_high_id": {
-          "name": "pair_high_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -6071,43 +5848,6 @@
           "columns": [
             {
               "expression": "lead_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "review_items_open_pair": {
-          "name": "review_items_open_pair",
-          "columns": [
-            {
-              "expression": "pair_low_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "pair_high_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"review_items\".\"resolved_at\" IS NULL AND \"review_items\".\"pair_low_id\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "review_items_pair_high_idx": {
-          "name": "review_items_pair_high_idx",
-          "columns": [
-            {
-              "expression": "pair_high_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -6158,43 +5898,12 @@
           ],
           "onDelete": "set null",
           "onUpdate": "no action"
-        },
-        "review_items_pair_low_id_organizations_id_fk": {
-          "name": "review_items_pair_low_id_organizations_id_fk",
-          "tableFrom": "review_items",
-          "tableTo": "organizations",
-          "columnsFrom": [
-            "pair_low_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "review_items_pair_high_id_organizations_id_fk": {
-          "name": "review_items_pair_high_id_organizations_id_fk",
-          "tableFrom": "review_items",
-          "tableTo": "organizations",
-          "columnsFrom": [
-            "pair_high_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "review_items_pair_ordered": {
-          "name": "review_items_pair_ordered",
-          "value": "(\"review_items\".\"pair_low_id\" IS NULL AND \"review_items\".\"pair_high_id\" IS NULL) OR (\"review_items\".\"reason\" = 'possible_duplicate' AND \"review_items\".\"pair_low_id\" < \"review_items\".\"pair_high_id\")"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.scheduled_jobs": {
@@ -6757,6 +6466,114 @@
       },
       "isRLSEnabled": false
     },
+    "public.user_emails": {
+      "name": "user_emails",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "added_by_id": {
+          "name": "added_by_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "user_emails_user_idx": {
+          "name": "user_emails_user_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "user_emails_user_id_users_id_fk": {
+          "name": "user_emails_user_id_users_id_fk",
+          "tableFrom": "user_emails",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "user_emails_added_by_id_users_id_fk": {
+          "name": "user_emails_added_by_id_users_id_fk",
+          "tableFrom": "user_emails",
+          "tableTo": "users",
+          "columnsFrom": [
+            "added_by_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "user_emails_email_unique": {
+          "name": "user_emails_email_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "email"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "user_emails_email_properlypr": {
+          "name": "user_emails_email_properlypr",
+          "value": "\"user_emails\".\"email\" = lower(\"user_emails\".\"email\") AND \"user_emails\".\"email\" LIKE '%@properlypr.com'"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.user_events": {
       "name": "user_events",
       "schema": "",
@@ -7143,7 +6960,10 @@
         "permission_changed",
         "disabled",
         "enabled",
-        "removed"
+        "removed",
+        "email_added",
+        "email_removed",
+        "merged"
       ]
     },
     "public.user_role": {

@@ -22,7 +22,7 @@ import { justCallDialTargets } from "@/lib/click-to-call";
 import { checkDraft, type ComposeInfo } from "@/lib/email";
 import { isUuid } from "@/lib/lead-query";
 import { formatPhone } from "@/lib/phone";
-import { isSharedSenderAccount, SHARED_SENDER_EMAIL, SHARED_SENDER_NAME } from "@/lib/shared-sender";
+import { isSharedSenderPerson, SHARED_SENDER_EMAIL, SHARED_SENDER_NAME } from "@/lib/shared-sender";
 import { appendSignature } from "@/lib/signature";
 import { requireUser, type CurrentUser } from "./auth";
 import { dialBases, startJustCallCall } from "./click-to-call";
@@ -286,7 +286,7 @@ export async function getDockComposeInfo(): Promise<ComposeInfo> {
     fromEmail: SHARED_SENDER_EMAIL,
     signature: await loadSignature(db),
     connected: await hasSharedMailbox(db),
-    canConnect: isSharedSenderAccount(user.email),
+    canConnect: isSharedSenderPerson(user),
     blocked: null,
   };
 }
