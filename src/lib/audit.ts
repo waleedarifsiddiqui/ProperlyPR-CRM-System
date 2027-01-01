@@ -106,13 +106,12 @@ export const AUDIT_ACTIONS = {
   "lead.email_event": { group: "leads", label: "Recorded an email event" },
   "lead.meeting_changed": { group: "leads", label: "Changed a meeting" },
   "lead.follow_up": { group: "leads", label: "Follow-up track changed" },
+  "lead.follow_up_paused": { group: "leads", label: "Follow-up paused (the lead replied)" },
+  "lead.follow_up_resumed": { group: "leads", label: "Follow-up resumed" },
   "lead.changed": { group: "leads", label: "Changed the lead" },
   "lead.deal_changed": { group: "leads", label: "Changed the deal" },
   "lead.tag_added": { group: "leads", label: "Added a tag" },
   "lead.tag_removed": { group: "leads", label: "Removed a tag" },
-  // Unit 5.5a (stop on reply), logged since the batch 6 merge.
-  "lead.follow_up_paused": { group: "leads", label: "Follow-up paused (the lead replied)" },
-  "lead.follow_up_resumed": { group: "leads", label: "Resumed the follow-up" },
   // Unit 6.1: a workflow rule's bell notification (its tasks and tags use the task and tag actions).
   "lead.workflow_notification": { group: "system", label: "Workflow rule sent a notification" },
   "dock.call_started": { group: "leads", label: "Called a number no lead has (dock)" },
@@ -221,15 +220,17 @@ export const AUDIT_ACTIONS = {
   "workflow_rule.moved": { group: "settings", label: "Moved a workflow rule in the order" },
   // Imports, downloads and bulk actions.
   "import.csv": { group: "data", label: "Imported a CSV file" },
+  "import.n8n": { group: "data", label: "N8N push added or filled organizations" },
   "import.dialer_campaign": { group: "data", label: "Imported Sales Dialer campaign contacts" },
   "export.leads_csv": { group: "data", label: "Downloaded organizations (CSV)" },
   "export.calls_csv": { group: "data", label: "Downloaded calls (CSV)" },
+  "export.full_requested": { group: "data", label: "Asked for a full export (zip)" },
+  "export.full_made": { group: "data", label: "Full export made (zip)" },
+  "export.full_downloaded": { group: "data", label: "Downloaded the full export (zip)" },
+  "export.full_purged": { group: "system", label: "Full export's zip deleted after 7 days" },
   "export.analytics_csv": { group: "data", label: "Downloaded Sales Analytics (CSV)" },
   "export.forecast_csv": { group: "data", label: "Downloaded the forecast (CSV)" },
   "export.audit_csv": { group: "data", label: "Downloaded the audit log (CSV)" },
-  // Unit 6.4 (logged since the batch 6 merge; `user_events` keeps its own row too).
-  "export.full_started": { group: "data", label: "Started a full export (zip)" },
-  "export.full_downloaded": { group: "data", label: "Downloaded a full export (zip)" },
   "dialer_campaign.created": { group: "data", label: "Created a Sales Dialer campaign" },
   bulk: { group: "data", label: "Bulk action" },
 } as const satisfies Record<string, ActionMeta>;
@@ -264,6 +265,7 @@ export const AUDIT_SYSTEM_SOURCES = {
   crm: "CRM (automatic)",
   follow_up: "Follow-up tracks",
   workflow_rule: "Workflow rules",
+  import: "CSV import",
   jobs: "Scheduled jobs",
   sign_in: "Sign-in page",
 } as const;

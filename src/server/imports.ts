@@ -1205,7 +1205,8 @@ async function writePlan(
     })),
     {
       actor: importAuditActor,
-      action: "import.csv",
+      // An N8N push that adds organizations runs the same plan; its row says so (no file was involved).
+      action: origin.kind === "n8n" ? ("import.n8n" as const) : ("import.csv" as const),
       target: { type: "import", id: batchId, label: fileName },
       details: { ...plan.counts, organizationsAdded: newOrgs.length, leadsAdded: newLeads.length },
       requestId: batchId,

@@ -2650,11 +2650,11 @@ export const leadFiles = pgTable(
 export type LeadFile = typeof leadFiles.$inferSelect;
 
 /**
- * Unit 6.3 (migration 0057; done rule `docs/done/platform.md` 7): the global
+ * Unit 6.3 (migration 0063; done rule `docs/done/platform.md` 7): the global
  * audit log. One row per change made through the CRM, written by `audit()`
  * (src/server/audit.ts) inside the same transaction as the change, so a
  * change and its row commit or roll back together. Kept forever: nothing
- * deletes rows (a trigger from 0057 refuses DELETE, TRUNCATE and any UPDATE
+ * deletes rows (a trigger from 0063 refuses DELETE, TRUNCATE and any UPDATE
  * other than `actor_id`, which a removed user's foreign key sets to null and
  * an account merge moves to the kept account).
  *

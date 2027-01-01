@@ -212,20 +212,20 @@ function AuditRowItem({ row, onRecord }: { row: AuditRowView; onRecord: () => vo
         <p className="text-sm text-copy md:text-[0.9375rem] md:text-carbon" data-cell="when">
           <time dateTime={row.at}>{formatEasternMoment(row.at)}</time>
         </p>
-        <p className="min-w-0 text-[0.9375rem] font-semibold wrap-break-word md:font-normal" data-cell="who">
+        <p className="min-w-0 text-[0.9375rem] font-semibold wrap-anywhere md:font-normal" data-cell="who">
           {actorText(row.actorLabel)}
         </p>
-        <p className="min-w-0 text-[0.9375rem] wrap-break-word" data-cell="what">
+        <p className="min-w-0 text-[0.9375rem] wrap-anywhere" data-cell="what">
           {description}
         </p>
         <div className="min-w-0 text-[0.9375rem]" data-cell="record">
           <span className="text-sm text-copy">{type}: </span>
           {row.href ? (
-            <Link href={row.href} className="font-semibold wrap-break-word underline-offset-2 hover:underline">
+            <Link href={row.href} className="font-semibold wrap-anywhere underline-offset-2 hover:underline">
               {row.targetLabel || "(no name)"}
             </Link>
           ) : (
-            <span className="wrap-break-word">{row.targetLabel || "(no name)"}</span>
+            <span className="wrap-anywhere">{row.targetLabel || "(no name)"}</span>
           )}
         </div>
       </div>
@@ -252,7 +252,7 @@ function AuditRowItem({ row, onRecord }: { row: AuditRowView; onRecord: () => vo
             {details.length ? (
               <ul className="space-y-0.5 text-copy">
                 {details.map(([key, value]) => (
-                  <li key={key} className="wrap-break-word">
+                  <li key={key} className="wrap-anywhere">
                     <span className="font-semibold">{fieldLabel(key)}:</span> {formatAuditValue(key, value)}
                   </li>
                 ))}
@@ -276,12 +276,12 @@ function AuditRowItem({ row, onRecord }: { row: AuditRowView; onRecord: () => vo
 function FieldChange({ field, before, after, hasBefore, hasAfter }: { field: string; before: unknown; after: unknown; hasBefore: boolean; hasAfter: boolean }) {
   return (
     <div className="contents" data-field={field}>
-      <dt className="mt-1 font-semibold wrap-break-word sm:mt-0">{fieldLabel(field)}</dt>
-      <dd className="min-w-0 wrap-break-word whitespace-pre-wrap">
+      <dt className="mt-1 font-semibold wrap-anywhere sm:mt-0">{fieldLabel(field)}</dt>
+      <dd className="min-w-0 wrap-anywhere whitespace-pre-wrap">
         <span className="text-copy sm:sr-only">Before: </span>
         {hasBefore ? formatAuditValue(field, before) : "—"}
       </dd>
-      <dd className="min-w-0 wrap-break-word whitespace-pre-wrap">
+      <dd className="min-w-0 wrap-anywhere whitespace-pre-wrap">
         <span className="text-copy sm:sr-only">After: </span>
         {hasAfter ? formatAuditValue(field, after) : "—"}
       </dd>

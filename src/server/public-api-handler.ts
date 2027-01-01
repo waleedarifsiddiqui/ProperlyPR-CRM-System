@@ -62,7 +62,8 @@ export function loggedPath(url: URL): string {
     return SENSITIVE_PARAM.test(name) ? `${rawName}=[redacted]` : rest.length ? `${rawName}=${rest.join("=")}` : rawName;
   });
   const text = `${url.pathname}${params.length ? `?${params.join("&")}` : ""}`;
-  return text.replace(/ppr_[A-Za-z0-9_%-]*/g, "ppr_[redacted]");
+  // `%5F` too: a key whose underscore was percent-encoded.
+  return text.replace(/ppr(?:_|%5F)[A-Za-z0-9_%-]*/gi, "ppr_[redacted]");
 }
 
 export interface PublicApiRequest {

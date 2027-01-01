@@ -24,10 +24,10 @@ The [Audit log](/audit) lists every change made through the CRM, newest first: w
 ## What happens next, by itself
 
 - Every change adds its row at the moment it is saved, in the same step: if a change fails, it leaves no row.
-- The CRM's own changes are listed too, named as a system: JustCall's call events, Instantly, N8N, emails that arrive, Google Calendar, the lead assignment rules, the follow-up tracks, the CRM's automatic removals and follow-up pauses when a lead replies, and your [workflow rules](/settings) (each notification, task and tag a rule adds, named after the rule).
+- The CRM's own changes are listed too, named as a system: JustCall's call events, Instantly, N8N, emails that arrive, Google Calendar, the lead assignment rules, the follow-up tracks (including a lead's follow-up paused because the lead replied), the CRM's automatic removals, and your [workflow rules](/settings) (each notification, task and tag a rule adds, named after the rule).
 - Settings changes are rows: API keys made and revoked, webhooks added, edited, paused, deleted, tested or retried, and workflow rules created, edited, paused, moved or deleted. A webhook is named by its site only (for example `https://hooks.example.com/…`), because the rest of its address can hold the receiver's password; open the webhook on Settings to see the whole address.
 - Sign-ins are rows, and so are refused sign-ins (for example a gmail.com address).
-- Downloads are rows: Organizations, Calls, Forecast, Sales Analytics, the audit log's own CSV, and a full export, both when it is started and each time its zip is downloaded.
+- Downloads are rows: Organizations, Calls, Forecast, Sales Analytics, the audit log's own CSV, and the full export (asked for, made, downloaded, and its zip deleted after 7 days).
 - A bulk action adds one row per record it changed plus one **Bulk action** row for each batch; they share a request id in the CSV.
 - Nothing is ever removed from the audit log, and its rows can't be edited. The one exception is the link to the person: it is cleared when a user is removed, and moves to the kept account when two accounts are merged; the name and email shown stay as they were.
 
