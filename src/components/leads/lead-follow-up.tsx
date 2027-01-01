@@ -1,7 +1,15 @@
 "use client";
 
 import { useId } from "react";
-import { NO_FOLLOW_UP_TEXT, PAUSED_FOLLOW_UP_TEXT, STOPPED_FOLLOW_UP_TEXT, TRACK_END_VERBS, type FollowUpStepView, type FollowUpView } from "@/lib/follow-up-view";
+import {
+  NO_FOLLOW_UP_TEXT,
+  PAUSED_FOLLOW_UP_TEXT,
+  STOPPED_FOLLOW_UP_TEXT,
+  TRACK_END_VERBS,
+  type FollowUpNextStepView,
+  type FollowUpStepView,
+  type FollowUpView,
+} from "@/lib/follow-up-view";
 import type { LeadSummary } from "@/lib/lead-types";
 import type { LeadZone } from "@/lib/lead-zone";
 import { formatEastern, isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
@@ -32,6 +40,8 @@ import { StatusLamp, StatusTag } from "./status";
  *   track shows the meeting time (the lead's agreed time, in US Eastern and
  *   the lead's time), or says plainly that none is saved.
  * - No track running: "No follow-up running; log an outcome to start one",
+ *   or (unit 3.27) the lead's default next step after Interested or Not
+ *   connected, with its due time, Call and Reschedule,
  *   and how the last track ended, if there was one (`lead_tracks`). R06: on
  *   a do-not-call lead, "Contact stopped: no follow-up runs" instead, and on
  *   a lead paused by a do-not-call phone match, that its follow-up waits for
@@ -64,12 +74,18 @@ export function LeadFollowUp({ lead, heading }: { lead: FollowUpLead; heading: R
     // do-not-call lead never gets one; a paused lead's steps wait, unlisted and unannounced, until its Review item
     // is resolved.
     const stopped = lead.doNotCall ? "do_not_call" : lead.outreachBlock === "dnc_phone_review" ? "paused" : null;
+    // Unit 3.27 (next-step-always.md 1, 2 and 4): Interested or Not connected set a default next step instead of a track.
+    const nextStep = stopped === "do_not_call" ? null : (view.nextStep ?? null);
     return (
       <div data-lead-follow-up={view.state} data-follow-up-stopped={stopped ?? undefined}>
         <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1">{heading}</div>
-        <p className="mt-1 text-[0.9375rem] font-semibold" data-follow-up-none>
-          {stopped === "do_not_call" ? STOPPED_FOLLOW_UP_TEXT : stopped === "paused" ? PAUSED_FOLLOW_UP_TEXT : NO_FOLLOW_UP_TEXT}
-        </p>
+        {nextStep && stopped === null ? (
+          <NextStepItem step={nextStep} lead={lead} zone={zone} />
+        ) : (
+          <p className="mt-1 text-[0.9375rem] font-semibold" data-follow-up-none>
+            {stopped === "do_not_call" ? STOPPED_FOLLOW_UP_TEXT : stopped === "paused" ? PAUSED_FOLLOW_UP_TEXT : NO_FOLLOW_UP_TEXT}
+          </p>
+        )}
         {view.state === "ended" ? (
           <div className="mt-1 text-sm leading-relaxed text-copy" data-follow-up-ended={view.status}>
             <p>
@@ -87,7 +103,7 @@ export function LeadFollowUp({ lead, heading }: { lead: FollowUpLead; heading: R
               </p>
             ) : null}
           </div>
-        ) : stopped ? null : (
+        ) : stopped || nextStep ? null : (
           <p className="mt-1 text-sm text-copy">
             Choose the call&apos;s outcome in Status (a note is optional), or set its disposition in JustCall.
           </p>
@@ -177,6 +193,45 @@ export function LeadFollowUp({ lead, heading }: { lead: FollowUpLead; heading: R
           </p>
         </li>
       </ol>
+    </div>
+  );
+}
+
+/**
+ * Unit 3.27 (done rules next-step-always.md 1, 2 and 4): the lead's default
+ * next step when no track is running ("Interested: next step"), with its due
+ * time (US Eastern and the lead's own), its owner, Call and Reschedule, like
+ * a track's open step. Complete stays in the Tasks section below.
+ */
+function NextStepItem({ step, lead, zone }: { step: FollowUpNextStepView; lead: FollowUpLead; zone: LeadZone | null }) {
+  const now = useNow();
+  const overdue = now !== null && isTaskOverdue({ status: "open", dueAt: step.dueAt }, new Date(now));
+  const blocked = taskOutreachBlock(lead);
+  return (
+    <div className="mt-1" data-follow-up-next-step data-overdue={overdue ? "true" : undefined}>
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.9375rem] leading-snug">
+        <span className="font-semibold wrap-break-word" data-follow-up-next-step-title>
+          Next step: {step.title}
+        </span>
+        {overdue ? <OverdueChip /> : <span className="rounded-chip bg-focus px-2 py-0.5 text-xs font-bold text-sheet">Due next</span>}
+      </p>
+      <EasternDueTime instant={step.dueAt} zone={zone} className="mt-1 text-[0.9375rem]" timeClassName={overdue ? "font-semibold text-stop" : ""} />
+      <p className="mt-0.5 text-sm text-copy">
+        For {step.ownerName ?? "nobody (account removed)"}. No follow-up is running: booking a meeting or logging the call&apos;s outcome
+        completes this step.
+      </p>
+      {/* Unit 3.5 (comments.md rule 4): no Call or Reschedule for someone who may not change the lead (a rep who
+          sees it only through a mention); the server refuses both anyway. */}
+      {step.canManage && lead.canEdit !== false ? (
+        blocked ? (
+          <p className="mt-2 text-sm font-semibold text-stop">{blocked}</p>
+        ) : (
+          <div className="mt-2 flex flex-wrap items-center gap-2" data-follow-up-actions>
+            <CallButton lead={lead} />
+            <RescheduleTask task={{ id: step.taskId, title: step.title, dueAt: step.dueAt }} zone={zone} />
+          </div>
+        )
+      ) : null}
     </div>
   );
 }

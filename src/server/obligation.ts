@@ -35,14 +35,18 @@ import { easternDate } from "@/lib/time";
  *  2. A contact stop (do not call, or an open "phone is a do-not-call lead's"
  *     Review item): nothing may be done; no due time.
  *  3. Else the lead's open task that isn't a custom task: a follow-up
- *     engine's step before any task a person added (so a leftover reminder
- *     can't hide an open email request, R01), earliest first; unless a booked
+ *     engine's step (or, unit 3.27, the CRM's default next step after
+ *     Interested or Not connected, `tasks.defaultStep`) before any task a
+ *     person added (so a leftover reminder can't hide an open email request,
+ *     R01), earliest first; unless a booked
  *     meeting (status Meeting booked with its time) comes before it: then the
  *     meeting. Its kind: a Meeting booked track's first step is the invite;
  *     any other Send info is an email; only a Callback requested track's
  *     first step is a callback (an agreed time; a Call back task a person
  *     added is a follow-up call); a Nurture track's step is a check-in; the
- *     rest are follow-up calls.
+ *     rest are follow-up calls (a default next step included: its lead is
+ *     in the Interested state after Interested, In follow-up after Not
+ *     connected).
  *
  * Today also lists a booked meeting at its own time (an agreed time, counted
  * in the header) when the obligation is one of the meeting's preparation
@@ -70,7 +74,7 @@ import { easternDate } from "@/lib/time";
 
 const qb = new QueryBuilder();
 
-/** Per lead, its open task that isn't a custom task (a follow-up step first, then the earliest), with its track. */
+/** Per lead, its open task that isn't a custom task (a follow-up or default step first, then the earliest), with its track. */
 export const obligationTask = qb
   .selectDistinctOn([tasks.leadId], {
     leadId: sql<string>`${tasks.leadId}`.as("ob_lead_id"),
@@ -89,7 +93,8 @@ export const obligationTask = qb
   .from(tasks)
   .leftJoin(leadTracks, eq(tasks.trackId, leadTracks.id))
   .where(and(eq(tasks.status, "open"), ne(tasks.type, "custom")))
-  .orderBy(asc(tasks.leadId), sql`(${tasks.trackId} is null)`, asc(tasks.dueAt), asc(tasks.id))
+  // Unit 3.27: the CRM's default next step (Interested, Not connected) ranks with the engine's steps.
+  .orderBy(asc(tasks.leadId), sql`(${tasks.trackId} is null and ${tasks.defaultStep} is null)`, asc(tasks.dueAt), asc(tasks.id))
   .as("ob_task");
 
 /** The obligation task's owner (for their name). */

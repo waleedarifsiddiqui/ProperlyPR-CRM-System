@@ -1,3 +1,4 @@
+import { CANCEL_REASON_TRASHED, type DefaultStepKind } from "./default-steps";
 import type { FollowUpTemplateKey } from "./email-templates";
 import type { StepAction } from "./follow-up";
 import { OUTREACH_BLOCK_TEXT, type OutreachBlock } from "./outreach";
@@ -106,6 +107,13 @@ export interface TaskView {
    * absent) otherwise.
    */
   paused?: { by: string; since: string } | null;
+  /**
+   * Unit 3.27 (done rules next-step-always.md 1 and 2): a default next step
+   * the CRM set after Interested or Not connected ("Interested: next step"),
+   * else null or absent. Like a step, it can't be reopened and only an admin
+   * deletes it.
+   */
+  defaultStep?: DefaultStepKind | null;
 }
 
 /** Unit 3.7a-2: what a task knows about the follow-up step it is. */
@@ -125,10 +133,12 @@ export interface TaskStepInfo {
  * Unit 3.26 (done rule sales-small-fixes.md 1): a follow-up step that is only
  * a call. Its row offers "No answer" and "They answered → log outcome"
  * instead of a bare Complete; a hand-made task (and an email or call-and-email
- * step) keeps Complete.
+ * step) keeps Complete. Unit 3.27: so does the lead's default next step after
+ * Interested or Not connected (a call): either choice logs an outcome, which
+ * completes it (next-step-always.md rule 1).
  */
-export function isCallStep(task: { step?: Pick<TaskStepInfo, "action"> | null }): boolean {
-  return task.step?.action === "call";
+export function isCallStep(task: { step?: Pick<TaskStepInfo, "action"> | null; defaultStep?: DefaultStepKind | null }): boolean {
+  return task.step?.action === "call" || Boolean(task.defaultStep);
 }
 
 /** Unit 3.7a-1: why a done follow-up step can't be reopened. */
@@ -138,6 +148,14 @@ export const FOLLOW_UP_REOPEN_MESSAGE =
 /** Unit 3.21 (done rule reschedule-step.md 3): why a rep can't delete a follow-up step. */
 export const FOLLOW_UP_DELETE_MESSAGE =
   "A follow-up step can't be deleted. Use Reschedule to move it, or log the call's outcome to move the follow-up on. An admin can stop a follow-up.";
+
+/** Unit 3.27: why a done default next step can't be reopened. */
+export const DEFAULT_STEP_REOPEN_MESSAGE =
+  "A default next step can't be reopened once it's done. Log the call's outcome to set a new step, or add a task.";
+
+/** Unit 3.27 (done rule next-step-always.md 4): why a rep can't delete a default next step. */
+export const DEFAULT_STEP_DELETE_MESSAGE =
+  "The lead's next step can't be deleted. Use Reschedule to move it, complete it, or log the call's outcome. An admin can delete it.";
 
 /** Whether to offer Delete on a task (unit 3.21): the server's `canDelete`; without it, never on a follow-up step. */
 export function taskCanDelete(task: Pick<TaskView, "canDelete" | "canManage" | "followUp">): boolean {
@@ -150,6 +168,8 @@ export function cancelledTaskLine(cancelReason: string | null): string {
   // Unit 3.7a-1: the follow-up engine's reasons (src/server/follow-up.ts).
   if (cancelReason === "follow_up_stopped") return "Cancelled: the follow-up stopped";
   if (cancelReason === "follow_up_replaced") return "Cancelled: another outcome started a new follow-up";
+  // Unit 3.27: a default next step on a lead moved to Trash (src/server/default-steps.ts).
+  if (cancelReason === CANCEL_REASON_TRASHED) return "Cancelled: the lead was moved to Trash";
   return "Cancelled";
 }
 

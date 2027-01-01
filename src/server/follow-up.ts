@@ -30,6 +30,12 @@ import type { LeadStatus } from "@/lib/status-values";
 import { describeTaskForTimeline } from "@/lib/tasks";
 import { REPLIED_END_REASON, replierName, RESUME_FIRST_MESSAGE } from "@/lib/track-pause";
 import { requireAdmin, type CurrentUser } from "./auth";
+import {
+  cancelDefaultStepsForTrashInTx,
+  completeDefaultStepsForMeetingInTx,
+  defaultStepsAfterOutcomeInTx,
+  moveDefaultStepsToRepInTx,
+} from "./default-steps";
 import { ConflictError, InvalidInputError } from "./errors";
 import { publishLeadChange, publishTaskChanged } from "./events";
 import { displayName, loadSummary } from "./lead-summary";
@@ -57,6 +63,10 @@ import { resumeForCompletedStepInTx } from "./track-pause";
  *  - `followUpStepMovedInTx`, from `rescheduleTask` and `updateTask`
  *    (tasks.ts; unit 3.21): a person moved the open step, so the steps after
  *    it are counted from its new date (`lead_tracks.shift_days`).
+ *  - unit 3.27, in `followUpAfterChangeInTx` after the track: the lead's
+ *    default next step after Interested or Not connected, which start no
+ *    track (src/server/default-steps.ts): any logged outcome or booked
+ *    meeting completes an open one, Trash cancels it, a new rep takes it.
  *
  * Steps are tasks (`tasks.trackId`), owned by the lead's rep (or, with no rep,
  * by the person whose outcome started it, or JustCall's agent). Everything
@@ -91,6 +101,12 @@ export interface OutcomeLog {
   at: Date;
   /** Who logged it (the person, or JustCall's agent when known). */
   byUserId: string | null;
+  /**
+   * Unit 3.27: JustCall's wrong-number disposition ("Wrong / Bad Number"),
+   * which lands on Not connected with a Review item: it sets no default next
+   * step (next-step-always.md rule 2, "Wrong number stays as it is").
+   */
+  wrongNumber?: boolean;
 }
 
 /** What the engine changed, for publishing after the commit. */
@@ -539,20 +555,47 @@ export async function followUpAfterChangeInTx(
     outcome?: OutcomeLog;
     /** The person who made the change (null for an integration): a step moved to a new rep is from them. */
     actorUserId: string | null;
+    /**
+     * Unit 3.27: the change wrote a status change row for the logged outcome
+     * (`lead_status_history.logs_outcome`), not just a note with the status
+     * it already had: only then does it complete or set a default next step.
+     */
+    statusLogged?: boolean;
   },
 ): Promise<FollowUpResult | null> {
   const lead = await leadNow(tx, input.leadId);
   const before = input.before;
   const stop = stopReason(before, lead, Boolean(input.outcome));
   const repChanged = lead.assignedRepId !== before.assignedRepId && lead.assignedRepId !== null;
-  if (!stop && !input.outcome && !repChanged) return null;
+  // Unit 3.27 (next-step-always.md 1): Meeting booked set without an outcome (Instantly) still completes the default step.
+  const meetingNow = lead.status === "meeting_booked" && before.status !== "meeting_booked";
+  if (!stop && !input.outcome && !repChanged && !meetingNow) return null;
 
   const run = await startRun(tx, input.outcome?.byUserId ?? input.actorUserId);
+  // The status logged, before the engine moves the lead (Not interested goes to Nurture).
+  const loggedStatus = lead.status;
   if (stop) {
     const track = await activeTrack(tx, lead.id);
     if (track) await stopTrack(run, lead, track, await openStep(tx, track.id), stop);
   } else if (input.outcome && !lead.doNotCall && !lead.deletedAt) {
     await applyOutcome(run, lead, before, input.outcome);
+  }
+  // Unit 3.27 (done rules next-step-always.md 1, 2 and 4): the default next step, after the track's rows.
+  // Do not call cancels it with the lead's other outreach tasks (`cancelOutreachTasksInTx`, after this).
+  if (!before.deletedAt && lead.deletedAt) {
+    await cancelDefaultStepsForTrashInTx(run, lead);
+  } else if (!lead.doNotCall && !lead.deletedAt) {
+    if (input.outcome && input.statusLogged) {
+      await defaultStepsAfterOutcomeInTx(run, lead, {
+        status: loggedStatus,
+        at: input.outcome.at,
+        byUserId: input.outcome.byUserId,
+        wrongNumber: input.outcome.wrongNumber,
+        fallbackOwnerId: run.fallbackOwnerId,
+      });
+    } else if (meetingNow) {
+      await completeDefaultStepsForMeetingInTx(run, lead, input.actorUserId);
+    }
   }
   if (repChanged) {
     // "Owned by the lead's rep": the open step follows the lead to its new rep.
@@ -566,6 +609,8 @@ export async function followUpAfterChangeInTx(
       if (step.ownerId) run.ownerIds.add(step.ownerId);
       run.ownerIds.add(lead.assignedRepId!);
     }
+    // Unit 3.27: the lead's default next step follows it to its new rep too.
+    await moveDefaultStepsToRepInTx(run, lead, input.actorUserId);
   }
   // A track changed with no step owner (an unassigned lead's step for nobody) still counts, so the
   // status toast offers no Undo.

@@ -62,10 +62,10 @@ function seenAtSql(viewerId: string) {
  * New on the bell: given by someone else (or by an account since removed) after the owner last looked.
  * Unit 3.7a-1: a follow-up step the CRM set for the lead's rep (no assigner) isn't "given" to anyone; it
  * shows when it is due, like their own tasks. One an admin passes on (or a reassignment of the lead
- * brings them) is new as usual.
+ * brings them) is new as usual. Unit 3.27: the same for a default next step the CRM set (`defaultStep`).
  */
 function isNewSql(viewerId: string) {
-  return sql`((${tasks.trackId} is null or ${tasks.assignedById} is not null) and ${assignedBySql} is distinct from ${tasks.ownerId} and ${assignedAtSql} > coalesce(${seenAtSql(viewerId)}, '-infinity'::timestamptz))`;
+  return sql`(((${tasks.trackId} is null and ${tasks.defaultStep} is null) or ${tasks.assignedById} is not null) and ${assignedBySql} is distinct from ${tasks.ownerId} and ${assignedAtSql} > coalesce(${seenAtSql(viewerId)}, '-infinity'::timestamptz))`;
 }
 
 /**
@@ -106,6 +106,8 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
       fromEmail: assigners.email,
       // Unit 3.7a-2: a follow-up step's track (its name and template) and whether its lead may be emailed now.
       trackId: tasks.trackId,
+      // Unit 3.27: the lead's default next step (a call) acts like a call step on the bell.
+      defaultStep: tasks.defaultStep,
       trackStep: tasks.trackStep,
       trackKind: leadTracks.kind,
       trackVariant: leadTracks.variant,
@@ -179,7 +181,7 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
         step?.templateKey && emailable
           ? { toName: r.personName?.trim() || null, toEmail: r.workingEmail!.trim(), aiDraftReady: Boolean(r.aiDraftReady) }
           : null,
-      callStep: step?.action === "call",
+      callStep: step?.action === "call" || r.defaultStep !== null,
       canEdit,
       leadStatus: canEdit ? r.leadStatus : null,
       phone: canEdit ? r.phone : null,
