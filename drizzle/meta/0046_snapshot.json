@@ -1,5 +1,5 @@
 {
-  "id": "55e8f803-b3b6-4c66-b702-19fecaa571c6",
+  "id": "8cf18a52-125a-4aef-b5c7-f4d68b00f066",
   "prevId": "404e3476-12fe-42aa-955f-658260aaec8a",
   "version": "7",
   "dialect": "postgresql",
@@ -2776,6 +2776,90 @@
           "tableTo": "users",
           "columnsFrom": [
             "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.lead_rotation": {
+      "name": "lead_rotation",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "in_rotation": {
+          "name": "in_rotation",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_assigned_at": {
+          "name": "last_assigned_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "changed_by_id": {
+          "name": "changed_by_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "changed_at": {
+          "name": "changed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "lead_rotation_user_id_users_id_fk": {
+          "name": "lead_rotation_user_id_users_id_fk",
+          "tableFrom": "lead_rotation",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "lead_rotation_changed_by_id_users_id_fk": {
+          "name": "lead_rotation_changed_by_id_users_id_fk",
+          "tableFrom": "lead_rotation",
+          "tableTo": "users",
+          "columnsFrom": [
+            "changed_by_id"
           ],
           "columnsTo": [
             "id"
@@ -5906,6 +5990,101 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.rule_assignments": {
+      "name": "rule_assignments",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lead_id": {
+          "name": "lead_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "rule_assignments_user_created_idx": {
+          "name": "rule_assignments_user_created_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "rule_assignments_user_id_users_id_fk": {
+          "name": "rule_assignments_user_id_users_id_fk",
+          "tableFrom": "rule_assignments",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "rule_assignments_lead_id_leads_id_fk": {
+          "name": "rule_assignments_lead_id_leads_id_fk",
+          "tableFrom": "rule_assignments",
+          "tableTo": "leads",
+          "columnsFrom": [
+            "lead_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.scheduled_jobs": {
       "name": "scheduled_jobs",
       "schema": "",
@@ -6258,12 +6437,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "default_step": {
-          "name": "default_step",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "due_notified_at": {
           "name": "due_notified_at",
           "type": "timestamp with time zone",
@@ -6354,7 +6527,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"tasks\".\"status\" = 'open' AND (\"tasks\".\"track_id\" IS NOT NULL OR \"tasks\".\"default_step\" IS NOT NULL) AND \"tasks\".\"due_notified_at\" IS NULL",
+          "where": "\"tasks\".\"status\" = 'open' AND \"tasks\".\"track_id\" IS NOT NULL AND \"tasks\".\"due_notified_at\" IS NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -6460,10 +6633,6 @@
         "tasks_type_known": {
           "name": "tasks_type_known",
           "value": "\"tasks\".\"type\" IN ('call_back', 'send_info', 'follow_up', 'custom')"
-        },
-        "tasks_default_step_known": {
-          "name": "tasks_default_step_known",
-          "value": "\"tasks\".\"default_step\" IS NULL OR \"tasks\".\"default_step\" IN ('interested', 'not_connected')"
         },
         "tasks_status_known": {
           "name": "tasks_status_known",
@@ -6915,7 +7084,8 @@
         "instantly",
         "crm",
         "mailbox",
-        "calendar"
+        "calendar",
+        "rules"
       ]
     },
     "public.lead_status": {

@@ -231,6 +231,9 @@ export const historySource = pgEnum("history_source", [
   // Unit 5.6 (migration `0038`): a change to a meeting made in the rep's Google Calendar and read back by the
   // meetings job (moved, cancelled); `actorLabel` is "Google Calendar".
   "calendar",
+  // Unit 3.3 (migration `0046`): the lead assignment rules gave an unassigned lead a rep (round-robin);
+  // `actorLabel` is "The assignment rules" and the row has no `changedById`.
+  "rules",
 ]);
 /**
  * What a timeline entry records: a status change, a note, a change of rep, an
@@ -1493,7 +1496,7 @@ export const tasks = pgTable(
     trackId: uuid("track_id").references((): AnyPgColumn => leadTracks.id, { onDelete: "set null" }),
     trackStep: integer("track_step"),
     /**
-     * Unit 3.27 (migration 0046; done rules next-step-always.md 1 and 2): a
+     * Unit 3.27 (migration 0047; done rules next-step-always.md 1 and 2): a
      * default next step the CRM set after an outcome that starts no track:
      * `interested` ("Interested: next step") or `not_connected` ("Try again:
      * reach the decision maker"). Null for every other task. Like a step it is
@@ -1944,6 +1947,50 @@ export const companySettings = pgTable(
     check("company_settings_phone_digits", sql`${table.phone} IS NULL OR ${table.phone} ~ '^[0-9]{10}$'`),
     check("company_settings_signature_length", sql`${table.signature} IS NULL OR char_length(${table.signature}) BETWEEN 1 AND 500`),
   ],
+);
+
+/**
+ * Unit 3.3 (migration 0046; done rules docs/done/lead-assignment.md 1-4): the
+ * lead rotation, one row per person the assignment rules have a setting or a
+ * history for (src/server/lead-rotation.ts). No row: the default.
+ *
+ * - `inRotation`: an admin's choice on Settings → "Lead rotation"; true in,
+ *   false out ("on leave"). Null (or no row): the default, reps in and admins
+ *   out. Only approved people ever receive a lead, whatever this says.
+ * - `lastAssignedAt`: the instant the rules last gave them a lead; null if
+ *   never. The rules give the next lead to whoever received one longest ago.
+ * - `changedById` / `changedAt`: the last change to `inRotation`.
+ */
+export const leadRotation = pgTable("lead_rotation", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+  inRotation: boolean("in_rotation"),
+  lastAssignedAt: timestamp("last_assigned_at", { withTimezone: true }),
+  changedById: uuid("changed_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+  changedAt: timestamp("changed_at", { withTimezone: true }),
+  ...timestamps,
+});
+
+/**
+ * Unit 3.3 (migration 0046): one row per lead the assignment rules gave
+ * someone (`userId`), when (`createdAt`). The rotation card's "leads in the
+ * last 30 days" and the rules' tie-break count these. Deleting the person or
+ * the lead deletes its rows.
+ */
+export const ruleAssignments = pgTable(
+  "rule_assignments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    ...timestamps,
+  },
+  (table) => [index("rule_assignments_user_created_idx").on(table.userId, table.createdAt)],
 );
 
 /**
