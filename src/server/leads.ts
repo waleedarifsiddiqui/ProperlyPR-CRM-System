@@ -35,6 +35,8 @@ import {
   obligationColumns,
 } from "./obligation";
 import { LEAD_STATE_LABELS, obligationTitle } from "@/lib/obligation";
+// Unit 8.2: the decision reason filter (`?reason=`).
+import { decisionReasonWhere } from "./decision-reason";
 import { leadStatusHistory, leads, organizations, receivedEmails, reviewItems, users } from "@/db/schema";
 import { ORGANIZATION_CSV_COLUMNS, toCsv } from "@/lib/csv";
 import { isLeadSource, LEAD_SOURCE_LABELS, visibleSourceDetail } from "@/lib/lead-source";
@@ -174,7 +176,7 @@ function escapeLike(text: string): string {
  * and due read the lead's obligation (src/server/obligation.ts), so the query
  * must join `obligationTask` (`listFrom`); `warm` is the Interested list (R01).
  */
-function filtersFor(query: LeadQuery, now: Date, { warm = false }: { warm?: boolean } = {}): SQL | undefined {
+export function filtersFor(query: LeadQuery, now: Date, { warm = false }: { warm?: boolean } = {}): SQL | undefined {
   const conditions: (SQL | undefined)[] = [];
 
   if (query.q) {
@@ -225,6 +227,8 @@ function filtersFor(query: LeadQuery, now: Date, { warm = false }: { warm?: bool
   if (query.due) conditions.push(dueWhere(query.due, now));
   // Unit 4.2 (the Overview's links): leads without a next step.
   if (query.noNextStep) conditions.push(noNextStepWhere(now));
+  // Unit 8.2 (rep-workflow-fixes.md section 2): the decision reason ("Previously called · Nothing scheduled", ...).
+  if (query.reason) conditions.push(decisionReasonWhere(query.reason, now));
   // R06 (unit 3.30): the due filters are work queues, so a stopped contact (do not call, or paused by a
   // do-not-call phone match) is in none of them, whatever its status; search, status and state filters still
   // find it. (Run 2's obligation is already `contact_stop` with nothing due; the stop's own predicate stays.)
@@ -1411,11 +1415,15 @@ export async function writeLeadChange(
     inTx?: (tx: Tx, outcome: AppliedLeadChange) => Promise<void>;
     /** Run 4, R08-C: the outcome button's click id (see `applyLeadChangeInTx`). */
     requestKey?: string;
+    /** Unit 8.2: runs first in the transaction, before the change; it may lock the lead and throw to refuse. */
+    before?: (tx: Tx) => Promise<void>;
   } = {},
 ): Promise<WriteResult> {
   if (!isUuid(leadId)) throw new NotFoundError();
+  const { before, ...changeOptions } = options;
   const { outcome, task } = await db.transaction(async (tx) => {
-    const outcome = await applyLeadChangeInTx(tx, user, leadId, apply, options);
+    if (before) await before(tx);
+    const outcome = await applyLeadChangeInTx(tx, user, leadId, apply, changeOptions);
     // R08-C: a click already saved adds nothing else either (no task, no extra rows).
     if (outcome.duplicate) return { outcome, task: null };
     const task = alsoTask ? await createTaskInTx(tx, user, leadId, alsoTask, { afterLeadChange: Boolean(outcome.row) }) : null;
@@ -1570,8 +1578,11 @@ async function changeStatusAs(
     requestNeedsAddress = false,
     decisionMaker,
     askedBy,
+    before,
   }: {
     how: StatusChangeHow;
+    /** Unit 8.2: runs first in the change's transaction (see `StatusChangeOptions.before`). */
+    before?: (tx: Tx) => Promise<void>;
     /** Unit 3.10 (several-contacts.md 4): Not connected's "Who decides?" answer, read (`planDecisionMaker`). */
     decisionMaker?: DecisionMakerPlan;
     /** Unit 3.10 (rule 6): the contact who asked not to be called, with Do not call. */
@@ -1741,6 +1752,7 @@ async function changeStatusAs(
       ...(outcome ? { outcome } : {}),
       inTx: afterChangeWithContacts,
       ...(requestKey ? { requestKey } : {}),
+      ...(before ? { before } : {}),
     },
   );
   publishNotificationsChanged(duplicateNotified);
@@ -1896,6 +1908,12 @@ export interface StatusChangeOptions {
   decisionMaker?: DecisionMakerChoice | null;
   /** Unit 3.10 (rule 6): with Do not call, the contact who asked (optional), stored on the lead. */
   doNotCallContactId?: string | null;
+  /**
+   * Unit 8.2 (rep-workflow-fixes.md section 2): server callers only. Runs first in the change's transaction,
+   * before the change (it may lock the lead and throw to refuse it, e.g. "Close with reason" re-checking that
+   * the lead still needs a decision). Never set from a Server Action's input.
+   */
+  before?: (tx: Tx) => Promise<void>;
 }
 
 /**
@@ -1932,6 +1950,8 @@ export async function changeLeadStatusReporting(
     ...(email ? { email } : {}),
     ...(decisionMaker ? { decisionMaker } : {}),
     ...(askedBy ? { askedBy } : {}),
+    // Unit 8.2: a server caller's check, in the same transaction, before the change.
+    ...(typeof options?.before === "function" ? { before: options.before } : {}),
   });
   // Unit 3.26: what is next, for the toast (a read after the commit; an Undo or a repeated click says nothing).
   if (options?.undo === true || result.duplicate) return result;

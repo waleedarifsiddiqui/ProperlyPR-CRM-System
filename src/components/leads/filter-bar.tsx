@@ -12,6 +12,8 @@ import { formatLongDate } from "@/lib/time";
 import { StatusLamp } from "./status";
 import type { TagChip } from "@/lib/tags";
 import { LEAD_SOURCE_LABELS, SOURCE_FILTER_OPTIONS, type LeadSource } from "@/lib/lead-source";
+// Unit 8.2: the decision reason chip.
+import { DECISION_REASON_LABELS } from "@/lib/decision-list";
 
 /**
  * Search and filter chips for the lead lists. Filters live in the URL, so a
@@ -39,6 +41,7 @@ export const NO_FILTERS: Omit<LeadQuery, "sort" | "dir" | "page" | "workTabs"> =
   closeTo: null,
   closeNone: false,
   noNextStep: false,
+  reason: null,
 };
 
 /** Unit 4.4: the chips for the Forecast's filters that are on, each with the change that removes it. */
@@ -55,6 +58,8 @@ function forecastChips(query: LeadQuery): { key: string; label: string; clear: P
   }
   // Unit 4.2: the Overview's "Leads without a next step" opens the list with this on.
   if (query.noNextStep) chips.push({ key: "no-next-step", label: "No next step", clear: { noNextStep: false } });
+  // Unit 8.2: the decision reason ("Previously called · Nothing scheduled", ...), from the counted groups.
+  if (query.reason) chips.push({ key: "reason", label: DECISION_REASON_LABELS[query.reason], clear: { reason: null } });
   return chips;
 }
 

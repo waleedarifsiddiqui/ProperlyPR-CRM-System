@@ -5,6 +5,8 @@ import { isChoosableStatus, RESTING_STATUSES } from "./statuses";
 import { TAG_FILTER_MAX } from "./tags";
 import { isLeadSource, type LeadSource } from "./lead-source";
 import type { LeadStatus } from "./status-values";
+// Unit 8.2: the decision reason filter (`?reason=`).
+import { isDecisionReason, type DecisionReason } from "./decision-list";
 
 /**
  * The list filters, as they live in the URL (?q=&status=&state=&rep=&due=&batch=&tag=&source=&sort=&dir=&page=).
@@ -90,6 +92,15 @@ export interface LeadQuery {
    * Never called). Optional; missing means off.
    */
   noNextStep?: boolean;
+  // --- Unit 8.2 (rep-workflow-fixes.md section 2) -------------------------------------------
+  /**
+   * `?reason=attempted`: only leads whose decision reason (why a lead without
+   * a next step needs a decision, src/lib/decision-list.ts) is this one:
+   * "Previously called · Nothing scheduled" and the others. Optional; missing
+   * means off.
+   */
+  reason?: DecisionReason | null;
+  // --- end unit 8.2 ---------------------------------------------------------------------------
   sort: SortKey;
   dir: "asc" | "desc";
   page: number;
@@ -111,6 +122,7 @@ export const EMPTY_QUERY: LeadQuery = {
   closeTo: null,
   closeNone: false,
   noNextStep: false,
+  reason: null,
   sort: "due",
   dir: "asc",
   page: 1,
@@ -167,6 +179,9 @@ export function parseLeadQuery(source: ParamSource): LeadQuery {
   const closeFrom = closeNone ? null : calendarDate(getAll(source, "closeFrom")[0]);
   const closeTo = closeNone ? null : calendarDate(getAll(source, "closeTo")[0]);
   const noNextStep = getAll(source, "next")[0] === "none";
+  // Unit 8.2: the decision reason.
+  const reasonRaw = getAll(source, "reason")[0];
+  const reason = isDecisionReason(reasonRaw) ? reasonRaw : null;
   const sortRaw = getAll(source, "sort")[0];
   const sort = (SORT_KEYS as readonly string[]).includes(sortRaw ?? "")
     ? (sortRaw as SortKey)
@@ -174,7 +189,7 @@ export function parseLeadQuery(source: ParamSource): LeadQuery {
   const dir = getAll(source, "dir")[0] === "desc" ? "desc" : "asc";
   const pageNumber = Number.parseInt(getAll(source, "page")[0] ?? "1", 10);
   const page = Number.isFinite(pageNumber) && pageNumber > 0 ? Math.min(pageNumber, 10_000) : 1;
-  return { q, statuses, states, reps, due, batch, tags, sources, hasDeal, noDeal, openInForecast, closeFrom, closeTo, closeNone, noNextStep, sort, dir, page };
+  return { q, statuses, states, reps, due, batch, tags, sources, hasDeal, noDeal, openInForecast, closeFrom, closeTo, closeNone, noNextStep, reason, sort, dir, page };
 }
 
 /** The URL form of a query; defaults are left out so URLs stay short. */
@@ -197,6 +212,8 @@ export function leadQueryToParams(query: Partial<LeadQuery>): URLSearchParams {
     if (query.closeTo) params.set("closeTo", query.closeTo);
   }
   if (query.noNextStep) params.set("next", "none");
+  // Unit 8.2: the decision reason.
+  if (query.reason) params.set("reason", query.reason);
   if (query.sort && query.sort !== EMPTY_QUERY.sort) params.set("sort", query.sort);
   if (query.dir && query.dir !== EMPTY_QUERY.dir) params.set("dir", query.dir);
   if (query.page && query.page > 1) params.set("page", String(query.page));
@@ -277,6 +294,8 @@ export function matchesQuery(
   if (query.states.length && !query.states.includes(obligation.state)) return false;
   // Unit 4.2: "No next step" (as `noNextStepWhere` in src/server/obligation.ts).
   if (query.noNextStep && !hasNoNextStep(obligation)) return false;
+  // Unit 8.2: the decision reason, as `decisionReasonWhere` (src/server/decision-reason.ts).
+  if (query.reason && decisionReasonOf(obligation) !== query.reason) return false;
   if (query.reps.length) {
     const ok = lead.assignedRepId ? query.reps.includes(lead.assignedRepId) : query.reps.includes("unassigned");
     if (!ok) return false;
@@ -308,6 +327,22 @@ export function hasFilters(query: LeadQuery): boolean {
       query.closeFrom ||
       query.closeTo ||
       query.closeNone ||
-      query.noNextStep,
+      query.noNextStep ||
+      query.reason,
   );
+}
+
+// --- Unit 8.2 (rep-workflow-fixes.md section 2) ---------------------------------------------
+
+/**
+ * A lead's decision reason in the browser, mirroring `decisionReasonSql`
+ * (src/server/decision-reason.ts): null unless it has no next step; else its
+ * Review reason, or Nurture / Interested with nothing scheduled.
+ */
+export function decisionReasonOf(obligation: ReturnType<typeof obligationOf>): DecisionReason | null {
+  if (!hasNoNextStep(obligation)) return null;
+  if (obligation.state === "review") return isDecisionReason(obligation.reviewReason) ? obligation.reviewReason : "unknown";
+  if (obligation.state === "nurture") return "nurture";
+  if (obligation.state === "interested") return "interested";
+  return "unknown";
 }
