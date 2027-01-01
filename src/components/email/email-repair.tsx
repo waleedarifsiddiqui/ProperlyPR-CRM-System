@@ -184,7 +184,7 @@ export function PrepareInviteButton({
   if (!meetingAt) {
     return (
       <p className="text-sm font-semibold wrap-break-word" data-invite-no-time>
-        No meeting time saved yet: log Meeting booked with the date and time, then the invite can go.
+        No meeting time saved yet: set the lead&apos;s Agreed time (ET) to the meeting time, or log Meeting booked with the date and time; then the invite can go.
       </p>
     );
   }
