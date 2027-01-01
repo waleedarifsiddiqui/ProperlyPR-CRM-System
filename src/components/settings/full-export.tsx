@@ -38,7 +38,9 @@ export function FullExportCard({ initial }: { initial: DataExportsOverview }) {
           setOverview(next);
           const run = next.runs.find((r) => r.id === activeId);
           if (run && !isActiveExport(run.status)) {
-            if (run.status === "done") toast({ message: "The full export is ready to download." });
+            if (run.status === "done") {
+              toast({ message: run.target === "sheet" ? "The full export is in a new Google Sheet in your Drive." : "The full export is ready to download." });
+            }
             else toast({ message: `The full export failed: ${run.error ?? "unknown error"}`, tone: "error" });
             return;
           }
@@ -55,13 +57,23 @@ export function FullExportCard({ initial }: { initial: DataExportsOverview }) {
     };
   }, [activeId, toast]);
 
-  async function start() {
+  async function start(target: "zip" | "sheet" = "zip") {
     setStarting(true);
     try {
-      const response = await fetch("/api/exports", { method: "POST", cache: "no-store" });
-      const body = (await response.json().catch(() => null)) as (DataExportsOverview & { error?: string }) | null;
+      const response = await fetch("/api/exports", {
+        method: "POST",
+        cache: "no-store",
+        // Unit 6.5: one Google Sheet (a tab per table) in your Drive instead of a zip.
+        ...(target === "sheet" ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target }) } : {}),
+      });
+      const body = (await response.json().catch(() => null)) as (DataExportsOverview & { error?: string; code?: string }) | null;
       if (!response.ok || !body || body.error) {
-        toast({ message: body?.error ?? "The export didn't start. Try again.", tone: "error" });
+        const toSettings = body?.code === "not_connected" || body?.code === "reconnect";
+        toast({
+          message: body?.error ?? "The export didn't start. Try again.",
+          tone: "error",
+          ...(toSettings ? { action: { label: "Open Google Sheets", run: () => document.getElementById("google-sheets")?.scrollIntoView() } } : {}),
+        });
         // Show the run that is already going, if that was the reason.
         const list = await fetch("/api/exports", { cache: "no-store" }).catch(() => null);
         if (list?.ok) setOverview((await list.json()) as DataExportsOverview);
@@ -82,17 +94,26 @@ export function FullExportCard({ initial }: { initial: DataExportsOverview }) {
       </h2>
       <p className="mt-1 text-[0.9375rem] leading-relaxed text-copy">
         Every table as a CSV file in one zip, with a list of the files on leads (the files themselves stay in the CRM).
-        Zips can be downloaded for {EXPORT_KEEP_DAYS} days.
+        Zips can be downloaded for {EXPORT_KEEP_DAYS} days. Or every table as a tab of one new Google Sheet in your own Drive.
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <button
           type="button"
-          onClick={start}
+          onClick={() => void start("zip")}
           disabled={starting || Boolean(active)}
           className="min-h-11 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet disabled:opacity-60"
           data-full-export-start
         >
           {starting ? "Starting…" : active ? "Export running…" : "Start export"}
+        </button>
+        <button
+          type="button"
+          onClick={() => void start("sheet")}
+          disabled={starting || Boolean(active)}
+          className="min-h-11 rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash disabled:opacity-60"
+          data-full-export-sheet
+        >
+          Send to Google Sheet
         </button>
       </div>
       {active ? <ActiveExport run={active} /> : null}
@@ -116,7 +137,9 @@ function ActiveExport({ run }: { run: DataExportView }) {
   const words =
     run.status === "requested"
       ? "Waiting to start…"
-      : `${done} of ${run.tableCount || "…"} files${run.currentTable ? ` (now ${run.currentTable}${run.currentTable.endsWith(".csv") ? "" : ".csv"})` : ""}, ${run.rowCount.toLocaleString("en-US")} rows so far.`;
+      : run.target === "sheet"
+        ? `${done} of ${run.tableCount || "…"} tabs of the Google Sheet${run.currentTable ? ` (now ${run.currentTable})` : ""}, ${run.rowCount.toLocaleString("en-US")} rows so far.`
+        : `${done} of ${run.tableCount || "…"} files${run.currentTable ? ` (now ${run.currentTable}${run.currentTable.endsWith(".csv") ? "" : ".csv"})` : ""}, ${run.rowCount.toLocaleString("en-US")} rows so far.`;
   return (
     <div className="mt-3 min-w-0 rounded-chip bg-wash px-3 py-2" role="status" data-full-export-progress>
       <p className="text-sm font-semibold wrap-break-word">Exporting: {words}</p>
@@ -131,9 +154,12 @@ function ActiveExport({ run }: { run: DataExportView }) {
 }
 
 function ExportRow({ run }: { run: DataExportView }) {
+  const sheet = run.target === "sheet";
   const counts =
     run.status === "done"
-      ? `${Math.max(run.tableCount - 1, 0)} tables, ${run.rowCount.toLocaleString("en-US")} rows, ${formatFileSize(run.bytes)}`
+      ? sheet
+        ? `Google Sheet: ${run.tableCount} tables, ${run.rowCount.toLocaleString("en-US")} rows`
+        : `${Math.max(run.tableCount - 1, 0)} tables, ${run.rowCount.toLocaleString("en-US")} rows, ${formatFileSize(run.bytes)}`
       : null;
   return (
     <li className="py-3" data-export={run.id} data-export-status={run.status}>
@@ -147,7 +173,17 @@ function ExportRow({ run }: { run: DataExportView }) {
             <p className="text-xs text-copy">Until {formatEastern(run.expiresAt)}</p>
           ) : null}
         </div>
-        {run.downloadable ? (
+        {run.sheetUrl ? (
+          <a
+            href={run.sheetUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-11 shrink-0 items-center rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash"
+            data-export-sheet
+          >
+            Open the Sheet
+          </a>
+        ) : run.downloadable ? (
           <a
             href={`/api/exports/${run.id}/download`}
             download

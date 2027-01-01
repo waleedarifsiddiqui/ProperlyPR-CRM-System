@@ -8,6 +8,10 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 
 | Item | From | Where it goes |
 | --- | --- | --- |
+| Google Sheets (6.5): two-way sync with an existing Sheet (google-sheets.md rule 4, part (d)) is not built: the user hasn't named the Sheet or its columns. | 6.5 | 6.5 (d), when the user names it |
+| Google Sheets (6.5): a full export sent to a Google Sheet has no files tab (files.csv's download links last 10 minutes); download the zip for that list. | 6.5 | later, if wanted |
+| Google Sheets (6.5): no Google Picker; the import takes a pasted link. | 6.5 | later, if wanted |
+| Google Sheets (6.5): Google refuses a cell over 50,000 characters, so a longer text (a long call transcript or an email's HTML in the full export, a very long research note) is cut in the Sheet and ends with "… [cut here: N characters in all …]"; the CSV or zip has the full text. A full export to a Sheet reports how many cells were cut in its job summary. If a Send to Google Sheet or a full export fails after the Sheet was made, the partly filled Sheet stays in the person's Drive and the error says so. | 6.5 | accepted limit of Google Sheets |
 | Audit log (6.3): kept forever, no purge. The table grows with use (every change, sign-in, download, and the CRM's own changes such as JustCall events and follow-up steps; a CSV import writes one row per organization and lead it adds). Paging uses the `(at, id)` index and filters have their own indexes, but the free-text search (ILIKE over the record name and action) scans the filtered rows; on a very large table, filter by person, action or date first. An archive or partitioning plan is for later. | 6.3 | later, if the table gets large |
 | Audit log (6.3): not recorded: reads and page views (out of scope), notification and inbox read marks, AI draft caches, job and webhook bookkeeping, token refreshes, Google RSVP updates, Review items the CRM's own checks raise, and test-only routes, the seed and the wipe script (they bypass the app). Downloads of the audit log itself are recorded (`export.audit_csv`). | 6.3 | accepted as built |
 | Audit log (6.3): a bulk action writes one `bulk` row per batch of up to 200 (a big selection is several batches, each with its own request id), written just after the batch, outside the records' transactions: if that one insert failed, the records' own rows are still there and the server log says so. A bulk action from a Server Action (one lead from the slide-over) writes only the record's own row. | 6.3 | accepted as built |
@@ -151,6 +155,7 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 | Item | From | User's answer |
 | --- | --- | --- |
 | AI drafts for the meeting emails (3.13): the meeting invite gets no draft. Since Run 3 (R05) that step is done by the calendar invite, whose description is fixed; four meeting emails are drafted (the day-before confirmation, the morning-of link email, "new times" and the Day 3 email after a missed meeting). | 3.13 | "Four emails only" (2027-01-01) |
+| The live reporting Sheet shows every rep's numbers to every approved rep (they are all editors), although the app shows a rep only their own (reporting.md rule 4). | 6.5 | "One Sheet, everyone sees all" |
 | Download CSV includes paused leads (only do-not-call leads are left out). | 2.3c | "both are fine as is" |
 | Reps cannot resolve Review items on their own unassigned hand-added organizations. | 2.3c | "both are fine as is" |
 | Missed inbound calls matching several organizations get no Review item. | 2.3b | "both are fine as is" |
@@ -366,6 +371,8 @@ Checked against documentation and the test fakes only. Staging checks for the us
 
 | Item | From |
 | --- | --- |
+| Google Sheets (6.5): built against a fake Google Sheets and Drive (`src/server/fake-google-sheets.ts`) from memory of the Sheets v4 and Drive v3 references (Google's developer site wasn't reachable from the build sandbox): the scopes each request accepts, the "exceeds grid limits" behaviour, the 403 for a Sheet the person can't open, and `sendNotificationEmail=false` are checked by the staging steps in deployment.md, "Google Sheets (unit 6.5)". | 6.5 |
+| Google Sheets (6.5): the live Sheet is up to 15 minutes old (the job's interval); sharing changes are capped at 20 per run, so a large team's first run shares over a few runs. A Send to Google Sheet is refused over Google's 10-million-cell limit before anything is made. | 6.5 |
 | Files (3.6): the `s3` driver was run against the in-process fake bucket only (`/api/test/s3`), not a Railway Storage Bucket: path-style addressing, `auto` region and the SDK's checksum settings against Railway (Tigris) are checked by the staging steps in deployment.md, "Files on leads (unit 3.6)". | 3.6 |
 | Inbound calls (3.9): built against the SDK's README and types and the e2e fake dialer only. Not seen for real: that JustCall's frame sends `call-ringing` for an incoming call before it is answered, with the caller in `from` (the card looks up `from`); how `from` is written for a withheld or non-US caller; what several open CRM tabs do when a call rings in each (each looks the number up; a pick in one counts for all). |
 | Call scripts (3.11): whether the dialer's `call_sid` (the SDK's `call-ringing`) equals the webhook's `call_sid` is not confirmed, so sheets fall back to the time match; seen only with the e2e fake dialer and the fake webhook. |
@@ -411,6 +418,7 @@ Checked against documentation and the test fakes only. Staging checks for the us
 | Next's `agentRules` / `agentUpgrade` are off. | 1.1 |
 | The e2e stub sign-in renames users to their address's local part, so tests create their own reps. | 1.6 |
 | Ctrl+C in `npm run test:watch` through the Vitest launcher is unverified. | 2.4d |
+| A local PGlite database (`.data/dev`) that once ran a unit branch's own `0066_*` migration (3.10, 4.3b or 6.5 before the batch 8 merge renumbered them to 0066-0068) fails `db:migrate` with "already exists": delete it and migrate again (`npm run db:seed` to refill). Staging and production never ran a branch migration. | batch 8 merge |
 | `click-to-call.spec.ts:297` flakes on the phone project when the slide-over is slow on the dev server's first compile; passes on rerun. | 2.14 |
 | `organization.spec.ts:104` [desktop] failed once in a full e2e run (a status-change toast never appeared) and passed 33/33 alone; treated as flaky. | 2.12 |
 | `click-to-call.spec.ts` and `justcall-export.spec.ts` open the slide-over with a click pattern that can retry onto a covered row when the sheet takes over 2 s on the phone project; 2.11's spec got an `openSheet` helper, the older specs did not. | 2.11 |

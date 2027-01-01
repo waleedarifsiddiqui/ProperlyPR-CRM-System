@@ -1,14 +1,11 @@
 import { connection, type NextRequest } from "next/server";
 import {
-  csvHeading,
-  csvMetric,
-  METRIC_GROUPS,
-  metricValue,
+  analyticsExportName,
+  analyticsExportTable,
   parsePeriod,
-  SOURCE_CONVERSION_COLUMNS,
-  SOURCE_CONVERSION_LABELS,
+  sourceConversionExportName,
+  sourceConversionExportTable,
 } from "@/lib/analytics";
-import { LEAD_SOURCE_LABELS } from "@/lib/lead-source";
 import { toCsv } from "@/lib/csv";
 import { getSalesAnalytics } from "@/server/analytics";
 import { getDb } from "@/db/client";
@@ -27,6 +24,10 @@ import { audit } from "@/server/audit";
  * source table instead, shaped the same way (admins: every lead; a rep: their
  * own leads only), with its own audit row (the same action, `details.table`
  * "conversion_by_source").
+ *
+ * Unit 6.5: the header and rows come from `analyticsExportTable` (and, since
+ * the batch 8 merge, `sourceConversionExportTable`), which Send to Google
+ * Sheet uses too.
  */
 export async function GET(request: NextRequest) {
   await connection();
@@ -35,16 +36,9 @@ export async function GET(request: NextRequest) {
   const period = parsePeriod(request.nextUrl.searchParams);
   // `getSalesAnalytics` runs `requireUser()` itself and shapes the rows by that user's role.
   const data = await getSalesAnalytics(period);
-  const range = period.from === period.to ? period.from : `${period.from}-to-${period.to}`;
   if (request.nextUrl.searchParams.get("table") === "source") {
     const { bySource } = data;
-    const header = ["Source", "Leads counted", "Period start (ET)", "Period end (ET)", ...SOURCE_CONVERSION_COLUMNS.map((k) => SOURCE_CONVERSION_LABELS[k])];
-    const scope = bySource.scope === "own" ? "Your own leads" : "All leads";
-    const cells = (counts: (typeof bySource)["total"]) => SOURCE_CONVERSION_COLUMNS.map((k) => (counts[k] === null ? "" : String(counts[k])));
-    const rows = [
-      ...bySource.rows.map((row) => [LEAD_SOURCE_LABELS[row.source], scope, period.from, period.to, ...cells(row)]),
-      ["Total", scope, period.from, period.to, ...cells(bySource.total)],
-    ];
+    const { header, rows } = sourceConversionExportTable(bySource, period);
     // Unit 6.3 (done rule platform.md 7, "exports"): who downloaded which period of this table.
     await audit(await getDb(), {
       actor: auth.user,
@@ -55,21 +49,13 @@ export async function GET(request: NextRequest) {
     return new Response(toCsv(header, rows), {
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="properlypr-conversion-by-source-${range}.csv"`,
+        "Content-Disposition": `attachment; filename="${sourceConversionExportName(period)}.csv"`,
         "Cache-Control": "no-store",
         "X-Row-Count": String(rows.length),
       },
     });
   }
-  const metrics = METRIC_GROUPS.flatMap((g) => g.metrics);
-  const header = ["Person", "Role", "Period start (ET)", "Period end (ET)", ...metrics.map(csvHeading)];
-  const rows = data.rows.map((row) => {
-    const people = row.kind === "team_average" ? row.people : 1;
-    const name =
-      row.kind === "team_total" ? "Team total" : row.kind === "team_average" ? `Team average (of ${row.people} people)` : (row.person?.name ?? "");
-    const role = row.person ? (row.person.role === "admin" ? "Admin" : "Rep") : "";
-    return [name, role, period.from, period.to, ...metrics.map((key) => csvMetric(key, metricValue(key, row.counts, people)))];
-  });
+  const { header, rows } = analyticsExportTable(data.rows, period);
   // Unit 6.3 (done rule platform.md 7, "exports"): who downloaded which period.
   await audit(await getDb(), {
     actor: auth.user,
@@ -80,7 +66,7 @@ export async function GET(request: NextRequest) {
   return new Response(toCsv(header, rows), {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="properlypr-sales-analytics-${range}.csv"`,
+      "Content-Disposition": `attachment; filename="${analyticsExportName(period)}.csv"`,
       "Cache-Control": "no-store",
       "X-Row-Count": String(rows.length),
     },

@@ -2409,6 +2409,85 @@ export const companyCalendar = pgTable(
   ],
 );
 
+/**
+ * Unit 6.5 (migration 0068; done rules docs/done/google-sheets.md 1 and 2):
+ * each person's own Google Sheets connection, for Send to Google Sheet (a new
+ * spreadsheet in their Drive, `drive.file`) and the import from a Sheet link
+ * (`spreadsheets.readonly`). One row per person; `googleEmail` is one of
+ * their own sign-in addresses (checked against the ID token when they
+ * connect). The tokens are encrypted (src/server/token-crypto.ts) with a
+ * context naming the person, so one person's token never decrypts as
+ * another's. Disconnecting deletes the row and never revokes at Google (a
+ * revoke would end every permission that account gave the CRM, the shared
+ * mailbox's and calendar's included). `needsReconnect`: Google stopped
+ * accepting it; Settings asks the person to connect again.
+ */
+export const googleSheetsConnections = pgTable(
+  "google_sheets_connections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    googleEmail: text("google_email").notNull(),
+    googleSub: text("google_sub").notNull(),
+    /** The scopes Google granted, space-separated, as it returned them. */
+    scope: text("scope").notNull(),
+    refreshTokenEnc: text("refresh_token_enc").notNull(),
+    accessTokenEnc: text("access_token_enc"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
+    needsReconnect: boolean("needs_reconnect").notNull().default(false),
+    lastError: text("last_error"),
+    connectedAt: timestamp("connected_at", { withTimezone: true }).notNull().defaultNow(),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex("google_sheets_connections_user").on(table.userId)],
+);
+
+/**
+ * Unit 6.5 (migration 0068; done rule docs/done/google-sheets.md 3): the live
+ * reporting Sheet, in social@properlypr.com's Drive (the user's decision). At
+ * most one row (`slot` is always 'live'); the address is fixed by a check.
+ *
+ * - The refresh token is null while nobody is connected: disconnecting
+ *   forgets the tokens but keeps the Sheet's id, link and the permissions the
+ *   CRM granted, so connecting again goes on writing the same Sheet. Nothing
+ *   is ever revoked at Google.
+ * - `permissionIds`: `{ "<email>": "<Drive permission id>" }` for the editor
+ *   permissions the CRM itself granted; the job removes only these (a
+ *   permission someone added by hand in Google is left alone).
+ * - `lastRefreshAt`: the last run that rewrote every tab; `lastError`: the
+ *   last failure, one line, never a token.
+ */
+export const liveSheet = pgTable(
+  "live_sheet",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    slot: text("slot").notNull().default("live"),
+    googleEmail: text("google_email").notNull(),
+    googleSub: text("google_sub"),
+    scope: text("scope"),
+    refreshTokenEnc: text("refresh_token_enc"),
+    accessTokenEnc: text("access_token_enc"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
+    needsReconnect: boolean("needs_reconnect").notNull().default(false),
+    lastError: text("last_error"),
+    spreadsheetId: text("spreadsheet_id"),
+    spreadsheetUrl: text("spreadsheet_url"),
+    permissionIds: jsonb("permission_ids").$type<Record<string, string>>().notNull().default({}),
+    lastRefreshAt: timestamp("last_refresh_at", { withTimezone: true }),
+    connectedAt: timestamp("connected_at", { withTimezone: true }),
+    /** The CRM user who connected it (signed in as social@properlypr.com). */
+    connectedById: uuid("connected_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("live_sheet_one").on(table.slot),
+    check("live_sheet_slot", sql`${table.slot} = 'live'`),
+    check("live_sheet_account", sql`${table.googleEmail} = 'social@properlypr.com'`),
+  ],
+);
+
 export const MEETING_STATUSES = ["scheduled", "cancelled"] as const;
 export const MEETING_OUTCOMES = ["held", "no_show", "rescheduled"] as const;
 export const MEETING_CANCELLED_BY = ["crm", "google"] as const;
@@ -3060,9 +3139,20 @@ export const dataExports = pgTable(
     publicUrl: text("public_url"),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     purgedAt: timestamp("purged_at", { withTimezone: true }),
+    /**
+     * Unit 6.5 (migration 0068; google-sheets.md rule 1): where the export
+     * goes. `zip` (6.4's zip of CSVs, the default) or `sheet`: one Google
+     * Sheet in the requesting admin's Drive, one tab per table, made with
+     * their own Google Sheets connection; its link is `sheetUrl`. A Sheet
+     * export has no zip, no `storageKey` and no `expiresAt` (it stays in
+     * their Drive).
+     */
+    target: text("target").notNull().default("zip"),
+    sheetUrl: text("sheet_url"),
     ...timestamps,
   },
   (table) => [
+    check("data_exports_target_known", sql`${table.target} IN ('zip', 'sheet')`),
     index("data_exports_created_idx").on(table.createdAt),
     uniqueIndex("data_exports_one_active").on(sql`(true)`).where(sql`${table.status} IN ('requested', 'running')`),
     check("data_exports_status_known", sql`${table.status} IN ('requested', 'running', 'done', 'failed')`),

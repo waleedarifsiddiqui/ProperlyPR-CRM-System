@@ -14,7 +14,7 @@ screens: /forecast, /organizations
 4. Press **List the N leads** on a card to see that month's leads on the page, largest weighted value first. **Hide the list** closes it.
 5. Under **By person**, each row is one rep, then **Unassigned** and **Team**. Press a name to show only that person's cards, lists and undated leads. **Show the whole team** goes back.
 6. Check **Undated**. These open leads have a deal value but no expected close date. They are in none of the totals. Open each lead and give it a date.
-7. Press **Download CSV** for one row per person and month, with the same numbers.
+7. Press **Download CSV** for one row per person and month, with the same numbers, or **Send to Google Sheet** for the same rows in a new Sheet in your Drive. The live reporting Sheet has them too ([Connect the live reporting Sheet](live-sheet.md)).
 
 ## What happens next, by itself
 

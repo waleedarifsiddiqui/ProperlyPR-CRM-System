@@ -19,7 +19,7 @@ screens: /forecast
 
 - The page is worked out fresh every time you open it, from your leads as they are now. Nothing on it changes a lead.
 - Changing a lead's status changes its probability, so the weighted total moves too. Admins set the % for each status.
-- **Download CSV** gives your rows and the team's, one per month.
+- **Download CSV** gives your rows and the team's, one per month. **Send to Google Sheet** puts the same rows in a new Sheet in your Drive.
 
 ## If something went wrong
 

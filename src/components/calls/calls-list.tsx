@@ -23,6 +23,7 @@ import { formatEasternMoment, formatShortDate } from "@/lib/time";
 import { CallButton } from "@/components/leads/click-to-call";
 import { FilterMenu, SearchBox } from "@/components/leads/filter-bar";
 import { DoNotCallMark } from "@/components/leads/status";
+import { SendToSheetButton } from "@/components/sheets/send-to-sheet";
 import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 
@@ -164,6 +165,8 @@ export function CallsList({ page, query, team, dispositions }: Props) {
           >
             {downloadLabel(page.total)}
           </a>
+          {/* Unit 6.5: the same export as a new Google Sheet in the person's Drive. */}
+          <SendToSheetButton kind="calls" params={exportParams} />
         </div>
       </div>
 

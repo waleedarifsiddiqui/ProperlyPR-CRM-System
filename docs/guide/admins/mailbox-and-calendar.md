@@ -27,3 +27,4 @@ Two Google connections make email and meetings work for the whole team. The shar
 - "Reading replies needs hunza.k@properlypr.com to connect again." Press **Connect hunza.k@properlypr.com again** and leave the reading permission ticked.
 - "Google no longer lets the CRM use this calendar." Press **Connect the company calendar** again.
 - **Disconnect** on either card stops sending or booking for everyone until it is connected again. Meetings already booked stay on the calendar.
+- Connecting or disconnecting **Google Sheets** (anyone's, or the live reporting Sheet) never touches the mailbox or the calendar.

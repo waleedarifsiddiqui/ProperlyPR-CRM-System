@@ -37,6 +37,7 @@ import { ObligationDue, ObligationLine, StateTag } from "./obligation-parts";
 import { leadHalfText, TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
 import { TypedDeleteConfirm } from "@/components/trash/typed-delete-confirm";
 import { useFlashKey, useLiveLeads, useLocalChanges } from "@/components/workspace/live";
+import { describeSheetResult, SendToSheetButton, sendToSheet } from "@/components/sheets/send-to-sheet";
 import { useToast } from "@/components/workspace/toasts";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { describeJustCallExport, type JustCallExportResult } from "@/lib/justcall-export";
@@ -276,6 +277,8 @@ export function SmartTable({
           >
             {downloadLabel(page.downloadable)}
           </a>
+          {/* Unit 6.5: the same export as a new Google Sheet in the person's Drive. */}
+          <SendToSheetButton kind="leads" params={exportParams} />
         </div>
       </div>
 
@@ -1068,6 +1071,34 @@ function BulkBar({
     }
   };
 
+  // Unit 6.5: the selection as a new Google Sheet in the person's Drive (the same rows as Download CSV).
+  const applySheet = async () => {
+    setBusy(true);
+    try {
+      const outcome = await sendToSheet("leads", sortParams, ids);
+      if (!outcome.ok) {
+        const toSettings = outcome.code === "not_connected" || outcome.code === "reconnect";
+        toast({
+          message: outcome.error,
+          tone: "error",
+          ...(toSettings ? { action: { label: "Open Settings", run: () => router.push("/settings#google-sheets") } } : {}),
+        });
+        return;
+      }
+      const { data } = outcome;
+      const skipped = data.leftOutDoNotCall + data.leftOutNotFound;
+      const message = describeSheetResult(data);
+      toast({ message, tone: skipped ? "error" : "done", action: { label: "Open the Sheet", run: () => window.open(data.url, "_blank", "noopener") } });
+      const reasons = [
+        ...(data.leftOutDoNotCall ? [{ reason: "Do not call: left out of every export", count: data.leftOutDoNotCall }] : []),
+        ...(data.leftOutNotFound ? [{ reason: "In Trash, or no longer yours to see", count: data.leftOutNotFound }] : []),
+      ];
+      if (across || reasons.length) onSummary({ action: "Send to Google Sheet", message, reasons, tone: skipped ? "error" : "done" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div
       role="region"
@@ -1246,6 +1277,16 @@ function BulkBar({
               className="min-h-10 shrink-0 rounded-chip border border-sheet/40 px-3 text-sm font-semibold disabled:opacity-50"
             >
               Download CSV
+            </button>
+            {/* Unit 6.5: the selection as a new Google Sheet (do-not-call leads left out, like the CSV). */}
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => void applySheet()}
+              data-bulk-sheet
+              className="min-h-10 shrink-0 rounded-chip border border-sheet/40 px-3 text-sm font-semibold disabled:opacity-50"
+            >
+              Send to Google Sheet
             </button>
           </div>
           {canTrash ? (

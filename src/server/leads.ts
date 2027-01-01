@@ -2307,11 +2307,15 @@ const SOURCE_CSV_COLUMNS = ["Source", "Source detail"] as const;
  * Do-not-call leads are always left out: nothing the CRM produces may carry a
  * do-not-call lead's contact details out of it (done rules 2 and 5).
  */
-export async function exportLeadsCsv(
-  query: LeadQuery,
-  options: Clock & { warm?: boolean; ids?: string[] } = {},
-): Promise<{
-  csv: string;
+export async function exportLeadsCsv(query: LeadQuery, options: Clock & { warm?: boolean; ids?: string[] } = {}): Promise<LeadsExport & { csv: string }> {
+  const { header, rows, ...counts } = await exportLeadsTable(query, { ...options, auditCsv: true });
+  return { csv: toCsv(header, rows), header, rows, ...counts };
+}
+
+/** The export's counts, header and rows: Download CSV and Send to Google Sheet (unit 6.5) both write these. */
+export interface LeadsExport {
+  header: readonly string[];
+  rows: (string | number | null)[][];
   rowCount: number;
   /** Rows the filter matches that could be downloaded (not do-not-call), before the cap. */
   matchingRows: number;
@@ -2323,7 +2327,22 @@ export async function exportLeadsCsv(
    * person may see (moved to Trash since, another rep's, unknown). 0 without `ids`.
    */
   leftOutNotFound: number;
-}> {
+}
+
+/**
+ * The export as header and rows (unit 6.5: the one builder Download CSV and
+ * Send to Google Sheet share, so the two can never differ). Runs
+ * `requireUser()`; the same visibility, cap and do-not-call rule as above.
+ */
+export async function exportLeadsTable(
+  query: LeadQuery,
+  options: Clock & {
+    warm?: boolean;
+    ids?: string[];
+    /** Unit 6.3's audit row for a CSV download (`export.leads_csv`); Download CSV sets it, Send to Google Sheet doesn't. */
+    auditCsv?: boolean;
+  } = {},
+): Promise<LeadsExport> {
   const user = await requireUser();
   const db = await getDb();
   const now = options.now ?? new Date();
@@ -2442,7 +2461,8 @@ export async function exportLeadsCsv(
     ];
   });
   // Unit 6.3 (done rule platform.md 7, "exports"): who downloaded what. The filter, not the rows.
-  await audit(db, {
+  // Only for the CSV download (unit 6.5: the Sheet shares this builder; Send to Google Sheet writes its own `export.sheet_sent` row, src/server/sheets-export.ts).
+  if (options.auditCsv) await audit(db, {
     actor: user,
     action: "export.leads_csv",
     target: { type: "export", label: options.warm ? "Interested leads" : "Organizations" },
@@ -2454,7 +2474,8 @@ export async function exportLeadsCsv(
     },
   });
   return {
-    csv: toCsv([...ORGANIZATION_CSV_COLUMNS, ...LEAD_STATE_CSV_COLUMNS, ...DEAL_CSV_COLUMNS, ...SOURCE_CSV_COLUMNS], body),
+    header: [...ORGANIZATION_CSV_COLUMNS, ...LEAD_STATE_CSV_COLUMNS, ...DEAL_CSV_COLUMNS, ...SOURCE_CSV_COLUMNS],
+    rows: body,
     rowCount: rows.length,
     matchingRows,
     truncated: matchingRows > EXPORT_LIMIT,

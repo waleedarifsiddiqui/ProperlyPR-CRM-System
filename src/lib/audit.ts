@@ -193,6 +193,11 @@ export const AUDIT_ACTIONS = {
   "settings.calendar_connected": { group: "settings", label: "Connected the company calendar" },
   "settings.calendar_disconnected": { group: "settings", label: "Disconnected the company calendar" },
   "settings.board_pins_changed": { group: "settings", label: "Changed their board columns" },
+  // Batch 8 merge: unit 6.5's connections (a person's own Google Sheets; the live reporting Sheet on social@).
+  "settings.sheets_connected": { group: "settings", label: "Connected Google Sheets" },
+  "settings.sheets_disconnected": { group: "settings", label: "Disconnected Google Sheets" },
+  "settings.live_sheet_connected": { group: "settings", label: "Connected the live reporting Sheet" },
+  "settings.live_sheet_disconnected": { group: "settings", label: "Disconnected the live reporting Sheet" },
   "settings.removal_retried": { group: "settings", label: "Retried a removal from outreach" },
   "settings.job_run": { group: "settings", label: "Ran a scheduled job" },
   "settings.goal_changed": { group: "settings", label: "Changed a goal" },
@@ -245,6 +250,10 @@ export const AUDIT_ACTIONS = {
   "export.analytics_csv": { group: "data", label: "Downloaded Sales Analytics (CSV)" },
   "export.forecast_csv": { group: "data", label: "Downloaded the forecast (CSV)" },
   "export.audit_csv": { group: "data", label: "Downloaded the audit log (CSV)" },
+  // Batch 8 merge: unit 6.5's Google Sheets (Send to Google Sheet, and the full export to a Sheet).
+  "export.sheet_sent": { group: "data", label: "Sent a list to a Google Sheet" },
+  "export.full_sheet_requested": { group: "data", label: "Asked for a full export (Google Sheet)" },
+  "export.full_sheet_made": { group: "data", label: "Full export made (Google Sheet)" },
   "dialer_campaign.created": { group: "data", label: "Created a Sales Dialer campaign" },
   bulk: { group: "data", label: "Bulk action" },
 } as const satisfies Record<string, ActionMeta>;

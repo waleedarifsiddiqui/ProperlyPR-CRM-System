@@ -7,6 +7,7 @@ import {
   type SourceConversionCounts,
 } from "@/lib/analytics";
 import { LEAD_SOURCE_LABELS } from "@/lib/lead-source";
+import { SendToSheetButton } from "@/components/sheets/send-to-sheet";
 
 /**
  * Conversion by source (unit 4.3b; done rule lead-source.md 3), the second
@@ -33,13 +34,18 @@ export function SourceConversionTable({ data }: { data: SalesAnalytics }) {
               : "Every lead, by where it came from: how many were added in the period and how many moved to each status."}
           </p>
         </div>
-        <a
-          href={`/api/analytics/export?${periodSearch(period)}&table=source`}
-          download
-          className="inline-flex min-h-10 items-center rounded-chip border border-ruling bg-sheet px-3 text-sm font-semibold hover:border-copy"
-        >
-          Download CSV
-        </a>
+        {/* Download CSV and Send to Google Sheet side by side; the Sheet's result line wraps under them. */}
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <a
+            href={`/api/analytics/export?${periodSearch(period)}&table=source`}
+            download
+            className="inline-flex min-h-10 items-center rounded-chip border border-ruling bg-sheet px-3 text-sm font-semibold hover:border-copy"
+          >
+            Download CSV
+          </a>
+          {/* Batch 8 merge (unit 6.5, google-sheets.md 1): the same rows as a new Google Sheet in the person's Drive. */}
+          <SendToSheetButton kind="analytics_source" params={periodSearch(period)} />
+        </div>
       </div>
       <div
         role="region"

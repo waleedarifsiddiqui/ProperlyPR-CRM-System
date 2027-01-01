@@ -26,6 +26,20 @@ import {
   fakeRespond,
   type FakeCalendar,
 } from "@/server/fake-google-calendar";
+import {
+  canOpen,
+  createFakeSheets,
+  fakeAddPermission,
+  fakeBatchUpdate,
+  fakeCreate,
+  fakeGet,
+  fakeListPermissions,
+  fakeReadValues,
+  fakeRemovePermission,
+  fakeSeed,
+  fakeWriteValues,
+  type FakeSheets,
+} from "@/server/fake-google-sheets";
 import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
 
 /**
@@ -75,6 +89,17 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  * - GET  /api/test/google/test/calendar/state?email=  that calendar's events and the emails Google sent
  * Consent takes `dropCalendarScope` too (Google's calendar boxes unticked).
  *
+ * Unit 6.5, Google Sheets and Drive permissions (src/server/fake-google-sheets.ts), with the token owner's
+ * scopes (`drive.file` covers only files made through the API; `spreadsheets[.readonly]` any file they can open):
+ *   POST .../sheets/v4/spreadsheets, GET .../sheets/v4/spreadsheets/{id}, GET .../values/{range},
+ *   POST .../spreadsheets/{id}/values:batchUpdate, POST .../spreadsheets/{id}:batchUpdate,
+ *   GET | POST .../drive/v3/files/{id}/permissions, DELETE .../drive/v3/files/{id}/permissions/{pid}
+ * and for the tests:
+ * - POST /api/test/google/test/sheets/seed    `{ owner, title, tabs: [{ title, values }], shareWith? }` → `{ id, url }`
+ * - POST /api/test/google/test/sheets/delete  `{ id }`: the file was deleted in Drive
+ * - GET  /api/test/google/test/sheets/state   every spreadsheet (tabs, cells, permissions) and every write
+ * Consent takes `dropSheetsScope` too (the Sheets boxes unticked).
+ *
  * Everything is kept in memory for the life of the dev server.
  */
 
@@ -82,6 +107,9 @@ const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 const READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events";
 const CALENDAR_FREEBUSY_SCOPE = "https://www.googleapis.com/auth/calendar.events.freebusy";
+const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets";
+const SHEETS_READ_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly";
 
 interface FakeCode {
   email: string;
@@ -127,6 +155,7 @@ interface FakeConsent {
   dropScope?: boolean;
   dropReadScope?: boolean;
   dropCalendarScope?: boolean;
+  dropSheetsScope?: boolean;
   noRefresh?: boolean;
 }
 
@@ -140,14 +169,27 @@ interface FakeState {
   boxes: Record<string, FakeMailbox>;
   calendars: Record<string, FakeCalendar>;
   calendarApiDisabled: boolean;
+  sheets: FakeSheets;
 }
 
 const store = globalThis as unknown as { __fakeGoogle?: FakeState };
 function state(): FakeState {
-  store.__fakeGoogle ??= { codes: {}, grants: [], access: {}, consent: {}, sent: [], requests: [], boxes: {}, calendars: {}, calendarApiDisabled: false };
+  store.__fakeGoogle ??= {
+    codes: {},
+    grants: [],
+    access: {},
+    consent: {},
+    sent: [],
+    requests: [],
+    boxes: {},
+    calendars: {},
+    calendarApiDisabled: false,
+    sheets: createFakeSheets(),
+  };
   store.__fakeGoogle.boxes ??= {};
   store.__fakeGoogle.calendars ??= {};
   store.__fakeGoogle.calendarApiDisabled ??= false;
+  store.__fakeGoogle.sheets ??= createFakeSheets();
   return store.__fakeGoogle;
 }
 
@@ -256,9 +298,33 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       dropScope: body.dropScope === true,
       dropReadScope: body.dropReadScope === true,
       dropCalendarScope: body.dropCalendarScope === true,
+      dropSheetsScope: body.dropSheetsScope === true,
       noRefresh: body.noRefresh === true,
     };
     return json({ ok: true });
+  }
+  // Unit 6.5: the Sheets side for the tests.
+  if (route === "test/sheets/seed" && method === "POST") {
+    const body = await readJson(request);
+    const owner = str(body.owner);
+    if (!owner) return json({ error: "owner is required" }, 400);
+    const tabs = (Array.isArray(body.tabs) ? body.tabs : []).map((t: unknown, i: number) => {
+      const r = (t && typeof t === "object" ? t : {}) as Record<string, unknown>;
+      const values = (Array.isArray(r.values) ? r.values : []).map((row: unknown) => (Array.isArray(row) ? row.map((c) => String(c ?? "")) : []));
+      return { title: str(r.title) ?? `Sheet${i + 1}`, values };
+    });
+    const shareWith = (Array.isArray(body.shareWith) ? body.shareWith : []).filter((e): e is string => typeof e === "string");
+    return json(fakeSeed(s.sheets, { owner, title: str(body.title) ?? "Untitled spreadsheet", tabs: tabs.length ? tabs : [{ title: "Sheet1", values: [] }], shareWith }));
+  }
+  if (route === "test/sheets/delete" && method === "POST") {
+    const body = await readJson(request);
+    const fileId = str(body.id) ?? "";
+    const existed = Boolean(s.sheets.files[fileId]);
+    delete s.sheets.files[fileId];
+    return json({ ok: existed });
+  }
+  if (route === "test/sheets/state" && method === "GET") {
+    return json({ files: Object.values(s.sheets.files), writes: s.sheets.writes });
   }
   // Unit 5.6: the calendar side for the tests.
   if (route === "test/calendar-api" && method === "POST") {
@@ -344,7 +410,8 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       (x) =>
         !(consent.dropScope && x === SEND_SCOPE) &&
         !(consent.dropReadScope && x === READ_SCOPE) &&
-        !(consent.dropCalendarScope && (x === CALENDAR_EVENTS_SCOPE || x === CALENDAR_FREEBUSY_SCOPE)),
+        !(consent.dropCalendarScope && (x === CALENDAR_EVENTS_SCOPE || x === CALENDAR_FREEBUSY_SCOPE)) &&
+        !(consent.dropSheetsScope && (x === SHEETS_SCOPE || x === SHEETS_READ_SCOPE)),
     );
     const code = token();
     s.codes[code] = {
@@ -518,6 +585,78 @@ async function handle(request: Request, path: string[]): Promise<Response> {
         return fakeDeleteEvent(cal, eventId, q.get("sendUpdates")) === "deleted"
           ? new Response(null, { status: 204 })
           : json({ error: { code: 410, message: "Resource has been deleted" } }, 410);
+      }
+    }
+  }
+
+  // Unit 6.5: Google Sheets v4 and Drive v3 permissions, as the token's owner.
+  if (route.startsWith("sheets/v4/") || route.startsWith("drive/v3/")) {
+    const url = new URL(request.url);
+    s.requests.push({
+      method,
+      path: route.replace(/spreadsheets\/[^/:]+/, "spreadsheets/{id}").replace(/files\/[^/]+/, "files/{id}").replace(/permissions\/[^/]+$/, "permissions/{pid}").replace(/values\/.+$/, "values/{range}"),
+      params: {},
+    });
+    const bearer = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+    const access = s.access[bearer];
+    if (!access || access.expiresAt < Date.now() || access.grant.revoked) {
+      return json({ error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" } }, 401);
+    }
+    const account = access.grant.email;
+    const scopes = access.grant.scopes;
+    const insufficient = () =>
+      json(
+        { error: { code: 403, message: "Request had insufficient authentication scopes.", status: "PERMISSION_DENIED", details: [{ reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT" }] } },
+        403,
+      );
+    const denied = () => json({ error: { code: 403, message: "The caller does not have permission", status: "PERMISSION_DENIED" } }, 403);
+    const missing = () => json({ error: { code: 404, message: "Requested entity was not found.", status: "NOT_FOUND" } }, 404);
+    const bad = (message: string) => json({ error: { code: 400, message, status: "INVALID_ARGUMENT" } }, 400);
+    const viaDriveFile = (appCreated: boolean) => scopes.includes(DRIVE_FILE_SCOPE) && appCreated;
+    const mayRead = (appCreated: boolean) => scopes.includes(SHEETS_SCOPE) || scopes.includes(SHEETS_READ_SCOPE) || viaDriveFile(appCreated);
+    const mayWrite = (appCreated: boolean) => scopes.includes(SHEETS_SCOPE) || viaDriveFile(appCreated);
+
+    if (route === "sheets/v4/spreadsheets" && method === "POST") {
+      if (!scopes.includes(DRIVE_FILE_SCOPE) && !scopes.includes(SHEETS_SCOPE)) return insufficient();
+      return json(fakeCreate(s.sheets, account, await readJson(request)));
+    }
+    const sheetMatch = /^sheets\/v4\/spreadsheets\/([^/:]+)(.*)$/.exec(route);
+    if (sheetMatch) {
+      const file = s.sheets.files[decodeURIComponent(sheetMatch[1])];
+      const rest = sheetMatch[2];
+      if (!file) return missing();
+      if (!canOpen(file, account)) return denied();
+      if (rest === "" && method === "GET") return mayRead(file.appCreated) ? json(fakeGet(file)) : insufficient();
+      const values = /^\/values\/(.+)$/.exec(rest);
+      if (values && method === "GET") {
+        if (!mayRead(file.appCreated)) return insufficient();
+        const read = fakeReadValues(file, decodeURIComponent(values[1]));
+        return read ? json(read) : bad(`Unable to parse range: ${decodeURIComponent(values[1])}`);
+      }
+      if (rest === "/values:batchUpdate" && method === "POST") {
+        if (!mayWrite(file.appCreated)) return insufficient();
+        const done = fakeWriteValues(s.sheets, file, account, await readJson(request));
+        return "error" in done ? bad(done.error) : json({ spreadsheetId: file.id });
+      }
+      if (rest === ":batchUpdate" && method === "POST") {
+        if (!mayWrite(file.appCreated)) return insufficient();
+        const done = fakeBatchUpdate(file, await readJson(request));
+        return "error" in done ? bad(done.error) : json({ spreadsheetId: file.id, replies: done.replies });
+      }
+    }
+    const permMatch = /^drive\/v3\/files\/([^/]+)\/permissions(?:\/([^/]+))?$/.exec(route);
+    if (permMatch) {
+      const file = s.sheets.files[decodeURIComponent(permMatch[1])];
+      if (!file) return missing();
+      if (!scopes.includes(DRIVE_FILE_SCOPE) || !file.appCreated) return insufficient();
+      if (file.owner !== account) return denied();
+      if (!permMatch[2] && method === "GET") return json(fakeListPermissions(file));
+      if (!permMatch[2] && method === "POST") {
+        const added = fakeAddPermission(file, await readJson(request), url.searchParams.get("sendNotificationEmail") !== "false");
+        return added ? json(added) : bad("Bad Request");
+      }
+      if (permMatch[2] && method === "DELETE") {
+        return fakeRemovePermission(file, decodeURIComponent(permMatch[2])) ? new Response(null, { status: 204 }) : missing();
       }
     }
   }

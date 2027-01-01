@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
   contestParticipants,
+  googleSheetsConnections,
   inboundCallPicks,
   instantlyCampaignReps,
   leadComments,
@@ -179,6 +180,15 @@ async function settleOnePerPerson(tx: Tx, keepId: string, mergeId: string): Prom
     where d.user_id in (${keepId}, ${mergeId}) and o.user_id in (${keepId}, ${mergeId})
       and d.user_id <> o.user_id and d.phone = o.phone
       and (d.picked_at, d.id) < (o.picked_at, o.id)
+  `);
+  // Batch 8 merge (unit 6.5): one Google Sheets connection per person (`google_sheets_connections_user`). Where
+  // both accounts connected, the kept account's connection stays and the merged one's row goes (its token is
+  // only forgotten, never revoked, as a disconnect does); otherwise the catalog loop moves it to the kept row.
+  // The live Sheet's `connected_by_id` has no such rule and moves with the loop.
+  await tx.execute(sql`
+    delete from ${googleSheetsConnections} m
+    where m.user_id = ${mergeId}
+      and exists (select 1 from ${googleSheetsConnections} k where k.user_id = ${keepId})
   `);
   // Unit 3.11: `call_script_sheets.user_id` (and `call_scripts.created_by_id` / `updated_by_id`) have no
   // one-per-person rule, so nothing is settled here; the catalog loop in `mergeUserRowsInTx` moves them.

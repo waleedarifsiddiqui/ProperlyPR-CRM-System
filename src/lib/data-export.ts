@@ -35,7 +35,13 @@ export interface DataExportView {
   downloadable: boolean;
   /** Done, but past its 7 days (or already deleted). */
   expired: boolean;
+  /** Unit 6.5: a zip of CSVs, or one Google Sheet (a tab per table) in the requesting admin's Drive. */
+  target: DataExportTarget;
+  /** Unit 6.5: the Sheet's link, once a Sheet export is done. */
+  sheetUrl: string | null;
 }
+
+export type DataExportTarget = "zip" | "sheet";
 
 export interface DataExportsOverview {
   /** The newest first, at most EXPORT_HISTORY_LIMIT. */

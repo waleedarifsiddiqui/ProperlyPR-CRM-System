@@ -1,5 +1,5 @@
 import { parseDateParam } from "./calls";
-import { LEAD_SOURCES, type LeadSource } from "./lead-source";
+import { LEAD_SOURCE_LABELS, LEAD_SOURCES, type LeadSource } from "./lead-source";
 import type { LeadStatus } from "./status-values";
 import { addDays, daysBetween, easternDate, easternInstant, formatLongDate, formatShortDate } from "./time";
 
@@ -595,4 +595,54 @@ export function trendValues(key: MetricKey, trend: readonly AnalyticsCounts[], p
 /** A metric the CRM can't count at all ("—" everywhere, no trend). */
 export function isUncountedMetric(key: MetricKey): boolean {
   return key === "textsSent" || key === "textsReceived" || (key === "won" && WON_STATUS === null);
+}
+
+/**
+ * The Sales Analytics export as header and rows (unit 6.5: Download CSV and
+ * Send to Google Sheet both write these, and the live Sheet's Sales Analytics
+ * tab): the rows as the viewer sees them, the period as two US Eastern dates.
+ */
+export function analyticsExportTable(rows: readonly AnalyticsRow[], period: Pick<AnalyticsPeriod, "from" | "to">): { header: string[]; rows: string[][] } {
+  const metrics = METRIC_GROUPS.flatMap((g) => g.metrics);
+  const header = ["Person", "Role", "Period start (ET)", "Period end (ET)", ...metrics.map(csvHeading)];
+  const out = rows.map((row) => {
+    const people = row.kind === "team_average" ? row.people : 1;
+    const name =
+      row.kind === "team_total" ? "Team total" : row.kind === "team_average" ? `Team average (of ${row.people} people)` : (row.person?.name ?? "");
+    const role = row.person ? (row.person.role === "admin" ? "Admin" : "Rep") : "";
+    return [name, role, period.from, period.to, ...metrics.map((key) => csvMetric(key, metricValue(key, row.counts, people)))];
+  });
+  return { header, rows: out };
+}
+
+/**
+ * Batch 8 merge (units 4.3b and 6.5; lead-source.md 3, google-sheets.md 1 "every export"): the
+ * Conversion by source table as its Download CSV (`/api/analytics/export?…&table=source`) and
+ * Send to Google Sheet both write it, so the two never differ. `bySource` is already shaped by the
+ * viewer's role (admins: every lead; a rep: their own leads only).
+ */
+export function sourceConversionExportTable(
+  bySource: SourceConversion,
+  period: Pick<AnalyticsPeriod, "from" | "to">,
+): { header: string[]; rows: string[][] } {
+  const header = ["Source", "Leads counted", "Period start (ET)", "Period end (ET)", ...SOURCE_CONVERSION_COLUMNS.map((k) => SOURCE_CONVERSION_LABELS[k])];
+  const scope = bySource.scope === "own" ? "Your own leads" : "All leads";
+  const cells = (counts: SourceConversionCounts) => SOURCE_CONVERSION_COLUMNS.map((k) => (counts[k] === null ? "" : String(counts[k])));
+  const rows = [
+    ...bySource.rows.map((row) => [LEAD_SOURCE_LABELS[row.source], scope, period.from, period.to, ...cells(row)]),
+    ["Total", scope, period.from, period.to, ...cells(bySource.total)],
+  ];
+  return { header, rows };
+}
+
+/** The Conversion by source file's name, without ".csv" ("properlypr-conversion-by-source-2027-01-01"). */
+export function sourceConversionExportName(period: Pick<AnalyticsPeriod, "from" | "to">): string {
+  const range = period.from === period.to ? period.from : `${period.from}-to-${period.to}`;
+  return `properlypr-conversion-by-source-${range}`;
+}
+
+/** The Sales Analytics file's name, without ".csv" ("properlypr-sales-analytics-2027-01-01-to-2027-01-07"). */
+export function analyticsExportName(period: Pick<AnalyticsPeriod, "from" | "to">): string {
+  const range = period.from === period.to ? period.from : `${period.from}-to-${period.to}`;
+  return `properlypr-sales-analytics-${range}`;
 }
