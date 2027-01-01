@@ -13,7 +13,8 @@ import { applyLeadChangeInTx } from "./leads";
  * fictional and isolated, used by the service tests
  * (tests/unit/email-reset-case.test.ts) and by the browser walkthrough
  * through the test-only route POST /api/test/email-reset
- * (tests/e2e/email-reset-case.spec.ts). It never touches the default seed.
+ * (tests/e2e/rep-workflow/email-reset-case.spec.ts). It never touches the
+ * default seed.
  *
  * What it leaves, on the walkthrough's clock (Thursday, December 31, 2026,
  * US Eastern):
@@ -163,7 +164,9 @@ export async function seedEmailResetScenario(
     (r) => r.id,
   );
   const previous = testNowOverride();
-  // The test clock (src/lib/clock.ts) is only there where the test routes are on (E2E_TEST_ROUTES=1).
+  // The test clock (src/lib/clock.ts) is only there where the test routes are on (E2E_TEST_ROUTES=1). It is one
+  // value for the whole test server, so a request arriving while this runs also sees 1:38 PM: the specs that use
+  // the fixture run in the isolated, one-test-at-a-time rep-workflow project.
   if (!setTestNow(T.requestStartedAt)) throw new Error("The email-reset fixture needs the test clock (E2E_TEST_ROUTES=1).");
   try {
     await db.transaction((tx) =>

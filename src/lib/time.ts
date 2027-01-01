@@ -3,7 +3,10 @@
  * America/New_York (docs/architecture.md, "Time"). Due dates are calendar
  * dates (YYYY-MM-DD) and are compared with "today" in Eastern time.
  *
- * Pure functions on Intl only, safe on the server and in the browser.
+ * Pure functions on Intl only, safe on the server and in the browser. The
+ * only "now" they read (a default argument) comes from src/lib/clock.ts: the
+ * real time, or the test clock on a dev or test server with the test routes
+ * on (unit 8.5); in the browser always the browser's own clock.
  */
 
 // Unit 8.5: "now" defaults read the Phase 8 test clock (src/lib/clock.ts; the real time outside tests).
