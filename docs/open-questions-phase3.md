@@ -596,6 +596,10 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 919. 3.35b: the admin bell step's example names a real colleague ("Hunza Khan has 4 overdue follow-ups"). If the team changes, the example names someone who has left. Use a neutral name instead (notifications.md 9(b) uses "Ali has 7 overdue follow-ups")?
 920. 3.35b: rule 10 says "per rep", but the digest lists every person with overdue steps, admins included (an admin's own line reads "You have N overdue follow-ups"), so the tour says "per person". Acceptable?
 921. 3.35 (seen in the 3.35b hand check, not changed): a tour finished with Done right before the browser closes can show again on the next sign-in; waiting ~2 seconds first keeps it seen. The save may not finish before the tab closes. Related to 913.
+922. 3.10b: unit tests that already fail on staging, unrelated to contacts: 1 in live-rehydrate (the import "reassigned" test), 23 across records/leads/calls/organizations/outreach, 19 across seed/justcall/call-review/n8n/campaign-import/migrations; mostly stale expectations (hand-added or imported leads now get a rep). Bring them current in a test-repair unit once rule 4 resumes?
+923. 3.10b: `leadHasSendableEmail` in src/server/contact-store.ts has no caller. Remove it in a later cleanup?
+924. 3.10b: the organization record doesn't show the Contacts list while the organization is in Trash (the seeded trashed org showed no contacts until restored). Intended?
+925. 3.10b: correlated `${leads.id}` sub-queries in obligation.ts, meeting-views.ts, sales-inbox.ts and outreach.ts were only spot-checked (all qualified where seen; the bare-"id" rendering happens only in a single-table select field list). Full audit of their callers?
 
 ## C. Real-world checks (staging or production)
 
