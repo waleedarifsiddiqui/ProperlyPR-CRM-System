@@ -39,6 +39,32 @@ function buckets() {
   return globalForLimits.__properlyprApiBuckets;
 }
 
+/** Query parameters whose values are never logged, whatever they hold. */
+const SENSITIVE_PARAM = /key|token|secret|auth|password|signature/i;
+
+/**
+ * The path and query string as logged in `api_requests` (and so in the full
+ * export): a key sent by mistake in the URL (`ppr_…` anywhere, or any
+ * parameter named like key, token or secret) is replaced by "[redacted]", so
+ * a misconfigured client doesn't leave its key in the log.
+ */
+export function loggedPath(url: URL): string {
+  // The query as the client wrote it, pair by pair, so the log reads like the request.
+  const pairs = url.search.replace(/^\?/, "").split("&").filter(Boolean);
+  const params = pairs.map((pair) => {
+    const [rawName, ...rest] = pair.split("=");
+    let name = rawName;
+    try {
+      name = decodeURIComponent(rawName.replace(/\+/g, " "));
+    } catch {
+      // A malformed escape: judge the name as written.
+    }
+    return SENSITIVE_PARAM.test(name) ? `${rawName}=[redacted]` : rest.length ? `${rawName}=${rest.join("=")}` : rawName;
+  });
+  const text = `${url.pathname}${params.length ? `?${params.join("&")}` : ""}`;
+  return text.replace(/ppr_[A-Za-z0-9_%-]*/g, "ppr_[redacted]");
+}
+
 export interface PublicApiRequest {
   method: string;
   url: URL;
@@ -69,7 +95,7 @@ export async function handlePublicApi(
   const db = database ?? (await getDb());
   const limits = buckets();
   const ipKey = request.ip ?? "unknown";
-  const path = `${request.url.pathname}${request.url.search}`.slice(0, PATH_MAX);
+  const path = loggedPath(request.url).slice(0, PATH_MAX);
 
   const record = async (keyId: string | null, status: number) => {
     try {
