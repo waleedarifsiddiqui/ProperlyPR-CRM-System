@@ -18,8 +18,9 @@ import { addDays } from "./time";
  * - **Weighted total**: Σ `forecastValue(...).weighted` over the open leads
  *   with a value whose expected close date is in the month. **Best case**:
  *   Σ their full value. **Won so far**: Σ the value of leads moved to a Won
- *   status during the month (Eastern) and still Won; null ("—") while the CRM
- *   has no Won status (`WON_STATUSES` empty) and for months still to come.
+ *   status (`WON_STATUSES`, the status `won` since unit 4.1b) during the month
+ *   (Eastern) and still Won; null ("—") for months still to come (and for
+ *   every month if that set were ever empty).
  * - **Undated**: open leads with a value and no expected close date, listed
  *   apart and in no total. Leads without a value are in no number at all.
  */
@@ -85,7 +86,7 @@ export function isOpenInForecast(lead: Pick<DealLead, "status" | "doNotCall" | "
   return forecastValue({ ...lead, dealValueCents: null }, DEFAULT_STATUS_PROBABILITIES).countsInForecast && !WON_STATUSES.has(lead.status);
 }
 
-/** Whether the CRM has a Won status yet (unit 4.1 left `WON_STATUSES` empty; open question 411). */
+/** Whether the CRM has a Won status (`WON_STATUSES` is `{won}` since unit 4.1b; this guards an empty set). */
 export function hasWonStatus(): boolean {
   return WON_STATUSES.size > 0;
 }

@@ -29,13 +29,17 @@ export function ForecastCards({ view }: { view: ForecastView }) {
             <span className="ml-2 text-sm font-normal text-copy">{i === 0 ? "this month" : i === 1 ? "next month" : "in two months"}</span>
           </h2>
           <MonthNumbers cell={view.cards[i]} month={month} rep={rep} repParam={repParam} />
-          <Link
-            href={forecastHref({ rep: repParam, month: month.key }, "month-leads")}
-            className="mt-3 inline-flex min-h-10 items-center text-sm font-semibold underline underline-offset-2"
-            data-list-month={month.key}
-          >
-            {view.openMonth?.key === month.key ? "Listed below" : `List the ${leadsLabel(view.cards[i].openCount)}`}
-          </Link>
+          {view.cards[i].openCount === 0 && view.openMonth?.key !== month.key ? (
+            <p className="mt-3 flex min-h-10 items-center text-sm text-copy">No open lead with a value closes in {month.label}.</p>
+          ) : (
+            <Link
+              href={forecastHref({ rep: repParam, month: month.key }, "month-leads")}
+              className="mt-3 inline-flex min-h-10 items-center text-sm font-semibold underline underline-offset-2"
+              data-list-month={month.key}
+            >
+              {view.openMonth?.key === month.key ? "Listed below" : `List the ${leadsLabel(view.cards[i].openCount)}`}
+            </Link>
+          )}
           {view.viewerRole === "rep" ? <TeamLine cell={view.team[i]} /> : null}
         </li>
       ))}
