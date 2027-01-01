@@ -578,6 +578,8 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 922. 3.36: Send to Google Sheet opens the popup after waiting for the server's answer, so Safari may block it on the first press. Should those pages learn the connection state in advance so the popup opens as part of the click?
 923. 3.37: the rep-visible note beside an AI draft (compose panel, Follow-up step, Draft with AI) now says "Drafted by Claude Opus 5.5 from …". The first reviewer read rule 3 as needing this; if reps should see no model name, the fix is dropping the `model` argument at the three call sites. Keep the model name in the note?
 924. 3.37: an `AI_MODEL_CALL_SCORING` / `AI_MODEL_DRAFTS` override is not checked against Anthropic's model list. A typo makes that feature's requests fail as "Anthropic refused the request": drafts fall back to the template, and calls scored meanwhile fail for good after three tries (re-scoring isn't built). Validate the id, or fall back to the default?
+940. run-help-sweep: the build doesn't enforce a unique `order` within a Help section, though the brief says it does (`src/lib/guide.ts` only checks that `order` is a whole number). Should it be enforced? A `src/` change, out of scope for the sweep.
+941. run-help-sweep: `admins/digest-and-jobs.md` has to be updated by hand whenever a unit adds a scheduled job, and 4.6 and 6.2 didn't update it. Options: make the page point to the Settings card's own list, or add a reminder to `docs/guide/README.md`.
 
 ## C. Real-world checks (staging or production)
 
