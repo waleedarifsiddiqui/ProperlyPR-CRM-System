@@ -335,7 +335,9 @@ async function resolveItem(tx: Tx, user: CurrentUser, itemId: string): Promise<v
  * WAITING FOR THE USER TO CONFIRM (unit 2.2): attaching applies the call
  * exactly as if the webhook had matched its number to this lead
  * (`applyCallToLead` in src/server/justcall.ts, the same code): the
- * disposition sets the status (do-not-call stays sticky), the call's notes go
+ * disposition sets the status (do-not-call stays sticky; unit 3.25: unless a
+ * person already logged this call's outcome in the CRM, when it is only
+ * noted, `personOutcomeForCall`), the call's notes go
  * on the timeline, a do-not-call lead gets "Call received for a do-not-call
  * lead." and (unit 2.11) a `dnc_call` Review item, and `lead.changed` is
  * published. Unit 2.11: a lead with no rep is claimed for the call's agent

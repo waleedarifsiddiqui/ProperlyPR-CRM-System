@@ -2,6 +2,8 @@
 
 import { refresh } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
+import type { ResolvedSelection } from "@/lib/bulk-selection";
+import { parseLeadQuery } from "@/lib/lead-query";
 import type { ActionResult, LeadSummary } from "@/lib/lead-types";
 import type { LeadWorkField } from "@/lib/lead-work";
 import type { LeadStatus } from "@/lib/status-values";
@@ -10,9 +12,9 @@ import { isExpectedError } from "@/server/errors";
 import {
   addLeadNote,
   assignRep,
-  bulkChangeLeadStatus,
   claimLead,
   markLeadDoNotCall,
+  selectLeadIds,
   unassignLead,
   updateLeadWork,
   type StatusChangeResult,
@@ -75,13 +77,6 @@ export async function changeStatusAction(
   );
 }
 
-export async function bulkChangeStatusAction(
-  leadIds: string[],
-  toStatus: LeadStatus,
-): Promise<ActionResult<{ changed: LeadSummary[]; refused: { leadId: string; reason: string }[] }>> {
-  return run(() => bulkChangeLeadStatus(leadIds, toStatus));
-}
-
 /** `task`: unit 3.1a's "Also add a task", saved in the same transaction (or nothing is). */
 export async function addNoteAction(leadId: string, note: string, task?: TaskInput): Promise<ActionResult<LeadSummary>> {
   return run(() => addLeadNote(leadId, note, task));
@@ -115,4 +110,29 @@ export async function assignRepAction(
   repId: string | null,
 ): Promise<ActionResult<LeadSummary[]>> {
   return run(() => assignRep(leadIds, repId));
+}
+
+/**
+ * Unit 3.17: "Select all N matching" (`count` null) or the top `count` of the
+ * table's current sort. `params` is the list's query string (filters and sort,
+ * as Download CSV's link has it); the server reads it with the same parser and
+ * resolves it with the list's own query, visibility included. Changes nothing,
+ * so the page isn't re-rendered.
+ */
+export async function selectLeadsAction(params: string, count: number | null): Promise<ActionResult<ResolvedSelection>> {
+  try {
+    if (typeof params !== "string" || params.length > 4000) return { ok: false, error: "That list couldn't be read. Reload the page." };
+    if (count !== null && (typeof count !== "number" || !Number.isFinite(count))) {
+      return { ok: false, error: "Type how many leads to select, from 1." };
+    }
+    const search = new URLSearchParams(params);
+    // Run 2 (R01): Interested's list is its own query (`list=interested`, as its Download CSV link has it).
+    const warm = search.get("list") === "interested";
+    return { ok: true, data: await selectLeadIds(parseLeadQuery(search), count, { warm }) };
+  } catch (error) {
+    unstable_rethrow(error);
+    if (isExpectedError(error)) return { ok: false, error: error.message };
+    console.error("Selecting leads failed", error);
+    return { ok: false, error: "The leads couldn't be selected. Check your connection and try again." };
+  }
 }

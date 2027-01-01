@@ -50,6 +50,12 @@ export interface JustCallExportResult {
   stopped: string | null;
   /** The exported and updated leads as they are now, for the screen to apply at once. */
   leads: LeadSummary[];
+  /**
+   * Unit 3.17: set in the browser only, when a selection was sent in batches and the run
+   * stopped before some of them: how many leads no batch reached (counted in `skipped`;
+   * `stopped` says why). Never set by the server.
+   */
+  notReached?: number;
 }
 
 /** "Exported 3 to JustCall, updated 1, skipped 2." */
