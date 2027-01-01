@@ -5,6 +5,7 @@ import { leadComments, leadOverdueNotices, leads, notifications, organizations, 
 import { commentHref } from "@/lib/comments";
 import type { ReviewReason } from "@/lib/import-types";
 import { isUuid } from "@/lib/lead-query";
+import { RULES_NOTIFICATION_LABEL } from "@/lib/lead-rotation";
 import {
   callNotificationLabel,
   NOTIFICATION_ROW_LIMIT,
@@ -106,6 +107,32 @@ export async function notifyLeadsAssignedInTx(
   const values = assignments
     .filter((a) => a.repId && a.repId !== (a.previousRepId ?? null) && a.repId !== assignedById)
     .map((a) => ({ userId: a.repId!, kind: "lead_assigned" as const, leadId: a.leadId, actorId: assignedById }));
+  for (const part of chunks(values)) await tx.insert(notifications).values(part);
+  return [...new Set(values.map((v) => v.userId))];
+}
+
+/**
+ * Unit 3.3 (done rule lead-assignment.md 3): the lead assignment rules gave
+ * these leads a rep. Each new rep gets the same `lead_assigned` notification
+ * as a hand assignment, by "the assignment rules" (`actorLabel`, no
+ * `actorId`), except the person whose own action triggered the rules
+ * (`triggeredById`: they added or imported the lead, or pressed the button).
+ * Returns who was notified.
+ */
+export async function notifyLeadsAssignedByRulesInTx(
+  tx: Tx,
+  assignments: LeadAssignment[],
+  triggeredById: string | null,
+): Promise<string[]> {
+  const values = assignments
+    .filter((a) => a.repId && a.repId !== (a.previousRepId ?? null) && a.repId !== triggeredById)
+    .map((a) => ({
+      userId: a.repId!,
+      kind: "lead_assigned" as const,
+      leadId: a.leadId,
+      actorId: null,
+      actorLabel: RULES_NOTIFICATION_LABEL,
+    }));
   for (const part of chunks(values)) await tx.insert(notifications).values(part);
   return [...new Set(values.map((v) => v.userId))];
 }
