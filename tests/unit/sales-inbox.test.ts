@@ -507,7 +507,10 @@ describe("Emails due (rule 3)", () => {
 
     session.user = sehar;
     const due = await listEmailsDue({ now });
-    expect(due.items.find((i) => i.taskId === blockedStep.id)?.blocked).toBe("Do not email: no email from this step.");
+    // Unit 8.3 (rep-workflow-fixes.md 3): the shared derivation's words (src/lib/email-blockers.ts), with who can resolve it.
+    expect(due.items.find((i) => i.taskId === blockedStep.id)?.blocked).toBe(
+      "Contact stop: do not email (they unsubscribed), so the email can't go. Only an admin can clear it, with Clear do not email on the lead.",
+    );
     expect(due.items.find((i) => i.taskId === fineStep.id)?.blocked).toBeNull();
     const info = await getEmailComposeInfo(fine.lead.id, null, fineStep.id);
     expect(info.step).toMatchObject({ taskId: fineStep.id, title: fineStep.title, source: "template" });

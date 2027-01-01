@@ -14,7 +14,7 @@ import { requireUser, type CurrentUser } from "./auth";
 import { loadSignature } from "./company-settings";
 import type { FollowUpResult } from "./follow-up";
 import { displayName } from "./lead-summary";
-import { openEmailStepOffer, readEmailStep, stepEmailBody, type EmailStep } from "./step-email";
+import { assertStepNotSentAlready, openEmailStepOffer, readEmailStep, stepEmailBody, type EmailStep } from "./step-email";
 import { completeTaskInTx, publishFollowUpAfterTask, publishTaskChange, type TaskChange } from "./tasks";
 import { DoNotCallError, DoNotEmailError, ForbiddenError, InvalidInputError, NotConfiguredError, NotFoundError } from "./errors";
 import { buildMessage, InvalidAddressError, isPlainAddress, toBase64Url } from "./email-message";
@@ -400,6 +400,8 @@ export async function sendLeadEmail(
   if (!emailKey(firstTo)) throw new InvalidInputError(NO_EMAIL_MESSAGE);
   await assertAddressEmailable(db, firstTo!, { ignoreTrash: !replying });
   if (!replying) await assertAddressNotUnsubscribed(db, firstTo!);
+  // Unit 8.3 (rep-workflow-fixes.md 3B): a replayed Send for an email step whose email went already sends nothing.
+  if (fromStep) await assertStepNotSentAlready(db, leadId, fromStep.taskId);
   if (!(await hasSharedMailbox(db))) throw new GmailNotConnectedError();
 
   // 3. The access token, outside the transaction (a refresh is a Google call).
@@ -477,6 +479,8 @@ export async function sendLeadEmail(
       // Unit 3.7a-2: the step this email was written from, locked after the lead and read before Gmail
       // is asked, so whether it can be completed is settled before anything is sent.
       const step = fromStep ? await readEmailStep(tx, user, leadId, fromStep.taskId, { lock: true }) : null;
+      // Unit 8.3 (3B): under the step's lock, so two Sends at once deliver once: the second finds the step done.
+      if (fromStep && step && !step.ok) await assertStepNotSentAlready(tx, leadId, fromStep.taskId);
 
       const sent = await sendThroughGmail(tx, client, access, raw, now, reply?.threadId ?? null);
 

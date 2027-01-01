@@ -165,7 +165,7 @@ Runs after phases 3 to 6 are built and the team has been using the app.
 | --- | --- | --- |
 | 8.1 | Today: every overdue obligation (two labelled counts, overdue work above goals, counts and rows updated together); checks 1A-1D | done (merged 6666b4a, PASS WITH NOTES x2): one rule in src/lib/today-overdue.ts feeds the header ("N overdue follow-ups · M overdue tasks"), drill-downs (?overdue=), the sidebar badge and Overview's links; overdue tasks above team goals; deadline/Eastern-midnight clock; error page with Try again. Shared test clock src/lib/clock.ts + POST /api/test/clock; rep-workflow browser project with 1A-1D (6/6) and tests/unit/today-overdue.test.ts (12/12). OQs 930-933. |
 | 8.2 | The 38 unscheduled leads: My leads needing a decision on Today and in Organizations, reasons, Schedule / Assign / Close with reason, Save and next, read-only preview; checks 2A-2F | todo |
-| 8.3 | Blocked emails: one explanation and action across Today, Sales inbox, panel, tasks, Meetings; checks 3A-3C | todo |
+| 8.3 | Blocked emails: one explanation and action across Today, Sales inbox, panel, tasks, Meetings; checks 3A-3C | done: merged 8dd67b8 (lane B d92cc58 + local landing 7e860a7, 00bf62e); reviews PASS WITH NOTES x3 (cloud review 3, local x2); gate lint 0 / typecheck 0 / build 0, unit 31/31, e2e blocked-emails 12/12; OQs 1010-1016 |
 | 8.4 | Meetings: labels, deadlines and recovery matched to the calendar; checks 4A-4C | todo |
 | 8.5 | Email-reset case verified and fixed; checks 5A-5C | todo |
 | 8.6 | Suppression beyond the visible stopped state; checks 6A-6C | todo |

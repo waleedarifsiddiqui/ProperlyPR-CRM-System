@@ -27,7 +27,7 @@ import { DoNotCallError, DoNotEmailError, ForbiddenError, InvalidInputError, Not
 import { loadLeadFollowUp } from "@/server/follow-up-view";
 import { setGoogleClientForTests } from "@/server/google-api";
 import { changeLeadStatus } from "@/server/leads";
-import { STEP_GONE, STEP_NO_EMAIL } from "@/server/step-email";
+import { STEP_ALREADY_SENT, STEP_GONE, STEP_NO_EMAIL } from "@/server/step-email";
 import { getTodayTasks, loadNotificationSummary } from "@/server/task-summary";
 import { completeTask, listLeadTasks } from "@/server/tasks";
 import { createFakeGoogle, type FakeGoogle } from "../helpers/fake-google";
@@ -400,11 +400,16 @@ describe("sending from a step (rule 7)", () => {
     expect((await taskRow(step.id)).status).toBe("open");
   });
 
-  it("a step done meanwhile: the email still goes, and the rep is told it isn't tied to the step", async () => {
+  // Unit 8.3 (rep-workflow-fixes.md 3B): an email step is done only by its email (R05: Complete refuses it), so a
+  // replayed Send for a step already done sends nothing again: one delivery per obligation.
+  it("a step whose email went already: a replayed Send sends nothing and completes nothing", async () => {
     const { step, lead } = await emailRequestedLead();
-    await completeTask(step.id);
-    const sent = await sendLeadEmail(lead.id, { subject: "Pricing", body: "Hi Maria" }, { step: { taskId: step.id, complete: true } });
-    expect(sent.step).toMatchObject({ completed: false, note: STEP_GONE });
+    await sendLeadEmail(lead.id, { subject: "Pricing", body: "Hi Maria" }, { step: { taskId: step.id, complete: true } });
+    const before = google.sent.length;
+    await expect(
+      sendLeadEmail(lead.id, { subject: "Pricing", body: "Hi Maria" }, { step: { taskId: step.id, complete: true } }),
+    ).rejects.toThrow(STEP_ALREADY_SENT);
+    expect(google.sent.length).toBe(before);
     expect(await openSteps(lead.id)).toHaveLength(1);
   });
 

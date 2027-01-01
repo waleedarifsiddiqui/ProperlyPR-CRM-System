@@ -30,6 +30,8 @@ import {
 } from "@/lib/today-work";
 import { CallButton } from "@/components/leads/click-to-call";
 import { EmailButton } from "@/components/email/email-button";
+import { EmailBlockNotice } from "@/components/email/email-block-notice";
+import { useTodayEmailBlock } from "./today-email-block";
 import { FollowUpChip } from "@/components/leads/follow-up-chip";
 import { OutcomeButtons } from "@/components/leads/outcome-buttons";
 import { StateTag } from "@/components/leads/obligation-parts";
@@ -621,6 +623,8 @@ function TodayRow({
   const zone = useLeadZone(lead);
   // The lead's own time under the Eastern one (lead-time.md 4, eastern-times.md 1): reps call across US zones.
   const forLead = row.dueAt ? leadHalfText(row.dueAt, zone, false) : null;
+  // --- Unit 8.3 (rep-workflow-fixes.md 3): the row's email or invite, blocked or not, from the one derivation. ---
+  const emailBlock = useTodayEmailBlock(row, now);
   return (
     <li className="py-3" data-today-row={row.key} data-lead-row={lead.id} data-overdue={row.overdue ? "true" : undefined}>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
@@ -674,19 +678,9 @@ function TodayRow({
               Meeting {describeTodayDue(row.appointmentAt, now).at}
             </p>
           ) : null}
-          {/* Run 2 (R01): the email can't go yet. Run 3: the repair is the row's own "Add email" (or "Confirm this
-              address") beside Call, the same dialog as Emails due's. */}
-          {row.blocker ? (
-            <p className="mt-0.5 text-[0.9375rem]" data-today-blocker={row.blocker}>
-              <span className="font-semibold text-stop">
-                {row.blocker === "do_not_email"
-                  ? "Do not email."
-                  : lead.publishedEmailCandidate?.trim()
-                    ? "Only a published address, not confirmed yet."
-                    : "No working email."}
-              </span>
-            </p>
-          ) : null}
+          {/* --- Unit 8.3 (rep-workflow-fixes.md 3): why the email or invite can't go, strongest restriction first,
+              with who can resolve each blocker and the correction (Emails due, the panel and the tasks say the same). --- */}
+          {emailBlock?.primary ? <EmailBlockNotice block={emailBlock} lead={lead} /> : null}
           {everyone ? (
             <p className="mt-0.5 text-sm text-copy" data-today-owner>
               Owner: {row.ownerName ?? "Nobody"}
@@ -707,8 +701,9 @@ function TodayRow({
           ) : (
             <>
               <CallButton lead={lead} />
-              {/* Run 3: an invitation's action is Prepare invite; a missing address is "Add email" (EmailButton). */}
-              {row.kind === "email" || row.emailStep ? (
+              {/* Run 3: an invitation's action is Prepare invite. Unit 8.3: only when it can go (the notice above
+                  carries the repairs, Add email included). */}
+              {emailBlock?.action === "compose" || emailBlock?.action === "prepare_invite" ? (
                 <EmailButton
                   lead={lead}
                   step={row.emailStep ? { ...row.emailStep, ...(row.invite ? { invite: true, meetingAt: row.appointmentAt, now } : {}) } : null}

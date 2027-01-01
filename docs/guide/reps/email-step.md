@@ -31,9 +31,12 @@ An email step is a follow-up email the CRM set for you, such as "Email requested
 ## If something went wrong
 
 - No **AI draft** tag? JustCall may not have sent the call's transcript yet, or there was no call to draft from. The line above the subject says why. Use the template, or wait a few minutes and open it again.
-- The row says **No working email.** Press **Add email** on the row, type the address they gave you and press **Save email**. The email can go straight away. The due time doesn't move, so the step may already be late.
-- The row says **Only a published address, not confirmed yet.** The address came from their website. Press **Confirm this address**, check it with them, and press **Confirm and use it**. Or type the address they gave you instead.
+- The step can't go yet? A box with a red line says why, the same way on Today, Emails due, the lead and its task. The strongest reason comes first, then anything else in the way, each with who can fix it and, if you may, the button that fixes it. The step keeps its owner and its due time meanwhile, so it may already be late. Its note no longer points you to **Write email**: that button comes back once nothing is in the way.
+- **Email allowed is No on this lead.** Only the lead's rep or an admin can change it, with **Review Email allowed**, and only if the contact agreed. On Today or Emails due the button opens the lead; on the lead it opens **Edit details**, where **Email allowed?** is. Adding or confirming an address doesn't change it.
+- **No working email.** Press **Add email**, type the address they gave you and press **Save email**. With Email allowed set to Yes or Not known yet, the email can go straight away.
+- **Only a published address, not confirmed.** The address came from their website. Press **Confirm this address**, check it with them, and press **Confirm and use it**. Or type the address they gave you instead.
 - The morning-of draft has no meeting link? The CRM had no Google Meet link for the meeting. Paste it from the calendar invite before you press **Send**.
 - Send is refused because of a placeholder? Some text is still in curly brackets. Replace it.
-- "hunza.k@properlypr.com is not connected." Nobody can send until it is. Tell an admin.
+- **The shared mailbox (hunza.k@properlypr.com) isn't connected.** Nobody can send until it is. Only Hunza Khan can connect it, on [Settings](/settings). For a meeting invitation the box names the company calendar instead, which an admin connects on Settings.
+- Sent it twice by mistake, or pressed Send in an old tab? Once a step's email has gone, pressing Send for the same step again sends nothing and says so.
 - The row says **Contact stop**, or the lead is do not email? Nothing can be sent from that row. The line says why. If the phone matches a do-not-call lead, the stop ends once its item on [Review](/review) is resolved (see [Sort out a Review item](sort-out-review.md)). Any other stop only an admin can clear.
