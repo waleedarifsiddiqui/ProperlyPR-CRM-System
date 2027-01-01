@@ -522,6 +522,13 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 837. 3.11: add a questions-asked column to the Calls list CSV?
 840. 3.11 merge: on a paused track (the lead replied), the dock shows the default first-call script instead of the step's script, because `resolveScript` reads only active tracks. Should a paused track show its current step's script?
 841. 3.11 merge: each tick save that changes the ticks writes one audit row, so a rep ticking questions several seconds apart makes several rows per call. Keep one row per save, or collapse to one row per call?
+891. 3.33 (review note): 2.6b's older text says turning the dock on applies "on next load"; since 3.33 a phone-button press turns it on at once. Update the older wording?
+893. 3.33 (review note): changing page while the server is still answering a phone-button press leaves that press behind (the new page starts clean). Acceptable?
+894. 3.33 (review note): on a computer the open dock covers the row icons at the bottom of a long list. Acceptable, or should lists leave room under the dock?
+895. 3.33 merge: if a lead is marked do-not-call or paused while its number waits for the dock, the number is dropped only if the live event reaches the tab; otherwise it can still dial within 3 minutes on the server's earlier approval (in known-limits). Should the dock ask the server again before a delayed dial?
+896. 3.33 merge: `openJustCallWindow` passes `noopener` together with a named window; some browsers may not reuse the window or may ignore the size. Untested in real browsers.
+897. 3.33 merge: if the rep never signs in and the waiting number is dropped, the timeline still says "Call started" from the press, as on the old window path. Acceptable?
+898. 3.33 merge: at 1366 px with the slide-over open, 3.11's script panel (left of the dock) covers part of the slide-over and the list. 3.11's layout, not the merge.
 
 ## C. Real-world checks (staging or production)
 
