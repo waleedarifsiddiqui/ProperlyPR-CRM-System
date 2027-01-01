@@ -638,6 +638,33 @@ Each rep (and admin) connects **their own Google Calendar** on Settings → "You
 
 **What the lines mean.** "Google Calendar isn't switched on for the CRM yet…": enable the Calendar API (step 1.1). "Google didn't give the CRM permission to see your free times and add events…": a calendar box was unticked, or the scopes aren't on the consent screen (step 1.2). "That wasn't your own Google account…": the person chose another account on Google's screen. "Google no longer lets the CRM use your calendar. Connect it again on Settings": the permission was removed at Google or a scope taken away; connect again. "That time isn't free any more…": something was added to the calendar meanwhile; the panel shows the free times again.
 
+### Company meetings calendar (unit 3.19a)
+
+Every meeting booked from the CRM now goes on **one Google Calendar, Hunza's**, with his account as organizer; Google sends the invite to the lead and any guest typed. Reps connect nothing and aren't on the invite; they see their meetings on the lead, Today and Meetings. How it works: `docs/architecture.md`, "Company calendar (unit 3.19a)".
+
+**1. Nothing new in Google Cloud.** The same OAuth client, redirect URI, Calendar API and the two Calendar scopes as unit 5.6 (step 1 of "Meetings (unit 5.6)" above, if not done yet). No new environment variable.
+
+**2. Migration.** `drizzle/0044_company_calendar.sql` creates `company_calendar` (at most one row), adds `meetings.calendar` (existing meetings become `rep`, new ones `company`) and **drops `calendar_connections`**: every rep's stored calendar permission is deleted, so the release disconnects them (a migration, not a startup step). Safe in Railway's pre-deploy step. Until an admin connects the company calendar (step 3), **nobody can book a meeting from the CRM**: the record says the company meetings calendar isn't connected. Meetings already booked on reps' own calendars stay in the CRM marked "No longer synced"; their events are left as they are. Rolling the app back after this migration would need the old table back; don't.
+
+**3. Release day: an admin connects Hunza's calendar, once.**
+
+1. Sign in to the CRM as an admin (Hunza himself is simplest, signed in as hunza.k@properlypr.com).
+2. Open **Settings → Company meetings calendar** and press **Connect the company calendar**.
+3. On Google's page choose **hunza.k@properlypr.com** (the chooser opens on it) and allow both calendar permissions ("View and edit events", "View your availability"). If someone else is the admin pressing Connect, they need Hunza's Google sign-in for this step.
+4. Back on Settings: "The company meetings calendar is connected…", and the card shows **hunza.k@properlypr.com connected <time> by <admin>**. Another account would be accepted if it is a properlypr.com one, so check the address shown.
+5. Tell reps they can remove the CRM's old calendar permission at **myaccount.google.com/permissions** if they wish (harmless: the CRM no longer has a token for it). The Settings card's note says the same and counts any meetings left on reps' own calendars; change any still ahead in the rep's Google Calendar, or cancel them in the CRM and book again.
+
+**4. What to check (localhost, then staging, then production):**
+
+1. As a **rep**: Settings has no calendar card and no Connect button anywhere; opening `/api/calendar/connect` by hand returns to Settings with nothing connected.
+2. As a rep, on one of your leads with a working email you can read: **Book a meeting** says "Free times on the company calendar (hunza.k@properlypr.com)"; there is no "Add Hunza". Type a guest and book. The record shows "Booked by <you>. On the company calendar (hunza.k@properlypr.com)"; the lead is Meeting booked.
+3. In **Hunza's Google Calendar** the event is there with Hunza as organizer, the lead and the typed guest as guests, and **not the rep**. The invite reaches the lead from Google Calendar; the rep's mailbox gets nothing.
+4. The rep sees the meeting on **Today** (on the day) and on **Meetings**. An admin's Meetings page lists it with "Booked by <rep>".
+5. **Reschedule** and **Cancel meeting** on the record change Hunza's event (the guests get Google's update and cancellation). Move or delete the event in Hunza's Google Calendar: within about two minutes (or Settings → Scheduled jobs → Run now on "Read meeting changes from Google Calendar") the record shows the move, or asks the lead's rep what to log for the cancellation. The company card says when meeting changes were last read.
+6. On a phone: Settings (admin), the booking panel, the record's meetings, Today and Meetings fit with no sideways scrolling.
+
+**What the lines mean.** "The company meetings calendar isn't connected…": step 3 wasn't done, or an admin disconnected it. "Google no longer lets the CRM use the company meetings calendar…": the permission was removed at Google or a scope unticked; an admin connects again. "That account can't hold the company calendar…": a non-properlypr.com account was chosen on Google's page. "No longer synced": a meeting booked before this release on a rep's own calendar (or on a company account since replaced); the CRM doesn't change or read its event.
+
 ## Known limits
 
 - Click-to-call (unit 2.6) opens JustCall; it can't tell whether the rep then dialled. "Call started by …" on the timeline means the CRM allowed the call and opened JustCall; the call itself appears on the Calls panel when JustCall's webhook reports it. The phone deep link (`justcall://app/call?number=`) comes from JustCall's team on a public forum, not JustCall's developer docs, and wasn't tried on a real phone.

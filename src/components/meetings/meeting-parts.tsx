@@ -141,7 +141,12 @@ const noteBox = "mt-2 block w-full min-w-0 rounded-chip border border-ruling bg-
 const primary = "min-h-11 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet hover:bg-focus disabled:opacity-60";
 const quiet = "min-h-11 rounded-chip px-3 text-sm font-semibold hover:bg-wash";
 
-/** Cancel from the CRM (the organizer): Google removes the event and tells the guests; the rep says what to log. */
+/**
+ * Cancel from the CRM (the lead's rep or an admin): Google removes the event
+ * from the company calendar and tells the guests; the rep says what to log.
+ * A meeting no longer synced (unit 3.19a, booked on a rep's own calendar) is
+ * only marked cancelled in the CRM; its event is left as it is.
+ */
 export function CancelMeetingForm({ meeting, onDone }: { meeting: MeetingView; onDone: () => void }) {
   const [answer, setAnswer] = useState<Answer>("keep");
   const [other, setOther] = useState<LeadStatus>("interested");
@@ -158,12 +163,20 @@ export function CancelMeetingForm({ meeting, onDone }: { meeting: MeetingView; o
         toast({ message: result.error, tone: "error" });
         return;
       }
-      toast({ message: "Meeting cancelled. Google Calendar removed it." });
+      toast({
+        message: meeting.noLongerSynced
+          ? `Meeting marked cancelled in the CRM. Remove it from ${meeting.calendarEmail}'s Google Calendar if it is still there.`
+          : "Meeting cancelled. Google Calendar removed it.",
+      });
       onDone();
     });
   return (
     <div role="group" aria-label="Cancel this meeting" className="mt-3 rounded-chip bg-pad p-3" data-meeting-cancel-form>
-      <p className="text-sm">Google Calendar removes the event and tells the guests the meeting is off.</p>
+      <p className="text-sm wrap-break-word">
+        {meeting.noLongerSynced
+          ? `The CRM marks it cancelled. It no longer changes ${meeting.calendarEmail}'s Google Calendar, so the event there stays and nobody is told: remove it there and tell the guests yourself.`
+          : "Google Calendar removes the event and tells the guests the meeting is off."}
+      </p>
       <AnswerChoices name={`cancel-${meeting.id}`} current={meeting.leadStatus} answer={answer} onAnswer={setAnswer} other={other} onOther={setOther} />
       <label className="mt-2 block text-sm font-semibold">
         Note (optional)

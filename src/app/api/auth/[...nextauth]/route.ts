@@ -12,9 +12,9 @@ import { handleGmailConnectCallback } from "@/server/gmail-connect-route";
 // (hunza.k@properlypr.com's gmail.send permission) comes to the same
 // registered redirect URI. Its `state` starts
 // with `gmail.`, which Auth.js never uses; those requests go to
-// src/server/gmail-connect.ts and never reach Auth.js. Unit 5.6: a person
-// connecting their own Google Calendar comes back the same way with a
-// `calendar.` state (src/server/calendar-connect.ts). Everything else is
+// src/server/gmail-connect.ts and never reach Auth.js. Units 5.6 and 3.19a:
+// an admin connecting the company meetings calendar comes back the same way
+// with a `calendar.` state (src/server/calendar-connect.ts). Everything else is
 // Auth.js's, unchanged.
 export async function GET(request: NextRequest) {
   if (isGmailConnectCallback(request.nextUrl)) return handleGmailConnectCallback(request);
