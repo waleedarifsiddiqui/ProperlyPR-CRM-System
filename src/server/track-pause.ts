@@ -99,16 +99,17 @@ async function writeCrmRow(tx: Tx, leadId: string, status: (typeof leads.$inferS
 }
 
 /**
- * Batch 6 merge (done rule platform.md 7): a pause or a resume is an audit row
- * on the lead, in the transaction that made it.
+ * Unit 6.3 (done rule platform.md 7, 5.5a's pause and resume): one audit row
+ * on the lead, in the transaction of the change. The track's and the open
+ * step's state before and after; `by` is the sender's name as the timeline
+ * shows it (never the email's text).
  */
 async function auditTrackInTx(
   tx: Tx,
   actor: AuditActor,
   action: "lead.follow_up_paused" | "lead.follow_up_resumed",
   leadId: string,
-  track: TrackRow,
-  details: Record<string, unknown>,
+  change: { before?: Record<string, unknown>; after?: Record<string, unknown>; details?: Record<string, unknown> },
 ): Promise<void> {
   const [org] = await tx
     .select({ id: organizations.id, name: organizations.name })
@@ -116,14 +117,13 @@ async function auditTrackInTx(
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
     .where(eq(leads.id, leadId))
     .limit(1);
-  const paused = action === "lead.follow_up_paused";
   await audit(tx, {
     actor,
     action,
     target: { type: "lead", id: leadId, label: org?.name ?? "" },
-    before: { followUp: paused ? "active" : "paused" },
-    after: { followUp: paused ? "paused" : "active" },
-    details: { trackId: track.id, track: TRACK_LABELS[track.kind], organizationId: org?.id ?? null, ...details },
+    before: change.before ?? null,
+    after: change.after ?? null,
+    details: { organizationId: org?.id ?? null, ...change.details },
   });
 }
 
@@ -168,10 +168,10 @@ export async function pauseFollowUpForReplyInTx(tx: Tx, input: { leadId: string;
     .where(and(eq(notifications.taskId, step.id), eq(notifications.kind, "step_due"), isNull(notifications.readAt)))
     .returning({ userId: notifications.userId });
   await writeCrmRow(tx, input.leadId, lead.status, pausedRowText(by, label, describeTaskForTimeline(step)));
-  await auditTrackInTx(tx, { system: "crm" }, "lead.follow_up_paused", input.leadId, track, {
-    repliedBy: by,
-    stepId: step.id,
-    step: step.title,
+  await auditTrackInTx(tx, { system: "follow_up" }, "lead.follow_up_paused", input.leadId, {
+    before: { trackStatus: "active" },
+    after: { trackStatus: "paused" },
+    details: { track: TRACK_LABELS[track.kind], repliedBy: by, stepId: step.id, step: step.title },
   });
   return { paused: true, alreadyPaused: false, ownerIds: step.ownerId ? [step.ownerId] : [], notified: [...new Set(retired.map((r) => r.userId))] };
 }
@@ -189,7 +189,10 @@ export async function resumeForCompletedStepInTx(
     status: (typeof leads.$inferSelect)["status"];
     person: string;
     how?: "completed" | "invite";
-    /** Batch 6 merge: who the audit row names (the person who completed the step; the follow-up engine otherwise). */
+    /**
+     * Batch 6 merge: who the audit row names: the person who completed the step or sent the invitation; the
+     * follow-up engine (`system:follow_up`) when no person did (the meetings job).
+     */
     actor?: AuditActor;
   },
 ): Promise<void> {
@@ -200,8 +203,11 @@ export async function resumeForCompletedStepInTx(
     .set({ pausedAt: null, updatedAt: now })
     .where(and(eq(tasks.trackId, input.track.id), sql`${tasks.pausedAt} is not null`));
   await writeCrmRow(tx, input.leadId, input.status, resumedRowText(input.person, TRACK_LABELS[input.track.kind], "", input.how ?? "completed"), 1);
-  await auditTrackInTx(tx, input.actor ?? { system: "follow_up" }, "lead.follow_up_resumed", input.leadId, input.track, {
-    how: input.how === "invite" ? "invitation sent" : "paused step completed",
+  // Unit 6.3: resumed because the paused step was done; by the person who did it when there is one (batch 6 merge).
+  await auditTrackInTx(tx, input.actor ?? { system: "follow_up" }, "lead.follow_up_resumed", input.leadId, {
+    before: { trackStatus: "paused" },
+    after: { trackStatus: "active" },
+    details: { track: TRACK_LABELS[input.track.kind], how: input.how ?? "completed", ...(input.person ? { by: input.person } : {}) },
   });
 }
 
@@ -245,7 +251,12 @@ export async function resumeFollowUp(leadId: unknown): Promise<{ leadId: string 
     }
     const person = displayName(user) ?? user.email;
     const row = await writeCrmRow(tx, lead.id, lead.status, resumedRowText(person, TRACK_LABELS[track.kind], stepLine), 1);
-    await auditTrackInTx(tx, user, "lead.follow_up_resumed", lead.id, track, { how: "Resume", step: step?.title ?? null });
+    // Unit 6.3: the person's Resume, with the step's due time before and after.
+    await auditTrackInTx(tx, user, "lead.follow_up_resumed", lead.id, {
+      before: { trackStatus: "paused", ...(step ? { stepDueAt: step.dueAt } : {}) },
+      after: { trackStatus: "active", ...(step ? { stepDueAt: step.dueAt.getTime() < now.getTime() ? now : step.dueAt } : {}) },
+      details: { track: TRACK_LABELS[track.kind], ...(step ? { stepId: step.id, step: step.title } : {}) },
+    });
     return { lead, row, ownerIds: step?.ownerId ? [step.ownerId] : [] };
   });
   // After the commit: open records, Today and the owner's bell update (task.changed, lead.changed).

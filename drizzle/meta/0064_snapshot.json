@@ -1,5 +1,5 @@
 {
-  "id": "304083ab-af8a-412c-bcfe-fccac1a01805",
+  "id": "9f60df02-d762-4626-9b2e-2813e74a4d30",
   "prevId": "923cd239-7557-4e41-8f06-f5a39e679cac",
   "version": "7",
   "dialect": "postgresql",
@@ -295,7 +295,7 @@
         },
         "ai_email_drafts_template_key_known": {
           "name": "ai_email_drafts_template_key_known",
-          "value": "\"ai_email_drafts\".\"template_key\" IN ('follow_up.email_requested.first', 'follow_up.email_requested.again', 'follow_up.nurture.30', 'follow_up.nurture.60', 'follow_up.nurture.90')"
+          "value": "\"ai_email_drafts\".\"template_key\" IN ('follow_up.email_requested.first', 'follow_up.email_requested.again', 'follow_up.nurture.30', 'follow_up.nurture.60', 'follow_up.nurture.90', 'follow_up.meeting.confirm', 'follow_up.meeting.link', 'follow_up.missed_meeting.new_times', 'follow_up.missed_meeting.day3')"
         },
         "ai_email_drafts_call_for_first": {
           "name": "ai_email_drafts_call_for_first",
@@ -5470,25 +5470,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'unknown'"
-        },
-        "source_detail": {
-          "name": "source_detail",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "source_set_by_id": {
-          "name": "source_set_by_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -5517,21 +5498,6 @@
         }
       },
       "indexes": {
-        "leads_source_idx": {
-          "name": "leads_source_idx",
-          "columns": [
-            {
-              "expression": "source",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "leads_organization_idx": {
           "name": "leads_organization_idx",
           "columns": [
@@ -5691,19 +5657,6 @@
           "onDelete": "set null",
           "onUpdate": "no action"
         },
-        "leads_source_set_by_id_users_id_fk": {
-          "name": "leads_source_set_by_id_users_id_fk",
-          "tableFrom": "leads",
-          "tableTo": "users",
-          "columnsFrom": [
-            "source_set_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
         "leads_deleted_by_id_users_id_fk": {
           "name": "leads_deleted_by_id_users_id_fk",
           "tableFrom": "leads",
@@ -5722,10 +5675,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "leads_source_known": {
-          "name": "leads_source_known",
-          "value": "\"leads\".\"source\" IN ('csv', 'n8n', 'campaign_import', 'hand_add', 'referral', 'api', 'unknown')"
-        },
         "leads_phone_ten_digits": {
           "name": "leads_phone_ten_digits",
           "value": "\"leads\".\"phone\" IS NULL OR \"leads\".\"phone\" ~ '^[0-9]{10}$'"

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, exists, gt, gte, isNotNull, isNull, lt, lte, ne, notExists, or, sql } from "drizzle-orm";
+import { and, desc, eq, exists, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, not, notExists, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "@/db/client";
 import {
@@ -8,6 +8,7 @@ import {
   leadEmails,
   leads,
   leadTracks,
+  meetings,
   organizations,
   receivedEmails,
   tasks,
@@ -21,7 +22,6 @@ import {
   failedNote,
   FOLLOW_UP_BLOCKED_NOTE,
   FOLLOW_UP_DRAFT_FROM,
-  FOLLOW_UP_DRAFT_SYSTEM_PROMPT,
   FOLLOW_UP_DRAFTING_NOTE,
   FOLLOW_UP_MAX_CALLS,
   FOLLOW_UP_MAX_REPLIES,
@@ -29,12 +29,17 @@ import {
   FOLLOW_UP_NO_CALL_NOTE,
   FOLLOW_UP_REDRAFTING_NOTE,
   followUpDraftOpensAt,
+  followUpDraftSystemPrompt,
   followUpDraftUserMessage,
   followUpDraftWindowEnd,
   followUpReadyNote,
   followUpSendDate,
   isDraftFailure,
   isFollowUpDraftKey,
+  isMeetingDraftKey,
+  meetingDraftNote,
+  meetingNewerDraftFailedNote,
+  MEETING_REDRAFTING_NOTE,
   isSignedByRep,
   newerDraftFailedNote,
   NOT_CONFIGURED_NOTE,
@@ -71,6 +76,7 @@ import {
 import { loadCompanyPhone } from "./company-settings";
 import { notEmailStopped } from "./contact-stop";
 import type { Tx } from "./leads";
+import { loadMeetingFacts, meetingChanged, meetingSource, type MeetingFacts } from "./meeting-facts";
 
 /**
  * AI drafts for the other four follow-up emails (unit 3.7b-2; done rule
@@ -110,6 +116,22 @@ import type { Tx } from "./leads";
  * sends nothing; a refusal or a cut-off answer falls back to the template with
  * the reason stored; a busy API is tried again; nothing of the material is
  * logged.
+ *
+ * **Meeting emails (unit 3.13; done rules `docs/done/ai-meeting-drafts.md`
+ * 1-3, four emails by the user's decision of 2027-01-01).** The day-before
+ * confirmation and the morning-of link email of the Meeting booked follow-up
+ * (steps 1 and 2), and "new times" and the Day 3 email of the Missed meeting
+ * follow-up (steps 1 and 3), are drafted the same way, by the same job and
+ * claim, with the meeting's facts added (src/server/meeting-facts.ts): its
+ * date and time in the lead's zone, the Meet link for the morning-of email
+ * only, and that it was missed for the Missed meeting ones. Their `sources`
+ * keep the meeting (`AiDraftSources.meeting`), and a meeting that moved (its
+ * agreed time changed while the step stayed open: Google Calendar's move, an
+ * edit of the agreed time) or got a new link makes the next generation, within
+ * the same cap of 3. A reschedule from the CRM or Meeting booked logged with a
+ * new time restarts the follow-up (`decideOutcome`), so its new steps are
+ * drafted afresh. The invite step (step 0) is never drafted: since Run 3
+ * (R04/R05) the calendar invite does it.
  */
 
 type Reader = Database | Tx;
@@ -121,6 +143,13 @@ export const MAX_GENERATIONS = 3;
 export const MAX_CANDIDATES = 50;
 /** The second Email requested email is step 2 of the Email requested track (src/lib/follow-up.ts; a test checks it). */
 export const EMAIL_AGAIN_STEP_INDEX = 2;
+/**
+ * Unit 3.13: the meeting emails drafted, by track and step (src/lib/follow-up.ts `TRACK_STEPS`):
+ * Meeting booked's day-before confirmation (1) and morning-of link email (2), never its invite (0);
+ * Missed meeting's "new times" (1) and Day 3 email (3). The job resolves each to its key with
+ * `trackStep` and drafts it only when the key is a drafted one (`isFollowUpDraftKey`).
+ */
+export const MEETING_DRAFT_STEPS = { meeting: [1, 2], missed_meeting: [1, 3] } as const;
 
 /** A transcript with at least one line of text, in SQL (the jsonb array's `text` fields). */
 const usableTranscript = sql`case when jsonb_typeof(${calls.aiTranscript}) = 'array' then exists (select 1 from jsonb_array_elements(${calls.aiTranscript}) as line where length(btrim(coalesce(line->>'text', ''))) > 0) else false end`;
@@ -137,7 +166,8 @@ export function followUpDraftRequest(input: FollowUpDraftInput): DraftRequest {
     model: AI_DRAFT_MODEL,
     max_tokens: AI_DRAFT_MAX_TOKENS,
     output_config: { effort: "medium", format: { type: "json_schema", schema: DRAFT_SCHEMA } },
-    system: FOLLOW_UP_DRAFT_SYSTEM_PROMPT,
+    // Unit 3.13: the meeting emails' prompt adds <meeting> (the time, whether it was missed, the Meet link).
+    system: followUpDraftSystemPrompt(input.key),
     messages: [{ role: "user", content: followUpDraftUserMessage(input) }],
   };
 }
@@ -196,9 +226,13 @@ async function leadHasTranscript(reader: Reader, leadId: string): Promise<boolea
   return Boolean(row);
 }
 
-/** What the draft came from, kept on its row: ids and times only. */
-export function sourcesOf(history: LeadHistory): AiDraftSources {
+/**
+ * What the draft came from, kept on its row: ids and times only (unit 3.13: and, for a meeting
+ * email, the meeting's start, the Meet link it was given and whether it was missed).
+ */
+export function sourcesOf(history: LeadHistory, meeting?: MeetingFacts | null): AiDraftSources {
   return {
+    ...(meeting ? { meeting: meetingSource(meeting) } : {}),
     calls: history.calls.map((c) => ({
       id: c.id,
       startedAt: c.startedAt?.toISOString() ?? null,
@@ -210,10 +244,15 @@ export function sourcesOf(history: LeadHistory): AiDraftSources {
   };
 }
 
-/** A call transcript or a reply the last draft didn't have (sent emails don't count: they are ours). */
-export function hasNewMaterial(previous: AiDraftSources | null, history: LeadHistory): boolean {
+/**
+ * A call transcript or a reply the last draft didn't have (sent emails don't count: they are ours).
+ * Unit 3.13: for a meeting email (`meeting` given), also a meeting that moved or whose Meet link
+ * changed since.
+ */
+export function hasNewMaterial(previous: AiDraftSources | null, history: LeadHistory, meeting?: MeetingFacts | null): boolean {
   const calls = new Set((previous?.calls ?? []).map((c) => c.id));
   const replies = new Set((previous?.replies ?? []).map((r) => r.id));
+  if (meeting && meetingChanged(previous?.meeting, meeting)) return true;
   return history.calls.some((c) => !calls.has(c.id)) || history.replies.some((r) => !replies.has(r.id));
 }
 
@@ -236,7 +275,7 @@ function newestSourceAt(sources: AiDraftSources | null): string | null {
  */
 export async function loadFollowUpStepAiDraft(
   reader: Reader,
-  step: { taskId: string; leadId: string },
+  step: { taskId: string; leadId: string; key?: FollowUpTemplateKey | null },
   { configured = currentAiDraftClient() !== null, now = new Date() }: { configured?: boolean; now?: Date } = {},
 ): Promise<StepAiDraft> {
   const rows = await reader
@@ -253,12 +292,16 @@ export async function loadFollowUpStepAiDraft(
     const redrafting = newer !== null && newer.status === "drafting" && !isStaleClaim(newer, now);
     // A newer generation that failed, or whose claim went stale (the run was interrupted).
     const newerFailed = newer !== null && !redrafting;
-    const base = followUpReadyNote({
+    // Unit 3.13: a meeting email's note also names the meeting it was written for (ET) and, for the
+    // morning-of email, whether the draft carries the Meet link.
+    const meetingKey = isMeetingDraftKey(step.key) ? step.key : null;
+    const sourcesNote = followUpReadyNote({
       calls: sources?.calls.length ?? 0,
       sent: sources?.sent.length ?? 0,
       replies: sources?.replies.length ?? 0,
       newestAt: newestSourceAt(sources),
     });
+    const base = meetingKey ? `${sourcesNote} ${meetingDraftNote(meetingKey, sources?.meeting, ready.body)}` : sourcesNote;
     return {
       state: "ready",
       subject: ready.subject,
@@ -266,9 +309,9 @@ export async function loadFollowUpStepAiDraft(
       callStartedAt: sources?.calls[0]?.startedAt ?? null,
       draftedAt: (ready.draftedAt ?? ready.updatedAt).toISOString(),
       note: redrafting
-        ? `${base} ${FOLLOW_UP_REDRAFTING_NOTE}`
+        ? `${base} ${meetingKey ? MEETING_REDRAFTING_NOTE : FOLLOW_UP_REDRAFTING_NOTE}`
         : newerFailed
-          ? `${base} ${newerDraftFailedNote(willRetry(newer, now))}`
+          ? `${base} ${meetingKey ? meetingNewerDraftFailedNote(willRetry(newer, now)) : newerDraftFailedNote(willRetry(newer, now))}`
           : base,
     };
   }
@@ -298,6 +341,7 @@ export async function loadAiDraftForStep(
 ): Promise<StepAiDraft | null> {
   if (step.key === AI_DRAFT_TEMPLATE_KEY) return loadStepAiDraft(reader, step);
   if (isFollowUpDraftKey(step.key)) return loadFollowUpStepAiDraft(reader, step);
+  // Unit 3.13 / R05: the meeting invite (`follow_up.meeting.invite`) has no draft: the calendar invite does that step.
   return null;
 }
 
@@ -329,11 +373,14 @@ interface Deps {
 }
 
 /**
- * The candidates: open steps of the four kinds on active tracks, due before
+ * The candidates: open steps of the drafted kinds on active tracks (the
+ * second Email requested email, the nurture check-ins and, since unit 3.13,
+ * the four meeting emails: `MEETING_DRAFT_STEPS`), due before
  * the end of tomorrow (US Eastern), on a lead with a call transcript, that
  * have something to do: no draft yet, a draft to retry, or a settled draft
  * whose lead has had a call or a received email change since it was last
- * looked at (`hasNewMaterial` then decides exactly). Leads in Trash, do not
+ * looked at, or for a meeting email a change to the lead or its meetings
+ * (`hasNewMaterial` then decides exactly). Leads in Trash, do not
  * call, do not email, Email allowed No or without a working email are left
  * out here (they would never be drafted, and would come back on every run).
  * Latest due first, at most `MAX_CANDIDATES`.
@@ -357,6 +404,13 @@ async function followUpCandidates(db: Database, now: Date) {
     .select({ one: sql`1` })
     .from(receivedEmails)
     .where(and(eq(receivedEmails.leadId, tasks.leadId), gt(receivedEmails.updatedAt, checkedAt)));
+  // Unit 3.13: for a meeting email, a change to the lead (its agreed time: a reschedule, Google Calendar's move, an
+  // edit) or to one of its meetings (a new Meet link) since the row was looked at; `meetingChanged` decides exactly.
+  const changedMeeting = db
+    .select({ one: sql`1` })
+    .from(meetings)
+    .where(and(eq(meetings.leadId, tasks.leadId), gt(meetings.updatedAt, checkedAt)));
+  const meetingMoved = sql`(${inArray(leadTracks.kind, ["meeting", "missed_meeting"])} and (${gt(leads.updatedAt, checkedAt)} or ${exists(changedMeeting)}))`;
   const isLatest = notExists(
     db
       .select({ one: sql`1` })
@@ -373,7 +427,10 @@ async function followUpCandidates(db: Database, now: Date) {
         isLatest,
         or(
           // Settled, and either at the last generation or nothing changed on the lead since.
-          and(settled, or(gte(d.generation, MAX_GENERATIONS), and(notExists(changedCall), notExists(changedReply)))),
+          and(
+            settled,
+            or(gte(d.generation, MAX_GENERATIONS), and(notExists(changedCall), notExists(changedReply), not(meetingMoved))),
+          ),
           // Another run is asking Claude now.
           and(eq(d.status, "drafting"), gt(d.claimedAt, staleBefore)),
           // A failure Anthropic caused, still in its back-off.
@@ -394,6 +451,7 @@ async function followUpCandidates(db: Database, now: Date) {
       trackStep: tasks.trackStep,
       kind: leadTracks.kind,
       variant: leadTracks.variant,
+      trackStartedAt: leadTracks.createdAt,
     })
     .from(tasks)
     .innerJoin(leadTracks, eq(tasks.trackId, leadTracks.id))
@@ -412,7 +470,13 @@ async function followUpCandidates(db: Database, now: Date) {
         notEmailStopped(),
         ne(leads.emailAllowed, "no"),
         sql`btrim(coalesce(${leads.workingEmail}, '')) <> ''`,
-        or(and(eq(leadTracks.kind, "email"), eq(tasks.trackStep, EMAIL_AGAIN_STEP_INDEX)), eq(leadTracks.kind, "nurture")),
+        or(
+          and(eq(leadTracks.kind, "email"), eq(tasks.trackStep, EMAIL_AGAIN_STEP_INDEX)),
+          eq(leadTracks.kind, "nurture"),
+          // Unit 3.13: the four meeting emails (never the invite, step 0 of Meeting booked).
+          and(eq(leadTracks.kind, "meeting"), inArray(tasks.trackStep, [...MEETING_DRAFT_STEPS.meeting])),
+          and(eq(leadTracks.kind, "missed_meeting"), inArray(tasks.trackStep, [...MEETING_DRAFT_STEPS.missed_meeting])),
+        ),
         lt(tasks.dueAt, followUpDraftWindowEnd(now)),
         exists(withTranscript),
         notExists(nothingToDo),
@@ -469,12 +533,14 @@ export async function runFollowUpDrafts(deps: Deps): Promise<FollowUpDraftRunRes
     } else plan = { kind: "new", generation: latest.generation + 1 };
 
     const history = await loadLeadHistory(db, step.leadId);
+    // Unit 3.13: the meeting a meeting email is about (its time, the Meet link, whether it was missed).
+    const meeting = isMeetingDraftKey(key) ? await loadMeetingFacts(db, { leadId: step.leadId, key, trackStartedAt: step.trackStartedAt }) : null;
     if (!history.calls.length) {
       result.waiting++;
       if (latest) await markChecked(db, latest, at);
       continue;
     }
-    if (latest && plan.kind === "new" && !hasNewMaterial(latest.sources, history)) {
+    if (latest && plan.kind === "new" && !hasNewMaterial(latest.sources, history, meeting)) {
       result.unchanged++;
       await markChecked(db, latest, at);
       continue;
@@ -484,7 +550,7 @@ export async function runFollowUpDrafts(deps: Deps): Promise<FollowUpDraftRunRes
       result.blocked++;
       continue;
     }
-    const sources = sourcesOf(history);
+    const sources = sourcesOf(history, meeting);
     const claimed =
       plan.kind === "new"
         ? await claimNew(db, { taskId: step.taskId, leadId: step.leadId, key, generation: plan.generation }, sources, at)
@@ -507,6 +573,7 @@ export async function runFollowUpDrafts(deps: Deps): Promise<FollowUpDraftRunRes
       })),
       sent: history.sent.map((e) => ({ sentAt: e.sentAt.toISOString(), subject: e.subject, body: e.bodyText })),
       replies: history.replies.map((r) => ({ receivedAt: r.receivedAt.toISOString(), subject: r.subject, body: r.bodyText })),
+      meeting: meeting ? { when: meeting.when, link: meeting.link, missed: meeting.missed } : null,
     });
     if ((await askClaudeAndStore(db, client, request, claimed, { now, log })) === "ready") result.drafted++;
     else result.failed++;

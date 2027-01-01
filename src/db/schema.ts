@@ -314,7 +314,7 @@ export const historyKind = pgEnum("history_kind", [
   // The note is the file's display name ("proposal.pdf"); `lead_files` has the rest.
   "file_added",
   "file_removed",
-  // Unit 6.1 (migration `0057`; done rules platform.md 1-3): a workflow rule acted on the lead after a change
+  // Unit 6.1 (migration `0061`; done rules platform.md 1-3): a workflow rule acted on the lead after a change
   // (notified someone, created a task, added or removed a tag), by "Workflow rules" (`source` `crm`). The note
   // names the rule and the action ("Rule “Hot leads” added tag Hot."). It never changes status, rep or do not call.
   "workflow_rule",
@@ -596,7 +596,7 @@ export const leads = pgTable(
     dealValueCents: bigint("deal_value_cents", { mode: "number" }),
     expectedCloseDate: date("expected_close_date", { mode: "string" }),
     /**
-     * Lead source (unit 4.3b, migration `0064`; done rules lead-source.md 1-4):
+     * Lead source (unit 4.3b, migration `0066`; done rules lead-source.md 1-4):
      * where the lead came from, one of `LEAD_SOURCES` (src/lib/lead-source.ts;
      * text with a CHECK, not an enum). Every insert path sets it explicitly
      * through `insertLeads` (src/db/lead-insert.ts); the default only
@@ -1883,6 +1883,14 @@ export interface AiDraftSources {
   calls: { id: string; startedAt: string | null; transcriptAt: string | null; lines: number }[];
   sent: { id: string; sentAt: string; withText: boolean }[];
   replies: { id: string; receivedAt: string }[];
+  /**
+   * Unit 3.13 (migration 0064), the four meeting emails only: the meeting the draft was written
+   * for. `at` the meeting's start (ISO; null when the CRM had no time for it), `link` the Google
+   * Meet link given to the morning-of email (null for the others, or when there was none),
+   * `missed` the Missed meeting emails. A moved meeting or a new link makes the next generation.
+   * Absent on the other emails' rows and on every row made before 3.13.
+   */
+  meeting?: { at: string | null; link: string | null; missed: boolean };
 }
 
 /**
@@ -1902,7 +1910,10 @@ export interface AiDraftSources {
  * first draft is generation 1; when a new transcript or reply reaches the lead
  * while the step is open, the CRM drafts it again as the next generation (at
  * most 3), keeping the earlier rows. `sourcesCheckedAt`: up to when the job
- * has looked for new material for this row.
+ * has looked for new material for this row. Unit 3.13 adds four meeting
+ * emails of the same kind (the day-before confirmation, the morning-of link
+ * email, "new times" and Day 3 after a missed meeting), whose `sources` also
+ * keep the meeting (`AiDraftSources.meeting`); never the invite.
  *
  * A check constraint ties the two: a row has a call exactly when it is the
  * first email's.
@@ -1961,7 +1972,8 @@ export const aiEmailDrafts = pgTable(
     check("ai_email_drafts_status_known", sql`${table.status} IN ('drafting', 'ready', 'failed')`),
     check(
       "ai_email_drafts_template_key_known",
-      sql`${table.templateKey} IN ('follow_up.email_requested.first', 'follow_up.email_requested.again', 'follow_up.nurture.30', 'follow_up.nurture.60', 'follow_up.nurture.90')`,
+      // Unit 3.13 (migration 0064): and the four meeting emails. Never the invite (done by the calendar invite, R05).
+      sql`${table.templateKey} IN ('follow_up.email_requested.first', 'follow_up.email_requested.again', 'follow_up.nurture.30', 'follow_up.nurture.60', 'follow_up.nurture.90', 'follow_up.meeting.confirm', 'follow_up.meeting.link', 'follow_up.missed_meeting.new_times', 'follow_up.missed_meeting.day3')`,
     ),
     check("ai_email_drafts_call_for_first", sql`(${table.templateKey} = 'follow_up.email_requested.first') = (${table.callId} IS NOT NULL)`),
     check("ai_email_drafts_generation", sql`${table.generation} BETWEEN 1 AND 3`),
@@ -2672,11 +2684,11 @@ export const leadFiles = pgTable(
 export type LeadFile = typeof leadFiles.$inferSelect;
 
 /**
- * Unit 6.3 (migration 0057; done rule `docs/done/platform.md` 7): the global
+ * Unit 6.3 (migration 0063; done rule `docs/done/platform.md` 7): the global
  * audit log. One row per change made through the CRM, written by `audit()`
  * (src/server/audit.ts) inside the same transaction as the change, so a
  * change and its row commit or roll back together. Kept forever: nothing
- * deletes rows (a trigger from 0057 refuses DELETE, TRUNCATE and any UPDATE
+ * deletes rows (a trigger from 0063 refuses DELETE, TRUNCATE and any UPDATE
  * other than `actor_id`, which a removed user's foreign key sets to null and
  * an account merge moves to the kept account).
  *
@@ -2855,6 +2867,84 @@ export const workflowRuleRuns = pgTable(
 
 export type WorkflowRuleRow = typeof workflowRules.$inferSelect;
 export type WorkflowRuleRunRow = typeof workflowRuleRuns.$inferSelect;
+
+/**
+ * Unit 3.11 (migration `0065_call_scripts`; docs/done/call-scripts.md): the
+ * call scripts admins write on Settings. Each applies to the default for
+ * first calls (`applies_to = 'first_call'`, at most one) or to one follow-up
+ * step that involves a call (`applies_to = 'step'`, `track_kind` and
+ * `step_key`, unique per pair). `step_key` is the 0-based step index as text,
+ * or Nurture's bucket "30" / "60" / "90" (`scriptStepKey`, src/lib/call-scripts.ts).
+ * `questions` keep their ids when edited, so a sheet's ticks keep pointing at them.
+ */
+export const callScripts = pgTable(
+  "call_scripts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    appliesTo: text("applies_to").$type<"first_call" | "step">().notNull(),
+    trackKind: text("track_kind").$type<(typeof LEAD_TRACK_KINDS)[number]>(),
+    stepKey: text("step_key"),
+    opener: text("opener").notNull().default(""),
+    questions: jsonb("questions").$type<{ id: string; text: string }[]>().notNull().default([]),
+    objections: jsonb("objections").$type<{ objection: string; answer: string }[]>().notNull().default([]),
+    position: integer("position").notNull().default(0),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    updatedById: uuid("updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("call_scripts_one_default").on(table.appliesTo).where(sql`${table.appliesTo} = 'first_call'`),
+    uniqueIndex("call_scripts_step_unique").on(table.trackKind, table.stepKey).where(sql`${table.appliesTo} = 'step'`),
+    index("call_scripts_position_idx").on(table.position),
+    check("call_scripts_name_length", sql`char_length(btrim(${table.name})) between 1 and 80`),
+    check(
+      "call_scripts_applies_to_known",
+      sql`(${table.appliesTo} = 'first_call' AND ${table.trackKind} IS NULL AND ${table.stepKey} IS NULL) OR (${table.appliesTo} = 'step' AND ${table.trackKind} IN ('no_answer', 'callback', 'email', 'nurture', 'meeting', 'missed_meeting') AND ${table.stepKey} IS NOT NULL)`,
+    ),
+  ],
+);
+
+/**
+ * Unit 3.11: a rep's tick sheet for one call: which of the script's questions
+ * they asked. No `calls` row exists during a call (only JustCall's webhook
+ * makes one, after it), so the sheet is kept by lead, person and the
+ * dialer's call id (`call_sid`; null when ticked on the record, for a call
+ * the CRM can't see live) and attached to the call (`call_id`) when the
+ * webhook lands or the next tick after it: by call id, else by time (the
+ * 2-minute slack, src/server/call-scripts.ts). `script_snapshot` is the
+ * script as it was shown (name, step, the questions' text), since admins
+ * edit scripts later; `ticked` holds question ids from that snapshot.
+ */
+export const callScriptSheets = pgTable(
+  "call_script_sheets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    callSid: text("call_sid"),
+    callId: uuid("call_id").references((): AnyPgColumn => calls.id, { onDelete: "set null" }),
+    scriptId: uuid("script_id").references((): AnyPgColumn => callScripts.id, { onDelete: "set null" }),
+    scriptSnapshot: jsonb("script_snapshot")
+      .$type<{ scriptName: string; stepLabel: string; questions: { id: string; text: string }[] }>()
+      .notNull(),
+    ticked: jsonb("ticked").$type<string[]>().notNull().default([]),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    ...timestamps,
+  },
+  (table) => [
+    index("call_script_sheets_lead_idx").on(table.leadId, table.startedAt),
+    index("call_script_sheets_call_sid_idx").on(table.callSid),
+    index("call_script_sheets_call_idx").on(table.callId),
+  ],
+);
+
+export type CallScript = typeof callScripts.$inferSelect;
+export type CallScriptSheet = typeof callScriptSheets.$inferSelect;
 
 export type Tag = typeof tags.$inferSelect;
 export type LeadTag = typeof leadTags.$inferSelect;

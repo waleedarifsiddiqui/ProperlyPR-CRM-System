@@ -1,6 +1,6 @@
 import type { LeadSummary } from "./lead-types";
 import { isOpenInForecast } from "./forecast";
-import { DUE_FILTERS, dueMatches, isLeadState, obligationOf, type DueFilter, type LeadState } from "./obligation";
+import { DUE_FILTERS, dueMatches, hasNoNextStep, isLeadState, obligationOf, type DueFilter, type LeadState } from "./obligation";
 import { isChoosableStatus, RESTING_STATUSES } from "./statuses";
 import { TAG_FILTER_MAX } from "./tags";
 import { isLeadSource, type LeadSource } from "./lead-source";
@@ -84,6 +84,12 @@ export interface LeadQuery {
   closeFrom?: string | null;
   closeTo?: string | null;
   closeNone?: boolean;
+  /**
+   * Unit 4.2 (the Overview's links): `?next=none`, only leads without a next
+   * step (`hasNoNextStep`: nothing owed, not in Trash, Closed for now, Won or
+   * Never called). Optional; missing means off.
+   */
+  noNextStep?: boolean;
   sort: SortKey;
   dir: "asc" | "desc";
   page: number;
@@ -104,6 +110,7 @@ export const EMPTY_QUERY: LeadQuery = {
   closeFrom: null,
   closeTo: null,
   closeNone: false,
+  noNextStep: false,
   sort: "due",
   dir: "asc",
   page: 1,
@@ -159,6 +166,7 @@ export function parseLeadQuery(source: ParamSource): LeadQuery {
   const closeNone = getAll(source, "close")[0] === "none";
   const closeFrom = closeNone ? null : calendarDate(getAll(source, "closeFrom")[0]);
   const closeTo = closeNone ? null : calendarDate(getAll(source, "closeTo")[0]);
+  const noNextStep = getAll(source, "next")[0] === "none";
   const sortRaw = getAll(source, "sort")[0];
   const sort = (SORT_KEYS as readonly string[]).includes(sortRaw ?? "")
     ? (sortRaw as SortKey)
@@ -166,7 +174,7 @@ export function parseLeadQuery(source: ParamSource): LeadQuery {
   const dir = getAll(source, "dir")[0] === "desc" ? "desc" : "asc";
   const pageNumber = Number.parseInt(getAll(source, "page")[0] ?? "1", 10);
   const page = Number.isFinite(pageNumber) && pageNumber > 0 ? Math.min(pageNumber, 10_000) : 1;
-  return { q, statuses, states, reps, due, batch, tags, sources, hasDeal, noDeal, openInForecast, closeFrom, closeTo, closeNone, sort, dir, page };
+  return { q, statuses, states, reps, due, batch, tags, sources, hasDeal, noDeal, openInForecast, closeFrom, closeTo, closeNone, noNextStep, sort, dir, page };
 }
 
 /** The URL form of a query; defaults are left out so URLs stay short. */
@@ -188,6 +196,7 @@ export function leadQueryToParams(query: Partial<LeadQuery>): URLSearchParams {
     if (query.closeFrom) params.set("closeFrom", query.closeFrom);
     if (query.closeTo) params.set("closeTo", query.closeTo);
   }
+  if (query.noNextStep) params.set("next", "none");
   if (query.sort && query.sort !== EMPTY_QUERY.sort) params.set("sort", query.sort);
   if (query.dir && query.dir !== EMPTY_QUERY.dir) params.set("dir", query.dir);
   if (query.page && query.page > 1) params.set("page", String(query.page));
@@ -266,6 +275,8 @@ export function matchesQuery(
   }
   const obligation = obligationOf(lead);
   if (query.states.length && !query.states.includes(obligation.state)) return false;
+  // Unit 4.2: "No next step" (as `noNextStepWhere` in src/server/obligation.ts).
+  if (query.noNextStep && !hasNoNextStep(obligation)) return false;
   if (query.reps.length) {
     const ok = lead.assignedRepId ? query.reps.includes(lead.assignedRepId) : query.reps.includes("unassigned");
     if (!ok) return false;
@@ -296,6 +307,7 @@ export function hasFilters(query: LeadQuery): boolean {
       query.openInForecast ||
       query.closeFrom ||
       query.closeTo ||
-      query.closeNone,
+      query.closeNone ||
+      query.noNextStep,
   );
 }

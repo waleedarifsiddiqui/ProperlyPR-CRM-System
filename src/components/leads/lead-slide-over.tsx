@@ -29,6 +29,7 @@ import {
   titleCase,
 } from "./lead-record-parts";
 import { CallButton } from "./click-to-call";
+import { CallScriptDisclosure } from "./call-script-disclosure";
 import { EmailButton } from "@/components/email/email-button";
 import { replyToEmailAction } from "@/components/email/reply-button";
 import { LeadClocks } from "@/components/time/two-zone";
@@ -348,6 +349,8 @@ function LeadRecord({
         <OutreachBanner lead={lead} className="mt-3" />
         <section ref={outcomesRef} aria-label="Status" className="mt-3">
           <LeadStatusControl lead={lead} onChanged={onChanged} />
+          {/* Unit 3.11 (call-scripts.md 2): the call script with its tick boxes, for calls the dock can't see. */}
+          {lead.canEdit && !lead.mentionAccess ? <CallScriptDisclosure leadId={lead.id} className="mt-3" /> : null}
         </section>
       </header>
 

@@ -1,3 +1,4 @@
+import type { ScriptSheetSummary } from "./call-scripts";
 import type { CommentView, MentionChoice } from "./comments";
 import type { StatusProbabilities } from "./deal";
 import type { FollowUpView } from "./follow-up-view";
@@ -208,6 +209,11 @@ export interface TimelineEntry {
   at: string;
   /** Unit 5.4: the email an `email_received` row is about (its text is shown folded). */
   email?: TimelineEmail | null;
+  /**
+   * Unit 3.11: on a `justcall_call` ("Call started") row, the person's call-script tick sheets for that call
+   * that JustCall hasn't (yet) put on a call; once it reports the call, the sheet shows on the call instead.
+   */
+  scriptSheets?: ScriptSheetSummary[];
 }
 
 export interface LeadDetail extends LeadSummary {
@@ -220,6 +226,12 @@ export interface LeadDetail extends LeadSummary {
    * `visibleSourceDetail`); null otherwise or when there is none.
    */
   sourceDetail: string | null;
+  /**
+   * Unit 4.3b: the source `sourceDetail` belongs to. A live update carries the
+   * new `source` but not the detail (the summary is the same for every
+   * viewer), so the detail is shown only while the two still match.
+   */
+  sourceDetailOf: LeadSource;
   /** Unit 4.3b (rule 4): whether the viewer may correct the source (admins only). */
   canEditSource: boolean;
   ein: string | null;

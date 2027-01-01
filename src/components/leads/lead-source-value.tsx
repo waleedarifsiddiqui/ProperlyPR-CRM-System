@@ -7,10 +7,18 @@ import type { LeadDetail } from "@/lib/lead-types";
  * Doe", "Added by hand", "Unknown". Read-only here; an admin corrects it in
  * Edit details on the record (the server refuses anyone else).
  */
-export function LeadSourceValue({ lead, className = "" }: { lead: Pick<LeadDetail, "source" | "sourceDetail">; className?: string }) {
+export function LeadSourceValue({
+  lead,
+  className = "",
+}: {
+  lead: Pick<LeadDetail, "source" | "sourceDetail"> & Partial<Pick<LeadDetail, "sourceDetailOf">>;
+  className?: string;
+}) {
+  // A live update may have changed the source since the detail was read: then the detail is left out until the reload.
+  const detail = lead.sourceDetailOf === undefined || lead.sourceDetailOf === lead.source ? lead.sourceDetail : null;
   return (
     <span className={`break-words ${lead.source === "unknown" ? "text-copy" : ""} ${className}`} data-lead-source={lead.source}>
-      {sourceText(lead.source, lead.sourceDetail)}
+      {sourceText(lead.source, detail)}
     </span>
   );
 }

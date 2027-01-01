@@ -4,6 +4,7 @@ import {
   aiEmailDrafts,
   calls,
   duplicateDismissals,
+  callScriptSheets,
   inboundCallPicks,
   leadCampaigns,
   leadComments,
@@ -815,10 +816,14 @@ async function mergeInTx(tx: Tx, user: CurrentUser, itemId: string, survivorId: 
  *   notifications move with the lead's notifications above.
  * - unit 3.9's inbound-call picks (`inbound_call_picks`), so a call picked for
  *   the other lead is attached to the survivor, not to a lead in Trash.
+ * - unit 3.11's call-script tick sheets (`call_script_sheets`), attached to a
+ *   call or not: attached ones follow their call (moved above), unattached
+ *   ones are found by the survivor's lead when JustCall's webhook arrives.
  */
 async function moveLeadFilesInTx(tx: Tx, fromLeadIds: string[], to: string, survivorId: string): Promise<void> {
   if (!fromLeadIds.length) return;
   await tx.update(leadFiles).set({ leadId: to, organizationId: survivorId }).where(inArray(leadFiles.leadId, fromLeadIds));
   await tx.update(leadComments).set({ leadId: to }).where(inArray(leadComments.leadId, fromLeadIds));
   await tx.update(inboundCallPicks).set({ leadId: to }).where(inArray(inboundCallPicks.leadId, fromLeadIds));
+  await tx.update(callScriptSheets).set({ leadId: to }).where(inArray(callScriptSheets.leadId, fromLeadIds));
 }

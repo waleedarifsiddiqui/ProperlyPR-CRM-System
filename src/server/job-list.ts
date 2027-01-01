@@ -62,7 +62,7 @@ export const SCHEDULED_JOBS: readonly JobDefinition[] = [
     name: AI_DRAFT_JOB,
     label: "Draft follow-up emails from call transcripts",
     description:
-      "About every 30 seconds, drafts follow-up emails with the Claude API: the email asked for on a call once that call's JustCall transcript has arrived, and the other follow-up emails (the second Email requested email and the nurture check-ins) from the lead's calls, emails and replies, the day before they're due. The rep checks and sends each one; nothing is sent automatically.",
+      "About every 30 seconds, drafts follow-up emails with the Claude API: the email asked for on a call once that call's JustCall transcript has arrived, and the other follow-up emails (the second Email requested email, the nurture check-ins and, since unit 3.13, the meeting emails: the day-before confirmation, the morning-of link email, and 'new times' and Day 3 after a missed meeting, with the meeting's time and Meet link) from the lead's calls, emails and replies, the day before they're due. The meeting invite isn't drafted: the calendar invite does that step. The rep checks and sends each one; nothing is sent automatically.",
     next: every(AI_DRAFT_INTERVAL_MS),
     leaseMs: AI_DRAFT_LEASE_MS,
     run: async ({ db }) => runAllAiDrafts({ db }),

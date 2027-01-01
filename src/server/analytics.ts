@@ -66,6 +66,8 @@ interface Range {
 
 /** The team row's key in the per-range maps (no user id is the empty string). */
 const TEAM = "";
+/** Unit 4.2: the same key, for callers of `loadRangeCounts`. */
+export const ANALYTICS_TEAM_KEY = TEAM;
 
 type CountsByRange = Map<string, AnalyticsCounts>[];
 
@@ -336,8 +338,24 @@ function hasActivity(c: AnalyticsCounts): boolean {
   );
 }
 
-/** The approved people as the table lists them: reps by name, then admins by name. */
-async function loadPeople(db: Database): Promise<AnalyticsPerson[]> {
+/**
+ * Unit 4.2 (the Overview's today's activity): the counts for `ids` over the
+ * given ranges (instants, end exclusive), per person and for the team (key
+ * `ANALYTICS_TEAM_KEY`), one map per range in the order given. The same
+ * queries and definitions as the Sales Analytics table, without the "no next
+ * step" snapshot. Reads only.
+ */
+export async function loadRangeCounts(
+  db: Database,
+  ids: readonly string[],
+  ranges: readonly { start: Date; end: Date }[],
+  now: Date = new Date(),
+): Promise<Map<string, AnalyticsCounts>[]> {
+  return countsFor(db, ids, ranges, [], now);
+}
+
+/** The approved people as the table lists them: reps by name, then admins by name (unit 4.2: the Overview's too). */
+export async function loadPeople(db: Database): Promise<AnalyticsPerson[]> {
   const rows = await db
     .select({ id: users.id, name: users.name, email: users.email, role: users.role })
     .from(users)

@@ -17,7 +17,7 @@ Keep the lead's phone, email and contact right, so the CRM can call and email th
 
 ## What happens next, by itself
 
-- Every change is saved on the lead's timeline with your name. An admin's correction of the source shows as "Source changed from … to … by" and their name.
+- Every change is saved on the lead's timeline with your name. An admin's correction of the source shows as "Source changed from … to … by" and their name, or "Source detail changed (…) by" and their name when only the detail changed.
 - A new phone number is checked against the rest of the CRM. If it matches another organization or a do-not-call lead, a Review item is created. A match with a do-not-call lead pauses outreach to this lead until someone sorts it out.
 - A lead you take shows on your Today and in your lists at once.
 

@@ -71,7 +71,10 @@ export function OrganizationEditForm({
   const [saving, startSaving] = useTransition();
   // Unit 4.3b (lead-source.md 4): where the lead came from; only an admin may change it (the server checks).
   // The starting values, fixed when the form opens (like `initial` above), so a live update can't move them.
-  const [initialSource] = useState<{ source: string; detail: string }>(() => ({ source: lead?.source ?? "unknown", detail: lead?.sourceDetail ?? "" }));
+  const [initialSource] = useState<{ source: string; detail: string }>(() => ({
+    source: lead?.source ?? "unknown",
+    detail: lead && lead.sourceDetailOf === lead.source ? (lead.sourceDetail ?? "") : "",
+  }));
   const [source, setSource] = useState(initialSource);
   const canEditSource = Boolean(lead?.canEditSource);
   const toast = useToast();
@@ -174,7 +177,8 @@ export function OrganizationEditForm({
           id={`${formId}-source`}
           canEdit={canEditSource}
           value={source}
-          current={sourceText(lead.source, lead.sourceDetail)}
+          initial={initialSource}
+          current={sourceText(lead.source, lead.sourceDetailOf === lead.source ? lead.sourceDetail : null)}
           invalid={error?.field === "source"}
           onChange={setSource}
         />
@@ -265,6 +269,7 @@ function SourceFieldset({
   id,
   canEdit,
   value,
+  initial,
   current,
   invalid,
   onChange,
@@ -272,6 +277,8 @@ function SourceFieldset({
   id: string;
   canEdit: boolean;
   value: { source: string; detail: string };
+  /** The source and detail the form opened with (going back to that source brings its detail back). */
+  initial: { source: string; detail: string };
   /** The source as the record shows it now ("CSV: organizations.csv"). */
   current: string;
   invalid: boolean;
@@ -297,8 +304,12 @@ function SourceFieldset({
               <select
                 id={`${id}-kind`}
                 value={value.source}
-                // A new kind of source starts with an empty detail, so an old file name can't stay attached to it.
-                onChange={(e) => onChange({ source: e.target.value, detail: e.target.value === value.source ? value.detail : "" })}
+                // A new kind of source starts with an empty detail, so an old file name can't stay attached to it;
+                // going back to the source the form opened with brings its detail back.
+                onChange={(e) => {
+                  const next = e.target.value;
+                  onChange({ source: next, detail: next === value.source ? value.detail : next === initial.source ? initial.detail : "" });
+                }}
                 className={control}
               >
                 {LEAD_SOURCES.map((s) => (

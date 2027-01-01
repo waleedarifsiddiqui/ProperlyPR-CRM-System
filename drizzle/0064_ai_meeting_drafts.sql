@@ -1,0 +1,2 @@
+ALTER TABLE "ai_email_drafts" DROP CONSTRAINT "ai_email_drafts_template_key_known";--> statement-breakpoint
+ALTER TABLE "ai_email_drafts" ADD CONSTRAINT "ai_email_drafts_template_key_known" CHECK ("ai_email_drafts"."template_key" IN ('follow_up.email_requested.first', 'follow_up.email_requested.again', 'follow_up.nurture.30', 'follow_up.nurture.60', 'follow_up.nurture.90', 'follow_up.meeting.confirm', 'follow_up.meeting.link', 'follow_up.missed_meeting.new_times', 'follow_up.missed_meeting.day3'));

@@ -1,6 +1,8 @@
 "use client";
 
 import { MERGED_INTO_PREFIX } from "@/lib/merge";
+import { askedLine } from "@/lib/call-scripts";
+import { ScriptQuestionList } from "@/components/calls/script-question-list";
 import { startTransition, useId, useRef, useState } from "react";
 import { parseEmailSentNote } from "@/lib/email";
 import { parseInstantlyReplyNote } from "@/lib/instantly-replies";
@@ -378,6 +380,20 @@ function TimelineItem({ entry, action }: { entry: TimelineEntry; action?: React.
         </p>
       ) : null}
       {entry.kind === "email_received" && entry.email ? <ReceivedEmailBody email={entry.email} /> : null}
+      {/* Unit 3.11: the call script's ticks for this call, until JustCall reports the call (then they are on the call). */}
+      {entry.kind === "justcall_call" && entry.scriptSheets?.length
+        ? entry.scriptSheets.map((sheet) => (
+            <details key={sheet.sheetId} className="group mt-1 rounded-chip bg-pad px-3" data-timeline-script={sheet.sheetId}>
+              <summary className="flex min-h-10 cursor-pointer flex-wrap items-center gap-x-2 py-1.5 text-sm">
+                <span className="font-semibold">{askedLine(sheet)}</span>
+                <span className="min-w-0 text-copy wrap-break-word">
+                  {sheet.scriptName} · {sheet.stepLabel}
+                </span>
+              </summary>
+              <ScriptQuestionList questions={sheet.questions} />
+            </details>
+          ))
+        : null}
       <p className="mt-1 text-xs text-copy">
         <time dateTime={entry.at}>
           {formatShortDate(easternDate(at))}, {formatEasternTime(at)} ET
