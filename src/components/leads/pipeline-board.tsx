@@ -32,6 +32,7 @@ import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
 import { Modal } from "@/components/workspace/modal";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { useBoardPins } from "./board-pins";
+import { CallButton } from "./click-to-call";
 import { DoNotCallMark, StatusLamp } from "./status";
 import { useLeadActions } from "./use-lead-actions";
 
@@ -553,6 +554,9 @@ function BoardCard({
         today={today}
         actions={
           <>
+            {/* Unit 3.26 (sales-small-fixes.md 5): Call from the card, with the number it shows; none for a
+                do-not-call or paused lead, or one with no phone. Not a drag handle (`data-no-drag`). */}
+            <CallButton lead={lead} variant="icon" small />
             {/* Run 4, R10: a card opens the lead in the slide-over only; no "Record" link. */}
             <button
               type="button"

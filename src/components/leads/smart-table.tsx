@@ -18,6 +18,7 @@ import { useToast } from "@/components/workspace/toasts";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { describeJustCallExport, type JustCallExportResult } from "@/lib/justcall-export";
 import { describeInstantlyAdd, type InstantlyAddResult } from "@/lib/instantly-campaigns";
+import { CallButton } from "./click-to-call";
 import { FilterBar, useQueryNavigation } from "./filter-bar";
 import { CampaignPicker, InstantlyAddPanel, useInstantlyAdd } from "./instantly-campaign";
 import { JustCallExportPanel, JustCallMark, useJustCallExport } from "./justcall-export";
@@ -205,8 +206,9 @@ export function SmartTable({
                     </th>
                   </>
                 )}
-                <th scope="col" className="border-b border-ruling px-2 py-2 font-normal max-xl:hidden">
-                  Phone
+                {/* Unit 3.26 (sales-small-fixes.md 5): the Call icon's column at every width; the number from xl. */}
+                <th scope="col" className="border-b border-ruling px-2 py-2 font-normal">
+                  <span className="max-xl:sr-only">Phone</span>
                 </th>
               </tr>
             </thead>
@@ -353,7 +355,7 @@ function LeadRow({
           className="size-4 accent-carbon"
         />
       </td>
-      <td className={`${cell} max-md:col-span-2`}>
+      <td className={`${cell} max-md:col-span-2 ${lead.phone && !lead.outreachBlock ? "max-md:pr-11" : ""}`}>
         <button
           type="button"
           onClick={() => openLead(lead.id)}
@@ -439,8 +441,16 @@ function LeadRow({
           </td>
         </>
       )}
-      <td className={`${cell} whitespace-nowrap tabular-nums max-xl:hidden`}>
-        {lead.doNotCall ? null : formatPhone(lead.phone)}
+      {/* Unit 3.26 (sales-small-fixes.md 5, "Call from any row"): the Call icon with the number already on the row;
+          none for a do-not-call or paused lead, or one with no phone. On a phone's card, top right. */}
+      <td
+        className={`${cell} whitespace-nowrap tabular-nums max-md:absolute max-md:top-2 max-md:right-2`}
+        data-cell="phone"
+      >
+        <span className="inline-flex items-center gap-2">
+          <span className="max-xl:hidden">{lead.doNotCall ? null : formatPhone(lead.phone)}</span>
+          <CallButton lead={lead} variant="icon" />
+        </span>
       </td>
     </tr>
   );

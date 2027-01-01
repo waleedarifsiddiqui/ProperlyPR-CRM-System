@@ -1,4 +1,5 @@
 import { isUuid } from "./lead-query";
+import type { OutreachBlock } from "./outreach";
 import { daysBetween, EASTERN, easternDate, easternParts, formatDayIn } from "./time";
 
 /**
@@ -129,6 +130,12 @@ export interface NurtureLead {
   phone: string | null;
   mailingAddress: string | null;
   doNotCall: boolean;
+  /**
+   * Unit 3.26 (done rule sales-small-fixes.md 5): why the CRM won't call this
+   * lead (do not call, or paused by a Review item), or null; the row's Call
+   * icon is hidden when set, or when there is no phone.
+   */
+  outreachBlock?: OutreachBlock | null;
   assignedRepId: string | null;
   /** The lead's rep's name; null when unassigned. */
   ownerName: string | null;

@@ -1,4 +1,5 @@
 import { isUuid } from "./lead-query";
+import type { OutreachBlock } from "./outreach";
 
 /**
  * The Calls section (unit 2.3): the list's filters as they live in the URL
@@ -211,6 +212,13 @@ export type CallOrganization =
       doNotCall: boolean;
       /** The organization is in Trash (only shown to those who could see it). */
       inTrash: boolean;
+      /**
+       * Unit 3.26 (done rule sales-small-fixes.md 5): the lead's own phone and
+       * why the CRM won't call it (do not call, or paused), for the row's Call
+       * icon (hidden without a phone, with a block, or in Trash).
+       */
+      phone?: string | null;
+      outreachBlock?: OutreachBlock | null;
     }
   | { state: "other_rep" }
   | { state: "none" };

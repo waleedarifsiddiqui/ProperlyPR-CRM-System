@@ -3,9 +3,10 @@ import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { calls, leadEmailMessages, leadEmails, leadStatusHistory, leadTracks, leads, organizations, receivedEmails, tasks, users } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
+import { outreachBlock } from "@/lib/outreach";
 import { newestContact, NURTURE_PAGE_SIZE, NURTURE_UNASSIGNED, type NurtureList, type NurtureQuery, type NurtureRow } from "@/lib/nurture";
 import { requireUser, type CurrentUser } from "./auth";
-import { notContactStopped } from "./contact-stop";
+import { contactStoppedSql, notContactStopped } from "./contact-stop";
 import { displayName } from "./lead-summary";
 import { visibleTo } from "./leads";
 
@@ -69,6 +70,8 @@ export async function loadNurture(
       phone: leads.phone,
       mailingAddress: organizations.mailingAddress,
       doNotCall: leads.doNotCall,
+      // Unit 3.26: the row's Call icon follows the contact stop (R06's one rule; the list leaves stopped leads out anyway).
+      contactStopped: contactStoppedSql(),
       assignedRepId: leads.assignedRepId,
       repName: reps.name,
       repEmail: reps.email,
@@ -136,6 +139,7 @@ export async function loadNurture(
       phone: r.phone,
       mailingAddress: r.mailingAddress,
       doNotCall: Boolean(r.doNotCall),
+      outreachBlock: outreachBlock({ doNotCall: Boolean(r.doNotCall), dncPhoneReviewOpen: Boolean(r.contactStopped) }),
       assignedRepId: r.assignedRepId,
       ownerName: r.repEmail ? displayName({ name: r.repName, email: r.repEmail }) : null,
     },

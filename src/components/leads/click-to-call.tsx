@@ -6,6 +6,7 @@ import { startJustCallCallAction } from "@/app/actions/click-to-call";
 import { useDialerDock, useDialerDockView } from "@/components/dialer/dialer-dock";
 import { isHandheld, JUSTCALL_DIALER_WINDOW } from "@/lib/click-to-call";
 import { callLine } from "@/lib/dialer";
+import { formatPhone } from "@/lib/phone";
 import type { LeadSummary } from "@/lib/lead-types";
 import { useLocalChanges } from "@/components/workspace/live";
 import { keepOpenBehind } from "@/components/workspace/modal";
@@ -63,11 +64,23 @@ export function CallButton({
   lead,
   onCalled,
   className = "",
+  variant = "button",
+  small = false,
 }: {
   lead: CallLead;
   /** After the call was started (e.g. the slide-over reloads its timeline). */
   onCalled?: () => void;
   className?: string;
+  /**
+   * Unit 3.26 (done rule sales-small-fixes.md 5, "Call from any row"): `icon`
+   * is the small round phone button for dense rows (the leads list, board
+   * cards, Nurture, Calls). Same rules and the same server path as the
+   * button; its progress and refusals come as toasts rather than lines under
+   * it, so a table row keeps its shape.
+   */
+  variant?: "button" | "icon";
+  /** The icon at 36 px instead of 40 (the board's narrow cards). */
+  small?: boolean;
 }) {
   const [status, setStatus] = useState<State>({ state: "idle" });
   const local = useLocalChanges();
@@ -158,6 +171,21 @@ export function CallButton({
         windowOpened = true;
       }
       setStatus({ state: "calling", webDialerUrl, via, windowOpened });
+      // Unit 3.26: the icon has no line under it; the toast says what happened, with the web dialer as a fallback.
+      if (variant === "icon" && via !== "dock") {
+        toast({
+          message: `Calling ${lead.organizationName} through JustCall…${
+            via === "app"
+              ? " The JustCall app should open."
+              : via === "dock-failed"
+                ? " JustCall's dialer at the bottom right wasn't ready."
+                : windowOpened
+                  ? " Place the call in JustCall's dialer window."
+                  : " Your browser didn't open JustCall's window."
+          }`,
+          action: { label: "Open dialer", run: () => window.open(webDialerUrl, DIALER_WINDOW_NAME, "noopener,noreferrer") },
+        });
+      }
       if (result.data.lead) local.apply(result.data.lead);
       onCalled?.();
       // A modal slide-over would cover the dock and make it unusable. Run 4 (walkthrough friction 5): it
@@ -166,6 +194,33 @@ export function CallButton({
       router.refresh();
     });
   };
+
+  if (variant === "icon") {
+    const label = `Call ${lead.organizationName}${lead.phone ? ` (${formatPhone(lead.phone)})` : ""}`;
+    const live = dockCall && status.state !== "pending" && status.state !== "error";
+    return (
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={(event) => {
+          // A row or card that opens the lead on a click mustn't open it too.
+          event.stopPropagation();
+          call();
+        }}
+        disabled={status.state === "pending"}
+        data-click-to-call={lead.id}
+        data-call-icon
+        data-no-drag
+        aria-label={status.state === "pending" ? `Starting call to ${lead.organizationName}` : label}
+        title={live ? callLine(dockCall, dockView.now) : label}
+        className={`relative z-10 inline-flex ${small ? "size-9" : "size-10"} shrink-0 items-center justify-center rounded-full border border-ruling bg-sheet text-carbon hover:border-carbon hover:bg-wash disabled:opacity-60 ${
+          live ? "border-carbon bg-carbon text-sheet hover:bg-focus" : ""
+        } ${className}`}
+      >
+        <PhoneIcon spinning={status.state === "pending"} />
+      </button>
+    );
+  }
 
   return (
     <>
@@ -213,5 +268,22 @@ export function CallButton({
         </span>
       ) : null}
     </>
+  );
+}
+
+/** A handset (unit 3.26's Call icon); faded while the call is being started. */
+function PhoneIcon({ spinning }: { spinning: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 20 20"
+      className={`size-[1.125rem] ${spinning ? "animate-pulse" : ""}`}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinejoin="round"
+    >
+      <path d="M6.6 2.75 8.4 6.4a1 1 0 0 1-.23 1.17L6.9 8.75a10.6 10.6 0 0 0 4.35 4.35l1.18-1.27a1 1 0 0 1 1.17-.23l3.65 1.8a1 1 0 0 1 .52 1.17l-.6 2.15a1.5 1.5 0 0 1-1.5 1.08A14.5 14.5 0 0 1 1.95 4.08 1.5 1.5 0 0 1 3.03 2.6l2.15-.6a1 1 0 0 1 1.17.52z" />
+    </svg>
   );
 }

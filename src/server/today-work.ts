@@ -4,6 +4,7 @@ import { calls, leadStatusHistory, leadTracks, leads, organizations, reviewItems
 import { isUuid } from "@/lib/lead-query";
 import { arrangeTodayWork, FIRST_CALLS_SHOWN, type TodayWork, type TodayWorkItem } from "@/lib/today-work";
 import { addDays, easternDate, easternInstant } from "@/lib/time";
+import { aiDraftReadySql } from "./ai-draft-ready";
 import { requireUser, type CurrentUser } from "./auth";
 import { notContactStopped, taskNotStopped } from "./contact-stop";
 import { canViewLead } from "./lead-access";
@@ -98,6 +99,8 @@ export async function loadTodayWork(
         trackStep: tasks.trackStep,
         trackKind: leadTracks.kind,
         trackVariant: leadTracks.variant,
+        // Unit 3.26 (done rule sales-small-fixes.md 6): the "AI draft ready" chip.
+        aiDraftReady: aiDraftReadySql(),
       })
       .from(tasks)
       .innerJoin(leads, eq(tasks.leadId, leads.id))
@@ -165,7 +168,7 @@ export async function loadTodayWork(
       owed: row.taskTitle,
       dueAt: row.dueAt.toISOString(),
       followUp: row.trackId !== null,
-      emailStep: step?.templateKey ? { taskId: row.taskId, title: row.taskTitle } : null,
+      emailStep: step?.templateKey ? { taskId: row.taskId, title: row.taskTitle, aiDraftReady: Boolean(row.aiDraftReady) } : null,
       ownerId: row.taskOwnerId,
       ownerName: row.taskOwnerEmail ? displayName({ name: row.taskOwnerName ?? null, email: row.taskOwnerEmail }) : null,
       lead: toSummary(row),

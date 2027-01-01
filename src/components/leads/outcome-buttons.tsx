@@ -49,7 +49,7 @@ export type OutcomeLead = Pick<LeadSummary, "id" | "organizationName" | "status"
 type Details = "callback_requested" | "meeting_booked" | "email_requested" | "do_not_call" | "more";
 
 /** How long a click's id is kept for the same outcome: a second click within it is the same click (R08-C). */
-const SAME_CLICK_MS = 2500;
+export const SAME_CLICK_MS = 2500;
 
 const BUTTON =
   "inline-flex min-h-10 items-center gap-1.5 rounded-chip border border-ruling bg-sheet px-3 text-sm font-semibold hover:border-copy disabled:opacity-60";
@@ -69,7 +69,8 @@ function clickKey(keys: ClickKeys, to: LeadStatus, version: number): string {
   return key;
 }
 
-function newKey(): string {
+/** A new click id (R08-C); unit 3.26's call-step "No answer" uses one per step row. */
+export function newKey(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
   // Pages served over plain http (a phone on the office network) have no randomUUID: a v4 UUID by hand.
   const bytes = new Uint8Array(16);
