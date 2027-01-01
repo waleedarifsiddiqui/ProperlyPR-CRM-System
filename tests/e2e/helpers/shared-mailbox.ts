@@ -6,7 +6,8 @@ import { devices, expect, type APIRequestContext, type Browser, type BrowserCont
  * written out here so a change there has to be made on purpose here too.
  */
 export const SHARED_EMAIL = "hunza.k@properlypr.com";
-export const SHARED_FROM = "ProperlyPR <hunza.k@properlypr.com>";
+// Unit 3.23 (sender-identity.md 1): the shared sender's display name is Hunza Khan.
+export const SHARED_FROM = "Hunza Khan <hunza.k@properlypr.com>";
 export const NOT_CONNECTED = "hunza.k@properlypr.com is not connected";
 export const ONLY_HUNZA = "Only hunza.k@properlypr.com can connect it";
 

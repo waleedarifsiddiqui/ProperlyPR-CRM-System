@@ -14,7 +14,7 @@ import { expectNoHorizontalOverflow, pendingEmail, signInAs } from "./helpers/au
  *   the lead's timeline, with the 2.11 claim. A number no lead has is called
  *   too and shows in "My calls and emails".
  * - Email: a lead picked in To reaches the fake Gmail from the shared
- *   mailbox (unit 2.15, `ProperlyPR <hunza.k@properlypr.com>`, connected by
+ *   mailbox (unit 2.15; unit 3.23: `Hunza Khan <hunza.k@properlypr.com>`, connected by
  *   the "mailbox" setup project) and the lead's timeline names the rep; an
  *   address no lead has goes from the same mailbox and shows in the rep's
  *   "My calls and emails"; a
@@ -32,7 +32,8 @@ type GoogleState = { sent: { account: string; to: string; from: string; subject:
 
 /** Unit 2.15: every email goes from here (src/lib/shared-sender.ts). */
 const SHARED_EMAIL = "hunza.k@properlypr.com";
-const SHARED_FROM = "ProperlyPR <hunza.k@properlypr.com>";
+// Unit 3.23 (sender-identity.md 1): the shared sender's display name is Hunza Khan.
+const SHARED_FROM = "Hunza Khan <hunza.k@properlypr.com>";
 
 function letters(count = 8): string {
   return Array.from({ length: count }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
