@@ -73,7 +73,8 @@ export function PendingSlotCard({ slot, showLead = false }: { slot: PendingSlotV
         ) : null}
       </p>
       <p className="mt-1 text-sm wrap-break-word text-copy" data-pending-credit>
-        Agreed by {slot.agreedByName ?? "someone no longer in the CRM"}. Hunza is the host (company calendar)
+        {/* Who agreed it is known only from a Meeting booked follow-up (none after an Undo, say, or on imported data). */}
+        {slot.agreedByName ? `Agreed by ${slot.agreedByName}. ` : ""}Hunza is the host (company calendar)
         {slot.ownerName && slot.ownerName !== slot.agreedByName ? `. The lead's rep is ${slot.ownerName}` : ""}.
       </p>
       {started ? (
