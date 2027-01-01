@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { calls, leadEmailMessages, leadEmails, leadStatusHistory, leadTracks, leads, organizations, receivedEmails, tasks, users } from "@/db/schema";
@@ -55,11 +55,25 @@ export async function loadNurture(
   const take = Math.max(1, Math.min(limit, 1000));
 
   // The open check-in: the open step of the lead's running nurture track (one at a time; the soonest if anything left two).
+  // Unit 5.5a: running includes a track paused after a reply; its check-in is listed as paused, not due.
   const nextCheckIn = db
-    .select({ taskId: tasks.id, title: tasks.title, dueAt: tasks.dueAt, ownerId: tasks.ownerId })
+    .select({
+      taskId: tasks.id,
+      title: tasks.title,
+      dueAt: tasks.dueAt,
+      ownerId: tasks.ownerId,
+      pausedBy: sql<string | null>`case when ${tasks.pausedAt} is not null then coalesce(${leadTracks.pausedBy}, 'Someone') end`.as("next_paused_by"),
+    })
     .from(tasks)
     .innerJoin(leadTracks, eq(leadTracks.id, tasks.trackId))
-    .where(and(eq(tasks.leadId, leads.id), eq(tasks.status, "open"), eq(leadTracks.kind, "nurture"), eq(leadTracks.status, "active")))
+    .where(
+      and(
+        eq(tasks.leadId, leads.id),
+        eq(tasks.status, "open"),
+        eq(leadTracks.kind, "nurture"),
+        inArray(leadTracks.status, ["active", "paused"]),
+      ),
+    )
     .orderBy(asc(tasks.dueAt), asc(tasks.id))
     .limit(1)
     .as("next_check_in");
@@ -83,6 +97,7 @@ export async function loadNurture(
       nextTaskId: nextCheckIn.taskId,
       nextTitle: nextCheckIn.title,
       nextDueAt: nextCheckIn.dueAt,
+      nextPausedBy: nextCheckIn.pausedBy,
       stepOwnerName: stepOwners.name,
       stepOwnerEmail: stepOwners.email,
       // Check-ins done: done steps of every nurture track the lead has had (the 30/60-day one and a later 90-day one both count).
@@ -164,6 +179,7 @@ export async function loadNurture(
             title: r.nextTitle ?? "Nurture check-in",
             dueAt: new Date(r.nextDueAt).toISOString(),
             stepOwnerName: r.stepOwnerEmail ? displayName({ name: r.stepOwnerName, email: r.stepOwnerEmail }) : null,
+            pausedBy: r.nextPausedBy ?? null,
           }
         : null,
     checkInsDone: r.checkInsDone,
