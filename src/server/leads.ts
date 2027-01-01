@@ -86,6 +86,7 @@ import { loadNextStep } from "./next-step";
 import { loadLeadMeetings } from "./meeting-views";
 import { loadContactStop, notContactStopped } from "./contact-stop";
 import { loadLeadComments, loadMentionChoices, mentionAccess } from "./comment-reads";
+import { leadHasAnyTag } from "./tag-query";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -147,6 +148,9 @@ function filtersFor(query: LeadQuery, now: Date, { warm = false }: { warm?: bool
   if (query.statuses.length) conditions.push(inArray(leads.status, query.statuses));
   if (query.states.length) conditions.push(stateWhere(query.states, now));
   if (query.batch && isUuid(query.batch)) conditions.push(eq(organizations.importBatchId, query.batch));
+  // Unit 3.4b (done rule duplicates.md 6): any of the chosen tags.
+  const tagIds = (query.tags ?? []).filter(isUuid);
+  if (tagIds.length) conditions.push(leadHasAnyTag(tagIds));
   if (query.reps.length) {
     const ids = query.reps.filter(isUuid);
     conditions.push(

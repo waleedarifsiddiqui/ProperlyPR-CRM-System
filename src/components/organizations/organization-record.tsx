@@ -1,5 +1,6 @@
 "use client";
 
+import { LeadTags } from "@/components/tags/lead-tags";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import type { LeadCalls } from "@/lib/calls";
@@ -200,6 +201,10 @@ function ReadyRecord({
                     onAddEmail={record.canEdit ? () => setEditing("email") : undefined}
                   />
                 </div>
+                {/* Unit 3.4b (duplicates.md 6): the lead's tags; anyone who may edit the lead adds or removes them. */}
+                <section aria-label="Tags" className="mt-5">
+                  <LeadTags lead={lead} canEdit={lead.canEdit} heading={<h2 className="text-sm font-semibold text-copy">Tags</h2>} />
+                </section>
                 {/* Unit 3.7a-2: the lead's follow-up track (done rule follow-up.md 5), above its tasks. */}
                 <section aria-label="Follow-up" className="mt-5">
                   <LeadFollowUp lead={lead} heading={<h2 className="text-sm font-semibold text-copy">Follow-up</h2>} />
