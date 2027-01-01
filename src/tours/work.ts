@@ -15,12 +15,12 @@ export const today: Tour = {
     {
       anchor: "today-header",
       title: "Your day at a glance",
-      body: "Today's date, how much is overdue, and today's agreed callbacks and meetings. Press a count to see only those rows. Times are US Eastern, with the lead's own time under each.",
+      body: "Today's date and what is overdue, counted two ways: overdue follow-ups (calls, emails, callbacks and meetings) and overdue tasks. Press a count to see only those rows. Below it, today's agreed callbacks and meetings. Times are US Eastern.",
     },
     {
       anchor: "today-work",
       title: "Your work, in the order to do it",
-      body: "Missed agreed times first, then upcoming ones, emails to send, follow-up calls and first calls. Each row has the phone number, a Call button and the outcome buttons, so you can log a call without opening the lead.",
+      body: "Missed agreed times first, then overdue tasks, upcoming agreed times, emails to send, follow-up calls and first calls. Each row has the phone number, a Call button and the outcome buttons, so you can log a call without opening the lead.",
     },
     {
       anchor: "today-scope",
@@ -29,14 +29,14 @@ export const today: Tour = {
       admin: true,
     },
     {
-      anchor: "today-pace",
-      title: "Your pace",
-      body: "How you're doing against your goals today, this week and this month, and your streak. It only shows once an admin has set you a goal.",
+      anchor: "today-tasks",
+      title: "Later and other tasks",
+      body: "Tasks due later, and steps paused after a reply. Overdue tasks are higher up, under missed agreed times. Tick one off when it's done.",
     },
     {
-      anchor: "today-tasks",
-      title: "Other tasks",
-      body: "Tasks that aren't a call or an email on the list above, or that are due later. Tick one off when it's done.",
+      anchor: "today-pace",
+      title: "Your pace",
+      body: "How you're doing against your goals today, this week and this month, and your streak, under your work. It only shows once an admin has set you a goal.",
     },
     {
       anchor: "search",

@@ -79,6 +79,11 @@ export interface TodayWork {
   canSeeEveryone: boolean;
   /** An admin's Everyone view filtered to one person (the admin digest opens it), else null. */
   owner: { id: string; name: string } | null;
+  /**
+   * Phase 8: a section's query hit its row limit (600), so some work may not be listed or counted; the header
+   * says so beside the counts. Optional for callers that build a TodayWork by hand (tests).
+   */
+  truncated?: boolean;
   sections: Record<TodaySection, TodayWorkRow[]>;
   /** Each section's count for its heading (First calls: every eligible lead, even past the rows shown). */
   counts: Record<TodaySection, number>;

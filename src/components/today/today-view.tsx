@@ -1,18 +1,28 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { startTransition, useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useSyncExternalStore } from "react";
 import type { ChangeEntry } from "@/lib/lead-types";
 import type { MeetingView } from "@/lib/meetings";
-import type { TodayTasks } from "@/lib/task-summary";
+import type { TodayTask, TodayTasks } from "@/lib/task-summary";
+import {
+  followUpCountText,
+  overdueSummaryText,
+  rowTaskIds,
+  taskCountText,
+  todayOverdueCounts,
+  todayTaskQueue,
+  type TodayOverdueCounts,
+  type TodayOverdueView,
+} from "@/lib/today-overdue";
 import { DNC_PHONE_REVIEW_HREF } from "@/lib/outreach";
 import { formatPhone } from "@/lib/phone";
-import { easternDate, easternInstant, formatEasternDay, formatEasternTime } from "@/lib/time";
+import { addDays, easternDate, easternInstant, formatEasternDay, formatEasternTime } from "@/lib/time";
 import {
   arrangeTodayWork,
   describeTodayDue,
   TODAY_SECTION_LABELS,
-  TODAY_SECTIONS,
   todayRowsInOrder,
   type TodaySection,
   type TodayWork,
@@ -26,11 +36,11 @@ import { StateTag } from "@/components/leads/obligation-parts";
 import { StatusTag } from "@/components/leads/status";
 import { TodayMeetings } from "@/components/meetings/today-meetings";
 import { leadHalfText, useLeadZone } from "@/components/time/two-zone";
-import { useNow } from "@/components/time/use-now";
+import { useTaskActions } from "@/components/leads/lead-tasks";
 import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
 import { useLeadChanges, usePendingUsers } from "@/components/workspace/live";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
-import { TodayTasksSection, useHydrated } from "./today-tasks";
+import { LaterTasksSection, OverdueTasksSection, useHydrated } from "./today-tasks";
 
 /**
  * Today (Run 4, R09; done rules second-walkthrough-runs.md R09 and
@@ -57,6 +67,28 @@ import { TodayTasksSection, useHydrated } from "./today-tasks";
  * upcoming agreed time turns missed, and a row turns late, without a refresh.
  * Today streams in its own Suspense boundary, so its controls are inert until
  * it has hydrated (a tap before then would be lost without a word).
+ *
+ * Phase 8, section 1 (rep-workflow-fixes.md 1, "A rep must see every overdue
+ * obligation"): the header has two labelled counts, "n overdue follow-ups ·
+ * n overdue tasks" ("Nothing overdue" only when both are zero), from one rule
+ * (src/lib/today-overdue.ts) over the same rows the page shows: each count is
+ * a button that shows only its rows. A task Today's sales rows already show
+ * counts and renders once (by task id); a separate task on the same lead is
+ * its own obligation. Overdue tasks have their own section right after missed
+ * agreed times, so overdue work comes before future work; upcoming
+ * commitments (the agreed times, meetings, later tasks) come next, and the
+ * goals block (team goals) after all of them. Counts and rows come from the
+ * same data and the same clock, so they change together after a save (a
+ * completed task leaves the list and the count at once), a scope change (the
+ * server renders both), a background refresh (the live stream refreshes the
+ * page) or a deadline (the clock ticks at the next deadline, not only every 15
+ * seconds). The page's sales day ends at the next Eastern midnight: the clock
+ * ticks then too, and Today asks the server for the new day's work; until it
+ * arrives, rows and counts stay as they were at the end of the page's day, so
+ * a follow-up due tomorrow never shows as an overdue task in the gap
+ * (the server files it with the new day's sales rows). Today's loading state has no counts at all, and a failed load
+ * shows the failure and Try again (src/app/(app)/today/error.tsx), never
+ * "Nothing overdue".
  */
 
 export function TodayView({
@@ -67,6 +99,7 @@ export function TodayView({
   meetings = null,
   changes = null,
   pace = null,
+  initialOverdueView = null,
 }: {
   work: TodayWork;
   /** Admins only: people waiting for approval when the page rendered. */
@@ -80,10 +113,33 @@ export function TodayView({
   changes?: { today: string; changes: ChangeEntry[] } | null;
   /** Unit 4.5a: the goals block (the rep's pace and streak, or the team goal), rendered on the server. */
   pace?: React.ReactNode;
+  /** Phase 8: open showing only the overdue follow-ups or tasks (`?overdue=`, the Overview's link). */
+  initialOverdueView?: TodayOverdueView | null;
 }) {
   const hydrated = useHydrated();
-  const clock = useNow();
-  const now = useMemo(() => new Date(clock ?? work.now), [clock, work.now]);
+  // Every due time on the page: the clock ticks just after the next one passes (as well as every 15 seconds).
+  // Phase 8: the end of the page's sales day (the next Eastern midnight), one of the deadlines.
+  const dayEnd = useMemo(() => easternInstant(addDays(work.today, 1)).getTime(), [work.today]);
+  const deadlines = useMemo(
+    () => [
+      ...todayRowsInOrder(work).flatMap((r) => (r.dueAt ? [r.dueAt] : [])),
+      ...(tasks?.tasks ?? []).map((t) => t.task.dueAt),
+      new Date(dayEnd).toISOString(),
+    ],
+    [work, tasks, dayEnd],
+  );
+  const clock = useTodayClock(deadlines);
+  // Past the page's day: the new day's work is asked for, and until it arrives the page stays at its day's last moment.
+  const dayOver = clock !== null && clock >= dayEnd;
+  const now = useMemo(() => new Date(dayOver ? dayEnd - 1 : (clock ?? work.now)), [dayOver, dayEnd, clock, work.now]);
+  const router = useRouter();
+  // Once for the page's day, then every 30 seconds while the server still answers with it (its clock behind this one).
+  useEffect(() => {
+    if (!dayOver) return;
+    router.refresh();
+    const retry = setInterval(() => router.refresh(), 30_000);
+    return () => clearInterval(retry);
+  }, [dayOver, work.today, router]);
   const everyone = work.scope === "everyone";
 
   // R09-B: leads whose outcome was just logged here. Their rows go at once, and stay away only until the
@@ -131,68 +187,300 @@ export function TodayView({
 
   // R02-C: a header count opens only its own rows (the agreed-time sections narrowed to callbacks or meetings).
   const [agreedOnly, setAgreedOnly] = useState<"callback" | "meeting" | null>(null);
-  const shown = (section: TodaySection): TodayWorkRow[] =>
-    agreedOnly && (section === "missed" || section === "upcoming")
-      ? arranged.sections[section].filter((r) => r.kind === agreedOnly)
-      : arranged.sections[section];
+  // Phase 8: the overdue counts open only their rows (the overdue follow-ups from every section, or the overdue tasks).
+  const [overdueOnly, setOverdueView] = useState<TodayOverdueView | null>(initialOverdueView);
+  // A link to Today with another `?overdue=` (or none) while it is open: the view follows it. A refresh after a
+  // count was pressed brings the same value back (it is in the address), so nothing changes then.
+  const [linkedView, setLinkedView] = useState(initialOverdueView);
+  if (linkedView !== initialOverdueView) {
+    setLinkedView(initialOverdueView);
+    setOverdueView(initialOverdueView);
+  }
+  // The drill-down is kept in the address (`?overdue=`), so a reload or a shared link opens the same rows.
+  const setOverdueOnly = (view: TodayOverdueView | null) => {
+    setOverdueView(view);
+    const url = new URL(window.location.href);
+    if (view) url.searchParams.set("overdue", view);
+    else url.searchParams.delete("overdue");
+    if (url.href !== window.location.href) window.history.replaceState(null, "", url);
+  };
 
-  const shownAbove = useMemo(() => new Set(all.flatMap((r) => (r.taskId ? [r.taskId] : []))), [all]);
-  const who = work.owner ? `${work.owner.name} has` : everyone ? "The team has" : "You have";
+  // Phase 8: the open tasks Today's sales rows don't show (one rendering per task, by id), split at the page's
+  // clock into the overdue ones (their own section, the header's task count) and the rest ("Later and other
+  // tasks"). A completed task leaves at once, from the section and the count together; a refusal puts it back.
+  const shownAbove = useMemo(() => rowTaskIds(all), [all]);
+  const actions = useTaskActions();
+  const [openTasks, removeTask] = useOptimistic(tasks?.tasks ?? [], (list: TodayTask[], id: string) => list.filter((t) => t.task.id !== id));
+  const queue = useMemo(() => todayTaskQueue(openTasks, shownAbove, now), [openTasks, shownAbove, now]);
+  const counts = todayOverdueCounts(arranged, queue);
+  const completeTask = (item: TodayTask) =>
+    startTransition(async () => {
+      removeTask(item.task.id);
+      await actions.complete(item.task);
+    });
+
+  const shown = (section: TodaySection): TodayWorkRow[] => {
+    const rows = arranged.sections[section];
+    if (overdueOnly === "follow-ups") return rows.filter((r) => r.overdue);
+    if (agreedOnly && (section === "missed" || section === "upcoming")) return rows.filter((r) => r.kind === agreedOnly);
+    return rows;
+  };
+  /** Whether a section is on the page: every one, except the ones a drill-down leaves out. */
+  const listed = (section: TodaySection): boolean =>
+    overdueOnly === "tasks" ? false : overdueOnly === "follow-ups" ? shown(section).length > 0 : true;
+
+  const pickOverdue = (view: TodayOverdueView) => {
+    setAgreedOnly(null);
+    setOverdueOnly(overdueOnly === view ? null : view);
+    focusBar.current = true;
+  };
+  const pickAgreed = (kind: "callback" | "meeting" | null) => {
+    setOverdueOnly(null);
+    setAgreedOnly(kind);
+  };
+  // After a count is pressed: the drill-down's line (what is shown, and Show all work) gets the focus.
+  const focusBar = useRef(false);
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focusBar.current) return;
+    focusBar.current = false;
+    bar.current?.focus();
+    bar.current?.scrollIntoView({ block: "nearest" });
+  }, [overdueOnly]);
+
+  const renderSection = (section: TodaySection) =>
+    listed(section) ? (
+      <TodaySectionList
+        key={section}
+        section={section}
+        rows={shown(section)}
+        count={section === "missed" || section === "upcoming" || overdueOnly ? shown(section).length : arranged.counts[section]}
+        narrowedTo={!overdueOnly && (section === "missed" || section === "upcoming") ? agreedOnly : null}
+        onShowAll={() => setAgreedOnly(null)}
+        now={now}
+        everyone={everyone}
+        onLogged={onLogged}
+      />
+    ) : null;
 
   return (
     <div>
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2" data-tour="today-header">
         <div className="min-w-0">
           <h1 className="text-2xl leading-tight font-bold sm:text-3xl">Today</h1>
-          <p className="mt-1.5 max-w-[65ch] text-base leading-relaxed text-copy">
+          {/* Phase 8: the date and the two overdue counts on their own line, first; the agreed times under them. */}
+          <p className="mt-1.5 max-w-[70ch] text-base text-copy" data-today-overdue-line>
             <span className="font-semibold text-carbon">{formatEasternDay(easternInstant(work.today, 12))}.</span>{" "}
-            {arranged.overdue === 0 ? (
-              <span data-today-overdue-count={0}>{who} nothing overdue.</span>
-            ) : (
-              <span data-today-overdue-count={arranged.overdue}>
-                {who}{" "}
-                <span className="font-semibold text-stop">
-                  {arranged.overdue} overdue
-                </span>
-                .
-              </span>
-            )}{" "}
-            <AgreedCounts agreed={arranged.agreed} only={agreedOnly} onPick={setAgreedOnly} /> Times are US Eastern (ET), with
-            the lead&apos;s own time under each.
+            <OverdueCounts
+              counts={counts}
+              scope={work.owner ? { person: work.owner.name } : everyone ? "team" : "you"}
+              view={overdueOnly}
+              onPick={pickOverdue}
+              hydrated={hydrated}
+            />
           </p>
+          <p className="mt-0.5 max-w-[70ch] text-[0.9375rem] text-copy">
+            <AgreedCounts agreed={arranged.agreed} only={agreedOnly} onPick={pickAgreed} hydrated={hydrated} /> Times are US Eastern
+            (ET), with the lead&apos;s own time under each.
+          </p>
+          {work.truncated ? (
+            <p className="mt-1 max-w-[70ch] text-sm text-copy" data-today-work-truncated>
+              More work is due than Today can list at once (600 rows a section); the counts cover the rows listed.
+              {everyone ? " Open one person's work to see all of theirs." : ""}
+            </p>
+          ) : null}
         </div>
         {work.canSeeEveryone ? <ScopeSwitch everyone={everyone} filtered={Boolean(work.owner)} hydrated={hydrated} /> : null}
       </header>
 
-      {pace}
-
       {pendingApprovals !== null ? <PendingApprovals initial={pendingApprovals} /> : null}
 
-      <div ref={list} inert={!hydrated} className="mt-6 flex flex-col gap-6" data-today-work={work.scope} data-tour="today-work">
-        {TODAY_SECTIONS.map((section) => (
-          <TodaySectionList
-            key={section}
-            section={section}
-            rows={shown(section)}
-            count={section === "missed" || section === "upcoming" ? shown(section).length : arranged.counts[section]}
-            narrowedTo={section === "missed" || section === "upcoming" ? agreedOnly : null}
-            onShowAll={() => setAgreedOnly(null)}
+      {overdueOnly ? (
+        <div
+          ref={bar}
+          tabIndex={-1}
+          className="mt-4 flex flex-col gap-2 rounded-panel border border-ruling bg-sheet px-4 py-3 outline-none focus-visible:ring-2 focus-visible:ring-focus sm:flex-row sm:items-center sm:justify-between"
+          data-today-overdue-view={overdueOnly}
+        >
+          <p className="text-[0.9375rem]" role="status">
+            {overdueOnly === "follow-ups"
+              ? counts.followUps === 0
+                ? "No overdue follow-ups."
+                : `Showing only the ${followUpCountText(counts.followUps)}, from every section below.`
+              : counts.tasks === 0
+                ? "No overdue tasks."
+                : `Showing only the ${taskCountText(counts.tasks)}.`}
+          </p>
+          <button
+            type="button"
+            onClick={() => setOverdueOnly(null)}
+            disabled={!hydrated}
+            className="inline-flex min-h-10 shrink-0 items-center justify-center self-start rounded-chip border border-ruling px-3 text-sm font-semibold hover:bg-wash sm:self-auto"
+          >
+            Show all work
+          </button>
+        </div>
+      ) : null}
+
+      <div id="today-work" ref={list} inert={!hydrated} className="mt-6 flex flex-col gap-6" data-today-work={work.scope} data-tour="today-work">
+        {/* Overdue work first: missed agreed times, then overdue tasks (Phase 8), then the rest in R09's order. */}
+        {renderSection("missed")}
+        {tasks && overdueOnly !== "follow-ups" ? (
+          <OverdueTasksSection
+            items={queue.overdue}
             now={now}
-            everyone={everyone}
-            onLogged={onLogged}
+            everyone={tasks.scope === "everyone"}
+            hydrated={hydrated}
+            onComplete={completeTask}
+            dueTruncated={tasks.dueTruncated}
           />
-        ))}
+        ) : null}
+        {renderSection("upcoming")}
+        {renderSection("emails")}
+        {renderSection("calls")}
+        {renderSection("first_calls")}
       </div>
 
-      {/* Unit 5.6: the viewer's meetings today (done rule meetings.md 4). */}
-      {meetings ? <TodayMeetings meetings={meetings} /> : null}
+      {overdueOnly ? null : (
+        <>
+          {/* Unit 5.6: the viewer's meetings today (done rule meetings.md 4). */}
+          {meetings ? <TodayMeetings meetings={meetings} /> : null}
 
-      {/* Unit 3.1b: open tasks not listed above (later ones, and ones that are neither a call nor an email). */}
-      {tasks ? <TodayTasksSection data={tasks} viewerId={viewerId} shownAbove={shownAbove} /> : null}
+          {/* Unit 3.1b: open tasks neither overdue nor listed above (due later, and paused steps). */}
+          {tasks ? (
+            <LaterTasksSection data={tasks} groups={queue.rest} viewerId={viewerId} now={now} hydrated={hydrated} onComplete={completeTask} />
+          ) : null}
 
-      {changes ? <ChangedToday today={changes.today} initial={changes.changes} /> : null}
+          {/* Phase 8: the work and commitments above come before the goals block (team goals). A new section of
+              work for the rep (section 2's "My leads needing a decision") goes here, above the goals. */}
+          {pace}
+
+          {changes ? <ChangedToday today={changes.today} initial={changes.changes} /> : null}
+        </>
+      )}
     </div>
   );
+}
+
+/**
+ * Phase 8 (rep-workflow-fixes.md 1): the header's two overdue counts,
+ * labelled and each a button that shows only its rows: "You have 0 overdue
+ * follow-ups · 1 overdue task." Only when both are zero: "Nothing overdue."
+ */
+function OverdueCounts({
+  counts,
+  scope,
+  view,
+  onPick,
+  hydrated,
+}: {
+  counts: TodayOverdueCounts;
+  scope: "you" | "team" | { person: string };
+  view: TodayOverdueView | null;
+  onPick: (view: TodayOverdueView) => void;
+  hydrated: boolean;
+}) {
+  const total = counts.followUps + counts.tasks;
+  if (total === 0) {
+    const whose = scope === "you" ? "" : scope === "team" ? " for the team" : ` for ${scope.person}`;
+    return (
+      <span data-today-overdue-count={0} data-today-nothing-overdue className="font-semibold text-carbon">
+        {overdueSummaryText(counts)}
+        {whose}.
+      </span>
+    );
+  }
+  const who = scope === "you" ? "You have" : scope === "team" ? "The team has" : `${scope.person} has`;
+  const style = (kind: TodayOverdueView, n: number) =>
+    `min-h-9 font-semibold underline underline-offset-2 decoration-1 hover:decoration-2 disabled:no-underline ${n > 0 ? "text-stop" : "text-carbon"} ${
+      view === kind ? "decoration-2" : ""
+    }`;
+  return (
+    <span data-today-overdue-count={total}>
+      {who}{" "}
+      <button
+        type="button"
+        onClick={() => onPick("follow-ups")}
+        aria-pressed={view === "follow-ups"}
+        aria-controls="today-work"
+        disabled={!hydrated}
+        className={style("follow-ups", counts.followUps)}
+        data-today-overdue-followups={counts.followUps}
+      >
+        {followUpCountText(counts.followUps)}
+      </button>{" "}
+      ·{" "}
+      <button
+        type="button"
+        onClick={() => onPick("tasks")}
+        aria-pressed={view === "tasks"}
+        aria-controls="today-overdue-tasks"
+        disabled={!hydrated}
+        className={style("tasks", counts.tasks)}
+        data-today-overdue-tasks={counts.tasks}
+      >
+        {taskCountText(counts.tasks)}
+      </button>
+      .
+    </span>
+  );
+}
+
+/*
+ * Phase 8: Today's clock. The browser's time, read when the page hydrates,
+ * every 15 seconds, and just after the next due time on the page passes, so a
+ * row turns late (and the counts move) at its deadline, not up to 15 seconds
+ * later. Null on the server and while hydrating (the server's "now" is used),
+ * so the first render matches the server's HTML. The device's time zone is
+ * never read (eastern-times.md): only the instant.
+ */
+let todayClockValue = 0;
+const todayClockListeners = new Set<() => void>();
+let todayClockTimer: ReturnType<typeof setInterval> | null = null;
+
+function tickTodayClock() {
+  const next = Date.now();
+  if (next === todayClockValue) return;
+  todayClockValue = next;
+  for (const listener of todayClockListeners) listener();
+}
+
+function subscribeTodayClock(listener: () => void) {
+  todayClockListeners.add(listener);
+  // A page opened again later starts from the time now, not from when the last one stopped.
+  todayClockValue = Date.now();
+  todayClockTimer ??= setInterval(tickTodayClock, 15_000);
+  return () => {
+    todayClockListeners.delete(listener);
+    if (todayClockListeners.size === 0 && todayClockTimer) {
+      clearInterval(todayClockTimer);
+      todayClockTimer = null;
+    }
+  };
+}
+
+function todayClockSnapshot() {
+  if (todayClockValue === 0) todayClockValue = Date.now();
+  return todayClockValue;
+}
+
+function useTodayClock(deadlines: readonly string[]): number | null {
+  const value = useSyncExternalStore(subscribeTodayClock, todayClockSnapshot, () => 0);
+  const clock = value === 0 ? null : value;
+  useEffect(() => {
+    if (clock === null) return;
+    const at = Date.now();
+    let next = Infinity;
+    for (const d of deadlines) {
+      const ms = new Date(d).getTime();
+      if (ms >= at && ms < next) next = ms;
+    }
+    if (next === Infinity) return;
+    // A millisecond after the deadline (a row is late strictly after it). setTimeout's longest wait is ~24.8 days.
+    const timer = setTimeout(tickTodayClock, Math.min(next - at + 1, 2_000_000_000));
+    return () => clearTimeout(timer);
+  }, [deadlines, clock]);
+  return clock;
 }
 
 /**
@@ -206,10 +494,12 @@ function AgreedCounts({
   agreed,
   only,
   onPick,
+  hydrated,
 }: {
   agreed: TodayWork["agreed"];
   only: "callback" | "meeting" | null;
   onPick: (kind: "callback" | "meeting" | null) => void;
+  hydrated: boolean;
 }) {
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
   const pick = (kind: "callback" | "meeting") => {
@@ -220,12 +510,27 @@ function AgreedCounts({
     `min-h-9 font-semibold text-carbon underline-offset-2 hover:underline ${only === kind ? "underline" : ""}`;
   return (
     <span data-today-agreed>
-      Agreed times:{" "}
-      <button type="button" onClick={() => pick("callback")} aria-pressed={only === "callback"} className={style("callback")} data-today-callbacks={agreed.callbacks}>
+      {/* Phase 8: counted apart from the overdue counts, missed and upcoming together. */}
+      Agreed times today, missed or upcoming:{" "}
+      <button
+        type="button"
+        onClick={() => pick("callback")}
+        aria-pressed={only === "callback"}
+        disabled={!hydrated}
+        className={style("callback")}
+        data-today-callbacks={agreed.callbacks}
+      >
         {plural(agreed.callbacks, "callback")}
       </button>{" "}
       ·{" "}
-      <button type="button" onClick={() => pick("meeting")} aria-pressed={only === "meeting"} className={style("meeting")} data-today-meetings={agreed.meetings}>
+      <button
+        type="button"
+        onClick={() => pick("meeting")}
+        aria-pressed={only === "meeting"}
+        disabled={!hydrated}
+        className={style("meeting")}
+        data-today-meetings={agreed.meetings}
+      >
         {plural(agreed.meetings, "meeting")}
       </button>
       .

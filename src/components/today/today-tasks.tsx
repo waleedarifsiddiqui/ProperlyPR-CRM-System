@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { startTransition, useMemo, useOptimistic, useState, useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import {
   groupByOwner,
-  groupOpenTasks,
   overdueFor,
+  TODAY_DUE_TASK_LIMIT,
   TODAY_LATER_DAYS,
   TODAY_TASK_LIMIT,
   type TaskGroups,
@@ -13,111 +13,142 @@ import {
   type TodayTasks,
 } from "@/lib/task-summary";
 import { completesBySending, formatEastern, isCallStep, isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
-import { FollowUpChip, OverdueChip, TASK_SECONDARY_BUTTON, TaskOutreach, useTaskActions } from "@/components/leads/lead-tasks";
+import { FollowUpChip, OverdueChip, TASK_SECONDARY_BUTTON, TaskOutreach } from "@/components/leads/lead-tasks";
 import { CallStepChoices } from "@/components/leads/call-step-choices";
 import { PausedStepChip } from "@/components/leads/follow-up-paused";
 import { RescheduleTask } from "@/components/leads/reschedule-task";
 import { EasternDueTime, useLeadZone } from "@/components/time/two-zone";
-import { useNow } from "@/components/time/use-now";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 
 /**
- * Today's Tasks (unit 3.1b; done rule tasks.md 2, "A rep's open tasks show on
- * Today, overdue ones first and marked as such"): the viewer's open tasks,
- * overdue first (red, "Overdue · 2 h"), then due today (US Eastern day), then
- * the next seven days, with the rest behind "Show all (n)". Admins can switch
- * to everyone's open tasks, grouped by owner (`?tasks=everyone`).
+ * Today's tasks (unit 3.1b; done rule tasks.md 2, "A rep's open tasks show on
+ * Today, overdue ones first and marked as such"), in two places since Phase 8
+ * (rep-workflow-fixes.md 1, "Show overdue manual tasks before future work"):
+ *
+ * - `OverdueTasksSection`: every open task in the page's scope that is past
+ *   its due time and isn't already one of Today's sales rows (emails, calls,
+ *   agreed times), high on the page, right after missed agreed times. Its
+ *   count is the header's "n overdue tasks".
+ * - `LaterTasksSection` ("Later and other tasks"): the rest of those tasks
+ *   (due later today, the next seven days, then the rest behind "Show all",
+ *   and steps paused after a reply), under the work list.
+ *
+ * TodayView owns the list (src/components/today/today-view.tsx): it takes out
+ * the tasks its sales rows show (by task id, so no task is rendered twice),
+ * removes a completed task at once (useOptimistic; the action's refresh
+ * brings the server's list) and splits the rest with one clock, so the header's
+ * count and these rows always change together.
  *
  * Each row: the organization (opens the slide-over), the task, its due time in
- * US Eastern and the lead's time (`EasternDueTime`, eastern-times.md 1 and lead-time 5), and the
- * record's own Complete, Call and Email (lead-tasks.tsx). Unit 3.26: a follow-up call step offers
- * "No answer" and "They answered → log outcome" instead of Complete (`CallStepChoices`). Tasks on a
- * do-not-call, paused or trashed lead say why there is no Call or Email
- * (rule 4). Completing takes the row away at once; the page's server data and
- * the bell follow over the live stream.
- *
- * Grouping needs "now". The server's render and the hydrating render use the
- * server's clock (`data.now`), so the HTML matches; the browser's clock takes
- * over right after and ticks every 15 seconds, so a task turns overdue, and
- * the Eastern day turns, without a refresh.
+ * US Eastern and the lead's time (`EasternDueTime`, eastern-times.md 1 and
+ * lead-time 5), and the record's own Complete, Call and Email (lead-tasks.tsx).
+ * Unit 3.26: a follow-up call step offers "No answer" and "They answered → log
+ * outcome" instead of Complete (`CallStepChoices`). Tasks on a do-not-call,
+ * paused or trashed lead say why there is no Call or Email (rule 4).
  *
  * Today streams in its own Suspense boundary and can hydrate after the shell
  * (hydration.spec.ts). Until it has, its buttons have no click handlers and a
- * tap would be lost without a word, so the section's own controls (Mine /
- * Everyone's tasks, the organization, Call, Email, Complete, Show all) are
- * unavailable until then, as the shell's Search is.
+ * tap would be lost without a word, so the controls are unavailable until then.
  */
-export function TodayTasksSection({
+
+/** The overdue tasks, right after missed agreed times (Phase 8). */
+export function OverdueTasksSection({
+  items,
+  now,
+  everyone,
+  hydrated,
+  onComplete,
+  dueTruncated = false,
+}: {
+  items: TodayTask[];
+  now: Date;
+  everyone: boolean;
+  hydrated: boolean;
+  onComplete: (item: TodayTask) => void;
+  /** More tasks are due by the end of today than were loaded (`TODAY_DUE_TASK_LIMIT`). */
+  dueTruncated?: boolean;
+}) {
+  const count = items.length;
+  return (
+    <section
+      id="today-overdue-tasks"
+      aria-labelledby="today-overdue-tasks-title"
+      tabIndex={-1}
+      className="rounded-panel bg-sheet p-4 outline-none sm:p-5"
+      data-today-section="overdue_tasks"
+    >
+      <h2 id="today-overdue-tasks-title" data-today-heading tabIndex={-1} className={`text-lg font-bold outline-none ${count ? "text-stop" : ""}`}>
+        Overdue tasks <span data-today-count={count}>({count})</span>
+      </h2>
+      {count === 0 ? (
+        <p className="mt-2 text-sm text-copy">No overdue tasks.</p>
+      ) : (
+        <>
+          <p className="mt-1 text-sm text-copy">
+            {everyone ? "Tasks people added or were given, past their due time." : "Tasks you added or were given, past their due time."} Longest
+            overdue first.
+          </p>
+          <ul aria-label="Overdue tasks" className="mt-2 divide-y divide-ruling">
+            {items.map((item) => (
+              <TodayTaskRow key={item.task.id} item={item} now={now} hydrated={hydrated} onComplete={onComplete} showOwner={everyone} />
+            ))}
+          </ul>
+        </>
+      )}
+      {dueTruncated ? (
+        <p className="mt-2 text-sm text-copy" data-today-tasks-truncated>
+          More than {TODAY_DUE_TASK_LIMIT} tasks are due by today; the oldest {TODAY_DUE_TASK_LIMIT} are counted and listed here.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+/** "Later and other tasks": the open tasks that are neither overdue nor one of Today's sales rows. */
+export function LaterTasksSection({
   data,
+  groups,
   viewerId,
-  shownAbove = null,
+  now,
+  hydrated,
+  onComplete,
 }: {
   data: TodayTasks;
+  /** The tasks Today's rows don't show, split at the page's "now"; `overdue` is empty (those are above). */
+  groups: TaskGroups<TodayTask>;
   viewerId: string;
-  /**
-   * Run 4, R09: the tasks Today's sections above already list (emails to
-   * send, follow-up calls, agreed times). Given, this section lists only the
-   * rest (later tasks and the ones that are neither a call nor an email),
-   * under "Later and other tasks", without its own Mine / Everyone switch
-   * (the page's header has it).
-   */
-  shownAbove?: ReadonlySet<string> | null;
+  now: Date;
+  hydrated: boolean;
+  onComplete: (item: TodayTask) => void;
 }) {
-  const hydrated = useHydrated();
-  const clock = useNow();
-  const now = useMemo(() => new Date(clock ?? data.now), [clock, data.now]);
   const [showAll, setShowAll] = useState(false);
   const everyone = data.scope === "everyone";
-  const actions = useTaskActions();
-  const rest = useMemo(
-    () => (shownAbove ? data.tasks.filter((t) => !shownAbove.has(t.task.id)) : data.tasks),
-    [data.tasks, shownAbove],
-  );
-  // A completed task leaves the list at once; the action's refresh brings the
-  // server's list in the same response, and a refusal puts the row back.
-  const [visible, removeTask] = useOptimistic(rest, (list: TodayTask[], id: string) => list.filter((t) => t.task.id !== id));
-  const all = useMemo(() => groupOpenTasks(visible, now), [visible, now]);
+  const visible = useMemo(() => [...groups.today, ...groups.later, ...groups.beyond, ...groups.paused], [groups]);
   const owners = useMemo(() => (everyone ? groupByOwner(visible, viewerId) : []), [everyone, visible, viewerId]);
 
-  const complete = (item: TodayTask) =>
-    startTransition(async () => {
-      removeTask(item.task.id);
-      await actions.complete(item.task);
-    });
-
   const summary = [
-    all.overdue.length ? `${all.overdue.length} overdue` : null,
-    all.today.length ? `${all.today.length} due today` : null,
-    all.later.length + all.beyond.length ? `${all.later.length + all.beyond.length} later` : null,
-    all.paused.length ? `${all.paused.length} paused after a reply` : null,
+    groups.today.length ? `${groups.today.length} due later today` : null,
+    groups.later.length + groups.beyond.length ? `${groups.later.length + groups.beyond.length} later` : null,
+    groups.paused.length ? `${groups.paused.length} paused after a reply` : null,
   ].filter(Boolean);
 
   return (
     <section aria-labelledby="today-tasks-title" className="mt-6 rounded-panel bg-sheet p-4 sm:p-5" data-today-tasks={data.scope} data-tour="today-tasks">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0">
-          <h2 id="today-tasks-title" className="text-lg font-bold wrap-break-word" data-today-tasks-owner={data.owner?.id}>
-            {/* Unit 3.2b: filtered to one person (the admin digest opens this). */}
-            {shownAbove
-              ? `Later and other tasks${data.owner ? `: ${data.owner.name}` : everyone ? ": everyone" : ""} (${visible.length})`
-              : data.owner
-                ? `${data.owner.name}'s tasks`
-                : everyone
-                  ? "Everyone's tasks"
-                  : "Your tasks"}
-          </h2>
-          <p className="text-sm text-copy" data-today-tasks-summary>
-            {visible.length === 0
-              ? "Nothing open."
-              : `${summary.join(", ")}. Due times in US Eastern time (ET), with the lead's time under each.`}
-          </p>
-        </div>
-        {data.canSeeEveryone && !shownAbove ? <ScopeSwitch everyone={everyone} filtered={Boolean(data.owner)} hydrated={hydrated} /> : null}
+      <div className="min-w-0">
+        <h2 id="today-tasks-title" className="text-lg font-bold wrap-break-word" data-today-tasks-owner={data.owner?.id}>
+          {/* Unit 3.2b: filtered to one person (the admin digest opens this). */}
+          {`Later and other tasks${data.owner ? `: ${data.owner.name}` : everyone ? ": everyone" : ""} (${visible.length})`}
+        </h2>
+        <p className="text-sm text-copy" data-today-tasks-summary>
+          {visible.length === 0
+            ? "Nothing else open. Overdue tasks are listed above."
+            : `${summary.join(", ")}. Overdue tasks are listed above. Due times in US Eastern time (ET), with the lead's time under each.`}
+        </p>
       </div>
 
       {visible.length === 0 ? (
         <p className="mt-3 text-[0.9375rem]" data-no-open-tasks>
-          <span className="font-semibold">No open tasks.</span>{" "}
+          <span className="font-semibold">No other open tasks.</span>{" "}
           <span className="text-copy">
             Add one from a lead&apos;s Tasks section, or with &ldquo;Also add a task&rdquo; when you add a note.
           </span>
@@ -133,20 +164,14 @@ export function TodayTasksSection({
             <h3 className="text-base font-bold">
               {owner.you ? `${owner.ownerName ?? "You"} (you)` : (owner.ownerName ?? "Nobody (account removed)")}
             </h3>
-            <TaskGroupLists
-              groups={groupOpenTasks(owner.items, now)}
-              now={now}
-              showAll={showAll}
-              hydrated={hydrated}
-              onComplete={complete}
-            />
+            <TaskGroupLists groups={splitLike(groups, new Set(owner.items.map((i) => i.task.id)))} now={now} showAll={showAll} hydrated={hydrated} onComplete={onComplete} />
           </section>
         ))
       ) : (
-        <TaskGroupLists groups={all} now={now} showAll={showAll} hydrated={hydrated} onComplete={complete} />
+        <TaskGroupLists groups={groups} now={now} showAll={showAll} hydrated={hydrated} onComplete={onComplete} />
       )}
 
-      {all.beyond.length && !showAll ? (
+      {groups.beyond.length && !showAll ? (
         <button
           type="button"
           onClick={() => setShowAll(true)}
@@ -159,52 +184,23 @@ export function TodayTasksSection({
       ) : null}
       {data.truncated ? (
         <p className="mt-2 text-sm text-copy">
-          Showing the first {TODAY_TASK_LIMIT} open tasks, soonest first. Complete some to see the rest.
+          Showing the first {TODAY_TASK_LIMIT} tasks due after today, soonest first. Complete some to see the rest.
         </p>
       ) : null}
     </section>
   );
 }
 
-/**
- * "Mine" and "Everyone's tasks" for admins: links, so the choice is in the URL (`?tasks=everyone`).
- * Unit 3.2b: filtered to one person (`filtered`), neither is the current one; "Everyone's tasks" clears the filter.
- */
-function ScopeSwitch({ everyone, filtered, hydrated }: { everyone: boolean; filtered: boolean; hydrated: boolean }) {
-  const mine = !everyone;
-  const all = everyone && !filtered;
-  const base = `inline-flex min-h-10 items-center rounded-chip px-3 text-sm font-semibold ${hydrated ? "" : "opacity-60"}`;
-  // Unavailable (aria-disabled, no tab stop) until hydrated; see TodayTasksSection.
-  const waiting = hydrated ? {} : { "aria-disabled": true, tabIndex: -1 };
-  return (
-    <nav aria-label="Whose tasks" className="flex shrink-0 gap-1 rounded-chip border border-ruling p-0.5">
-      <Link
-        href="/today"
-        scroll={false}
-        aria-current={mine ? "page" : undefined}
-        {...waiting}
-        className={`${base} ${mine ? "bg-carbon text-sheet" : "hover:bg-wash"}`}
-      >
-        Mine
-      </Link>
-      <Link
-        href="/today?tasks=everyone"
-        scroll={false}
-        aria-current={all ? "page" : undefined}
-        {...waiting}
-        className={`${base} ${all ? "bg-carbon text-sheet" : "hover:bg-wash"}`}
-      >
-        Everyone&apos;s tasks
-      </Link>
-    </nav>
-  );
+/** The groups narrowed to some task ids (one owner's, in the Everyone view), keeping each group's order. */
+function splitLike(groups: TaskGroups<TodayTask>, ids: ReadonlySet<string>): TaskGroups<TodayTask> {
+  const keep = (list: TodayTask[]) => list.filter((i) => ids.has(i.task.id));
+  return { overdue: [], today: keep(groups.today), later: keep(groups.later), beyond: keep(groups.beyond), paused: keep(groups.paused) };
 }
 
-const GROUP_LABELS: Record<keyof TaskGroups<TodayTask>, string> = {
+const GROUP_LABELS: Record<Exclude<keyof TaskGroups<TodayTask>, "overdue">, string> = {
   // Unit 5.5a (cadences.md 2): follow-up steps paused because the lead replied; not due until resumed.
   paused: "Paused after a reply",
-  overdue: "Overdue",
-  today: "Due today",
+  today: "Due later today",
   later: `Next ${TODAY_LATER_DAYS} days`,
   beyond: "Later",
 };
@@ -222,7 +218,7 @@ function TaskGroupLists({
   hydrated: boolean;
   onComplete: (item: TodayTask) => void;
 }) {
-  const keys = (["overdue", "today", "later", "beyond", "paused"] as const).filter((k) => groups[k].length && (k !== "beyond" || showAll));
+  const keys = (["today", "later", "beyond", "paused"] as const).filter((k) => groups[k].length && (k !== "beyond" || showAll));
   if (!keys.length) {
     return (
       <p className="mt-2 text-sm text-copy">
@@ -234,9 +230,9 @@ function TaskGroupLists({
     <>
       {keys.map((key) => (
         <div key={key} className="mt-3" data-task-group={key}>
-          <h4 className={`text-sm font-bold ${key === "overdue" ? "text-stop" : "text-copy"}`}>
+          <h3 className="text-sm font-bold text-copy">
             {GROUP_LABELS[key]} ({groups[key].length})
-          </h4>
+          </h3>
           <ul aria-label={`${GROUP_LABELS[key]} tasks`} className="mt-1 divide-y divide-ruling border-y border-ruling">
             {groups[key].map((item) => (
               <TodayTaskRow key={item.task.id} item={item} now={now} hydrated={hydrated} onComplete={onComplete} />
@@ -253,11 +249,14 @@ function TodayTaskRow({
   now,
   hydrated,
   onComplete,
+  showOwner = false,
 }: {
   item: TodayTask;
   now: Date;
   hydrated: boolean;
   onComplete: (item: TodayTask) => void;
+  /** The Everyone view: name whose task it is. */
+  showOwner?: boolean;
 }) {
   const { task, lead } = item;
   const { openLead } = useWorkspace();
@@ -320,6 +319,11 @@ function TodayTaskRow({
           timeClassName={overdue ? "font-semibold text-stop" : ""}
         />
       )}
+      {showOwner ? (
+        <p className="mt-0.5 text-sm text-copy" data-task-owner>
+          Owner: {task.ownerName ?? "Nobody"}
+        </p>
+      ) : null}
       {task.canManage ? (
         <div className="flex flex-wrap items-start gap-x-2">
           {/* Call and Email too: inert until hydrated, like the row's other controls. */}
@@ -338,7 +342,7 @@ function TodayTaskRow({
             />
           ) : (
             <div className="mt-2">
-              {/* Gone from the list at once (useOptimistic above); back if the server refuses. */}
+              {/* Gone from the list at once (useOptimistic in TodayView); back if the server refuses. */}
               <button type="button" onClick={() => onComplete(item)} disabled={!hydrated} className={TASK_SECONDARY_BUTTON}>
                 Complete
               </button>
