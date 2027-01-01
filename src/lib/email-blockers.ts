@@ -361,12 +361,24 @@ const SEND_CONTROL = /\b(Write email|Prepare invite|Email from template)\b/;
  * control that isn't shown ("Use Write email: …", "Send the calendar invite
  * with Prepare invite: …", "Sending it from there completes this step", a
  * "(Write email fills in …)" aside), ending with a pointer to the blocker
- * shown under it. What the step is for stays.
+ * shown under it. What the step is for stays, and so does "complete it by
+ * hand" on a step that can be completed by hand (the meeting-day call and
+ * email). `ending` replaces the pointer where no box is shown under the note
+ * (a lead the viewer may not change): say why there instead.
  */
-export function blockedStepNote(note: string): string {
+export function blockedStepNote(note: string, ending: string = BLOCKED_NOTE_ENDING): string {
   const withoutAsides = note.replace(/\s*\([^()]*\b(?:Write email|Prepare invite|Email from template)\b[^()]*\)/g, "");
   const kept = withoutAsides
     .split(/(?<=[.!?])\s+/)
-    .filter((sentence) => sentence.trim() && !SEND_CONTROL.test(sentence) && !/^Sending it\b/.test(sentence.trim()));
-  return [...kept, "It can't go from here yet: see why below."].join(" ");
+    .flatMap((sentence) => {
+      const trimmed = sentence.trim();
+      if (!trimmed || SEND_CONTROL.test(trimmed)) return [];
+      if (/^Sending it\b/.test(trimmed)) return /\bor complete it by hand\b/.test(trimmed) ? ["You can still complete it by hand."] : [];
+      // The nurture check-in's "Log the call's outcome, send the email from this step, or complete it by hand".
+      return [sentence.replace(/,\s*send the email from this step,\s*or\b/, " or")];
+    });
+  return [...kept, ending].join(" ");
 }
+
+/** The pointer a blocked step's note ends with, to the box shown under it. */
+export const BLOCKED_NOTE_ENDING = "It can't go from here yet: see why below.";

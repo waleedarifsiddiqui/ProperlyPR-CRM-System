@@ -1,7 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { cacheLife } from "next/cache";
-import { checkTourCatalog, SUB_SCREEN_TOURS } from "@/lib/tours";
+import { checkTourCatalog, OVERLAY_TOURS, SUB_SCREEN_TOURS, type OverlayTour } from "@/lib/tours";
 import { TOURS } from "@/tours";
 import { loadGuide } from "./guide";
 
@@ -17,7 +17,10 @@ import { loadGuide } from "./guide";
  *
  * The anchors are read from the source: every `data-tour="<name>"` in
  * `src/`; the lead panel's tour (unit 3.35c) looks only inside the panel, so
- * its anchors must be in the panel's own file (`LEAD_PANEL_FILE`).
+ * its anchors must be in the panel's own file (`LEAD_PANEL_FILE`); likewise
+ * each overlay's tour (unit 3.35e: the email composer, the dialer dock, Merge
+ * duplicates) looks only inside its window, so its anchors must be in that
+ * window's own files (`OVERLAY_TOUR_FILES`).
  * The source folder is only read while building or in development;
  * a production server may not have it, and by then the build has passed.
  * Cached for the life of the server (`max`), like the guide.
@@ -28,15 +31,32 @@ const APP_DIR = path.join(SRC_DIR, "app", "(app)");
 const SETTINGS_DIR = path.join(APP_DIR, "settings");
 /** Unit 3.35c: the lead panel. Its tour looks only inside the panel, so its anchors are checked against this file. */
 const LEAD_PANEL_FILE = path.join(SRC_DIR, "components", "leads", "lead-slide-over.tsx");
+/**
+ * Unit 3.35e: the files that draw each overlay. Its tour looks only inside the window, so its anchors are checked
+ * against these files. The dock's parts (the outcome prompt, the script, the number field, the caller card) are
+ * drawn inside it from `src/components/dock/`.
+ */
+const OVERLAY_TOUR_FILES: Record<OverlayTour, readonly string[]> = {
+  "email-composer": [path.join(SRC_DIR, "components", "email", "email-composer.tsx")],
+  "dialer-dock": [
+    path.join(SRC_DIR, "components", "dialer", "dialer-dock.tsx"),
+    path.join(SRC_DIR, "components", "dock", "call-outcome-prompt.tsx"),
+    path.join(SRC_DIR, "components", "dock", "call-script-panel.tsx"),
+    path.join(SRC_DIR, "components", "dock", "dial-entry.tsx"),
+    path.join(SRC_DIR, "components", "dock", "inbound-call-card.tsx"),
+  ],
+  "merge-duplicates": [path.join(SRC_DIR, "components", "review", "merge-dialog.tsx")],
+};
 const ANCHOR_ATTRIBUTE = /data-tour="([^"]*)"/g;
 
 export async function checkToursAtBuild(): Promise<number> {
   "use cache";
   cacheLife("max");
   const readSource = process.env.NEXT_PHASE === "phase-production-build" || process.env.NODE_ENV === "development";
-  const [anchors, panelAnchors, settingsSubPages, subScreenPages, guide] = await Promise.all([
+  const [anchors, panelAnchors, overlayAnchors, settingsSubPages, subScreenPages, guide] = await Promise.all([
     readSource ? findAnchors(SRC_DIR) : Promise.resolve(null),
     readSource ? anchorsIn(LEAD_PANEL_FILE) : Promise.resolve(null),
+    readSource ? findOverlayAnchors() : Promise.resolve(null),
     readSource ? findSettingsSubPages() : Promise.resolve(null),
     readSource ? findSubScreenPages() : Promise.resolve(null),
     loadGuide(),
@@ -44,6 +64,7 @@ export async function checkToursAtBuild(): Promise<number> {
   const problems = checkTourCatalog(TOURS, {
     anchors,
     panelAnchors,
+    overlayAnchors,
     settingsSubPages,
     subScreenPages,
     helpPages: new Map(guide.map((p) => [p.href, p.section])),
@@ -69,6 +90,18 @@ async function findAnchors(dir: string, found = new Set<string>()): Promise<Set<
 async function anchorsIn(file: string): Promise<Set<string>> {
   const text = await readFile(file, "utf8");
   return new Set(Array.from(text.matchAll(ANCHOR_ATTRIBUTE), (match) => match[1]));
+}
+
+/** Unit 3.35e: each overlay's anchors, from its own files only. */
+async function findOverlayAnchors(): Promise<Record<OverlayTour, Set<string>>> {
+  const entries = await Promise.all(
+    OVERLAY_TOURS.map(async (overlay) => {
+      const found = new Set<string>();
+      for (const file of OVERLAY_TOUR_FILES[overlay]) for (const anchor of await anchorsIn(file)) found.add(anchor);
+      return [overlay, found] as const;
+    }),
+  );
+  return Object.fromEntries(entries) as Record<OverlayTour, Set<string>>;
 }
 
 async function findSettingsSubPages(): Promise<string[]> {

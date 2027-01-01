@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { markTourSeenAction, setToursEnabledAction } from "@/app/actions/tours";
 import type { ActionResult } from "@/lib/lead-types";
 import { tourScreenFor, type TourAnswer, type TourScreen, type TourSettings, type TourView } from "@/lib/tours";
-import { announceTourSaved, announceToursOff, TOURS_CHANGED_EVENT, TOURS_OFF_EVENT } from "./tour-events";
+import { announceTourSaved, announceToursOff, dropTour, isTopTour, raiseTour, TOURS_CHANGED_EVENT, TOURS_OFF_EVENT } from "./tour-events";
 
 /**
  * First-run tours (unit 3.35, `docs/done/first-run-tours.md`).
@@ -48,6 +48,17 @@ import { announceTourSaved, announceToursOff, TOURS_CHANGED_EVENT, TOURS_OFF_EVE
  * of a short page) gets the sheet at the top instead, when it fits there. The
  * card, ring and sheet are fixed and never wider than the window, so the page
  * never scrolls sideways.
+ *
+ * Unit 3.35e: the Sales inbox's Emails due tab (`?tab=due`) is a screen of its
+ * own (`emails-due`), so the host reads the `tab` query too, and a page here is
+ * its path plus its screen: switching between the inbox and Emails due tabs is
+ * leaving one screen for another. The overlays (the email composer, the dialer
+ * dock, Merge duplicates) have tours of their own (`OverlayTour`,
+ * overlay-tour.tsx), which use the step card below with `overlay` set. Only one
+ * tour shows at a time (`raiseTour` / `isTopTour` in tour-events.ts): the
+ * window tour (the lead panel's or an overlay's) that opened last, else the
+ * screen's. A screen's tour under a window's hides where it is and comes back
+ * when that one closes.
  */
 
 const PHONE_QUERY = "(max-width: 39.99rem)";
@@ -69,8 +80,11 @@ function subscribeMedia(query: string) {
 const subscribePhone = subscribeMedia(PHONE_QUERY);
 
 export function TourHost() {
-  const pathname = usePathname();
-  const screen = pathname ? tourScreenFor(pathname) : null;
+  const path = usePathname();
+  const tab = useSearchParams().get("tab");
+  const screen = path ? tourScreenFor(path, tab) : null;
+  // Unit 3.35e: the page is its path and its screen, so the Sales inbox's two tabs (one path) are two pages here.
+  const pathname = path ? `${path}#${screen ?? ""}` : null;
   const [active, setActive] = useState<Active | null>(null);
   const [generation, setGeneration] = useState(0);
   // A new page drops the tour of the one before (React's "adjust state while rendering" pattern).
@@ -150,7 +164,8 @@ export function TourHost() {
         return;
       }
       await pageReady(answer.tour.steps[0].anchor, controller.signal);
-      if (controller.signal.aborted || window.location.pathname !== pathname) return;
+      if (controller.signal.aborted || window.location.pathname !== path) return;
+      if (tourScreenFor(window.location.pathname, new URLSearchParams(window.location.search).get("tab")) !== screen) return;
       // None of the tour's parts is on the page: not the screen the tour is about (a lead this person can't
       // open shows "Organization not found"), so no tour, and the screen stays unseen for the real thing.
       // (The top bar's parts are on every page, so they don't count.)
@@ -160,7 +175,7 @@ export function TourHost() {
       setActive({ tour: answer.tour, index: 0, path: pathname });
     })();
     return () => controller.abort();
-  }, [screen, pathname, generation]);
+  }, [screen, pathname, path, generation]);
 
   const close = useCallback((how: "seen" | "off") => {
     const current = openScreen.current;
@@ -180,6 +195,14 @@ export function TourHost() {
 
   // Only the tour of the page on screen now; one left behind by a navigation is dropped.
   const shown = active && active.path === pathname ? active : null;
+  // Unit 3.35e: one tour at a time; this screen's shows unless a window's tour (the lead panel's, an overlay's) is showing.
+  const shownScreen = shown?.tour.screen ?? null;
+  // A layout effect, so it is in place before the card's first frame and its focus effect read `isTopTour`.
+  useLayoutEffect(() => {
+    if (!shownScreen) return;
+    raiseTour(shownScreen, false);
+    return () => dropTour(shownScreen);
+  }, [shownScreen]);
   if (!shown) return null;
   return (
     <TourStepCard
@@ -238,6 +261,20 @@ export function findAnchor(anchor: string, root: ParentNode = document): HTMLEle
 function otherDialogOpen(own: Element | null = null): boolean {
   for (const element of document.querySelectorAll('dialog[open], [aria-modal="true"]')) {
     if (element !== own) return true;
+  }
+  return false;
+}
+
+/**
+ * Unit 3.35e: a modal dialog is open over an overlay (the email composer, the dialer dock, Merge duplicates): a
+ * `<dialog>` shown modally (the lead panel opened from a list, the Help panel, the palette) or another
+ * `[aria-modal="true"]` window. A lead panel kept open behind the dock (`keepOpenBehind`, no longer modal) doesn't
+ * count: the composer and the dock sit over it.
+ */
+function modalOver(overlay: Element): boolean {
+  for (const element of document.querySelectorAll('dialog:modal, [aria-modal="true"]')) {
+    if (element === overlay || element.contains(overlay) || overlay.contains(element)) continue;
+    return true;
   }
   return false;
 }
@@ -333,12 +370,21 @@ function panelOf(outlet: HTMLElement | null): HTMLElement | null {
 }
 
 /**
- * One step: the ring and the card. A screen's tour (no `panel`) looks for its parts in the whole page and
+ * One step: the ring and the card. A screen's tour (no `panel`, no `overlay`) looks for its parts in the whole page and
  * scrolls the window. The lead panel's tour (unit 3.35c) passes `panel`, the element inside the panel it is
  * rendered into (the panel is a modal `<dialog>` in the browser's top layer, so anything outside it would be
  * under it and inert): it looks for its parts only inside the panel, scrolls the panel rather than the page,
  * hides only for a dialog opened over the panel, sits to the left of the panel on a computer when there is
  * room, and keeps Esc pressed in the card from closing the panel too.
+ *
+ * Unit 3.35e: an overlay's tour (the email composer, the dialer dock, Merge duplicates; `OverlayTour`) passes
+ * `overlay`, the window itself. The card is rendered in the page's body (none of the three is in the top layer), and
+ * works as the panel's does: parts only inside the window, the window's own scroll areas, beside the window on its
+ * left (beside the window and the part, for a part drawn outside the window's box, like the dock's script) when
+ * there is room, and the phone sheet at the edge that hides less of the part. It hides only for a modal dialog over
+ * the window (`modalOver`). Esc pressed in the card closes only the tour: it is caught before anything else hears it
+ * (the window's own Esc, which minimises the composer or the dock and closes Merge duplicates). And every card hides
+ * while a tour that opened after its own is showing (`isTopTour`), so only one tour shows at a time.
  */
 export function TourStepCard({
   tour,
@@ -346,12 +392,14 @@ export function TourStepCard({
   onMove,
   onClose,
   panel = null,
+  overlay = null,
 }: {
   tour: TourView;
   index: number;
   onMove: (index: number) => void;
   onClose: (how: "seen" | "off") => void;
   panel?: HTMLElement | null;
+  overlay?: HTMLElement | null;
 }) {
   const id = useId();
   const phone = useSyncExternalStore(
@@ -370,14 +418,16 @@ export function TourStepCard({
   // unless they are typing somewhere: a tour that starts late never takes the caret out of a field.
   // A hidden card can't hold focus (the browser moves it to the page), so the title waits until the card is shown:
   // the lead panel's card hides while a new panel slides in (Previous / Next), for a fraction of a second.
+  const layer = tour.screen;
   useEffect(() => {
-    const own = panelOf(panel);
+    const own = overlay ?? panelOf(panel);
     let frame = 0;
     let tries = 0;
     const focus = () => {
       const heading = headingRef.current;
-      if (!heading || isEditable(document.activeElement) || otherDialogOpen(own)) return;
-      const waiting = (own !== null && own.getAnimations().length > 0) || getComputedStyle(heading).visibility === "hidden";
+      if (!heading || isEditable(document.activeElement) || !isTopTour(layer)) return;
+      if (overlay ? modalOver(overlay) : otherDialogOpen(own)) return;
+      const waiting = (!overlay && own !== null && own.getAnimations().length > 0) || getComputedStyle(heading).visibility === "hidden";
       if (waiting && tries++ < 60) {
         frame = requestAnimationFrame(focus);
         return;
@@ -386,15 +436,31 @@ export function TourStepCard({
     };
     focus();
     return () => cancelAnimationFrame(frame);
-  }, [panel]);
+  }, [panel, overlay, layer]);
 
   // Esc closes the tour and marks the screen seen when it is pressed in the tour (the title has focus when a
   // step shows) or with nothing focused. Pressed anywhere on the page (a field, an open filter menu, a dialog)
   // it belongs to that part, which may close itself with it; the tour stays.
   useEffect(() => {
+    if (overlay) {
+      // Unit 3.35e: an overlay's tour. Esc pressed in the card closes only the tour; it is caught on the way down
+      // (the window's capture phase), before the window's own Esc (the composer's and the dock's, which minimise
+      // them, or Merge duplicates' on the document, which closes it) can hear it. Pressed anywhere else it belongs
+      // to the window, which may close itself with it (that counts as seen).
+      const onOverlayKey = (event: KeyboardEvent) => {
+        if (event.key !== "Escape" || !isTopTour(layer) || modalOver(overlay)) return;
+        const target = event.target;
+        if (!(target instanceof Node) || cardRef.current?.contains(target) !== true) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onClose("seen");
+      };
+      window.addEventListener("keydown", onOverlayKey, true);
+      return () => window.removeEventListener("keydown", onOverlayKey, true);
+    }
     const own = panelOf(panel);
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || otherDialogOpen(own)) return;
+      if (event.key !== "Escape" || event.defaultPrevented || !isTopTour(layer) || otherDialogOpen(own)) return;
       const target = event.target;
       const inTour = target instanceof Node && cardRef.current?.contains(target) === true;
       if (own) {
@@ -415,7 +481,7 @@ export function TourStepCard({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose, panel]);
+  }, [onClose, panel, overlay, layer]);
 
   // Follow the part as the page scrolls, resizes or streams in: positions are written straight to the
   // card and the ring each frame (no React state), and the part is scrolled into view once it is there.
@@ -424,7 +490,7 @@ export function TourStepCard({
     const ring = ringRef.current;
     if (!card || !ring) return;
     const smooth = !phone && !window.matchMedia(REDUCED_MOTION).matches;
-    const own = panelOf(panel);
+    const own = overlay ?? panelOf(panel);
     let target: HTMLElement | null = null;
     let lookedAt = 0;
     let scrolled = false;
@@ -440,9 +506,13 @@ export function TourStepCard({
       // Hidden while another dialog is open (for the panel's tour, one over the panel); it comes back when that
       // closes. The panel's tour also waits out the panel sliding in (Previous / Next open a new panel): while it
       // moves, the panel is what the fixed card and ring are placed against, not the window.
-      const covered = otherDialogOpen(own) || (own !== null && own.getAnimations().length > 0);
+      // Unit 3.35e: also while a tour that opened later shows (an overlay's over a screen's or the panel's, or the
+      // other way round); an overlay's hides only for a modal dialog over its window.
+      const covered =
+        !isTopTour(layer) || (overlay ? modalOver(overlay) : otherDialogOpen(own) || (own !== null && own.getAnimations().length > 0));
       card.style.visibility = covered ? "hidden" : "visible";
-      const inset = own ? Math.max(0, own.getBoundingClientRect().top) : topInset();
+      // An overlay's card on a computer may sit as high as the top bar, beside the window (a short composer is low down).
+      const inset = own && !(overlay && !phone) ? Math.max(0, own.getBoundingClientRect().top) : topInset();
       // On a computer the card never runs past the window (a short landscape phone counts): it scrolls inside.
       card.style.maxHeight = phone ? "" : `${Math.max(160, vh - inset - 8 - 16)}px`;
       const cardHeight = card.offsetHeight;
@@ -486,12 +556,17 @@ export function TourStepCard({
         let x: number;
         let y: number;
         // The lead panel's tour: beside the panel, on its left, level with the part, so the whole panel stays in
-        // view and usable; when the window is too narrow for that, as a screen's tour places it.
-        const panelBox = own?.getBoundingClientRect() ?? null;
+        // view and usable; when the window is too narrow for that, as a screen's tour places it. An overlay's tour
+        // (3.35e) likewise, left of both the window and the part (the dock's script sits beside the dock, outside it).
+        const ownBox = own?.getBoundingClientRect() ?? null;
+        const panelBox =
+          ownBox && overlay && box && onScreen
+            ? new DOMRect(Math.min(ownBox.left, box.left), ownBox.top, Math.max(ownBox.right, box.right) - Math.min(ownBox.left, box.left), ownBox.height)
+            : ownBox;
         const besidePanel = panelBox !== null && panelBox.left - gap - width >= margin;
         if (panelBox && besidePanel) {
           x = panelBox.left - gap - width;
-          y = box && onScreen ? box.top : inset + 72;
+          y = box && onScreen ? box.top : overlay ? panelBox.top : inset + 72;
         } else if (!box || !onScreen) {
           // Attached to the page (or the panel): at the top of the content, under the top bar.
           const area = panelBox ?? document.getElementById("main")?.getBoundingClientRect() ?? null;
@@ -522,7 +597,7 @@ export function TourStepCard({
     };
     frame = requestAnimationFrame(place);
     return () => cancelAnimationFrame(frame);
-  }, [step.anchor, phone, panel]);
+  }, [step.anchor, phone, panel, overlay, layer]);
 
   return (
     <>

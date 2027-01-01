@@ -11,7 +11,7 @@ Sometimes a step lands at a bad time: the lead is away, or you are in a meeting.
 1. Find **Reschedule** on the step or task. It is in four places:
    - on the lead's **Follow-up** section, next to the step that is due,
    - on the lead's **Tasks** section,
-   - on [Today](/today), under **Later and other tasks**,
+   - on [Today](/today), under **Overdue tasks** or **Later and other tasks**,
    - in the bell, under **Overdue**, **Due today** or **Assigned to you**.
 2. Press **Reschedule**. A box opens: **New due time (Eastern, ET)**.
 3. Pick the **Day (ET)** and the **Time (ET)**, in US Eastern wherever you are. If the lead is in another time zone, the line under it shows their time.

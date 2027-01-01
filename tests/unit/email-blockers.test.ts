@@ -225,11 +225,28 @@ describe("a blocked step's note no longer points at a control that isn't there",
     expect(inviteShown).toMatch(/^They agreed a meeting\. It is due by the meeting's start at the latest/);
   });
 
+  it("a step that can be completed by hand keeps saying so; a note with no box under it says why instead of 'see why below'", () => {
+    // The meeting-day call-and-email step (the one email step that may be completed by hand).
+    const meetingDay = [0, 1, 2, 3, 4].map((i) => trackStep("meeting", null, i)).find((s) => s?.note.includes("or complete it by hand"))!;
+    expect(meetingDay.action).toBe("call_email");
+    const shown = blockedStepNote(meetingDay.note);
+    expect(shown).not.toMatch(/Write email|Sending it/);
+    expect(shown).toContain("You can still complete it by hand.");
+    expect(shown.endsWith("It can't go from here yet: see why below.")).toBe(true);
+
+    const missed = trackStep("missed_meeting", null, 1)!;
+    const why = "Now another rep's lead, so nothing can be sent from here. Only the lead's rep or an admin can work it.";
+    expect(blockedStepNote(missed.note, why)).toBe(`Email them to find a new time for the meeting. ${why}`);
+  });
+
   it("a parenthesis about Write email goes, the sentence stays", () => {
     const nurture = trackStep("nurture", null, 0)!;
     const shown = blockedStepNote(nurture.note);
     expect(shown).toMatch(/^They talked to us but aren't ready\. Call and email to check in\./);
     expect(shown).not.toContain("Write email");
+    // It no longer says to send from the step, which can't send; logging the call or completing by hand still can.
+    expect(shown).not.toContain("send the email from this step");
+    expect(shown).toContain("Log the call's outcome or complete it by hand; the next check-in follows.");
   });
 });
 

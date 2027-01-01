@@ -257,8 +257,9 @@ test("3B: a permitted request with no working email: Add email, then the send is
   await waitForLive(page);
   const repaired = dueRow(page, fixture.taskId);
   await expect(repaired.locator('[data-email-blocker="no_email"]')).toHaveCount(0);
-  // With the shared mailbox connected the one action is Write email; without, the sender is the only blocker.
-  await expect(repaired.getByRole("button", { name: "Write email" }).or(repaired.locator('[data-email-block="sender"]'))).toBeVisible();
+  // The mailbox setup project has connected the shared mailbox, so nothing blocks and the one action is Write email.
+  await expect(repaired.locator("[data-email-block]")).toHaveCount(0);
+  await expect(repaired.getByRole("button", { name: "Write email" })).toBeVisible();
   await expect(repaired.locator("[data-due-owner]")).toContainText("Owner:");
   await expect(repaired).toContainText("11:30 AM");
 });

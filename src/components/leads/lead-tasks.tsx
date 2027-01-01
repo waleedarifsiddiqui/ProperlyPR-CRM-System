@@ -11,7 +11,7 @@ import {
 import type { LeadSummary, TimelineEntry } from "@/lib/lead-types";
 import type { LeadZone } from "@/lib/lead-zone";
 import { stepNoteText } from "@/lib/step-note";
-import { blockedStepNote, noteNamesSendControl } from "@/lib/email-blockers";
+import { BLOCKED_NOTE_ENDING, blockedStepNote, noteNamesSendControl } from "@/lib/email-blockers";
 import {
   cancelledTaskLine,
   DO_NOT_CALL_TASK_MESSAGE,
@@ -267,7 +267,13 @@ function OpenTask({
           {/* Unit 3.26 (sales-small-fixes.md 6): a step's note stops saying "template" once its AI draft is ready. */}
           {task.followUp
             ? emailBlock?.primary && noteNamesSendControl(task.note)
-              ? blockedStepNote(stepNoteText(task.note, { aiDraftReady: task.aiDraftReady }))
+              ? blockedStepNote(
+                  stepNoteText(task.note, { aiDraftReady: task.aiDraftReady }),
+                  // No box under the note when the viewer can't work the lead (TaskOutreach isn't shown): say why here.
+                  task.canManage && lead.canEdit !== false
+                    ? BLOCKED_NOTE_ENDING
+                    : `${emailBlock.primary.text} ${emailBlock.primary.resolver}`,
+                )
               : stepNoteText(task.note, { aiDraftReady: task.aiDraftReady })
             : task.note}
         </p>
