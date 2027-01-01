@@ -1,7 +1,7 @@
 "use client";
 
 import { startTransition, useCallback, useEffect, useId, useState } from "react";
-import { addToSalesDialerAction, createDialerCampaignAction, dialerCampaignChoicesAction } from "@/app/actions/sales-dialer";
+import { addToSalesDialerAction, dialerCampaignChoicesAction } from "@/app/actions/sales-dialer";
 import type { ActionResult } from "@/lib/lead-types";
 import {
   describeDialerAdd,
@@ -15,6 +15,7 @@ import {
 } from "@/lib/sales-dialer";
 import { formatEasternMoment } from "@/lib/time";
 import { useLocalChanges } from "@/components/workspace/live";
+import { SkippedList } from "./bulk-result";
 import { closeDialogOf, Modal } from "@/components/workspace/modal";
 import { useToast } from "@/components/workspace/toasts";
 
@@ -35,28 +36,6 @@ export function useDialerAdd() {
     async (leadIds: string[], campaignId: string): Promise<ActionResult<DialerAddResult>> => {
       leadIds.forEach((id) => local.begin(id));
       const result = await addToSalesDialerAction(leadIds, campaignId);
-      if (!result.ok) {
-        toast({ message: result.error, tone: "error" });
-        return result;
-      }
-      result.data.leads.forEach(local.apply);
-      return result;
-    },
-    [local, toast],
-  );
-}
-
-/**
- * Unit 3.24: runs "New campaign" from this tab (create it in JustCall, then add
- * the leads) and applies the changed leads at once.
- */
-export function useDialerCreate() {
-  const toast = useToast();
-  const local = useLocalChanges();
-  return useCallback(
-    async (leadIds: string[], name: string): Promise<ActionResult<DialerAddResult>> => {
-      leadIds.forEach((id) => local.begin(id));
-      const result = await createDialerCampaignAction(leadIds, name);
       if (!result.ok) {
         toast({ message: result.error, tone: "error" });
         return result;
@@ -335,16 +314,7 @@ export function DialerAddPanel({ result, onClose }: { result: DialerAddResult; o
         </p>
       ) : null}
       {result.stopped ? <p className="mt-2 text-sm font-semibold wrap-break-word text-stop">{result.stopped}</p> : null}
-      {skipped.length ? (
-        <ul className="mt-3 divide-y divide-ruling border-y border-ruling text-[0.9375rem]">
-          {skipped.map((item) => (
-            <li key={item.leadId} className="py-2" data-dialer-skipped={item.reason ?? undefined}>
-              <span className="font-semibold wrap-break-word">{item.organizationName ?? "A lead you can't see"}</span>
-              <span className="block text-sm wrap-break-word text-copy">{dialerSkipText(item)}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <SkippedList items={skipped} textOf={dialerSkipText} dataAttribute="data-dialer-skipped" />
       <p className="mt-2 text-sm text-copy">
         Do-not-call leads, leads paused because their phone matches one, leads in Trash and leads without a phone are never
         added to the Sales Dialer.

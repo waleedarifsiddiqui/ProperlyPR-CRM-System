@@ -8,6 +8,7 @@ import {
   DIALER_CAMPAIGN_CACHE_MS,
   dialerCampaignAddLine,
   emailMatchKey,
+  isActiveDialerCampaign,
   NEW_DIALER_CAMPAIGN_NAME_MAX,
   SALES_DIALER_ADD_LIMIT,
   type DialerAddItem,
@@ -241,7 +242,10 @@ export async function addLeadsToDialerCampaign(
   }
   if (!stopped) {
     if (!campaign) throw new NotFoundError("That Sales Dialer campaign isn't active in JustCall any more. Choose another.");
-    if (!canUseDialerCampaign(user, { status: campaign.status, agentEmails: agentEmails(campaign) })) {
+    if (
+      !canUseDialerCampaign(user, { status: campaign.status, agentEmails: agentEmails(campaign) }) &&
+      !(isActiveDialerCampaign(campaign.status) && (await createdByThem(db, user, campaign.id)))
+    ) {
       throw new ForbiddenError(
         user.role === "admin"
           ? "That Sales Dialer campaign isn't active in JustCall any more. Choose another."
@@ -347,6 +351,22 @@ export async function createDialerCampaignAndAdd(
   }
 
   return runAdd({ db, user, client, ids, sorted, campaign, campaignId: campaign.id, stopped: null, started, now, baseUrl: options.baseUrl, creation, forAdmin });
+}
+
+/**
+ * Unit 3.17: the person created this campaign with "New campaign" (3.24's
+ * `dialer_campaigns_created`). A big selection goes to a new campaign in
+ * batches: the first creates it, the rest are added to it here, and a rep may
+ * finish adding their own selection to the campaign they created even when
+ * JustCall assigned it to someone else (the first batch already could).
+ */
+async function createdByThem(db: Database, user: CurrentUser, campaignId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: dialerCampaignsCreated.id })
+    .from(dialerCampaignsCreated)
+    .where(and(eq(dialerCampaignsCreated.campaignId, campaignId), eq(dialerCampaignsCreated.createdById, user.id)))
+    .limit(1);
+  return Boolean(row);
 }
 
 /** The selection: 1 to SALES_DIALER_ADD_LIMIT ids, duplicates dropped. */
