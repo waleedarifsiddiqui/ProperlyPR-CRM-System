@@ -25,6 +25,8 @@ Two settings shape every follow-up: the times of day when steps are due, and the
 - New steps use the new times. Steps already on Today keep the time they had.
 - A step is due at the first time on its day. A call "at a new time of day" takes whichever of the two times is further from the last call.
 - The AI writes most emails. A template is used when the AI has nothing to draft from, fails, or isn't set up, and for the meeting emails, which have no AI draft.
+- **Meeting booked: the email with the invite** is no longer used. The invite step is done by the calendar invite from the company calendar, which Google writes. Editing that template changes nothing a lead receives.
+- **Interested: next step** and **Try again: reach the decision maker** are due at **First time (ET)** and **Second time (ET)**. Their names and days can't be changed here.
 - The rep always reads and edits the email before sending. The CRM never sends a template by itself.
 
 ## If something went wrong

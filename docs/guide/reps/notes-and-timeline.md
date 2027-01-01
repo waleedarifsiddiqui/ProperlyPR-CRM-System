@@ -8,7 +8,7 @@ The timeline is the lead's whole story, newest first: every call, email, outcome
 
 ## Steps
 
-1. Open the lead and scroll to the note box under **Tasks**.
+1. Open the lead and scroll to the note box under **Files**. (The box under it, **Add a comment**, is for talking to teammates; see [Comment on a lead and mention a teammate](comments.md).)
 2. In the box **Add a note**, type what you learned, in your own words.
 3. Want a reminder too? Press **Also add a task** and pick its type and due time.
 4. Press **Add note** (or **Add note and task**).

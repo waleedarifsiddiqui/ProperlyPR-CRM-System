@@ -427,6 +427,39 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 622. **Goals Help page vs dispositions (4.5a):** the page says a JustCall "Appointment Booked" meeting isn't counted, but meetings are credited to changed_by_id, and a person applying a disposition from Review or the dock may be recorded as that person. Check, then fix the text or the rule.
 630. **Celebrations from dispositions a person applies (4.5b):** a JustCall disposition applied by a person (Review attach or inbound pick) fires a celebration naming them; the Help page and architecture now say so. Keep, or celebrate only direct status changes?
 631. **Celebrations in a user merge (4.5b):** the merge deletes celebrations of the person's own moves and collapses duplicate copies. Confirm.
+460. No answer or Voicemail logged on a *paused* Meeting booked track ends the meeting track and starts No answer, because any outcome on a paused track is read as End. Should a missed call leave a paused Meeting booked track paused, as it leaves a running one alone?
+461. Closed: 3.12 merged, and the page `docs/guide/reps/when-a-lead-replies.md` is added in this unit.
+462. The brief says a second reply while paused writes a timeline row and sends no second bell. Confirm that reps don't want a bell for each further reply. The 5.4 reply bell is otherwise sent for every reply.
+463. Should a paused lead show a "Paused after a reply" state and chip on the lists, the Work panel and the Nurture page, instead of "No due date"?
+464. Instantly's `reply_received` still moves the status to Email requested (2.7's mapping) as well as pausing. Is that still wanted now that the rep chooses the outcome with End the track?
+465. The End dialog's main row is Email requested, Callback requested, Meeting booked, Interested, Not interested, Nurture and Closed for now, with the rest under More. Confirm the list and order.
+466. A reply pauses only follow-up track steps, not 3.27's default next step (after Interested or Not connected, no track). Should a reply also hold a default next step? Related edge: Not connected logged on a paused track sets a due default step while the track stays paused, and the lead's obligation then reads the paused track step, so it shows no due date.
+467. A paused Meeting booked invite step isn't closed as a missed invitation by the Run 3 job, and the Meetings page's pending slot shows no invite deadline, until the follow-up is resumed. Should the missed-invitation job also act on a paused track?
+468. When two leads are merged and only the other lead has a running track that is paused, the survivor carries it paused, with its step still paused. Is that wanted, or should a merge resume it?
+469. Paused rows say "Was due <date>" even when the date is still ahead (for example a 90-day check-in). Would "Set for <date>" be clearer for future dates?
+640. 5.5a merge: a reply pauses Run 3's invite step (track step 0 of the Meeting booked track) but not 3.27's default next step, which is a plain task. cadences.md 2 says "open steps". Should a reply also hold a default next step? (Same question as 466.)
+641. 5.5a merge: Sales Analytics (4.3a) and the scorecard (4.5b) judge a step completed by hand while paused as on time or late against its original due time. OK?
+642. 5.5a merge (orchestrator's record, no user decision needed): merged at fd20006 with 14d8c5a's docs/comment diff applied by hand, so git history does not show 14d8c5a as merged; PR #24 closed by the orchestrator with a comment. Content is identical to 14d8c5a except drizzle's snapshot id and journal `when`.
+650. 3.32 merge: no new questions; 520-522 stand.
+660. The review gate didn't run in this cloud run: there was no Agent tool, and `claude -p` was ruled out. The orchestrator should run it on `unit/6.4`.
+661. File links expire after 10 minutes, not 24 hours, because 3.6's checker refuses longer expiries (files.md 3 says "minutes"). Options: keep it; add a stable "open file" link in files.csv that makes a fresh 10-minute link when clicked (needs the user to agree that fits files.md 3); or allow a longer expiry for export links only.
+662. Confirm the exclusions: `enc` is read as a word (keeping `received_emails.references` and `n8n_push_log.idempotency_key`). `leads.permission_evidence` is left out as the brief says, though it is lead data rather than a secret and rule 8 doesn't list it.
+663. Any admin can download any export (not only the one who started it). Confirm.
+664. Links are a column in files.csv rather than a separate `files-links.csv`. Confirm.
+665. Downloads are also audited (a second `data_export` row, `step: "downloaded"`), and these rows appear in Settings → Users' history. Keep both, or should 6.3 move them?
+666. CSV cells starting with = + - @ get an apostrophe (as in the other downloads). For a backup, raw values may be preferred. Confirm.
+667. No BOM, consistent with the other CSVs. Excel on Windows may show accented characters wrongly when a file is opened by double-click. Add one?
+668. 6.4 full export: CSV timestamps are ISO 8601 UTC (the README gives both UTC and ET; the card and zip name are Eastern). `eastern-times.md` rule 1 lists "lists and exports" among things shown in Eastern, and the existing leads CSV uses "(ET)" columns. Keep UTC for the backup, or add Eastern columns?
+669. 6.4 full export: columns are excluded by name only (token/secret/hash/refresh/access/password, `permission_evidence`, `enc` as a word). A future `api_key`, `private_key`, `credentials` column, or a secret inside a JSON column, would be exported. Add an explicit deny list in the schema, or have later units name secret columns to match?
+670. 6.4 full export: if one 1,000-row page takes longer than the 2-minute lease, the export is marked failed while still running, and a second one could start briefly. Lengthen the lease or shrink the pages? Changes behaviour; needs a new review.
+671. 6.4 full export: the `user_event_action` enum value `data_export` and the `data_exports` table share one migration, not separate files as the brief asked. Safe now (nothing writes `data_export` in a migration; 0050 did the same). Split before merging, or accept as is?
+672. 6.4 merge: the CSVs give times in UTC ISO 8601 (README says so); eastern-times.md rule 1 lists "exports" among places shown in Eastern; the card, zip name and README header are Eastern. Keep UTC in the CSVs, or add Eastern columns? (Same as 668.)
+673. 6.4 merge: PR #28's description said "DONE (UNREVIEWED)" although the local review passed (PASS WITH NOTES, fixes in 15ed266) and the batch-5 merge review passed; the orchestrator prepended a correction to the description.
+850. Help back-fill: resolved by the orchestrator at merge: `docs/known-limits.md` row 21 was updated in the same commit (the only file outside docs/guide/).
+851. Help back-fill: there is no bulk add or remove of tags (not in the bulk bar, not on the server); the tags pages say "one by one". Is bulk tagging wanted?
+852. Help back-fill (goal crediting, see 622): a JustCall Appointment Booked that arrives by itself credits nobody; attached on Review or picked on the caller card, it credits the person who attached or picked, not necessarily the rep on the call. Keep that rule, or credit the call's agent?
+853. Help back-fill: the "Meeting booked: the email with the invite" template is still editable on Settings but never used since Run 3. Hide it from the editor, or leave it?
+854. Help back-fill: Meeting booked with a typed time books on Hunza's calendar without checking free/busy (known limit, OQ 342). The guide tells reps to use Book a meeting if a clash is possible. Is that advice right, or should the status path check free/busy?
 
 ## C. Real-world checks (staging or production)
 
