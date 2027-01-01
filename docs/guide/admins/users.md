@@ -16,6 +16,7 @@ Nobody gets into the CRM until an admin lets them in. **Settings**, then [Users]
    - **Allow assigning reps** lets a rep give their own and unassigned leads to others. **Stop assigning reps** takes it back.
    - **Disable** turns the account off and keeps their history. **Re-enable** turns it back on.
    - **Remove** deletes an account added by mistake.
+   - **Sign-in emails…** gives the person another @properlypr.com address to sign in with, or merges a second account of theirs into this one. See [Give a person more sign-in emails, or merge two accounts](sign-in-emails.md).
 5. **History** at the bottom lists the latest approvals and changes, with who made them.
 
 ## What happens next, by itself
