@@ -397,6 +397,33 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 604. **Phone-match pauses (batch 3 merge):** same as 475.
 605. **By-person table on a phone (4.4 merge):** the admin "By person" table scrolls sideways inside its own box at 390 px while the page stays 390 px; 4.4's own design, accepted by its cloud review. Acceptable?
 606. **Restore after a merge that filled deal fields (batch 3 merge):** the merged-away lead keeps its own value in Trash, so restoring it makes Forecast count the deal twice until someone clears one. Should Restore clear the copied values, or the merge clear them on the merged-away lead? Documented in `docs/known-limits.md`.
+420. **Reporting days in US Eastern (4.5a):** reporting.md rule 7 says "PKT days", but eastern-times.md is binding for every time shown, so today, this week and this month are counted in US Eastern (week Monday to Sunday). Confirm.
+421. **Deals won read the Won status (4.5a):** answered by 4.1b, which adds the Won status (decisions.md); pending the user's confirmation of Won (480).
+422. **Revenue (4.5a):** the sum of the deal values of leads moved to Won this month, in whole USD, $0 for a won lead with no value; pending 480.
+423. **Meetings credited to whoever changed the status (4.5a):** JustCall "Appointment Booked" dispositions have no author. Credit them to the call's agent?
+424. **Who is on the leaderboard (4.5a):** approved reps only; admins such as Hunza are excluded and have no goals. Right?
+425. **Help index order (4.5a):** resolved at the merge with 3.12 (reps 22, admins 17; `/leaderboard` added to the guide's APP_ROOTS). Nothing to decide.
+426. **Goal changes apply from today (4.5a):** two changes on one day keep the later one. Should admins back-date a goal or schedule a future one?
+427. **Meetings link (4.5a):** the meetings numbers link to /meetings (admins: filtered to the booker), which is not exactly "booked this week". Add a "booked this week" filter to the Meetings page?
+430. **Reporting days in US Eastern (4.3a):** rule 7's "PKT days" versus eastern-times.md; built in US Eastern. Confirm.
+431. **"Connected" (4.3a):** an outgoing call whose JustCall call type is "answered"; calls stored before 2.3b have no type and count when they lasted 30 s or more. Change the rule or the threshold?
+432. **Week start (4.3a):** Monday to Sunday for This week and the trend. Or Sunday to Saturday?
+433. **Conversion attribution (4.3a):** a status move counts for the person who made it; one made by JustCall, Instantly or the CRM counts for the lead's rep now (a reassignment moves past counts); each lead counts once per status per period; a Meeting booked → Meeting booked reschedule is not a move; admins appear as rows when they have activity. Confirm, or count only reps?
+434. **Won column (4.3a):** built as "—" because the CRM had no Won status; **wired to 4.1b's Won status at the batch-4 merge** (reporting rule 7 names Won among the conversions). Confirm with 480.
+435. **Follow-up discipline (4.3a):** steps are all done tasks except custom ones, counted for whoever marked them done; on time = done at or before the due time; "No next step" is the shared obligation taken now, so it is "—" for past periods (add a nightly snapshot so history fills in?); "first follow-up" = first logged outcome → first step created by it and then done, in fractional days.
+436. **Emails (4.3a):** sent = Gmail sends plus Instantly replies from the CRM, by sender; replies = shared-mailbox emails matched to a lead plus Instantly conversation replies (no auto-replies) on the rep's leads; reply rate is lead-based (leads emailed that wrote back), not replies ÷ emails; dock emails to addresses on no lead are not counted. Confirm.
+437. **Team average on a rep's trend (4.3a):** divides each past week by the number of people listed now, not the number active that week. Acceptable?
+490. **Contest standings visible to participants (4.5b):** participants see that contest's standings with names and numbers, treated as rule 4's contest exception. Confirm.
+491. **Won / revenue wiring (4.5b):** done at the batch-4 merge (CELEBRATED_STATUSES includes Won; goals, contests and the scorecard count deals won and revenue through 4.5a's metricCounts). Nothing left to decide.
+492. **Editing a contest that hasn't started (4.5b):** may it move its start to today or earlier?
+493. **Celebrations name the organization (4.5b):** every approved user sees it, including reps who can't open that lead. Acceptable?
+610. **Two meanings of Won (4.3a / 4.5a):** Sales Analytics counts every move to Won in the period (rule 7, "leads moved to … Won"); goals, contests and the scorecard count only leads still Won and outside Trash. A lead won and then moved out counts on one page and not the other. Align them, or keep both?
+611. **Won moves with no person behind them (4.3a):** credited to the lead's current rep, as Interested and Meeting booked are; no integration sets Won today. Confirm.
+620. **Deals won and revenue (4.5a):** count only leads still Won and outside Trash (the same rule as Forecast's "Won so far"); revenue uses the current deal value. Confirm against rule 11's "deals won per month".
+621. **Goals after a user merge (4.5a/4.5b):** both accounts' goal and ramp histories sit on the kept account and the latest-dated row wins; no rule says which account's goal should win.
+622. **Goals Help page vs dispositions (4.5a):** the page says a JustCall "Appointment Booked" meeting isn't counted, but meetings are credited to changed_by_id, and a person applying a disposition from Review or the dock may be recorded as that person. Check, then fix the text or the rule.
+630. **Celebrations from dispositions a person applies (4.5b):** a JustCall disposition applied by a person (Review attach or inbound pick) fires a celebration naming them; the Help page and architecture now say so. Keep, or celebrate only direct status changes?
+631. **Celebrations in a user merge (4.5b):** the merge deletes celebrations of the person's own moves and collapses duplicate copies. Confirm.
 
 ## C. Real-world checks (staging or production)
 
