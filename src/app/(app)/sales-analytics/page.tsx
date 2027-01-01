@@ -20,8 +20,8 @@ export const metadata: Metadata = {
 
 function description(admin: boolean): string {
   return admin
-    ? "Each person's calls, conversions, follow-up discipline and emails for the period, with the team total and the last eight weeks, then conversion by lead source. Open a person for their detail."
-    : "Your own calls, conversions, follow-up discipline and emails for the period, next to the team average, with the last eight weeks, then your leads' conversion by source. Open your row for the detail.";
+    ? "Each person's calls, conversions, follow-up discipline, emails and call coaching for the period, with the team total and the last eight weeks, then conversion by lead source. Open a person for their detail."
+    : "Your own calls, conversions, follow-up discipline, emails and call coaching for the period, next to the team average, with the last eight weeks, then your leads' conversion by source. Open your row for the detail.";
 }
 
 /**

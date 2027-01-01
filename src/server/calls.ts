@@ -27,6 +27,7 @@ import { requireUser, type CurrentUser } from "@/server/auth";
 import { audit, auditFilter } from "./audit";
 import { loadLoggedOutcomes } from "./call-outcome";
 import { loadCallSheets } from "./call-scripts";
+import { loadCallCoaching, maySeeCoaching } from "./call-scoring";
 import { NotFoundError } from "./errors";
 import { canViewLead } from "./lead-access";
 import { canReadLead } from "./comment-reads";
@@ -56,6 +57,10 @@ import { contactMatchesPattern, loadContacts } from "./contact-store";
  * do-not-call when its lead is, or when its number is the number of any
  * do-not-call lead (for calls that matched no lead or several).
  *
+ * Unit 4.6: a call's coaching score (src/server/call-scoring.ts) is shown to
+ * the call's rep (its agent) and admins only (`maySeeCoaching`): the lead's
+ * Calls panel gets the Coaching block, the list's row and the CSV its counts.
+ *
  * Read-only: nothing here calls, texts, emails or exports to JustCall.
  */
 
@@ -80,6 +85,9 @@ export const CALL_CSV_COLUMNS = [
   "Recording",
   "AI notes",
   "Transcript",
+  // Unit 4.6: the call's coaching score, for the call's rep and admins only (empty for anyone else).
+  "Coaching questions asked",
+  "Rep talk share (%)",
 ] as const;
 
 const OTHER_REP = "Another rep's organization";
@@ -210,6 +218,11 @@ const rowColumns = {
     from call_script_sheets css where css.call_id = ${calls.id}
     order by css.updated_at desc limit 1
   )`,
+  // Unit 4.6: the call's coaching score once done (shown only to the call's rep and admins, `toRow`).
+  coachingCounts: sql<{ asked: number; total: number; ratio: number | null } | null>`(
+    select json_build_object('asked', cs.questions_asked, 'total', cs.questions_total, 'ratio', cs.talk_ratio)
+    from call_scores cs where cs.call_id = ${calls.id} and cs.status = 'done'
+  )`,
   leadId: leads.id,
   leadRepId: leads.assignedRepId,
   personName: leads.personName,
@@ -307,7 +320,20 @@ function toRow(user: CurrentUser, row: Row): CallRow {
     hasTranscript: Boolean(row.hasTranscript),
     hasAiNotes: Boolean(row.aiSummary),
     script: scriptCountsOf(row.scriptCounts),
+    coaching: maySeeCoaching(user, row.agentUserId) ? coachingCountsOf(row.coachingCounts) : null,
   };
+}
+
+/** Unit 4.6: the subquery's JSON (a string on some drivers) as numbers, or null. */
+function coachingCountsOf(value: unknown): { asked: number; total: number; talkShare: number | null } | null {
+  const v = typeof value === "string" ? (JSON.parse(value) as unknown) : value;
+  if (!v || typeof v !== "object") return null;
+  const { asked, total, ratio } = v as { asked?: unknown; total?: unknown; ratio?: unknown };
+  const a = Number(asked);
+  const t = Number(total);
+  const r = ratio === null || ratio === undefined ? null : Number(ratio);
+  if (!Number.isFinite(a) || !Number.isFinite(t)) return null;
+  return { asked: a, total: t, talkShare: r !== null && Number.isFinite(r) ? r : null };
 }
 
 /** Unit 3.11: the subquery's JSON (a string on some drivers) as numbers, or null. */
@@ -454,6 +480,8 @@ export async function exportCallsTable(
       dnc ? "" : safeRecordingUrl(row.recordingUrl),
       dnc ? "" : row.aiSummary,
       view.hasTranscript ? "Yes" : "No",
+      view.coaching && view.coaching.total ? `${view.coaching.asked} of ${view.coaching.total}` : "",
+      view.coaching && view.coaching.talkShare !== null ? String(Math.round(view.coaching.talkShare * 100)) : "",
     ];
   });
   // Unit 6.3 (done rule platform.md 7, "exports"): who downloaded what. The filter, not the rows.
@@ -541,6 +569,19 @@ export async function loadLeadCalls(db: Database, user: CurrentUser, leadId: str
     db,
     listed.map(({ call }) => call.id),
   );
+  // Unit 4.6: each call's Coaching block, for the call's rep and admins only.
+  const coaching = await loadCallCoaching(
+    db,
+    user,
+    listed.map(({ call }) => ({
+      id: call.id,
+      agentUserId: call.agentUserId,
+      missed: call.missed,
+      leadId: call.leadId,
+      hasTranscript: Boolean(call.aiTranscript?.length),
+      transcriptArrivedAt: call.aiReportAt ?? call.createdAt,
+    })),
+  );
 
   // Unit 3.10 (several-contacts.md 3): on a lead with several contacts, each call names the contact it was with.
   const contacts = await loadContacts(db, leadId);
@@ -580,6 +621,7 @@ export async function loadLeadCalls(db: Database, user: CurrentUser, leadId: str
       outcomeLoggable: call.id === loggable,
       contactName: contactName(call.contactId),
       script: sheets.get(call.id) ?? null,
+      coaching: coaching.get(call.id) ?? null,
     };
   });
   return { leadId: lead.id, doNotCall: lead.doNotCall, calls: list, more: rows.length > LEAD_CALLS_LIMIT };

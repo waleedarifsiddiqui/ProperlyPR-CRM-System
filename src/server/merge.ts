@@ -3,6 +3,7 @@ import { getDb, type Database } from "@/db/client";
 import {
   aiEmailDrafts,
   calls,
+  callScores,
   duplicateDismissals,
   callScriptSheets,
   inboundCallPicks,
@@ -410,6 +411,8 @@ async function mergeInTx(tx: Tx, user: CurrentUser, itemId: string, survivorId: 
     // Batch 6 merge (unit 6.1): a workflow rule's runs follow the timeline rows they are keyed by (moved above), so a
     // rule's "Runs" list opens the survivor. The unique (rule, timeline row) pair can't collide: the rows are distinct.
     await tx.update(workflowRuleRuns).set({ leadId: to, updatedAt: at }).where(inArray(workflowRuleRuns.leadId, otherLeadIds));
+    // Unit 4.6: a call's coaching score follows its call (the lead it was scored on, kept for the record).
+    await tx.update(callScores).set({ leadId: to, updatedAt: at }).where(inArray(callScores.leadId, otherLeadIds));
 
     // Follow-up tracks: one running per lead. The survivor's own running track is kept; otherwise the
     // other's first running one carries on. Any other running track is stopped and its open step cancelled.

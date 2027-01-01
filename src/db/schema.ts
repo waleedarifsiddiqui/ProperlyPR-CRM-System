@@ -13,6 +13,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgEnum,
   pgTable,
   primaryKey,
@@ -3096,6 +3097,97 @@ export const callScriptSheets = pgTable(
 
 export type CallScript = typeof callScripts.$inferSelect;
 export type CallScriptSheet = typeof callScriptSheets.$inferSelect;
+
+// --- Call scoring (unit 4.6; docs/done/call-scoring.md; docs/architecture.md, "Call scoring (unit 4.6)") ---
+
+/** What `call_scores.sent` records about the request that went to Anthropic for a call (never the text itself). */
+export interface CallScoreSent {
+  /** `calls.ai_report_at` of the transcript sent (which JustCall report it was). */
+  transcriptAt: string | null;
+  /** Utterances sent, and whether the middle of a long call was left out. */
+  transcriptLines: number;
+  truncated: boolean;
+  /** Where the questions came from: the rep's tick sheet on the call, the script that applied, or none. */
+  scriptSource: "sheet" | "script" | "none";
+  scriptName: string | null;
+  questionIds: string[];
+  /** How many of the script's objections were listed (their names only, never the script's answers). */
+  objections: number;
+}
+
+/**
+ * Unit 4.6 (migration `0069_call_scores`, `0061` on the unit branch; done rules docs/done/call-scoring.md
+ * 1-5): Claude's coaching read of one JustCall call, made by the
+ * `call_score.make` job (src/server/call-scoring.ts) once the call's
+ * transcript (`calls.ai_transcript`) has arrived. One row per call
+ * (`call_id` unique; inserting the row is the job's claim, so two runs never
+ * both send a call). Nothing on the lead changes: this table is the only
+ * thing the job writes.
+ *
+ * - `leadId`, `userId`: the call's lead and agent when it was scored (set
+ *   null if either is deleted); Sales Analytics counts by `userId`.
+ * - `status`: `pending` (claimed, or waiting to be tried again), `done`,
+ *   `failed` (three attempts failed; `error` says why), `skipped` (the
+ *   transcript was under 20 words; `error` "too short to score"; nothing was sent).
+ * - `summary`, `objections` (`[{ objection, how_it_was_handled }]`),
+ *   `questions` (`[{ id, text, asked, evidence }]`, the script's questions)
+ *   with `questionsAsked` / `questionsTotal`, `scriptSource` and
+ *   `scriptName`: Claude's answer, read and capped.
+ * - `talkSeconds`, `listenSeconds`, `talkRatio` (the rep's share of the
+ *   speaking, 0-1), `talkBasis` (`timing` from the utterances' start and end,
+ *   or `words` when some have no timing), `repSpeaker`: computed in code from
+ *   the transcript; Claude only says which speaker number is the rep. All
+ *   null when that can't be told.
+ * - `model`, `attempts`, `sent` / `sentAt` (what went to Anthropic and when),
+ *   `scoredAt`, `error`, `claimToken` / `claimedAt` (the run asking now; a
+ *   stale claim may be retaken).
+ */
+export const callScores = pgTable(
+  "call_scores",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    callId: uuid("call_id")
+      .notNull()
+      .references((): AnyPgColumn => calls.id, { onDelete: "cascade" }),
+    leadId: uuid("lead_id").references((): AnyPgColumn => leads.id, { onDelete: "set null" }),
+    userId: uuid("user_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    status: text("status").$type<"pending" | "done" | "failed" | "skipped">().notNull().default("pending"),
+    summary: text("summary"),
+    objections: jsonb("objections").$type<{ objection: string; how_it_was_handled: string }[]>().notNull().default([]),
+    questions: jsonb("questions").$type<{ id: string; text: string; asked: boolean; evidence?: string }[]>().notNull().default([]),
+    questionsAsked: integer("questions_asked").notNull().default(0),
+    questionsTotal: integer("questions_total").notNull().default(0),
+    scriptSource: text("script_source").$type<"sheet" | "script" | "none">(),
+    scriptName: text("script_name"),
+    talkSeconds: integer("talk_seconds"),
+    listenSeconds: integer("listen_seconds"),
+    talkRatio: numeric("talk_ratio", { precision: 5, scale: 4, mode: "number" }),
+    talkBasis: text("talk_basis").$type<"timing" | "words">(),
+    repSpeaker: integer("rep_speaker"),
+    model: text("model"),
+    attempts: integer("attempts").notNull().default(0),
+    sent: jsonb("sent").$type<CallScoreSent>(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    scoredAt: timestamp("scored_at", { withTimezone: true }),
+    error: text("error"),
+    claimToken: uuid("claim_token"),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("call_scores_call").on(table.callId),
+    index("call_scores_user_idx").on(table.userId),
+    index("call_scores_lead_idx").on(table.leadId),
+    check("call_scores_status_known", sql`${table.status} IN ('pending', 'done', 'failed', 'skipped')`),
+    check("call_scores_attempts", sql`${table.attempts} BETWEEN 0 AND 3`),
+    check("call_scores_questions_counted", sql`${table.questionsAsked} >= 0 AND ${table.questionsAsked} <= ${table.questionsTotal}`),
+    check("call_scores_talk_ratio_range", sql`${table.talkRatio} IS NULL OR (${table.talkRatio} >= 0 AND ${table.talkRatio} <= 1)`),
+    check("call_scores_script_source_known", sql`${table.scriptSource} IS NULL OR ${table.scriptSource} IN ('sheet', 'script', 'none')`),
+    check("call_scores_talk_basis_known", sql`${table.talkBasis} IS NULL OR ${table.talkBasis} IN ('timing', 'words')`),
+  ],
+);
+
+export type CallScore = typeof callScores.$inferSelect;
 
 export type Tag = typeof tags.$inferSelect;
 export type LeadTag = typeof leadTags.$inferSelect;

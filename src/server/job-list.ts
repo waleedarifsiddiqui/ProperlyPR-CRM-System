@@ -2,6 +2,7 @@ import { SHARED_SENDER_EMAIL } from "@/lib/shared-sender";
 import { nextEasternMidnight } from "@/lib/time";
 import { AI_DRAFT_INTERVAL_MS, AI_DRAFT_JOB, AI_DRAFT_LEASE_MS } from "./ai-draft";
 import { runAllAiDrafts } from "./ai-draft-follow-up";
+import { CALL_SCORE_INTERVAL_MS, CALL_SCORE_JOB, CALL_SCORE_LEASE_MS, runCallScoring } from "./call-scoring";
 import { runExportBuildJob, runExportPurgeJob } from "./data-export";
 import { every, type JobDefinition } from "./jobs";
 import { runFilePurgeJob } from "./lead-files";
@@ -67,6 +68,17 @@ export const SCHEDULED_JOBS: readonly JobDefinition[] = [
     next: every(AI_DRAFT_INTERVAL_MS),
     leaseMs: AI_DRAFT_LEASE_MS,
     run: async ({ db }) => runAllAiDrafts({ db }),
+  },
+  {
+    // Unit 4.6 (done rules call-scoring.md 1-3): coaching notes from a call's transcript, made here rather than in
+    // the JustCall webhook (src/server/call-scoring.ts says why). Writes only call_scores; never touches the lead.
+    name: CALL_SCORE_JOB,
+    label: "Score calls for coaching from their transcripts",
+    description:
+      "About every 30 seconds, sends each new JustCall call transcript (with written phone numbers, email addresses, the organization's name and every contact's name, phone and email taken out) and the call script's questions to the Claude API, and stores a short summary, the objections heard, which qualifying questions were asked and the rep's talk share on the call. At most three calls a run; nothing on the lead changes.",
+    next: every(CALL_SCORE_INTERVAL_MS),
+    leaseMs: CALL_SCORE_LEASE_MS,
+    run: async ({ db }) => runCallScoring({ db }),
   },
   // Unit 3.2b (done rules notifications.md 1(c), 5, 7 and 9).
   {

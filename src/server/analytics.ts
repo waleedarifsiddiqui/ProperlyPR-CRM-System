@@ -47,6 +47,8 @@ import { leadStateSql, obligationKind, obligationTask, obligationTaskJoin } from
  *   first `logs_outcome` status change to the next task marked done.
  * - Emails: `lead_emails` and `lead_email_messages` (sent from the CRM), and
  *   `received_emails` and `lead_email_messages` (replies from leads).
+ * - Coaching (unit 4.6): `call_scores` that are done, on the person's calls
+ *   (`calls.agent_user_id`), by the call's `started_at`.
  *
  * Who sees whom (rule 4): admins get every person's row and the team total;
  * a rep gets only their own row and the team average, never another
@@ -141,7 +143,7 @@ async function countsFor(
   const people = idList(ids);
   const moveStatuses = [INTERESTED_STATUS, MEETING_STATUS, ...(WON_STATUS ? [WON_STATUS] : [])];
 
-  const [callRows, moveRows, stepRows, firstRows, sentRows, replyRows, noStepRows] = await Promise.all([
+  const [callRows, moveRows, stepRows, firstRows, sentRows, replyRows, noStepRows, coachingRows] = await Promise.all([
     // Calls made, connected and talk time: outgoing calls by the person, by start time.
     db.execute<GroupedRow>(sql`
       select r.i, c.agent_user_id as uid, grouping(c.agent_user_id)::int as g,
@@ -276,6 +278,22 @@ async function countsFor(
           )
           .groupBy(leads.assignedRepId)
       : Promise.resolve([] as { uid: string | null; n: number }[]),
+    // Unit 4.6: coaching scores (done) on the person's calls, made or taken, by the call's start and its agent
+    // now (so a score follows its call through a user merge, like the call counts above).
+    db.execute<GroupedRow>(sql`
+      select r.i, c.agent_user_id as uid, grouping(c.agent_user_id)::int as g,
+        count(*)::int as scored,
+        coalesce(sum(s.questions_asked), 0)::int as asked,
+        coalesce(sum(s.questions_total), 0)::int as total,
+        coalesce(sum(s.talk_ratio), 0)::float8 as share_sum,
+        count(s.talk_ratio)::int as share_calls,
+        coalesce(sum(jsonb_array_length(s.objections)), 0)::int as objections
+      from call_scores s
+      join calls c on c.id = s.call_id
+      join ${r} on c.started_at >= r.s and c.started_at < r.e
+      where s.status = 'done' and c.agent_user_id in (${people})
+        and c.started_at >= ${minStart} and c.started_at < ${maxEnd}
+      group by grouping sets ((r.i, c.agent_user_id), (r.i))`),
   ]);
 
   for (const row of callRows.rows) {
@@ -309,6 +327,15 @@ async function countsFor(
   for (const row of replyRows.rows) {
     bucket(byRange, row).replies = num(row.replies);
   }
+  for (const row of coachingRows.rows) {
+    const c = bucket(byRange, row);
+    c.scoredCalls = num(row.scored);
+    c.questionsAsked = num(row.asked);
+    c.questionsTotal = num(row.total);
+    c.talkShareSum = num(row.share_sum);
+    c.talkShareCalls = num(row.share_calls);
+    c.objections = num(row.objections);
+  }
   for (const i of snapshot) {
     let team = 0;
     for (const id of ids) {
@@ -333,7 +360,8 @@ function hasActivity(c: AnalyticsCounts): boolean {
       (c.noNextStep ?? 0) +
       c.firstFollowUpLeads +
       c.emailsSent +
-      c.replies >
+      c.replies +
+      c.scoredCalls >
     0
   );
 }

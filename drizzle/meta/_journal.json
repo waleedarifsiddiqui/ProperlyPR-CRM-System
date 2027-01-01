@@ -484,6 +484,13 @@
       "when": 1798806137406,
       "tag": "0068_google_sheets",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1798808098836,
+      "tag": "0069_call_scores",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { callScriptSheets, callScripts, calls, leadTracks, leads, organizations, type Call, type CallScript } from "@/db/schema";
+import { callScriptSheets, callScripts, calls, leadTracks, leads, organizations, tasks, type Call, type CallScript } from "@/db/schema";
 import { CALL_MATCH_SLACK_MS } from "@/lib/call-outcome";
 import {
   appliesToLabel,
@@ -315,6 +315,55 @@ async function resolveScript(db: Database, leadId: string, inbound: boolean): Pr
   }
   const [fallback] = await db.select().from(callScripts).where(eq(callScripts.appliesTo, "first_call")).limit(1);
   return fallback ? { matched: "default", step: null, script: fallback } : { matched: "none", step, script: null };
+}
+
+/**
+ * Unit 4.6 (call scoring): the script that would have shown for a call to the
+ * lead that started at `at`, for a call with no tick sheet. The same choice
+ * as `resolveScript`, with the track step that was open then instead of now
+ * (an outcome logged after the call moves the track on): the newest track
+ * step (a task with a track) on the lead created by `at` (plus the 2-minute
+ * slack) and not done or cancelled before it. An incoming call gets the
+ * default only (open question 833). Read-only.
+ */
+export async function scriptForCallAt(
+  db: Database | Tx,
+  input: { leadId: string; at: Date; inbound: boolean },
+): Promise<{ script: CallScript; stepLabel: string } | null> {
+  let step: { trackKind: TrackKind; stepKey: string } | null = null;
+  if (!input.inbound) {
+    const latest = new Date(input.at.getTime() + CALL_MATCH_SLACK_MS);
+    const earliest = new Date(input.at.getTime() - CALL_MATCH_SLACK_MS);
+    const [open] = await db
+      .select({ kind: leadTracks.kind, variant: leadTracks.variant, stepIndex: tasks.trackStep })
+      .from(tasks)
+      .innerJoin(leadTracks, eq(tasks.trackId, leadTracks.id))
+      .where(
+        and(
+          eq(tasks.leadId, input.leadId),
+          lte(tasks.createdAt, latest),
+          or(
+            eq(tasks.status, "open"),
+            and(eq(tasks.status, "done"), gte(tasks.completedAt, earliest)),
+            and(eq(tasks.status, "cancelled"), gte(tasks.cancelledAt, earliest)),
+          ),
+        ),
+      )
+      .orderBy(desc(tasks.createdAt), desc(tasks.id))
+      .limit(1);
+    const key = open && open.stepIndex !== null ? scriptStepKey(open.kind, open.variant as TrackVariant, open.stepIndex) : null;
+    if (open && key !== null) step = { trackKind: open.kind, stepKey: key };
+  }
+  if (step) {
+    const [own] = await db
+      .select()
+      .from(callScripts)
+      .where(and(eq(callScripts.appliesTo, "step"), eq(callScripts.trackKind, step.trackKind), eq(callScripts.stepKey, step.stepKey)))
+      .limit(1);
+    if (own) return { script: own, stepLabel: sheetStepLabel(step) };
+  }
+  const [fallback] = await db.select().from(callScripts).where(eq(callScripts.appliesTo, "first_call")).limit(1);
+  return fallback ? { script: fallback, stepLabel: FIRST_CALL_STEP_LABEL } : null;
 }
 
 /** The lead, outside Trash, that the person may see; else NotFoundError. */

@@ -257,6 +257,14 @@ export interface AnalyticsCounts {
   replies: number;
   leadsEmailed: number;
   leadsReplied: number;
+  /** Unit 4.6: coaching scores (call_scores, status done) on the person's calls, by the call's start. */
+  scoredCalls: number;
+  questionsAsked: number;
+  questionsTotal: number;
+  /** The scored calls' talk shares added up (0-1 each), and how many had one. */
+  talkShareSum: number;
+  talkShareCalls: number;
+  objections: number;
 }
 
 export const EMPTY_COUNTS: AnalyticsCounts = {
@@ -275,6 +283,12 @@ export const EMPTY_COUNTS: AnalyticsCounts = {
   replies: 0,
   leadsEmailed: 0,
   leadsReplied: 0,
+  scoredCalls: 0,
+  questionsAsked: 0,
+  questionsTotal: 0,
+  talkShareSum: 0,
+  talkShareCalls: 0,
+  objections: 0,
 };
 
 export const METRIC_KEYS = [
@@ -295,10 +309,14 @@ export const METRIC_KEYS = [
   "replyRate",
   "textsSent",
   "textsReceived",
+  "callsScored",
+  "questionsAskedRate",
+  "talkShare",
+  "objectionsPerCall",
 ] as const;
 export type MetricKey = (typeof METRIC_KEYS)[number];
 
-type MetricFormat = "count" | "rate" | "duration" | "days";
+type MetricFormat = "count" | "rate" | "duration" | "days" | "average";
 
 export interface MetricDef {
   key: MetricKey;
@@ -362,10 +380,35 @@ export const METRICS: Record<MetricKey, MetricDef> = {
   replyRate: { key: "replyRate", label: "Reply rate", format: "rate", note: "Of the leads the person emailed in the period, the share that wrote back afterwards." },
   textsSent: { key: "textsSent", label: "Texts sent", format: "count", note: "Texting isn't built in the CRM yet, so nothing is counted." },
   textsReceived: { key: "textsReceived", label: "Texts received", format: "count", note: "Texting isn't built in the CRM yet, so nothing is counted." },
+  // Unit 4.6 (docs/done/call-scoring.md rule 2): from the coaching scores Claude made of the person's calls (call_scores).
+  callsScored: {
+    key: "callsScored",
+    label: "Calls scored",
+    format: "count",
+    note: "The person's calls (made or taken) in the period that have coaching notes, by the call's start time. Calls with no JustCall transcript, or one too short to score, aren't scored.",
+  },
+  questionsAskedRate: {
+    key: "questionsAskedRate",
+    label: "Questions asked",
+    format: "rate",
+    note: "Of the call script's qualifying questions on the scored calls, the share Claude found asked in the transcript (calls with no script left out).",
+  },
+  talkShare: {
+    key: "talkShare",
+    label: "Talk share",
+    format: "rate",
+    note: "The average share of each scored call the rep spoke, worked out from the transcript's speaking times (or words). Calls where it can't be told are left out.",
+  },
+  objectionsPerCall: {
+    key: "objectionsPerCall",
+    label: "Objections per call",
+    format: "average",
+    note: "Objections Claude heard on the scored calls, divided by the calls scored.",
+  },
 };
 
 export interface MetricGroup {
-  id: "calls" | "conversion" | "follow_up" | "emails";
+  id: "calls" | "conversion" | "follow_up" | "emails" | "coaching";
   label: string;
   /** The short header note: what counts. */
   note: string;
@@ -377,6 +420,8 @@ export const METRIC_GROUPS: readonly MetricGroup[] = [
   { id: "conversion", label: "Conversion", note: "Leads moved to each status, each once", metrics: ["interested", "meetingsBooked", "won", "callToMeeting"] },
   { id: "follow_up", label: "Follow-up discipline", note: "Steps marked done vs their due time", metrics: ["stepsOnTime", "stepsLate", "noNextStep", "firstFollowUp"] },
   { id: "emails", label: "Emails and texts", note: "Sent from the CRM; replies from leads", metrics: ["emailsSent", "replies", "replyRate", "textsSent", "textsReceived"] },
+  // Unit 4.6: per-rep averages of the calls' coaching scores.
+  { id: "coaching", label: "Coaching", note: "Claude's reading of call transcripts", metrics: ["callsScored", "questionsAskedRate", "talkShare", "objectionsPerCall"] },
 ];
 
 /** A ratio, or null when there is nothing to divide by. */
@@ -426,6 +471,14 @@ export function metricValue(key: MetricKey, counts: AnalyticsCounts, people = 1)
     case "textsSent":
     case "textsReceived":
       return null;
+    case "callsScored":
+      return per(counts.scoredCalls);
+    case "questionsAskedRate":
+      return ratio(counts.questionsAsked, counts.questionsTotal);
+    case "talkShare":
+      return ratio(counts.talkShareSum, counts.talkShareCalls);
+    case "objectionsPerCall":
+      return ratio(counts.objections, counts.scoredCalls);
   }
 }
 
@@ -446,6 +499,7 @@ export function formatMetric(key: MetricKey, value: number | null): string {
     case "duration":
       return formatTalkTime(value);
     case "days":
+    case "average":
       return value.toFixed(1);
     case "count":
       return Number.isInteger(value) ? value.toLocaleString("en-US") : value.toFixed(1);
@@ -461,6 +515,7 @@ export function csvMetric(key: MetricKey, value: number | null): string {
     case "duration":
       return formatTalkTime(value);
     case "days":
+    case "average":
       return value.toFixed(1);
     case "count":
       return Number.isInteger(value) ? String(value) : value.toFixed(1);

@@ -1,5 +1,6 @@
 import type { CallOutcome } from "./call-outcome";
 import type { ScriptSheetSummary } from "./call-scripts";
+import type { CallCoaching } from "./call-scoring";
 import { isUuid } from "./lead-query";
 import type { OutreachBlock } from "./outreach";
 
@@ -289,6 +290,11 @@ export interface CallRow {
   hasAiNotes: boolean;
   /** Unit 3.11: the call's script tick sheet, as "asked of total" questions; null when none was ticked. */
   script: { asked: number; total: number } | null;
+  /**
+   * Unit 4.6: the call's coaching score in short, only for the call's rep and admins and only once it is
+   * done (`asked` of `total` script questions, the rep's talk share 0-1); null otherwise.
+   */
+  coaching: { asked: number; total: number; talkShare: number | null } | null;
 }
 
 export interface CallPage {
@@ -342,6 +348,11 @@ export interface LeadCall {
   contactName?: string | null;
   /** Unit 3.11: the rep's call-script tick sheet attached to this call (the questions as shown, ticked or not), or null. */
   script: ScriptSheetSummary | null;
+  /**
+   * Unit 4.6 (docs/done/call-scoring.md rule 2): the call's Coaching block, for the call's rep and admins only;
+   * null for anyone else, and for a call with no transcript (nothing is scored then).
+   */
+  coaching: CallCoaching | null;
 }
 
 export interface LeadCalls {

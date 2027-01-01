@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { callDirectionLabel, callNumberLabel, formatCallDuration } from "@/lib/call-review";
+import { coachingListLine } from "@/lib/call-scoring";
 import {
   CALL_MATCH_LABELS,
   CALL_MATCHES,
@@ -292,6 +293,12 @@ function CallRowView({ call }: { call: CallRow }) {
         {call.script ? (
           <span className="block text-sm text-copy" data-call-script-count>
             Asked {call.script.asked} of {call.script.total}
+          </span>
+        ) : null}
+        {/* Unit 4.6: the coaching score in short (the call's rep and admins only); the full notes are on the lead's Calls panel. */}
+        {call.coaching ? (
+          <span className="block text-sm text-copy" data-call-coaching>
+            {coachingListLine(call.coaching)}
           </span>
         ) : null}
       </td>

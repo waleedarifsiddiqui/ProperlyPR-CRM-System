@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { connection } from "next/server";
+import { SCORING_SYSTEM_PROMPT } from "@/lib/call-scoring";
 import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
 
 /**
@@ -14,9 +15,14 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  *                                          a test set up for a word in the prompt (`test/answer`), else a plain
  *                                          default; every request is recorded
  *
+ * Unit 4.6: a call-scoring request (its system prompt is `SCORING_SYSTEM_PROMPT`) is answered with the
+ * scoring JSON instead: a fixed summary, two objections, every listed question asked except the last one
+ * (so 3 of 4), and speaker 0 as the rep, unless a test set up `{ match, json }` for it.
+ *
  * For the tests:
  * - POST /api/test/anthropic/test/answer   `{ match, subject, body, stopReason? }`: the answer to the next
- *                                          request whose prompt contains `match` (a word unique to the test)
+ *                                          request whose prompt contains `match` (a word unique to the test);
+ *                                          or `{ match, json, stopReason? }`: that JSON (any object) as the answer
  * - GET  /api/test/anthropic/test/state    the requests received (model, max_tokens, output_config, system,
  *                                          messages, which fields were sent), newest last
  *
@@ -27,6 +33,8 @@ interface FakeAnswer {
   match: string;
   subject: string;
   body: string;
+  /** Unit 4.6: a whole JSON answer (a call score) instead of a subject and body. */
+  json: Record<string, unknown> | null;
   stopReason: string;
   used: boolean;
 }
@@ -63,6 +71,20 @@ function promptText(body: Record<string, unknown>): string {
     .join("\n");
 }
 
+/** Unit 4.6: the default call score: every listed question asked but the last, two objections, speaker 0 the rep. */
+function defaultScore(prompt: string): Record<string, unknown> {
+  const ids = [...prompt.matchAll(/<question id="([^"]*)">/g)].map((m) => m[1]);
+  return {
+    summary: "The rep introduced ProperlyPR's press coverage service, asked about the organization's goals and agreed to send details by email.",
+    objections: [
+      { objection: "Price", how_it_was_handled: "The rep explained the packages and offered a smaller starting option." },
+      { objection: "Timing", how_it_was_handled: "The rep suggested a follow-up call next month." },
+    ],
+    questions: ids.map((id, i) => ({ id, asked: i < ids.length - 1, evidence: i < ids.length - 1 ? "The rep asked this early in the call." : "" })),
+    rep_speaker: 0,
+  };
+}
+
 async function handle(request: Request, path: string[]): Promise<Response> {
   await connection();
   if (!areTestRoutesEnabled()) return testRouteNotFound();
@@ -72,13 +94,15 @@ async function handle(request: Request, path: string[]): Promise<Response> {
   if (route === "test/state" && request.method === "GET") return json({ requests: s.requests });
   if (route === "test/answer" && request.method === "POST") {
     const body = await readJson(request);
-    if (typeof body.match !== "string" || !body.match || typeof body.subject !== "string" || typeof body.body !== "string") {
-      return json({ error: "match, subject and body are required" }, 400);
+    const answerJson = body.json && typeof body.json === "object" && !Array.isArray(body.json) ? (body.json as Record<string, unknown>) : null;
+    if (typeof body.match !== "string" || !body.match || (!answerJson && (typeof body.subject !== "string" || typeof body.body !== "string"))) {
+      return json({ error: "match, and subject and body (or json), are required" }, 400);
     }
     s.answers.push({
       match: body.match,
-      subject: body.subject,
-      body: body.body,
+      subject: typeof body.subject === "string" ? body.subject : "",
+      body: typeof body.body === "string" ? body.body : "",
+      json: answerJson,
       stopReason: typeof body.stopReason === "string" ? body.stopReason : "end_turn",
       used: false,
     });
@@ -99,10 +123,15 @@ async function handle(request: Request, path: string[]): Promise<Response> {
     const prompt = promptText(body);
     const answer = s.answers.find((a) => !a.used && prompt.includes(a.match));
     if (answer) answer.used = true;
+    const scoring = typeof body.system === "string" && body.system.startsWith(SCORING_SYSTEM_PROMPT.slice(0, 60));
     const text = JSON.stringify(
-      answer
-        ? { subject: answer.subject, body: answer.body }
-        : { subject: "Following up on our call", body: "Hi,\n\nThank you for your time on the phone today.\n\nBest,\nProperlyPR" },
+      answer?.json
+        ? answer.json
+        : answer
+          ? { subject: answer.subject, body: answer.body }
+          : scoring
+            ? defaultScore(prompt)
+            : { subject: "Following up on our call", body: "Hi,\n\nThank you for your time on the phone today.\n\nBest,\nProperlyPR" },
     );
     return json({
       id: `msg_${randomBytes(12).toString("hex")}`,

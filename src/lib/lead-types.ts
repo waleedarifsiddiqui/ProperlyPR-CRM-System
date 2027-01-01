@@ -1,4 +1,5 @@
 import type { ScriptSheetSummary } from "./call-scripts";
+import type { TimelineCoaching } from "./call-scoring";
 import type { CommentView, MentionChoice } from "./comments";
 import type { ContactView } from "./contacts";
 import type { StatusProbabilities } from "./deal";
@@ -215,6 +216,11 @@ export interface TimelineEntry {
    * that JustCall hasn't (yet) put on a call; once it reports the call, the sheet shows on the call instead.
    */
   scriptSheets?: ScriptSheetSummary[];
+  /**
+   * Unit 4.6: on a `justcall_call` row, the coaching score in short of the call it started, once scored; only for
+   * the call's rep and admins (the full notes are on the call in the Calls panel).
+   */
+  coaching?: TimelineCoaching;
 }
 
 export interface LeadDetail extends LeadSummary {

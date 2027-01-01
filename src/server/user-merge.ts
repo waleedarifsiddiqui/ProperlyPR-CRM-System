@@ -192,6 +192,8 @@ async function settleOnePerPerson(tx: Tx, keepId: string, mergeId: string): Prom
   `);
   // Unit 3.11: `call_script_sheets.user_id` (and `call_scripts.created_by_id` / `updated_by_id`) have no
   // one-per-person rule, so nothing is settled here; the catalog loop in `mergeUserRowsInTx` moves them.
+  // Batch 9 merge (unit 4.6): the same for `call_scores.user_id` (one row per call, not per person); the loop
+  // moves it, so Sales Analytics' Coaching counts (by the call's agent) follow the calls to the kept account.
 }
 
 /**
