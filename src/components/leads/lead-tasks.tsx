@@ -27,6 +27,8 @@ import {
   TASK_TITLE_MAX,
   TASK_TYPE_LABELS,
   TASK_TYPES,
+  completesBySending,
+  isInviteTask,
   taskCanDelete,
   taskFormValues,
   taskInputFromValues,
@@ -289,10 +291,11 @@ function OpenTask({
             </div>
           ) : (
             <div className="mt-2 flex flex-wrap items-center gap-2" data-task-actions>
-              {/* Unit 3.26 (sales-small-fixes.md 1): a call step asks whether they answered; other tasks keep Complete. */}
+              {/* R05 (Run 3): a step done only by sending (an email, the invite) has no Complete. Unit 3.26
+                  (sales-small-fixes.md 1): a call step asks whether they answered; other tasks keep Complete. */}
               {/* Unit 3.5: not for someone who may not change the lead (a rep who sees it only through a mention and
                   owns a step on it): "No answer" would change its status, which the server refuses; they keep Complete. */}
-              {isCallStep(task) && lead.status && lead.canEdit !== false ? (
+              {completesBySending(task) ? null : isCallStep(task) && lead.status && lead.canEdit !== false ? (
                 <CallStepChoices
                   lead={{ ...lead, status: lead.status }}
                   answered="inline"
@@ -367,7 +370,9 @@ export function TaskOutreach({
   lead: Pick<
     TaskLead,
     "id" | "organizationName" | "personName" | "phone" | "workingEmail" | "emailAllowed" | "doNotEmail" | "doNotCall" | "outreachBlock"
-  > & { canEdit?: boolean };
+  > &
+    Partial<Pick<TaskLead, "obligation">> &
+    Partial<Pick<LeadSummary, "publishedEmailCandidate" | "agreedTime">> & { canEdit?: boolean };
   blocked: string | null;
   onCalled?: () => void;
   /** Unit 3.7a-2: the task; a follow-up step that sends an email gets "Write email" (done rule follow-up.md 7; unit 3.26's label). */
@@ -383,14 +388,22 @@ export function TaskOutreach({
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden" data-task-outreach>
       <CallButton lead={lead} onCalled={onCalled} />
-      <EmailButton lead={lead} step={stepEmail(task)} aiDraftReady={task?.aiDraftReady} />
+      <EmailButton lead={lead} step={withMeeting(stepEmail(task), lead)} aiDraftReady={task?.aiDraftReady} />
     </div>
   );
 }
 
+/** Run 3: the invite step's Prepare invite needs the agreed meeting time (the obligation's appointment). */
+function withMeeting<T extends { invite?: boolean } | null>(step: T, lead: Partial<Pick<LeadSummary, "obligation" | "agreedTime">>): T {
+  if (!step?.invite) return step;
+  // The obligation's appointment (record, slide-over); Today's "Your tasks" carries the agreed time instead.
+  return { ...step, meetingAt: lead.obligation?.appointmentAt ?? lead.agreedTime ?? null, now: new Date() };
+}
+
 /** Unit 3.7a-2: the step a "Write email" button opens, for a follow-up step that sends an email; else null. */
-export function stepEmail(task: Pick<TaskView, "id" | "title" | "step"> | undefined): { taskId: string; title: string } | null {
-  return task?.step?.templateKey ? { taskId: task.id, title: task.title } : null;
+export function stepEmail(task: Pick<TaskView, "id" | "title" | "step"> | undefined): { taskId: string; title: string; invite?: boolean } | null {
+  // R04/R05 (Run 3): the meeting's invite step opens Prepare invite instead of an email.
+  return task?.step?.templateKey ? { taskId: task.id, title: task.title, ...(isInviteTask(task) ? { invite: true } : {}) } : null;
 }
 
 function ClosedTask({ task, zone, onChanged }: { task: TaskView; zone: LeadZone | null; onChanged?: () => void }) {

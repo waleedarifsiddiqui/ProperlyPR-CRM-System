@@ -363,7 +363,12 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
                   <StoppedAction lead={lead} channel="email" />
                 </span>
               ) : (
-                none
+                // Run 3 (sales-small-fixes.md 2): "Add email" where Email would be. A published address is
+                // confirmed from its own row below ("Use as working email"), so this one asks for a typed address.
+                <span className="flex flex-wrap items-center justify-between gap-2">
+                  {none}
+                  <EmailButton lead={{ ...lead, publishedEmailCandidate: null }} />
+                </span>
               )}
             </Row>
             {/* Unit 2.13: "Use as working email" when there is no working email and the person may edit the lead. */}

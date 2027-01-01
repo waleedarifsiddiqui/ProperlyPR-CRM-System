@@ -5,7 +5,7 @@ import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { isUuid } from "@/lib/lead-query";
 import { requireUser } from "@/server/auth";
-import { listMeetings } from "@/server/meetings";
+import { listMeetings, listPendingSlots } from "@/server/meetings";
 import { listTeam } from "@/server/team";
 
 const section = getSection("meetings");
@@ -39,22 +39,27 @@ async function MeetingsContent({ searchParams }: Pick<PageProps<"/meetings">, "s
   const params = await searchParams;
   const tab: MeetingsTab = params.tab === "past" ? "past" : "upcoming";
   const organizer = admin && typeof params.organizer === "string" && isUuid(params.organizer) ? params.organizer : null;
-  const [meetings, team] = await Promise.all([listMeetings({ tab, organizer }), admin ? listTeam() : Promise.resolve([])]);
+  // Run 3 (R04): agreed slots still waiting for their invite (pending) show on Upcoming above the confirmed meetings.
+  const [meetings, team, pending] = await Promise.all([
+    listMeetings({ tab, organizer }),
+    admin ? listTeam() : Promise.resolve([]),
+    tab === "upcoming" ? listPendingSlots({ organizer }) : Promise.resolve([]),
+  ]);
   return (
     <>
       <PageHeader
         title={section.label}
         description={
           admin
-            ? "Meetings booked from the CRM on the company meetings calendar, in US Eastern time (ET) with the lead's own time. Log how each went once it is over."
-            : "Meetings you booked and meetings with your leads, on the company meetings calendar, in US Eastern time (ET) with the lead's own time. Log how each went once it is over."
+            ? "Meetings booked from the CRM on the company meetings calendar (Hunza is the host), and agreed times still waiting for their invite, in US Eastern time (ET) with the lead's own time. Log how each went once it is over."
+            : "Meetings you booked and meetings with your leads, on the company meetings calendar (Hunza is the host), and agreed times still waiting for their invite, in US Eastern time (ET) with the lead's own time. Log how each went once it is over."
         }
       />
       <div className="flex flex-wrap items-end gap-x-4">
         <MeetingsTabs tab={tab} organizer={organizer} />
         {admin ? <OrganizerFilter tab={tab} organizer={organizer} team={team} /> : null}
       </div>
-      <MeetingsList meetings={meetings} tab={tab} admin={admin} />
+      <MeetingsList meetings={meetings} pending={pending} tab={tab} admin={admin} />
     </>
   );
 }

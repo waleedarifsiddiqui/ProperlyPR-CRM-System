@@ -330,7 +330,11 @@ function LeadRecord({
               <StoppedAction lead={lead} channel="email" />
             </>
           ) : (
-            <span className="text-sm text-copy">No working email</span>
+            <>
+              <span className="text-sm text-copy">No working email</span>
+              {/* Run 3 (sales-small-fixes.md 2): "Add email" where Email would be; a published address is confirmed from its own row. */}
+              <EmailButton lead={{ ...lead, publishedEmailCandidate: null }} />
+            </>
           )}
         </div>
         {/* R06: the one "Contact stopped" state: why, by whom and when, and who can clear it. */}

@@ -8,6 +8,7 @@ import type { CreateOrganizationBrowserResult } from "@/lib/record-sections";
 import { isExpectedError } from "@/server/errors";
 import {
   createOrganization,
+  addWorkingEmail,
   createdForBrowser,
   promoteEmailCandidate,
   updateOrganizationDetails,
@@ -55,6 +56,24 @@ export async function promoteEmailCandidateAction(
     if (isExpectedError(error)) return { ok: false, error: error.message };
     console.error("Using the published email failed", error instanceof Error ? error.name : "error");
     return { ok: false, error: "The working email wasn't set. Check your connection and try again." };
+  }
+}
+
+/**
+ * "Add email" (Run 3: sales-small-fixes.md 2, R05), wherever the Email button
+ * is hidden for lack of an address. A thin wrapper: `addWorkingEmail` runs
+ * `requireUser()`, the edit permission and Edit's checks under the lead's lock.
+ */
+export async function addWorkingEmailAction(leadId: string, email: string): Promise<ActionResult<{ lead: LeadSummary; email: string }>> {
+  try {
+    const data = await addWorkingEmail(leadId, email);
+    refresh();
+    return { ok: true, data };
+  } catch (error) {
+    unstable_rethrow(error);
+    if (isExpectedError(error)) return { ok: false, error: error.message };
+    console.error("Adding the working email failed", error instanceof Error ? error.name : "error");
+    return { ok: false, error: "The working email wasn't saved. Check your connection and try again." };
   }
 }
 

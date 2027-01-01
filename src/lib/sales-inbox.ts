@@ -1,6 +1,7 @@
 import { parseDateParam } from "./calls";
 import { isUuid } from "./lead-query";
 import type { EmailAllowed } from "./lead-types";
+import type { LeadStatus } from "./status-values";
 import type { OutreachBlock } from "./outreach";
 import { taskOutreachBlock } from "./tasks";
 import { addDays, EASTERN, easternInstant, formatDayIn, formatTimeIn } from "./time";
@@ -205,6 +206,11 @@ export interface DueLead {
   personName: string | null;
   phone: string | null;
   workingEmail: string | null;
+  /** Run 3 (R05): a published address nobody has confirmed (offered, pre-filled, by "Confirm this address"). */
+  publishedEmailCandidate: string | null;
+  /** Run 3 (R04, R05): for Verify outcome and Reschedule (the outcome buttons). */
+  status: LeadStatus;
+  version: number;
   mailingAddress: string | null;
   emailAllowed: EmailAllowed;
   doNotEmail: boolean;
@@ -214,18 +220,57 @@ export interface DueLead {
   canEdit: boolean;
 }
 
+/**
+ * Run 3 (R05): what the row promises. An email request (the Email requested
+ * track's emails) and a meeting invitation (the Meeting booked track's first
+ * step) are the two the walkthrough names; the other email steps say which
+ * follow-up they belong to.
+ */
+export type DuePromise = "request" | "invitation" | "meeting_email" | "missed_meeting_email" | "nurture";
+
+export const DUE_PROMISE_LABELS: Record<DuePromise, string> = {
+  request: "Email request",
+  invitation: "Meeting invitation",
+  meeting_email: "Meeting reminder",
+  missed_meeting_email: "Missed meeting email",
+  nurture: "Nurture check-in",
+};
+
+/**
+ * Run 3 (R05): why the row's email or invite can't go now. No working email;
+ * only a published address nobody has confirmed; a contact stop (do not call
+ * or paused, every channel); do not email; Email allowed No; the meeting has
+ * started (R04: the invite can't go any more); now another rep's lead.
+ */
+export type DueBlocker = "no_email" | "published_only" | "contact_stop" | "do_not_email" | "email_not_allowed" | "meeting_started" | "other_rep";
+
+/**
+ * Run 3 (R05): the row's one valid next action. Add email; Confirm this
+ * address (the published one, pre-filled); Compose email (a request, once an
+ * address exists); Prepare invite (a meeting, once an address exists);
+ * Verify outcome or Reschedule (the meeting started before its invite, R04);
+ * none (a stop only an admin can clear, or another rep's lead).
+ */
+export type DueAction = "add_email" | "confirm_address" | "compose" | "prepare_invite" | "verify_or_reschedule" | "none";
+
 export interface DueItem {
   channel: DueChannel;
   taskId: string;
   /** "Email requested: Send the email within 15 min". */
   title: string;
-  /** ISO instant. */
+  /** ISO instant: the original deadline (it keeps running while the row is blocked). */
   dueAt: string;
   ownerId: string | null;
   ownerName: string | null;
   lead: DueLead;
   /** Why this step's email can't be sent from here now, or null. */
   blocked: string | null;
+  /** Run 3 (R05): the promise, the blocker and the one next action. */
+  promise: DuePromise;
+  blocker: DueBlocker | null;
+  action: DueAction;
+  /** Run 3 (R04): an invitation's meeting time (ISO), shown apart from the deadline. */
+  appointmentAt: string | null;
   /** Unit 3.26 (done rule sales-small-fixes.md 6): the step's AI draft is ready (the "AI draft ready" chip). */
   aiDraftReady?: boolean;
 }
@@ -239,6 +284,72 @@ export interface EmailsDue {
   now: string;
   items: DueItem[];
   truncated: boolean;
+}
+
+/** Run 3 (R05): a row's promise, from its follow-up step. */
+export function duePromise(trackKind: string | null, trackStep: number | null): DuePromise {
+  if (trackKind === "meeting") return trackStep === 0 ? "invitation" : "meeting_email";
+  if (trackKind === "missed_meeting") return "missed_meeting_email";
+  if (trackKind === "nurture") return "nurture";
+  return "request";
+}
+
+/**
+ * Run 3 (R05): the blocker, in the order the server refuses (so the row
+ * never offers what the server would refuse), then the meeting's start (R04).
+ */
+export function dueBlocker(
+  lead: Pick<DueLead, "outreachBlock" | "doNotCall" | "doNotEmail" | "emailAllowed" | "workingEmail" | "publishedEmailCandidate" | "canEdit">,
+  promise: DuePromise,
+  appointmentAt: string | null,
+  now: Date,
+): DueBlocker | null {
+  if (!lead.canEdit) return "other_rep";
+  if (lead.doNotCall || lead.outreachBlock) return "contact_stop";
+  if (lead.doNotEmail) return "do_not_email";
+  if (lead.emailAllowed === "no") return "email_not_allowed";
+  if (promise === "invitation" && appointmentAt && new Date(appointmentAt).getTime() <= now.getTime()) return "meeting_started";
+  if (!lead.workingEmail?.trim()) return lead.publishedEmailCandidate?.trim() ? "published_only" : "no_email";
+  return null;
+}
+
+/** Run 3 (R05): the one valid next action for a row's promise and blocker. */
+export function dueAction(promise: DuePromise, blocker: DueBlocker | null): DueAction {
+  switch (blocker) {
+    case "no_email":
+      return "add_email";
+    case "published_only":
+      return "confirm_address";
+    case "meeting_started":
+      return "verify_or_reschedule";
+    case null:
+      return promise === "invitation" ? "prepare_invite" : "compose";
+    default:
+      return "none";
+  }
+}
+
+/** Run 3 (R05): the blocker in words, with what the rep can do about it. */
+export function dueBlockerText(blocker: DueBlocker, lead: Pick<DueLead, "outreachBlock" | "publishedEmailCandidate">, promise: DuePromise): string {
+  const what = promise === "invitation" ? "the invite" : "the email";
+  switch (blocker) {
+    case "no_email":
+      return `No working email: add the address they gave you, then ${what} can go.`;
+    case "published_only":
+      return `Only a published address (${lead.publishedEmailCandidate?.trim() ?? ""}), not confirmed: check it with them and confirm it, or add the one they gave you.`;
+    case "contact_stop":
+      return lead.outreachBlock === "dnc_phone_review"
+        ? `Contact stop: outreach is paused (the phone matches a do-not-call lead). Nothing can be sent or called until the item on Review is resolved.`
+        : `Contact stop: the lead is do not call. Nothing can be sent or called; only an admin can clear it.`;
+    case "do_not_email":
+      return `Contact stop: do not email (they unsubscribed). ${promise === "invitation" ? "The invite is an email, so it" : "It"} can't go; only an admin can clear it.`;
+    case "email_not_allowed":
+      return `Email allowed is No on this lead, so ${what} can't go. An admin or the lead's rep can change it on the record if they agreed.`;
+    case "meeting_started":
+      return "The meeting has started and no invite went out: it can't be sent now. Verify how it went, or reschedule.";
+    case "other_rep":
+      return "Now another rep's lead: nothing from this row.";
+  }
 }
 
 /**

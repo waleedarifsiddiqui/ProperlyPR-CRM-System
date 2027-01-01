@@ -14,6 +14,7 @@ import {
   getBookingSlots,
   logMeetingOutcome,
   rescheduleMeeting,
+  sendMeetingInvite,
 } from "@/server/meetings";
 
 /**
@@ -50,6 +51,17 @@ export async function bookMeetingAction(
   input: { start: string; durationMinutes: number; guests: string[] },
 ): Promise<ActionResult<MeetingView>> {
   return run(() => bookMeeting(leadId, input), "The meeting wasn't booked. Try again in a moment.");
+}
+
+/**
+ * Run 3 (R04, R05; company-calendar.md 2): Prepare invite → Send invite, the calendar invite for the lead's
+ * agreed meeting time. The server rechecks the contact stop, the address and the meeting's start.
+ */
+export async function sendMeetingInviteAction(leadId: string, input: { durationMinutes: number }): Promise<ActionResult<{ meeting: MeetingView; already: boolean }>> {
+  return run(async () => {
+    const sent = await sendMeetingInvite(leadId, input);
+    return { meeting: sent.meeting, already: sent.already };
+  }, "The invite wasn't sent. Try again in a moment.");
 }
 
 export async function rescheduleMeetingAction(meetingId: string, start: string): Promise<ActionResult<MeetingView>> {

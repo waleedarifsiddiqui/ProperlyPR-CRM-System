@@ -12,7 +12,7 @@ import {
   type TodayTask,
   type TodayTasks,
 } from "@/lib/task-summary";
-import { isCallStep, isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
+import { completesBySending, isCallStep, isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
 import { FollowUpChip, OverdueChip, TASK_SECONDARY_BUTTON, TaskOutreach, useTaskActions } from "@/components/leads/lead-tasks";
 import { CallStepChoices } from "@/components/leads/call-step-choices";
 import { RescheduleTask } from "@/components/leads/reschedule-task";
@@ -309,9 +309,10 @@ function TodayTaskRow({
           <div inert={!hydrated} className="contents">
             <TaskOutreach lead={lead} blocked={blocked} task={task} />
           </div>
-          {/* Unit 3.26 (sales-small-fixes.md 1): a call step asks whether they answered ("No answer" logs the outcome,
+          {/* R05 (Run 3): a step done only by sending (an email, the invite) has no Complete. Unit 3.26
+              (sales-small-fixes.md 1): a call step asks whether they answered ("No answer" logs the outcome,
               "They answered" opens the outcome buttons under the row); other tasks keep Complete. */}
-          {isCallStep(task) && lead.status && lead.canOpen ? (
+          {completesBySending(task) ? null : isCallStep(task) && lead.status && lead.canOpen ? (
             <CallStepChoices
               lead={{ ...lead, status: lead.status, canEdit: lead.canOpen }}
               answered="inline"
