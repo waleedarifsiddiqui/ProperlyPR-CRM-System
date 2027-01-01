@@ -58,6 +58,7 @@ import { parseOrganizationEdit } from "@/lib/organization-record";
 import type { LeadStatus } from "@/lib/status-values";
 import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { checkLeadForDuplicates } from "./duplicates";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange, publishNotificationsChanged } from "./events";
 import { labelActor, notifyLeadsAssignedInTx, personActor, type NotificationActor } from "./notifications";
@@ -1300,6 +1301,7 @@ async function changeStatusAs(
   // R08: the address given with the outcome becomes the working email when the lead has none.
   const givenEmail = email && carriesEmail(toStatus) ? email : undefined;
   let emailSet: string | null = null;
+  let duplicateNotified: string[] = [];
   const withEmail = (lead: typeof leads.$inferSelect): Partial<typeof leads.$inferInsert> => {
     if (!givenEmail) return {};
     const current = lead.workingEmail?.trim();
@@ -1327,6 +1329,8 @@ async function changeStatusAs(
         source: "manual",
         note: `set the working email to ${emailSet} (given with ${statusLabel(toStatus)})`,
       });
+      // Unit 3.4a (duplicates.md 1): a working email saved by hand is compared with the other organizations.
+      duplicateNotified = (await checkLeadForDuplicates(tx, leadId, user)).notified;
     }
     if (inTx) await inTx(tx);
   };
@@ -1375,6 +1379,7 @@ async function changeStatusAs(
       ...(requestKey ? { requestKey } : {}),
     },
   );
+  publishNotificationsChanged(duplicateNotified);
   return {
     lead: result.lead,
     followUpChanged: Boolean(result.followUpChanged),

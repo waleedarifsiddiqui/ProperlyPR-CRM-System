@@ -266,6 +266,8 @@ export const historyKind = pgEnum("history_kind", [
  * the same name and domain, as one already in the CRM) and `dnc_phone` (a
  * lead whose phone is also the number of a do-not-call lead: while that item
  * is open, outreach to the lead is refused, src/server/outreach.ts).
+ * Unit 3.4a reuses `possible_duplicate` for duplicate detection's items, one per
+ * pair of organizations (`review_items.pair_low_id`/`pair_high_id`).
  */
 export const reviewReason = pgEnum("review_reason", [
   "rep_not_matched",
@@ -394,6 +396,33 @@ export const importBatches = pgTable("import_batches", {
   ...timestamps,
 });
 
+// --- Duplicate detection keys (unit 3.4a) ------------------------------------------
+
+const ASCII_UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const ASCII_LOWER = "abcdefghijklmnopqrstuvwxyz";
+
+/**
+ * Unit 3.4a: the SQL twin of `organizationNameKey` (src/lib/duplicates.ts),
+ * which the `organizations_name_key_idx` expression index is built on. It must
+ * give exactly the JavaScript key's text (or null) for every name: dots and
+ * apostrophes dropped, runs of anything but ASCII letters and digits made one
+ * space, ASCII lower-cased, trimmed, trailing company suffixes removed.
+ * Only immutable functions, so it can be indexed.
+ */
+export function organizationNameKeySql(column: AnyPgColumn) {
+  return sql`nullif(regexp_replace(btrim(translate(regexp_replace(regexp_replace(${column}, '[''’.]', '', 'g'), '[^A-Za-z0-9]+', ' ', 'g'), '${sql.raw(ASCII_UPPER)}', '${sql.raw(ASCII_LOWER)}')), '( (llc|inc|corp|corporation|co|company|ltd|limited))+$', ''), '')`;
+}
+
+/**
+ * Unit 3.4a: the SQL twin of `websiteDomainKey` (src/lib/duplicates.ts), for
+ * the `organizations_domain_key_idx` and `organizations_website_key_idx`
+ * expression indexes: spaces trimmed, ASCII lower-cased, then the scheme,
+ * path/query/fragment, port and a leading "www." dropped.
+ */
+export function websiteDomainKeySql(column: AnyPgColumn) {
+  return sql`nullif(regexp_replace(regexp_replace(regexp_replace(regexp_replace(translate(btrim(${column}), '${sql.raw(ASCII_UPPER)}', '${sql.raw(ASCII_LOWER)}'), '^[a-z][a-z0-9+.-]*://', ''), '[/?#].*$', ''), ':[0-9]*$', ''), '^www[.]', ''), '')`;
+}
+
 export const organizations = pgTable(
   "organizations",
   {
@@ -427,6 +456,11 @@ export const organizations = pgTable(
     // CSV import (unit 1.4): the batch filter and the duplicate checks.
     index("organizations_import_batch_idx").on(table.importBatchId),
     index("organizations_ein_idx").on(table.ein),
+    // Unit 3.4a (migration `0044`): duplicate detection looks a saved organization's keys up
+    // among the organizations outside Trash (src/server/duplicates.ts).
+    index("organizations_name_key_idx").on(organizationNameKeySql(table.name)).where(sql`${table.deletedAt} IS NULL`),
+    index("organizations_domain_key_idx").on(websiteDomainKeySql(table.domain)).where(sql`${table.deletedAt} IS NULL`),
+    index("organizations_website_key_idx").on(websiteDomainKeySql(table.website)).where(sql`${table.deletedAt} IS NULL`),
   ],
 );
 
@@ -581,11 +615,64 @@ export const reviewItems = pgTable(
     details: jsonb("details").$type<Record<string, unknown>>(),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     resolvedById: uuid("resolved_by_id").references(() => users.id, { onDelete: "set null" }),
+    /**
+     * Unit 3.4a (migration `0044`): a `possible_duplicate` item raised by duplicate
+     * detection (src/server/duplicates.ts) is about one unordered pair of
+     * organizations, stored as (smaller id, larger id). The item itself sits on the
+     * organization whose save raised it (`organizationId`, `leadId`: its first lead),
+     * which decides who sees it. Null on every other item, and on 2.3c's older
+     * `possible_duplicate` items (which list several matches in `details`).
+     */
+    pairLowId: uuid("pair_low_id").references((): AnyPgColumn => organizations.id, { onDelete: "cascade" }),
+    pairHighId: uuid("pair_high_id").references((): AnyPgColumn => organizations.id, { onDelete: "cascade" }),
     ...timestamps,
   },
   (table) => [
     index("review_items_unresolved_idx").on(table.resolvedAt),
     index("review_items_lead_idx").on(table.leadId),
+    // Unit 3.4a (rule 3): at most one open item per pair, whatever the number of signals.
+    uniqueIndex("review_items_open_pair")
+      .on(table.pairLowId, table.pairHighId)
+      .where(sql`${table.resolvedAt} IS NULL AND ${table.pairLowId} IS NOT NULL`),
+    index("review_items_pair_high_idx").on(table.pairHighId),
+    check(
+      "review_items_pair_ordered",
+      sql`(${table.pairLowId} IS NULL AND ${table.pairHighId} IS NULL) OR (${table.reason} = 'possible_duplicate' AND ${table.pairLowId} < ${table.pairHighId})`,
+    ),
+  ],
+);
+
+/**
+ * Unit 3.4a (done rule duplicates.md 3, migration `0044`): pairs of organizations
+ * a person resolved as "Not a duplicate", with the signals present then
+ * (`DuplicateSignal`, src/lib/duplicates.ts). Duplicate detection raises the pair
+ * again only for a signal not in `signals`; a second "Not a duplicate" adds its
+ * signals here. One row per unordered pair, (smaller id, larger id).
+ */
+export const duplicateDismissals = pgTable(
+  "duplicate_dismissals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    lowOrganizationId: uuid("low_organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    highOrganizationId: uuid("high_organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    signals: text("signals").array().notNull(),
+    /** Who last marked the pair "Not a duplicate", and from which item. */
+    dismissedById: uuid("dismissed_by_id").references(() => users.id, { onDelete: "set null" }),
+    reviewItemId: uuid("review_item_id").references(() => reviewItems.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("duplicate_dismissals_pair").on(table.lowOrganizationId, table.highOrganizationId),
+    index("duplicate_dismissals_high_idx").on(table.highOrganizationId),
+    check("duplicate_dismissals_pair_ordered", sql`${table.lowOrganizationId} < ${table.highOrganizationId}`),
+    check(
+      "duplicate_dismissals_signals_known",
+      sql`cardinality(${table.signals}) > 0 AND ${table.signals} <@ ARRAY['email', 'domain', 'name_state', 'name_city', 'ein']::text[]`,
+    ),
   ],
 );
 

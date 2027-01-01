@@ -1035,7 +1035,8 @@ async function writePlan(
     // Lead before organization, the order every writer locks them in
     // (applyLeadChangeInTx, the organization edit), so none can deadlock.
     if (e.lead) await tx.select({ id: leads.id }).from(leads).where(eq(leads.id, e.lead.id)).for("update");
-    const [org] = await tx.select().from(organizations).where(eq(organizations.id, e.id)).for("update").limit(1);
+    // FOR NO KEY UPDATE (unit 3.4a): see editOrganizationInTx; an N8N fill runs duplicate detection under it.
+    const [org] = await tx.select().from(organizations).where(eq(organizations.id, e.id)).for("no key update").limit(1);
     const repId = repToAssign(t, org, e.lead);
     const orgSet = orgFill(t, org);
     if (Object.keys(orgSet).length) {
