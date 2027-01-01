@@ -532,10 +532,12 @@ function LeadRow({
         {/* Run 4, R10: the row opens the lead in the slide-over only; no "Full record" link. */}
       </td>
       <td className={`${cell} whitespace-nowrap`} data-cell="status">
-        <StatusTag status={lead.status} />
+        {/* Unit 3.32: on a phone's card the tag truncates rather than run under a long rep name beside it. */}
+        <StatusTag status={lead.status} className="max-md:max-w-full" />
       </td>
-      {/* Unit 3.32: a display name with no spaces wraps instead of widening the row. */}
-      <td className={`${cell} wrap-anywhere max-md:text-right max-md:text-sm max-md:text-copy md:min-w-24`}>
+      {/* Unit 3.32: a display name with no spaces wraps instead of widening the row; on a phone's card it wraps within
+          8rem, so the Status beside it keeps its room. */}
+      <td className={`${cell} wrap-anywhere max-md:max-w-32 max-md:text-right max-md:text-sm max-md:text-copy md:min-w-24`}>
         {lead.assignedRepName ?? <span className="text-copy">Unassigned</span>}
       </td>
       {/* Run 2 (lead-states.md 2 and 4): the derived state where the imported work tab was. */}

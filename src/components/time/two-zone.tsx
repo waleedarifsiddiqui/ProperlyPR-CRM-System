@@ -152,7 +152,9 @@ export function TwoZoneTime({
   /** Shown before the Eastern time on the same line (a table cell's "Agreed" on phones). */
   prefix?: React.ReactNode;
 }) {
-  const easternText = `${withDate ? `${formatDayIn(instant, EASTERN)}, ` : ""}${formatTimeIn(instant, EASTERN)} ET`;
+  const easternDay = withDate ? formatDayIn(instant, EASTERN) : null;
+  const easternTime = `${formatTimeIn(instant, EASTERN)} ET`;
+  const easternText = `${easternDay ? `${easternDay}, ` : ""}${easternTime}`;
   const leadText = leadHalfText(instant, zone, withDate);
 
   if (variant === "inline") {
@@ -174,7 +176,15 @@ export function TwoZoneTime({
       <span className={variant === "cell" ? "block 2xl:whitespace-nowrap" : "block"}>
         {prefix}
         <span data-zone-time="et" className={leadClassName}>
-          {easternText}
+          {/* Unit 3.32: in a table cell (from md) the Eastern line wraps only between the date and the time. */}
+          {variant === "cell" && easternDay ? (
+            <>
+              <span className="md:whitespace-nowrap">{easternDay},</span>{" "}
+              <span className="md:whitespace-nowrap">{easternTime}</span>
+            </>
+          ) : (
+            easternText
+          )}
         </span>
       </span>
       <span data-zone-time="lead" className={`block font-normal text-copy ${variant === "row" ? "text-sm" : "text-xs"}`}>
