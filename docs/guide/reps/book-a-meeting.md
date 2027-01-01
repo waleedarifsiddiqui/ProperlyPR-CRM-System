@@ -21,6 +21,7 @@ There are two ways. Use the first when you agreed a time on the call. Use the se
 - The lead's status becomes **Meeting booked** and the meeting time becomes its agreed time.
 - The Meeting booked steps start: the invite within 15 minutes (the invite you just sent completes it), an email to confirm the day before, and a call, then the link, the morning of. See [How the follow-up steps work](follow-up-steps.md).
 - A meeting whose invite hasn't gone shows **Pending: invite not sent** on [Meetings](/meetings), on the lead and on [Today](/today), with **Invite due by** and the time. The invite is due within 15 minutes of logging, or by the meeting's start if that comes sooner.
+- The confirmation email and the morning-of email open with an AI draft that names the meeting time, when the lead has a call transcript. The morning-of one carries the Google Meet link. See [Handle an email step](email-step.md).
 - The meeting shows on [Meetings](/meetings), on the lead, and on [Today](/today) on its day.
 
 ## If something went wrong

@@ -33,6 +33,7 @@ Two outcomes under **More** set one next step instead of a list:
 ## What happens next, by itself
 
 - Only one step is open at a time. The next one is created when you log or complete the one before.
+- Email steps open with an AI draft when the lead has a call transcript, the meeting emails included. See [Handle an email step](email-step.md). The Meeting booked invite is the one exception: the calendar invite does that step.
 - Step times come from the two times an admin sets, for example 11:00 AM and 3:00 PM US Eastern. "A new time of day" means the other of the two.
 - You get a bell notification when a step is due.
 - When the lead replies by email, the steps pause until you choose **Resume** or **End the track**. See [When a lead replies](when-a-lead-replies.md).

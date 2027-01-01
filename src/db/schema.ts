@@ -1861,6 +1861,14 @@ export interface AiDraftSources {
   calls: { id: string; startedAt: string | null; transcriptAt: string | null; lines: number }[];
   sent: { id: string; sentAt: string; withText: boolean }[];
   replies: { id: string; receivedAt: string }[];
+  /**
+   * Unit 3.13 (migration 0064), the four meeting emails only: the meeting the draft was written
+   * for. `at` the meeting's start (ISO; null when the CRM had no time for it), `link` the Google
+   * Meet link given to the morning-of email (null for the others, or when there was none),
+   * `missed` the Missed meeting emails. A moved meeting or a new link makes the next generation.
+   * Absent on the other emails' rows and on every row made before 3.13.
+   */
+  meeting?: { at: string | null; link: string | null; missed: boolean };
 }
 
 /**
@@ -1880,7 +1888,10 @@ export interface AiDraftSources {
  * first draft is generation 1; when a new transcript or reply reaches the lead
  * while the step is open, the CRM drafts it again as the next generation (at
  * most 3), keeping the earlier rows. `sourcesCheckedAt`: up to when the job
- * has looked for new material for this row.
+ * has looked for new material for this row. Unit 3.13 adds four meeting
+ * emails of the same kind (the day-before confirmation, the morning-of link
+ * email, "new times" and Day 3 after a missed meeting), whose `sources` also
+ * keep the meeting (`AiDraftSources.meeting`); never the invite.
  *
  * A check constraint ties the two: a row has a call exactly when it is the
  * first email's.
@@ -1939,7 +1950,8 @@ export const aiEmailDrafts = pgTable(
     check("ai_email_drafts_status_known", sql`${table.status} IN ('drafting', 'ready', 'failed')`),
     check(
       "ai_email_drafts_template_key_known",
-      sql`${table.templateKey} IN ('follow_up.email_requested.first', 'follow_up.email_requested.again', 'follow_up.nurture.30', 'follow_up.nurture.60', 'follow_up.nurture.90')`,
+      // Unit 3.13 (migration 0064): and the four meeting emails. Never the invite (done by the calendar invite, R05).
+      sql`${table.templateKey} IN ('follow_up.email_requested.first', 'follow_up.email_requested.again', 'follow_up.nurture.30', 'follow_up.nurture.60', 'follow_up.nurture.90', 'follow_up.meeting.confirm', 'follow_up.meeting.link', 'follow_up.missed_meeting.new_times', 'follow_up.missed_meeting.day3')`,
     ),
     check("ai_email_drafts_call_for_first", sql`(${table.templateKey} = 'follow_up.email_requested.first') = (${table.callId} IS NOT NULL)`),
     check("ai_email_drafts_generation", sql`${table.generation} BETWEEN 1 AND 3`),

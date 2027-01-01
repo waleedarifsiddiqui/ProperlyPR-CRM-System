@@ -449,6 +449,13 @@
       "when": 1798794827725,
       "tag": "0063_audit_log",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1798800040019,
+      "tag": "0064_ai_meeting_drafts",
+      "breakpoints": true
     }
   ]
 }
