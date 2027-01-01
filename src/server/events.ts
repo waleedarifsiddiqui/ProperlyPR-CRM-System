@@ -36,6 +36,13 @@ export interface LeadChangeEvent {
    * `lead.changed`, which brings it back.
    */
   trashed?: boolean;
+  /**
+   * Unit 3.5 (comments.md rules 4 and 5): a comment was written, edited or
+   * removed (change kind `comment`; the lead itself is unchanged). These
+   * people may see the lead only through a mention (or could until this
+   * change), and get the change too.
+   */
+  alsoVisibleTo?: string[];
 }
 
 /**
@@ -414,7 +421,8 @@ export function eventForViewer(event: WorkspaceEvent, viewer: Viewer): ClientEve
     }
     return null;
   }
-  if (canViewLead(viewer, event.lead.assignedRepId)) {
+  // Unit 3.5: a comment also reaches the people a mention lets see the lead (only comment changes carry them).
+  if (canViewLead(viewer, event.lead.assignedRepId) || (event.change.kind === "comment" && event.alsoVisibleTo?.includes(viewer.id))) {
     return { type: "lead.changed", id: event.id, lead: event.lead, change: event.change };
   }
   if (canViewLead(viewer, event.previousAssignedRepId)) {

@@ -41,6 +41,7 @@ import { publishConversationChanged } from "./events";
 import { INSTANTLY_NOT_CONFIGURED_MESSAGE, InstantlyApiError, type InstantlyClient, type InstantlyEmail } from "./instantly-api";
 import { currentInstantlyClient } from "./instantly-settings";
 import { canEditLead, canViewLead } from "./lead-access";
+import { canReadLead } from "./comment-reads";
 import { displayName } from "./lead-summary";
 import { applyLeadChangeInTx, publishAppliedChange, type Tx } from "./leads";
 import { assertAddressNotUnsubscribed, assertEmailAllowed, emailKey, unsubscribedAddresses } from "./outreach";
@@ -590,7 +591,10 @@ export async function getLeadConversation(leadId: string): Promise<LeadConversat
   if (typeof leadId !== "string" || !isUuid(leadId)) throw new NotFoundError();
   const db = await getDb();
   const lead = await readLead(db, leadId, false);
-  if (!lead || lead.deletedAt || lead.orgDeletedAt || !canViewLead(user, lead.assignedRepId)) throw new NotFoundError();
+  // Unit 3.5 (comments.md rule 4): a rep a live comment mentions reads it too (read-only: `canEdit` below stays false).
+  if (!lead || lead.deletedAt || lead.orgDeletedAt || !(await canReadLead(db, user, { id: leadId, assignedRepId: lead.assignedRepId }))) {
+    throw new NotFoundError();
+  }
   const campaigns = await visibleCampaigns(db, user);
   if (campaigns && campaigns.size === 0) {
     return { leadId, messages: [], more: false, blocked: await emailBlock(db, lead), configured: currentInstantlyClient() !== null };

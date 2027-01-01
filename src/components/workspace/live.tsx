@@ -236,6 +236,14 @@ export class LeadStore {
       for (const listener of [...this.taskListeners]) listener(event);
       return true;
     }
+    if (event.change.kind === "comment") {
+      // Unit 3.5 (comments.md rules 5 and 6): a comment written, edited or removed. The lead itself didn't
+      // change, so nothing is patched (a mentioned rep's lists never gain it); open records re-read it.
+      this.lastRemoteAt = Date.now();
+      this.notify();
+      for (const listener of [...this.changeListeners]) listener(event);
+      return true;
+    }
     const fromHere =
       (this.localVersions.get(event.lead.id) ?? 0) >= event.lead.version ||
       (this.pending.get(event.lead.id) ?? 0) > Date.now();

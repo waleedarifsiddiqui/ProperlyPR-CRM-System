@@ -1,5 +1,5 @@
 {
-  "id": "145ab624-70c4-446e-8714-14f07a631c6d",
+  "id": "82290d68-30e1-4e86-9e1d-453c406dec73",
   "prevId": "8cf18a52-125a-4aef-b5c7-f4d68b00f066",
   "version": "7",
   "dialect": "postgresql",
@@ -2034,6 +2034,170 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.lead_comments": {
+      "name": "lead_comments",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "lead_id": {
+          "name": "lead_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "author_id": {
+          "name": "author_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "body": {
+          "name": "body",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mentions": {
+          "name": "mentions",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::uuid[]"
+        },
+        "edited_at": {
+          "name": "edited_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_by_id": {
+          "name": "deleted_by_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "lead_comments_lead_idx": {
+          "name": "lead_comments_lead_idx",
+          "columns": [
+            {
+              "expression": "lead_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "lead_comments_mentions_idx": {
+          "name": "lead_comments_mentions_idx",
+          "columns": [
+            {
+              "expression": "mentions",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"lead_comments\".\"deleted_at\" IS NULL",
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "lead_comments_lead_id_leads_id_fk": {
+          "name": "lead_comments_lead_id_leads_id_fk",
+          "tableFrom": "lead_comments",
+          "tableTo": "leads",
+          "columnsFrom": [
+            "lead_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "lead_comments_author_id_users_id_fk": {
+          "name": "lead_comments_author_id_users_id_fk",
+          "tableFrom": "lead_comments",
+          "tableTo": "users",
+          "columnsFrom": [
+            "author_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "lead_comments_deleted_by_id_users_id_fk": {
+          "name": "lead_comments_deleted_by_id_users_id_fk",
+          "tableFrom": "lead_comments",
+          "tableTo": "users",
+          "columnsFrom": [
+            "deleted_by_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "lead_comments_body_length": {
+          "name": "lead_comments_body_length",
+          "value": "char_length(\"lead_comments\".\"body\") BETWEEN 1 AND 2000"
+        },
+        "lead_comments_mentions_max": {
+          "name": "lead_comments_mentions_max",
+          "value": "cardinality(\"lead_comments\".\"mentions\") <= 20"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.lead_dialer_campaigns": {
       "name": "lead_dialer_campaigns",
       "schema": "",
@@ -3422,18 +3586,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "deal_value_cents": {
-          "name": "deal_value_cents",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "expected_close_date": {
-          "name": "expected_close_date",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -3646,10 +3798,6 @@
         "leads_do_not_call_flag": {
           "name": "leads_do_not_call_flag",
           "value": "\"leads\".\"status\" <> 'do_not_call' OR \"leads\".\"do_not_call\""
-        },
-        "leads_deal_value_range": {
-          "name": "leads_deal_value_range",
-          "value": "\"leads\".\"deal_value_cents\" IS NULL OR \"leads\".\"deal_value_cents\" BETWEEN 0 AND 10000000000"
         }
       },
       "isRLSEnabled": false
@@ -4641,6 +4789,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "comment_id": {
+          "name": "comment_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -4657,6 +4811,28 @@
         }
       },
       "indexes": {
+        "notifications_mention_once": {
+          "name": "notifications_mention_once",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "comment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"notifications\".\"kind\" = 'mention'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "notifications_user_unread_idx": {
           "name": "notifications_user_unread_idx",
           "columns": [
@@ -4822,6 +4998,19 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
+        },
+        "notifications_comment_id_lead_comments_id_fk": {
+          "name": "notifications_comment_id_lead_comments_id_fk",
+          "tableFrom": "notifications",
+          "tableTo": "lead_comments",
+          "columnsFrom": [
+            "comment_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -4830,7 +5019,7 @@
       "checkConstraints": {
         "notifications_kind_known": {
           "name": "notifications_kind_known",
-          "value": "\"notifications\".\"kind\" IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply', 'step_due', 'overdue_digest')"
+          "value": "\"notifications\".\"kind\" IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply', 'step_due', 'overdue_digest', 'mention')"
         },
         "notifications_digest_fields": {
           "name": "notifications_digest_fields",
@@ -6335,71 +6524,6 @@
         "shared_mailbox_address": {
           "name": "shared_mailbox_address",
           "value": "\"shared_mailbox\".\"google_email\" = 'hunza.k@properlypr.com'"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.status_probabilities": {
-      "name": "status_probabilities",
-      "schema": "",
-      "columns": {
-        "status": {
-          "name": "status",
-          "type": "lead_status",
-          "typeSchema": "public",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "percent": {
-          "name": "percent",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_by_id": {
-          "name": "updated_by_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "status_probabilities_updated_by_id_users_id_fk": {
-          "name": "status_probabilities_updated_by_id_users_id_fk",
-          "tableFrom": "status_probabilities",
-          "tableTo": "users",
-          "columnsFrom": [
-            "updated_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "status_probabilities_percent": {
-          "name": "status_probabilities_percent",
-          "value": "\"status_probabilities\".\"percent\" BETWEEN 0 AND 100"
         }
       },
       "isRLSEnabled": false

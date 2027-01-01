@@ -39,6 +39,7 @@ import { StateTag } from "./obligation-parts";
 import { obligationOf } from "@/lib/obligation";
 import { OutreachBanner, StoppedAction } from "./outreach-banner";
 import { PublishedEmailValue } from "./promote-email";
+import { commentTimelineItems, LeadCommentComposer, MentionAccessBanner } from "./lead-comments";
 
 /**
  * The lead record as a sheet over the current page: everything the full
@@ -318,7 +319,8 @@ function LeadRecord({
             <span className="text-sm text-copy">No phone number</span>
           )}
           {/* Unit 2.6: Call through JustCall; none for do-not-call or paused leads (the server refuses them too). */}
-          {lead.phone ? <CallButton lead={lead} onCalled={onChanged} /> : null}
+          {/* Unit 3.5: none for a rep who sees the lead only through a mention (the server refuses them too). */}
+          {lead.phone && !lead.mentionAccess ? <CallButton lead={lead} onCalled={onChanged} /> : null}
           {/* R06: a stopped channel says so where its action would be. */}
           {lead.phone ? <StoppedAction lead={lead} channel="call" /> : null}
           {/* Unit 2.10: the CRM's own compose panel; none for leads that may not be emailed. */}
@@ -337,6 +339,13 @@ function LeadRecord({
           <LeadStatusControl lead={lead} onChanged={onChanged} />
         </section>
       </header>
+
+      {/* Unit 3.5 (comments.md rule 4): a rep who sees this lead only through a mention reads it, read-only. */}
+      {lead.mentionAccess ? (
+        <div className="mt-4 px-4 sm:px-5">
+          <MentionAccessBanner access={lead.mentionAccess} />
+        </div>
+      ) : null}
 
       {lead.reviewItems?.length ? (
         <section aria-labelledby="panel-review-title" className="mt-5 px-4 sm:px-5" data-panel-review>
@@ -444,8 +453,16 @@ function LeadRecord({
         />
       </section>
 
-      <section aria-label="Notes" className="mt-5 px-4 sm:px-5">
-        <LeadNoteForm lead={lead} onAdded={onChanged} />
+      {/* Unit 3.5: no notes for a rep who sees the lead only through a mention (the server refuses them too). */}
+      {lead.mentionAccess ? null : (
+        <section aria-label="Notes" className="mt-5 px-4 sm:px-5">
+          <LeadNoteForm lead={lead} onAdded={onChanged} />
+        </section>
+      )}
+
+      {/* Unit 3.5 (comments.md rules 1 and 2): comments with @mentions, for anyone who can see the lead. */}
+      <section aria-label="Comments" className="mt-5 px-4 sm:px-5">
+        <LeadCommentComposer leadId={lead.id} choices={lead.mentionChoices} onSaved={onChanged} />
       </section>
 
       {/* Unit 2.9: the lead's Instantly campaign conversation, with Reply; live. */}
@@ -455,6 +472,7 @@ function LeadRecord({
           organizationName={lead.organizationName}
           toName={lead.personName?.trim() || null}
           headingLevel={3}
+          readOnly={Boolean(lead.mentionAccess)}
         />
       </div>
 
@@ -468,6 +486,7 @@ function LeadRecord({
           entries={lead.timeline}
           headingId="timeline-title"
           entryAction={(entry) => callBackAction(lead, entry, onChanged) ?? replyToEmailAction(lead, entry)}
+          extraItems={commentTimelineItems(lead.comments, { choices: lead.mentionChoices, onChanged })}
         />
       </section>
 
