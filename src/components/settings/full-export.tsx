@@ -13,7 +13,8 @@ const POLL_MS = 2_000;
  * Settings → "Full export" (unit 6.4; done rule platform.md 8). Admins only:
  * the page decides, and every route checks again. Start export asks the
  * server for a zip of every table as CSV; while it is built the card shows
- * its progress (tables done of all, the table being written, rows so far);
+ * its progress (CSV files written of all, one per table plus files.csv; the
+ * one being written; rows so far);
  * the last 10 exports are listed with when (US Eastern), who, tables, rows,
  * size and Download, or "Expired" after 7 days, or the error of a failed one.
  */
@@ -115,7 +116,7 @@ function ActiveExport({ run }: { run: DataExportView }) {
   const words =
     run.status === "requested"
       ? "Waiting to start…"
-      : `${done} of ${run.tableCount || "…"} tables${run.currentTable ? ` (now ${run.currentTable})` : ""}, ${run.rowCount.toLocaleString("en-US")} rows so far.`;
+      : `${done} of ${run.tableCount || "…"} files${run.currentTable ? ` (now ${run.currentTable}${run.currentTable.endsWith(".csv") ? "" : ".csv"})` : ""}, ${run.rowCount.toLocaleString("en-US")} rows so far.`;
   return (
     <div className="mt-3 min-w-0 rounded-chip bg-wash px-3 py-2" role="status" data-full-export-progress>
       <p className="text-sm font-semibold wrap-break-word">Exporting: {words}</p>

@@ -9,7 +9,7 @@ A full export is a copy of everything in the CRM as spreadsheet files: one CSV f
 ## Steps
 
 1. Open [Settings](/settings) and find **Full export**.
-2. Press **Start export**. The card shows the progress, for example "Exporting: 12 of 46 tables (now leads), 3,400 rows so far." You can leave the page; it keeps going.
+2. Press **Start export**. The card shows the progress, for example "Exporting: 12 of 49 files (now leads.csv), 3,400 rows so far." You can leave the page; it keeps going.
 3. When it's done, the export is at the top of the list with its time (US Eastern), who started it, how many tables and rows, and its size. Press **Download** to save the zip.
 4. Open the zip. **README.txt** says when it was made, by whom, how many rows each file has and which columns were left out. Each table is a file named after it, such as **leads.csv**. **files.csv** lists the files on leads.
 

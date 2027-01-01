@@ -21,7 +21,7 @@ export interface DataExportView {
   startedAt: string | null;
   finishedAt: string | null;
   expiresAt: string | null;
-  /** Tables written so far, of `tableCount` (files.csv counts as one). */
+  /** CSV files written so far, of `tableCount`: one per table plus files.csv. */
   tablesDone: number;
   tableCount: number;
   /** The table being written while it runs. */
