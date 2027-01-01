@@ -4,43 +4,48 @@ Read by cloud worker D. The orchestrator rewrites this file before each run.
 
 ## Status
 
-Unit **3.37 AI model per feature** is assigned: call scoring (4.6) moves to Claude Haiku 5.5, the AI email drafts (3.7b and 3.13) stay on Claude Opus 5.5, each model is set in one place with an environment-variable override, all in the background with no new UI. Branch `unit/3.37`.
+Unit **3.35d: first-run tours for the remaining pages** (rule 12 of `docs/done/first-run-tours.md`). Base your branch `unit/3.35d` on `origin/staging` at **08668a3 or newer** (3.35, 3.35b and 3.10b are in; migrations through `0070_first_run_tours`, journal 71). Open a PR to `staging`; never push `staging` or `master`. Open questions: number from **970**.
 
-Staging is at **f3fdb2e** (today: 4.2, 3.13, 3.11, 3.33, 3.34, 3.10, 4.3b, 6.5 and 4.6 all landed; migrations through `0069_call_scores`, journal 70). Base your branch on `origin/staging` at that commit or newer. Open a PR to `staging`; never push `staging` or `master`. Read `AGENTS.md` first. Search `docs/architecture.md` with Grep; never read it whole.
-
-Your run instructions were written when cloud runs could review; see "Cloud sandbox notes" for what to do instead. Where they disagree with this brief, this brief wins.
-
-## Done rules
-
-`docs/done/ai-models.md` rules 1-4 (the user's, 2027-01-01; rule 4: nothing else changes and no button or other new UI — the user: "all in the background dont need to add a ui button in the frontend at all"); `docs/done/all-features.md` (rule 4 tests suspended; rule 6: Help pages that name the model, if any, stay right); `docs/done/second-walkthrough-runs.md` (its R rules win).
+Another unit, 3.35c (the lead panel's tour), is being built locally at the same time and changes `src/components/tours/tour-host.tsx` and `src/lib/tours.ts` (a new `lead-panel` screen key). To keep the merge simple: **do not edit `tour-host.tsx`**; in `src/lib/tours.ts` add your keys and mappings in their own clearly marked block; put your tour text in new files under `src/tours/` rather than rewriting existing ones (adding one step to `work.ts`'s Today tour is fine). If `staging` moves while you build, merge `origin/staging` into your branch and resolve.
 
 ## Tests: waived by the user (2027-01-01, "no tests at all")
 
-This overrides step 5 of your run instructions and rule 4 of `docs/done/all-features.md` (see `docs/decisions.md`, "Tests waived for the demo-fix batch"). Write no new tests, update none, run none: no Playwright, no `npm test`. Your gate before the review is `npm run lint`, the typecheck (`npx tsc --noEmit` or the project script) and `npm run build`, all passing. Prove each rule by reading the code path and, if you can, by running the app once by hand (describe what you saw); report each as "built, not tested". The review-gate review still happens on the diff; tell the reviewer tests were waived so it judges code and rules, not coverage. Existing tests your change breaks are left in place and listed in your report under "tests now out of date".
+This overrides step 5 of your run instructions and rule 4 of `docs/done/all-features.md`. Write no new tests, update none, run none: no Playwright suite, no `npm test`. Your gate is `npm run lint`, `npm run typecheck` and `PGLITE_DATA_DIR=memory:// npm run build` (the build runs the tours check), all exit 0, plus the hand checks below. List tests now out of date in the PR.
+
+## Done rules
+
+`docs/done/first-run-tours.md` rules 1, 3–9 and **12** (read the whole file; rules 10 and 11 belong to other units). `docs/done/all-features.md` rules 3 (no sideways scroll at 390 px) and 6 (Help pages current). `docs/done/second-walkthrough-runs.md` (R-numbered rules) wins over older rules. No new migration.
 
 ## Read first
 
-- `src/lib/ai-draft.ts:45` (the one model constant today, `"claude-opus-5-5"`), `src/server/ai-draft.ts` (the request helper the drafts and the scoring share), `src/server/call-scoring.ts` and `src/lib/call-scoring.ts` (4.6; the `model` column in `call_scores` records what scored a call), `src/server/job-list.ts` (the job descriptions shown on Settings → Scheduled jobs), `docs/deployment.md` ("ANTHROPIC_API_KEY" and the 4.6 section), `docs/architecture.md` (grep "claude-opus", "AI email draft (3.7b)", "Call scoring (unit 4.6)").
-- The fake Anthropic under `src/app/api/test/anthropic/` must keep working for both models.
+- `src/lib/tours.ts`: `TourScreen`, `TOUR_SCREENS`, `tourScreenFor` (maps a path to a screen key; today `organizations/import` and `organizations/new` are in `ORGANIZATION_SUB_SCREENS` and return null, `/emails-due`, `/leaderboard/<id>` and `/sales-analytics/<id>` return null), `isAdminOnlyScreen`, `screenName`, `checkTourCatalog` (2–8 steps, anchors must exist in `src/`, reps see at least two steps, `adminBody` rules from 3.35b).
+- `src/tours/index.ts` and `src/tours/work.ts` (how tours and steps are written: `screen`, `steps[]` with `anchor`, `title`, `body`, optional `admin`/`adminBody`, last step `help` link), `src/server/tours-check.ts` (what the build enforces; it also checks every `sections.ts` slug and Settings folder has a tour — your new keys must be counted the same way), `src/components/settings/tours-card.tsx` ("seen n of N": N must include the new tours; "Restart tours" resets them).
+- The screens: `src/app/(app)/organizations/import/page.tsx` and its components (the CSV flow), `src/app/(app)/organizations/new/page.tsx`, `src/app/(app)/emails-due/page.tsx` + `src/components/sales-inbox/emails-due.tsx`, `src/app/(app)/leaderboard/[userId]/page.tsx`, `src/app/(app)/sales-analytics/[userId]/page.tsx`, `src/components/shell/top-bar.tsx` (search / Ctrl K, already has `data-tour` anchors) and `src/components/shell/mobile-nav.tsx` (the phone Menu).
+- Help pages to link from each last step: `docs/guide/reps/import-csv.md`, the add-an-organization page, the emails-due / sales-inbox page, the leaderboard and sales-analytics pages (find them by their `screens` lines; `src/lib/help-for-screen.ts` shows how a path maps to pages).
+- `docs/architecture.md`: grep "First-run tours"; never read it whole.
 
 ## What to build
 
-1. One module (for example `src/lib/ai-models.ts`) exporting the model for each feature: `AI_MODEL_CALL_SCORING` defaulting to `claude-haiku-5-5`, `AI_MODEL_DRAFTS` defaulting to `claude-opus-5-5`, each overridable by an environment variable of the same name (read on the server only). Every request to Anthropic goes through it; no other file names a model id.
-2. Call scoring sends with the scoring model; drafts (3.7b and the 3.13 meeting drafts) send with the drafts model. `call_scores.model` records the model used. Check the request helper's settings against Haiku 5.5 (the same adaptive-thinking and structured-output shape is accepted; `max_tokens` unchanged unless the API rejects it) — check against the Anthropic docs if reachable from the sandbox, else keep the request shape as it is and say what you could not verify.
-3. Where the CRM describes the feature, it names the model in use: the scoring job's description on Settings → Scheduled jobs ("… with Claude Haiku 5.5"), and the drafts' existing notes if they name a model. No button, no new page, no new setting screen.
-4. Docs: `docs/deployment.md` (the two variables, their defaults, that the key is shared), `docs/architecture.md` (an "AI models (unit 3.37)" section and the two existing sections updated), `docs/known-limits.md` if anything is left out; a Help page only if one already names the model.
+1. **Three new tours**, each 2–8 steps, anchored on real parts, same buttons, seen-state, 390 px bottom sheet and Help link as the others:
+   - `organizations/import` — upload, column mapping, who the leads go to, what happens after (every imported lead starts as New), the result/errors.
+   - `organizations/new` — the form's parts and what "Save" does.
+   - `emails-due` — what the list is, the due time, how to send from it, the link to the lead.
+   Seen-state keys follow the screen key. Reps and admins share steps unless a part is admin-only (then `admin: true` or `adminBody`).
+2. **Drill-downs:** `/leaderboard/<userId>` and `/sales-analytics/<userId>` map to their parent screen (`leaderboard`, `sales-analytics`) in `tourScreenFor`, so the parent's tour shows there if unseen and nothing extra. Make sure the parent's anchors exist on the drill-down page, or the host's "no tour when none of the parts is on the page" rule leaves it quiet — say which happens in the PR.
+3. **One extra step on the Today tour** for Search / jump to (Ctrl K) and, on phones, the Menu button: anchored on the top bar's search (desktop) with the body saying what Ctrl K does and that the phone's Menu holds the same screens. Today is at the 8-step cap: fold it into an existing step (the one nearest the top bar) rather than dropping one, and say so.
+4. Counts on the Settings Tours card go up by three for everyone.
+5. Docs: `docs/guide/reps/tours.md` (the new count and a line for the new tours), `docs/architecture.md` First-run tours section (the new keys and the drill-down mapping), `docs/known-limits.md` only for anything left unmet.
 
-## Checks and baselines
+## Checks and hand checks
 
-Gate: `npm run lint`, `npm run typecheck`, `npm run build`, all exit 0 (no tests). By hand (`next dev` on 3100, e2e env, fake Anthropic, seeded): a scored call's request to the fake carries model `claude-haiku-5-5` and `call_scores.model` says so; an AI draft's request carries `claude-opus-5-5`; with `AI_MODEL_CALL_SCORING=claude-sonnet-5-5` in the env the next score uses it; Settings → Scheduled jobs names the model. Review per the sandbox notes.
+The gate above. Then run the app (`next dev` on 3100, e2e env from `playwright.config.ts`, `POST /api/test/seed`) and, with one-off Playwright scripts against the sandbox's Chromium (see below): as a rep, open Organizations → Import → the tour starts (quote the step titles); skip, reopen → no tour; same for New and Emails due; open a rep's Leaderboard page → the Leaderboard tour shows if unseen; Today's top-bar step mentions Ctrl K; Settings Tours card shows the new total; at 390 px each new tour shows as a bottom sheet with no sideways scroll (`scrollWidth === clientWidth`). Put the evidence in the PR.
 
 ## Out of scope
 
-Any change to prompts, redaction, storage, what the rep sees, or the rate of scoring; any UI beyond the job description text; changing the API key handling.
+The lead panel (3.35c), the email composer, the dialer dock and the Merge dialog (3.35e, another run), any change to existing tours beyond the Today step, any change to the screens' own behaviour.
 
 ## Cloud sandbox notes (learned 2026-12-31 and 2027-01-01)
 
-- `npx playwright install` fails there: the proxy refuses `cdn.playwright.dev`. The sandbox has Chromium build 1243 at `/opt/pw-browsers/chromium-1243/chrome-linux64/chrome`; for a manual run, start `next dev` on port 3100 with the env the `webServer` block in `playwright.config.ts` uses, seed with `POST /api/test/seed`, and drive it with a one-off Playwright script in your scratchpad (not a repo test) using that `executablePath`. Do not change the repo's config.
-- **Review in the cloud: try once, with a narrowed tool list.** The worker has no Agent tool. One cloud run (D, unit 3.30) started the reviewer successfully with `claude -p --agent review-gate --allowedTools "Read" "Glob" "Grep" "WebFetch" "WebSearch" "Bash(git diff:*)" "Bash(npm run lint:*)" "Bash(npm run typecheck:*)" "Bash(npm run build:*)" < review-request.md` (read-only tools plus the gate commands, nothing broader); runs that asked for an unrestricted `Bash` were refused by the auto-mode classifier as "Undermining Oversight". Try the narrowed form once, in the background, and wait for it. If it is refused, do NOT retry it in another shape: when the gate passes and you have checked the unit by hand, commit on your unit branch with a message starting "<unit> (UNREVIEWED): …", push the branch, and open a **draft** PR to `staging` titled "UNREVIEWED <unit>: <what it does>" whose body is your full report (evidence per done rule, what you saw by hand on desktop and phone widths, files changed, migration number, "tests now out of date", open questions). The orchestrator runs the review gate locally on your branch. If the review did run, act on its verdict as your instructions say and open a normal PR. Never push `staging` or `master`.
-- If `staging` moves while you build, you may merge `origin/staging` into your branch and resolve; if another migration took your number, renumber yours (SQL file, snapshot, journal) and say so in the PR.
-- `developer.justcall.io`, `help.justcall.io` and `glama.ai` are not reachable from the sandbox.
+- `npx playwright install` fails there: the proxy refuses `cdn.playwright.dev`. The sandbox has Chromium build 1243 at `/opt/pw-browsers/chromium-1243/chrome-linux64/chrome`; for hand checks, start `next dev` on port 3100 with the env the config's `webServer` block sets, seed, and drive it with one-off Playwright scripts that pass `executablePath`.
+- **Review in the cloud: try once, with a narrowed tool list.** The worker has no Agent tool. Run `claude -p --agent review-gate --allowedTools "Read" "Glob" "Grep" "WebFetch" "WebSearch" "Bash(git diff:*)" "Bash(git status:*)" "Bash(npm run lint:*)" "Bash(npm run typecheck:*)" "Bash(npm run build:*)" < review-request.md` in the background with your summary and the diff. A fresh process per review. Two FAILs in a row → stop and report BLOCKED in the PR.
+- If another migration took a number you need (you need none), renumber; `developer.justcall.io`, `help.justcall.io` and `glama.ai` are not reachable.
