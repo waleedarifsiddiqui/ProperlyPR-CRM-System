@@ -111,6 +111,8 @@ export function outcomeClass(status: LeadStatus): OutcomeClass {
     case "interested":
     case "do_not_call":
     case "closed_for_now":
+    // Unit 4.1b: Won stops the track like Interested; no track starts.
+    case "won":
       return "stop";
     default:
       return "neutral";
@@ -126,6 +128,7 @@ export function outcomeClass(status: LeadStatus): OutcomeClass {
  * own instead. Unit 3.7e (rule 1a): every person's status change is a logged
  * outcome, note or not (Undo aside), so from a person they start their track;
  * set without an outcome (Instantly's "Meeting booked", Undo) they only stop it.
+ * Unit 4.1b: Won stops it, with "won" as the end reason, and starts nothing.
  */
 export const TRACK_STOP_STATUSES: ReadonlySet<LeadStatus> = new Set([
   "interested",
@@ -133,6 +136,7 @@ export const TRACK_STOP_STATUSES: ReadonlySet<LeadStatus> = new Set([
   "do_not_call",
   "closed_for_now",
   "missed_meeting",
+  "won",
 ]);
 
 /** The statuses whose outcome, logged again (unit 3.7e: with or without a note), means something for the track ("No answer (again)"). */

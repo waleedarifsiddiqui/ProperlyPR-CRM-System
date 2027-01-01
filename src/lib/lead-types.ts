@@ -1,4 +1,5 @@
 import type { CommentView, MentionChoice } from "./comments";
+import type { StatusProbabilities } from "./deal";
 import type { FollowUpView } from "./follow-up-view";
 import type { LeadMeetingsView } from "./meetings";
 import type { LeadObligation } from "./obligation";
@@ -87,6 +88,14 @@ export interface LeadSummary {
    * the server's lead queries have none.
    */
   obligation?: LeadObligation;
+  /**
+   * Unit 4.1 (done rule reporting.md 1): the deal's value in US cents and its
+   * expected close date (YYYY-MM-DD), or null when not entered. Optional only
+   * so summaries built outside the server's lead queries still fit; every
+   * server query fills them (src/server/lead-summary.ts).
+   */
+  dealValueCents?: number | null;
+  expectedCloseDate?: string | null;
 }
 
 /**
@@ -258,6 +267,13 @@ export interface LeadDetail extends LeadSummary {
    * above is false; they may still comment) and says who mentioned them.
    */
   mentionAccess: { authorName: string } | null;
+  /**
+   * Unit 4.1 (done rule reporting.md 2): every status's probability as set on
+   * Settings, read when the record loads. The Deal block derives the lead's
+   * probability and weighted value from its current status with these
+   * (`forecastValue`, src/lib/deal.ts), so a status change shows at once.
+   */
+  statusProbabilities: StatusProbabilities;
 }
 
 /** "In Instantly campaign X since …" on the record and the slide-over (unit 2.8). */

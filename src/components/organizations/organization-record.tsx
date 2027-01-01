@@ -26,6 +26,7 @@ import { DoNotEmailValue } from "@/components/leads/do-not-email";
 import { InstantlyCampaignValue } from "@/components/leads/instantly-campaign";
 import { JustCallValue } from "@/components/leads/justcall-export";
 import { LeadWork } from "@/components/leads/lead-work";
+import { DealFields } from "@/components/leads/deal-fields";
 import { callBackAction, LeadTasks, NewTaskButton } from "@/components/leads/lead-tasks";
 import { LeadFiles } from "@/components/leads/lead-files";
 import { LeadFollowUp } from "@/components/leads/lead-follow-up";
@@ -204,6 +205,10 @@ function ReadyRecord({
                 {/* Unit 3.4b (duplicates.md 6): the lead's tags; anyone who may edit the lead adds or removes them. */}
                 <section aria-label="Tags" className="mt-5">
                   <LeadTags lead={lead} canEdit={lead.canEdit} heading={<h2 className="text-sm font-semibold text-copy">Tags</h2>} />
+                </section>
+                {/* Unit 4.1: the deal's value, expected close date, probability (from the status) and weighted value. */}
+                <section aria-label="Deal" className="mt-5">
+                  <DealFields lead={lead} heading={<h2 className="text-sm font-semibold text-copy">Deal</h2>} />
                 </section>
                 {/* Unit 3.7a-2: the lead's follow-up track (done rule follow-up.md 5), above its tasks. */}
                 <section aria-label="Follow-up" className="mt-5">

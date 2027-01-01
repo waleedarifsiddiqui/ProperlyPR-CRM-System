@@ -67,6 +67,9 @@ export const summaryColumns = {
   updatedAt: leads.updatedAt,
   /** Unit 3.4b: the lead's tags as chips (id, name, colour), read with the row. */
   tags: sql<unknown>`coalesce((select json_agg(json_build_object('id', ${tags.id}, 'name', ${tags.name}, 'color', ${tags.color}) order by lower(${tags.name})) from ${leadTags} inner join ${tags} on ${tags.id} = ${leadTags.tagId} where ${leadTags.leadId} = ${leads.id}), '[]'::json)`,
+  /** Unit 4.1: the deal's value (cents) and expected close date. */
+  dealValueCents: leads.dealValueCents,
+  expectedCloseDate: leads.expectedCloseDate,
 };
 
 /**
@@ -123,6 +126,8 @@ export function toSummary(row: SummaryRow): LeadSummary {
     version: row.version ?? 1,
     updatedAt: (row.updatedAt ?? new Date(0)).toISOString(),
     tags: readTagChips(row.tags),
+    dealValueCents: row.dealValueCents ?? null,
+    expectedCloseDate: row.expectedCloseDate ?? null,
   };
 }
 
