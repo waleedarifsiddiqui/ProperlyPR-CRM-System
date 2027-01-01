@@ -87,8 +87,12 @@ export const SCHEDULED_JOBS: readonly JobDefinition[] = [
     next: every(MEETINGS_SYNC_INTERVAL_MS),
     leaseMs: 5 * 60_000,
     run: async ({ db, now }) => {
-      // R04 (Run 3): first, whether or not the calendar is connected.
-      const missed = await recordMissedInvitations({ db, now });
+      // R04 (Run 3): first, whether or not the calendar is connected. A failure here is logged and the
+      // Google read still runs, so one bad lead can't stop the calendar sync.
+      const missed = await recordMissedInvitations({ db, now }).catch((error: unknown) => {
+        console.error("Meetings: recording missed invitations failed", error);
+        return { missedInvitationsError: true };
+      });
       const result = await syncMeetings({ db, now });
       return { ...result, ...missed };
     },

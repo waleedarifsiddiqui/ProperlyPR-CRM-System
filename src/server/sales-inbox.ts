@@ -65,9 +65,10 @@ import { visibleTo } from "./leads";
  *   obligation (src/server/obligation.ts) when it is a follow-up step that
  *   sends an email (Send info, or the call-and-email Follow up, with an email
  *   template) due before the end of the US Eastern sales day (so today's and
- *   overdue ones), on leads outside Trash, not Closed for now and not stopped
- *   (R06: do not call, paused or do not email, `notEmailStopped`), as Today
- *   lists them. Reps: their own; admins: everyone's, or one person's.
+ *   overdue ones), on leads outside Trash and not Closed for now. Run 3
+ *   (R05-C): a stopped contact (do not call, paused or do not email) is kept
+ *   as a blocked row with no action, where Today leaves it out (open question
+ *   340). Reps: their own; admins: everyone's, or one person's.
  *
  * Every function starts with `requireUser()`; an email or step outside the
  * person's view is "not found".

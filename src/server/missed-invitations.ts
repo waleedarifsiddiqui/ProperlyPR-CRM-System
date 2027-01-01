@@ -60,7 +60,9 @@ export async function recordMissedInvitations({
     .orderBy(asc(tasks.leadId))
     .limit(BATCH);
   let alreadySent = 0;
+  let failed = 0;
   for (const { leadId } of booked) {
+    // One lead's failure is logged and skipped: the other leads, and the job's Google read after this, still run.
     const result = await db.transaction(async (tx) => {
       const [lead] = await tx.select({ id: leads.id, agreedTime: leads.agreedTime }).from(leads).where(eq(leads.id, leadId)).for("update").limit(1);
       if (!lead) return null;
@@ -73,6 +75,10 @@ export async function recordMissedInvitations({
       const booked = await meetingAtAgreedTime(tx, lead);
       if (!booked) return null;
       return followUpInviteSentInTx(tx, { leadId, by: null, why: bookedInviteWhy(booked) });
+    }).catch((error: unknown) => {
+      failed += 1;
+      console.error(`Missed invitations: closing the invite step of lead ${leadId} failed`, error);
+      return null;
     });
     if (!result) continue;
     alreadySent += 1;
@@ -103,12 +109,16 @@ export async function recordMissedInvitations({
     .limit(BATCH);
   let recorded = 0;
   for (const { leadId } of rows) {
-    const result = await db.transaction((tx) => recordMissedInvitationInTx(tx, leadId, now));
+    const result = await db.transaction((tx) => recordMissedInvitationInTx(tx, leadId, now)).catch((error: unknown) => {
+      failed += 1;
+      console.error(`Missed invitations: recording lead ${leadId}'s missed invitation failed`, error);
+      return null;
+    });
     if (!result) continue;
     recorded += 1;
     await publishQuietly(db, leadId, result);
   }
-  return { missedInvitations: recorded, invitesAlreadySent: alreadySent };
+  return { missedInvitations: recorded, invitesAlreadySent: alreadySent, ...(failed ? { missedInvitationsFailed: failed } : {}) };
 }
 
 async function publishQuietly(db: Database, leadId: string, result: FollowUpResult): Promise<void> {
