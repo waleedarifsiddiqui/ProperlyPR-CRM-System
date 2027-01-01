@@ -3,7 +3,7 @@
 import { startTransition, useId, useState } from "react";
 import { saveStatusProbabilitiesAction } from "@/app/actions/deal";
 import { useToast } from "@/components/workspace/toasts";
-import { isProbabilityEditable, parseProbabilities, PROBABILITY_STATUSES, type ProbabilityCardView } from "@/lib/deal";
+import { isProbabilityEditable, parseProbabilities, PROBABILITY_STATUSES, WON_STATUSES, type ProbabilityCardView } from "@/lib/deal";
 import { STATUS_META } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { formatEasternMoment } from "@/lib/time";
@@ -16,6 +16,8 @@ import { StatusLamp } from "@/components/leads/status";
  * read when the lead is shown, so saving here changes every lead's weighted
  * value at once. Not interested, Closed for now and Do not call are never
  * counted in forecasts (rule 3), so theirs stays 0% and can't be edited.
+ * Won (unit 4.1b) always counts at 100% (the value is the amount won), so
+ * its row is fixed too.
  */
 export function ProbabilityCard({ initial }: { initial: ProbabilityCardView }) {
   const id = useId();
@@ -76,6 +78,7 @@ export function ProbabilityCard({ initial }: { initial: ProbabilityCardView }) {
         <ul className="divide-y divide-ruling border-y border-ruling">
           {PROBABILITY_STATUSES.map((status) => {
             const editable = isProbabilityEditable(status);
+            const won = WON_STATUSES.has(status);
             const inputId = `${id}-${status}`;
             return (
               <li key={status} className="flex min-h-12 items-center justify-between gap-3 py-1.5" data-probability-row={status}>
@@ -83,7 +86,9 @@ export function ProbabilityCard({ initial }: { initial: ProbabilityCardView }) {
                   <StatusLamp status={status} />
                   <span className="min-w-0">
                     {STATUS_META[status].label}
-                    {editable ? null : <span className="block text-xs text-copy">Never counted in forecasts</span>}
+                    {editable ? null : (
+                      <span className="block text-xs text-copy">{won ? "Always 100%: the value is the amount won" : "Never counted in forecasts"}</span>
+                    )}
                   </span>
                 </label>
                 {editable ? (
@@ -107,14 +112,16 @@ export function ProbabilityCard({ initial }: { initial: ProbabilityCardView }) {
                     </span>
                   </span>
                 ) : (
-                  <span className="shrink-0 pr-5 text-base text-copy tabular-nums">0%</span>
+                  <span className="shrink-0 pr-5 text-base text-copy tabular-nums" data-probability-fixed={status}>
+                    {saved.percents[status]}%
+                  </span>
                 )}
               </li>
             );
           })}
         </ul>
         <p className="text-xs leading-relaxed text-copy">
-          The CRM has no Won, Contacted or Proposal sent status, so those aren&apos;t listed. Whole numbers from 0 to 100.
+          The CRM has no Contacted or Proposal sent status, so those aren&apos;t listed. Whole numbers from 0 to 100.
         </p>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <button

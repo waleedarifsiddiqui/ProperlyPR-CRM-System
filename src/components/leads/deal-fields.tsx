@@ -7,6 +7,7 @@ import {
   forecastValue,
   formatUsd,
   parseDealEdit,
+  WON_STATUSES,
   type DealEditInput,
   type StatusProbabilities,
 } from "@/lib/deal";
@@ -29,6 +30,9 @@ import { DetailRow as Row } from "./lead-record-parts";
  * The probability is worked out here from the lead's current status, so a
  * status change (live, from anywhere) moves it with no edit. The expected
  * close date is a calendar date, shown as a date with no time.
+ *
+ * Unit 4.1b (rule 3): on a Won lead the value is the amount won, so it reads
+ * "Won · $12,500", at 100%. Moved off Won, it reads as a plain value again.
  */
 
 type DealLeadView = Pick<LeadSummary, "id" | "organizationName" | "status" | "doNotCall"> &
@@ -53,6 +57,7 @@ export function DealFields({
   const value = lead.dealValueCents ?? null;
   const close = lead.expectedCloseDate ?? null;
   const deal = forecastValue(lead, lead.statusProbabilities);
+  const won = WON_STATUSES.has(lead.status);
   const add = (field: Field, label: string) =>
     lead.canEdit ? (
       <button
@@ -95,11 +100,11 @@ export function DealFields({
       <dl className="mt-2 divide-y divide-ruling border-y border-ruling">
         <Row term="Deal value">
           {value !== null ? (
-            <span className="font-semibold tabular-nums" data-deal="value">
-              {formatUsd(value)}
+            <span className="font-semibold tabular-nums" data-deal="value" data-deal-won={won ? "" : undefined}>
+              {won ? `${statusLabel(lead.status)} · ${formatUsd(value)}` : formatUsd(value)}
             </span>
           ) : (
-            add("dealValue", "Add a value")
+            add("dealValue", won ? "Add the amount won" : "Add a value")
           )}
         </Row>
         <Row term="Expected close">
@@ -117,7 +122,9 @@ export function DealFields({
             <span className="block text-sm text-copy">
               {deal.notCountedReason
                 ? `${deal.notCountedReason}: not counted in forecasts`
-                : `From the status, ${statusLabel(lead.status)}`}
+                : won
+                  ? `${statusLabel(lead.status)}: the value is the amount won`
+                  : `From the status, ${statusLabel(lead.status)}`}
             </span>
           </span>
         </Row>

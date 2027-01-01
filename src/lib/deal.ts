@@ -32,28 +32,33 @@ export const CLOSE_DATE_MAX_DAYS_AHEAD = 3652;
 export type StatusProbabilities = Record<LeadStatus, number>;
 
 /**
- * Rule 2's defaults, mapped to the CRM's statuses (open question 410): New 5,
- * Interested 20, Meeting booked 40, everything else 0. The rule's "Contacted"
- * (10) and "Proposal sent" (60) have no status of their own in the CRM, so they
- * are left out; its "Won" (100) has none either (see `WON_STATUSES`).
+ * Rule 3: a lead moved to Won keeps its value as the amount won, at 100%.
+ * Unit 4.1b added the Won status (open question 411); reports read this set
+ * (or `to_status = 'won'` on the timeline) for "won".
  */
-export const DEFAULT_STATUS_PROBABILITIES: StatusProbabilities = Object.fromEntries(
-  LEAD_STATUSES.map((s) => [s, s === "new" ? 5 : s === "interested" ? 20 : s === "meeting_booked" ? 40 : 0]),
-) as StatusProbabilities;
+export const WON_STATUSES: ReadonlySet<LeadStatus> = new Set<LeadStatus>(["won"]);
 
 /**
- * Rule 3: a lead moved to Won keeps its value as the amount won, at 100%.
- * The CRM has no Won status yet (open question 411), so this is empty; a Won
- * status added later goes here and counts at 100% everywhere at once.
+ * Rule 2's defaults, mapped to the CRM's statuses (open question 410): New 5,
+ * Interested 20, Meeting booked 40, Won 100 (unit 4.1b), everything else 0.
+ * The rule's "Contacted" (10) and "Proposal sent" (60) have no status of their
+ * own in the CRM, so they are left out. Won's 100 lives here, not in a
+ * `status_probabilities` row: it is fixed, so no row is ever saved for it.
  */
-export const WON_STATUSES: ReadonlySet<LeadStatus> = new Set<LeadStatus>([]);
+export const DEFAULT_STATUS_PROBABILITIES: StatusProbabilities = Object.fromEntries(
+  LEAD_STATUSES.map((s) => [
+    s,
+    WON_STATUSES.has(s) ? 100 : s === "new" ? 5 : s === "interested" ? 20 : s === "meeting_booked" ? 40 : 0,
+  ]),
+) as StatusProbabilities;
 
 /**
  * Rule 3: Not interested, Closed for now and Do not call keep the entered
  * value but count 0 in forecasts (so do leads in Trash, and leads carrying the
- * sticky do-not-call flag under another status). Their % is fixed at 0.
+ * sticky do-not-call flag under another status). Their % is fixed at 0. Won
+ * is in `CLOSED_STATUSES` (no more follow-up calls) but not here: it counts.
  */
-export const NOT_COUNTED_STATUSES: ReadonlySet<LeadStatus> = CLOSED_STATUSES;
+export const NOT_COUNTED_STATUSES: ReadonlySet<LeadStatus> = new Set([...CLOSED_STATUSES].filter((s) => !WON_STATUSES.has(s)));
 
 /** The statuses the Settings card lists, in pipeline order (the retired one is on no list). */
 export const PROBABILITY_STATUSES: readonly LeadStatus[] = PIPELINE_ORDER;
@@ -109,9 +114,10 @@ export interface ForecastValue {
 
 /**
  * A lead's numbers for the record and for reporting (rule 3). Won keeps its
- * value as the amount won (100%, counted); Not interested, Closed for now, Do
- * not call (status or flag) and Trash keep the value but count 0; every other
- * status counts value × its %.
+ * value as the amount won (100%, counted, even with the sticky do-not-call
+ * flag: the deal is already won); Not interested, Closed for now, Do not call
+ * (status or flag) and Trash keep the value but count 0; every other status
+ * counts value × its %.
  */
 export function forecastValue(lead: DealLead, probabilities: StatusProbabilities): ForecastValue {
   const value = typeof lead.dealValueCents === "number" ? lead.dealValueCents : null;
@@ -119,7 +125,7 @@ export function forecastValue(lead: DealLead, probabilities: StatusProbabilities
     ? "In Trash"
     : NOT_COUNTED_STATUSES.has(lead.status)
       ? statusLabel(lead.status)
-      : lead.doNotCall
+      : lead.doNotCall && !WON_STATUSES.has(lead.status)
         ? "Do not call"
         : null;
   if (notCountedReason) return { value, probability: 0, weighted: value === null ? null : 0, countsInForecast: false, notCountedReason };
@@ -268,8 +274,8 @@ export type ParsedProbabilities = { ok: true; percents: Partial<StatusProbabilit
 
 /**
  * The Settings card's save: status → whole percent 0–100 (a number, or digits
- * as text). Only statuses an admin may set; a closed status (fixed at 0) or an
- * unknown key is refused.
+ * as text). Only statuses an admin may set; a closed status (fixed at 0), Won
+ * (fixed at 100) or an unknown key is refused.
  */
 export function parseProbabilities(input: unknown): ParsedProbabilities {
   if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, status: null, error: "Nothing to save." };
@@ -277,6 +283,9 @@ export function parseProbabilities(input: unknown): ParsedProbabilities {
   for (const [key, raw] of Object.entries(input as Record<string, unknown>)) {
     if (!(LEAD_STATUSES as readonly string[]).includes(key)) return { ok: false, status: null, error: `"${key}" isn't a status.` };
     const status = key as LeadStatus;
+    if (WON_STATUSES.has(status)) {
+      return { ok: false, status, error: `${statusLabel(status)} always counts at 100%: the deal value is the amount won.` };
+    }
     if (!isProbabilityEditable(status)) {
       return { ok: false, status, error: `${statusLabel(status)} is never counted in forecasts, so its probability stays 0%.` };
     }

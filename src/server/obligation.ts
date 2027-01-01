@@ -34,6 +34,9 @@ import { easternDate } from "@/lib/time";
  *  1. In Trash: nothing.
  *  2. A contact stop (do not call, or an open "phone is a do-not-call lead's"
  *     Review item): nothing may be done; no due time.
+ *  2a. Status Won (unit 4.1b): nothing owed, no due time, whatever task is
+ *     still open on the lead (moving to Won stops its track and cancels the
+ *     step; a task a person added stays on the record, off the queues).
  *  3. Else the lead's open task that isn't a custom task: a follow-up
  *     engine's step (or, unit 3.27, the CRM's default next step after
  *     Interested or Not connected, `tasks.defaultStep`) before any task a
@@ -55,7 +58,7 @@ import { easternDate } from "@/lib/time";
  *     with no due date.
  *
  * The state, the first that applies: In Trash; Do not call (a contact stop);
- * Meeting (a booked meeting, or a Meeting booked track's step, is owed);
+ * Won (status Won, unit 4.1b; a Won lead with a contact stop reads Do not call); Meeting (a booked meeting, or a Meeting booked track's step, is owed);
  * Callback; Email due; Interested (status Interested); Nurture (a nurture
  * check-in is owed, or status Nurture or Not interested); In follow-up (any
  * other open step); Review (an open Review item); Closed for now; Never
@@ -123,10 +126,14 @@ const attempted = sql`(exists (select 1 from calls ob_c where ob_c.lead_id = ${l
     and (ob_h.kind = 'justcall_call' or (ob_h.kind = 'status_change' and (ob_h.logs_outcome or ob_h.to_status <> 'new'))))
   or exists (select 1 from lead_tracks ob_lt where ob_lt.lead_id = ${leads.id}))`;
 
+/** Unit 4.1b: a won deal owes nothing (no next step, no due time), like a lead in Trash. */
+const won = sql`(${leads.status} = 'won')`;
+
 /** What is owed (see the file comment); "first_call" is the Never called state's, added by `toObligation`. */
 export const obligationKind = sql<ObligationKind>`(case
   when ${trashed} then 'none'
   when ${stopped} then 'contact_stop'
+  when ${won} then 'none'
   when ${useMeeting} then 'meeting'
   when ${hasTask} then (case
     when ${inviteTask} then 'invite'
@@ -138,7 +145,7 @@ export const obligationKind = sql<ObligationKind>`(case
 
 /** When it is due: the task's due time or the meeting's; null when nothing is owed or the contact is stopped. */
 export const obligationDueAt = sql<Date | null>`(case
-  when ${trashed} or ${stopped} then null
+  when ${trashed} or ${stopped} or ${won} then null
   when ${useMeeting} then ${meetingAt}
   when ${hasTask} then ${T.dueAt}
   else null end)`;
@@ -160,6 +167,7 @@ export function leadStateSql(today: string): SQL<LeadState> {
   return sql<LeadState>`(case
     when ${trashed} then 'in_trash'
     when ${stopped} then 'do_not_call'
+    when ${won} then 'won'
     when ${useMeeting} or (${hasTask} and ${T.trackKind} = 'meeting') then 'meeting'
     when ${hasTask} and ${callbackTask} then 'callback'
     when ${hasTask} and ${T.type} = 'send_info' then 'email_due'

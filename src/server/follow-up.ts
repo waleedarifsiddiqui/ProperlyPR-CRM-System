@@ -114,6 +114,13 @@ export interface FollowUpResult {
  */
 export const CONTACT_STOPPED_REASON = "contact stopped (marked do not call)";
 
+/**
+ * Unit 4.1b: the end reason (`lead_tracks.end_reason`, and the `track_ended`
+ * row, "No answer follow-up stopped: the deal was won.") when a lead moves to
+ * Won.
+ */
+export const WON_REASON = "the deal was won";
+
 /** `tasks.cancelReason` for steps a stopped or replaced track cancelled. */
 export const CANCEL_REASON_TRACK_STOPPED = "follow_up_stopped";
 export const CANCEL_REASON_TRACK_REPLACED = "follow_up_replaced";
@@ -500,6 +507,7 @@ function stopReason(before: LeadRow, after: LeadRow, outcomeLogged: boolean): st
   if (!before.doNotCall && after.doNotCall) return CONTACT_STOPPED_REASON;
   if (after.status !== before.status && TRACK_STOP_STATUSES.has(after.status)) {
     if (outcomeLogged && trackForOutcome(after.status)) return null;
+    if (after.status === "won") return WON_REASON;
     return `the lead is now ${statusLabel(after.status)}`;
   }
   return null;
