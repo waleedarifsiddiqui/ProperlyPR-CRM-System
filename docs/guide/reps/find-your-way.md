@@ -25,7 +25,7 @@ The menu on the left (on a phone, under **Menu**) takes you to every part of the
    - [Forecast](/forecast): the deals you expect to close, month by month.
    - [Settings](/settings): your account and your phone number.
    - [Help](/help): this guide.
-2. At the top of every page: **Search or jump to**, whether live updates are on, the time in US Eastern (ET), and the bell.
+2. At the top of every page: **Search or jump to**, whether live updates are on, the time in US Eastern (ET), **Help** for the screen you're on (see [Get help for the screen you're on](help-for-this-screen.md)), and the bell.
 3. At the bottom right of every page: the dock, with **JustCall** and **Email**.
 
 ## What happens next, by itself
@@ -38,4 +38,4 @@ The menu on the left (on a phone, under **Menu**) takes you to every part of the
 
 - The menu is cut off on a small laptop screen? Scroll inside the menu. Your name and **Sign out** stay at the bottom.
 - The top says **Reconnecting**? Your connection dropped. The CRM reconnects by itself; reload the page if it takes long.
-- Can't find a help page? Use the search box on [Help](/help).
+- Can't find a help page? Press **Help** at the top right for the pages about the screen you're on, or use the search box on [Help](/help).

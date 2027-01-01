@@ -9,7 +9,7 @@ Every screen works on a phone, with nothing cut off and no sideways scrolling. T
 ## Steps
 
 1. Open the CRM in your phone's browser and sign in as usual.
-2. At the top: **Search** (the magnifying glass), the bell, and **Menu**. Press **Menu** to go to any section, to **Help**, or to sign out.
+2. At the top: **Search** (the magnifying glass), **Help** for this screen (the question mark), the bell, and **Menu**. Press **Menu** to go to any section, to **Help**, or to sign out.
 3. Press a lead to open its panel. On a phone it fills the screen. Press **Close** to go back.
 4. Press **Call**. The JustCall app opens with the number. After the call, come back to the CRM and log the outcome on the lead.
 5. On the board, pick a status from the list at the top to see its column, and use **Move to** on a card to move it.

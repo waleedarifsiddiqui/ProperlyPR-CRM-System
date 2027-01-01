@@ -4,7 +4,7 @@ section: reps
 order: 150
 screens: /today
 ---
-The bell at the top right (on a phone, between Search and Menu) tells you what needs you. The red number counts unread notifications plus your tasks that are due today or overdue.
+The bell at the top right (on a phone, between Help and Menu) tells you what needs you. The red number counts unread notifications plus your tasks that are due today or overdue.
 
 ## Steps
 
