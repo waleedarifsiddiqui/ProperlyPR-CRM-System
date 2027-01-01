@@ -121,6 +121,8 @@ async function loadDiscipline(db: Reader, userId: string, weeks: ScorecardWeek[]
           ne(tasks.type, "custom"),
           eq(tasks.ownerId, userId),
           lt(tasks.dueAt, now),
+          // Unit 5.5a (cadences.md 2): a step paused after the lead replied isn't due, so it isn't overdue either.
+          isNull(tasks.pausedAt),
           isNull(leads.deletedAt),
           isNull(organizations.deletedAt),
         ),

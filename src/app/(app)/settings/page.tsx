@@ -9,6 +9,7 @@ import { CompanyPhoneCard } from "@/components/settings/company-phone";
 import { EmailSignatureCard } from "@/components/settings/email-signature";
 import { FollowUpTemplatesCard } from "@/components/settings/follow-up-templates";
 import { FollowUpTimesCard } from "@/components/settings/follow-up-times";
+import { FullExportCard } from "@/components/settings/full-export";
 import { LeadRotationCard } from "@/components/settings/lead-rotation";
 import { SharedMailboxCard } from "@/components/settings/gmail-connection";
 import { NotificationDigestCard } from "@/components/settings/notification-digest";
@@ -24,6 +25,7 @@ import { requireUser } from "@/server/auth";
 import { getCompanyCalendar } from "@/server/calendar-connect";
 import { listCallScripts } from "@/server/call-scripts";
 import { getCompanyPhone, getEmailSignature } from "@/server/company-settings";
+import { listDataExports } from "@/server/data-export";
 import { getProbabilityCard } from "@/server/deal";
 import { getMyDetails, listFollowUpTemplates } from "@/server/email-templates";
 import { getContestsSettings } from "@/server/contests";
@@ -59,7 +61,7 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature, rotation, tagList, probabilities, goals, contests, callScripts] =
+  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature, rotation, tagList, probabilities, goals, contests, exports, callScripts] =
     await Promise.all([
     admin ? getPendingUserCount() : Promise.resolve(null),
     getSharedMailbox(),
@@ -79,6 +81,8 @@ async function SettingsIndex() {
     admin ? getGoalsSettings() : Promise.resolve(null),
     // Unit 4.5b: contests (admins).
     admin ? getContestsSettings() : Promise.resolve(null),
+    // Unit 6.4: the Full export card (admins).
+    admin ? listDataExports() : Promise.resolve(null),
     // Unit 3.11: call scripts (admins).
     admin ? listCallScripts() : Promise.resolve(null),
   ]);
@@ -191,6 +195,9 @@ async function SettingsIndex() {
 
       {/* Unit 5.4: the in-app timer's jobs, their last run and error, and Run now (admins). */}
       {jobs ? <ScheduledJobsCard jobs={jobs} /> : null}
+
+      {/* Unit 6.4: every table as CSV in a zip, its progress and the last 10 exports (admins). */}
+      {exports ? <FullExportCard initial={exports} /> : null}
 
       {/* Unit 3.7a-1: the times of day follow-up steps are due at (admins). */}
       {followUpTimes ? <FollowUpTimesCard initial={followUpTimes} /> : null}

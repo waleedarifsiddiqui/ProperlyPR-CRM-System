@@ -1,5 +1,5 @@
 {
-  "id": "014fefd9-ce8a-461c-8331-59fed653172e",
+  "id": "132b6472-91cd-45ed-9823-5516d5841a1a",
   "prevId": "3ac1e310-d35d-4ef1-b314-30eb730cac28",
   "version": "7",
   "dialect": "postgresql",
@@ -312,383 +312,6 @@
         "ai_email_drafts_attempts": {
           "name": "ai_email_drafts_attempts",
           "value": "\"ai_email_drafts\".\"attempts\" >= 1"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.call_script_sheets": {
-      "name": "call_script_sheets",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "lead_id": {
-          "name": "lead_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "call_sid": {
-          "name": "call_sid",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "call_id": {
-          "name": "call_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "script_id": {
-          "name": "script_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "script_snapshot": {
-          "name": "script_snapshot",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "ticked": {
-          "name": "ticked",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
-        },
-        "started_at": {
-          "name": "started_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "call_script_sheets_lead_idx": {
-          "name": "call_script_sheets_lead_idx",
-          "columns": [
-            {
-              "expression": "lead_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "started_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "call_script_sheets_call_sid_idx": {
-          "name": "call_script_sheets_call_sid_idx",
-          "columns": [
-            {
-              "expression": "call_sid",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "call_script_sheets_call_idx": {
-          "name": "call_script_sheets_call_idx",
-          "columns": [
-            {
-              "expression": "call_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "call_script_sheets_lead_id_leads_id_fk": {
-          "name": "call_script_sheets_lead_id_leads_id_fk",
-          "tableFrom": "call_script_sheets",
-          "tableTo": "leads",
-          "columnsFrom": [
-            "lead_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "call_script_sheets_user_id_users_id_fk": {
-          "name": "call_script_sheets_user_id_users_id_fk",
-          "tableFrom": "call_script_sheets",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "call_script_sheets_call_id_calls_id_fk": {
-          "name": "call_script_sheets_call_id_calls_id_fk",
-          "tableFrom": "call_script_sheets",
-          "tableTo": "calls",
-          "columnsFrom": [
-            "call_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "call_script_sheets_script_id_call_scripts_id_fk": {
-          "name": "call_script_sheets_script_id_call_scripts_id_fk",
-          "tableFrom": "call_script_sheets",
-          "tableTo": "call_scripts",
-          "columnsFrom": [
-            "script_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.call_scripts": {
-      "name": "call_scripts",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "applies_to": {
-          "name": "applies_to",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "track_kind": {
-          "name": "track_kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "step_key": {
-          "name": "step_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "opener": {
-          "name": "opener",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "questions": {
-          "name": "questions",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
-        },
-        "objections": {
-          "name": "objections",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "created_by_id": {
-          "name": "created_by_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "updated_by_id": {
-          "name": "updated_by_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "call_scripts_one_default": {
-          "name": "call_scripts_one_default",
-          "columns": [
-            {
-              "expression": "applies_to",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"call_scripts\".\"applies_to\" = 'first_call'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "call_scripts_step_unique": {
-          "name": "call_scripts_step_unique",
-          "columns": [
-            {
-              "expression": "track_kind",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "step_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"call_scripts\".\"applies_to\" = 'step'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "call_scripts_position_idx": {
-          "name": "call_scripts_position_idx",
-          "columns": [
-            {
-              "expression": "position",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "call_scripts_created_by_id_users_id_fk": {
-          "name": "call_scripts_created_by_id_users_id_fk",
-          "tableFrom": "call_scripts",
-          "tableTo": "users",
-          "columnsFrom": [
-            "created_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "call_scripts_updated_by_id_users_id_fk": {
-          "name": "call_scripts_updated_by_id_users_id_fk",
-          "tableFrom": "call_scripts",
-          "tableTo": "users",
-          "columnsFrom": [
-            "updated_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "call_scripts_name_length": {
-          "name": "call_scripts_name_length",
-          "value": "char_length(btrim(\"call_scripts\".\"name\")) between 1 and 80"
-        },
-        "call_scripts_applies_to_known": {
-          "name": "call_scripts_applies_to_known",
-          "value": "(\"call_scripts\".\"applies_to\" = 'first_call' AND \"call_scripts\".\"track_kind\" IS NULL AND \"call_scripts\".\"step_key\" IS NULL) OR (\"call_scripts\".\"applies_to\" = 'step' AND \"call_scripts\".\"track_kind\" IN ('no_answer', 'callback', 'email', 'nurture', 'meeting', 'missed_meeting') AND \"call_scripts\".\"step_key\" IS NOT NULL)"
         }
       },
       "isRLSEnabled": false
@@ -4925,6 +4548,18 @@
           "notNull": true,
           "default": 0
         },
+        "paused_at": {
+          "name": "paused_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "paused_by": {
+          "name": "paused_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -4952,7 +4587,7 @@
             }
           ],
           "isUnique": true,
-          "where": "\"lead_tracks\".\"status\" = 'active'",
+          "where": "\"lead_tracks\".\"status\" IN ('active', 'paused')",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5017,7 +4652,7 @@
         },
         "lead_tracks_status_known": {
           "name": "lead_tracks_status_known",
-          "value": "\"lead_tracks\".\"status\" IN ('active', 'finished', 'stopped', 'replaced')"
+          "value": "\"lead_tracks\".\"status\" IN ('active', 'paused', 'finished', 'stopped', 'replaced')"
         },
         "lead_tracks_variant_known": {
           "name": "lead_tracks_variant_known",
@@ -7532,6 +7167,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "automated_reason": {
+          "name": "automated_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "matched_by": {
           "name": "matched_by",
           "type": "text",
@@ -8556,6 +8197,12 @@
         },
         "due_notified_at": {
           "name": "due_notified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "paused_at": {
+          "name": "paused_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

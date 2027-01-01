@@ -57,7 +57,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <header className="sticky top-0 z-20 border-b border-ruling bg-sheet lg:hidden">
             <div className="flex items-center justify-between gap-2 px-3 py-1.5">
               <Brand />
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 <SearchButton compact />
                 {/* Unit 3.1b: the same bell as the desktop top bar, with the same live number. */}
                 <NotificationBell />

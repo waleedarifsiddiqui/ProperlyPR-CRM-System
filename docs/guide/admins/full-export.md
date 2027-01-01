@@ -1,0 +1,29 @@
+---
+title: Download everything in the CRM (full export)
+section: admins
+order: 130
+screens: /settings
+---
+A full export is a copy of everything in the CRM as spreadsheet files: one CSV file per table (organizations, leads, the timeline, calls, emails, tasks, tags, users and more) in one zip, plus a list of the files on leads with a download link for each. Use it for a backup or to look at the data in a spreadsheet.
+
+## Steps
+
+1. Open [Settings](/settings) and find **Full export**.
+2. Press **Start export**. The card shows the progress, for example "Exporting: 12 of 55 files (now leads.csv), 3,400 rows so far." You can leave the page; it keeps going.
+3. When it's done, the export is at the top of the list with its time (US Eastern), who started it, how many tables and rows, and its size. Press **Download** to save the zip.
+4. Open the zip. **README.txt** says when it was made, by whom, how many rows each file has and which columns were left out. Each table is a file named after it, such as **leads.csv**. **files.csv** lists the files on leads.
+
+## What happens next, by itself
+
+- Any admin can download an export for 7 days. After that it shows **Expired** and the CRM deletes the zip at midnight US Eastern. The list of past exports stays.
+- Each export, and each download, is recorded with who did it. Settings → Users shows these lines in its history.
+- Times in the CSV files are in UTC (they end in Z), so spreadsheets read them. Subtract 5 hours (4 in summer) for US Eastern.
+- Passwords, keys and tokens are never in the export, nor the **Permission evidence** of leads. Do-not-call leads are included, with their do-not-call mark, so nothing is lost.
+- The files themselves are not in the zip. Their links in **files.csv** work only for the admin who started the export, signed in, and only for 10 minutes after it was made. After that, download a file from its lead.
+
+## If something went wrong
+
+- The button is greyed out and says **Export running…**? An export is already running, perhaps started by another admin. Only one runs at a time; wait for it to finish.
+- The export shows **Failed:** with a reason? Press **Start export** to try again. "The export stopped before it finished" means the server restarted during it.
+- A link in **files.csv** says it has expired or isn't valid? The 10 minutes have passed, or another admin opened it. Open the lead in the CRM and download the file there.
+- Reps don't see **Full export**. Only admins can start or download one.
