@@ -13,7 +13,8 @@ import {
  * package.json) behind the dock's small `DialerClient` interface (unit 2.6b).
  * Browser only: the SDK is loaded with `import()` when the dock starts, never
  * during server rendering, and a failed load is reported to the dock (which
- * then leaves "Call" on JustCall's own window).
+ * then says "JustCall didn't load; reload the page" and offers its "Open
+ * JustCall in a window" link, unit 3.33).
  *
  * What the SDK (1.4.2) does, read from its source: it appends
  * `<iframe src="https://app.justcall.io/dialer" allow="microphone; autoplay;

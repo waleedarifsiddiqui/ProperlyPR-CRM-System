@@ -496,6 +496,39 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 763. 6.2 re-sync merge: the API request log's redaction rewrites anything containing "ppr_" (e.g. `?q=happr_old` -> `happr_[redacted]`) and lower-cases the prefix. Acceptable over-redaction?
 783. 6.3 re-sync merge: resuming a paused follow-up by completing the step or sending the invitation is attributed to the person (staging's choice); the branch used system:follow_up. Confirm.
 784. 6.3 re-sync merge: a staging database that ran 6286ad1 may hold `export.full_started` audit rows (renamed to full_requested/full_made at the re-sync merge) that show the raw action name. Production has no audit_log yet. Label them, or expect a database reset?
+720. 4.2: "Change since last week" uses today's deal value, rep, do-not-call flag and probabilities with the status each lead had then, and its change columns open no list. Is that approximation acceptable, or is a snapshot table wanted later?
+721. 4.2: "Leads without a next step" leaves out Won, Closed for now, Never called and Trash; 4.3a's Sales Analytics still counts Won leads in its "no next step". Should 4.3a be aligned?
+722. 4.2: on a rep's page, the team averages for activity, follow-up and pipeline divide by every rep plus admins with numbers (4.3a's rule); the goal and leaderboard averages divide by active reps only (4.5a's rule). Should both use reps only?
+723. 4.2: the team numbers a rep sees (averages, the team goal total, "of N") are bare numbers with no link, as on 4.4's Forecast, because their rows are other people's. Acceptable under reporting rule 6?
+724. 4.2: the 7-day average covers the seven calendar days before today (weekends included, today left out). Right, or working days, or include today?
+725. 4.2: emails sent, meetings booked and the goal counts are listed on the Overview itself (`?list=`) because no page lists them by when and by whom. Acceptable, or should a Sent emails list exist?
+726. 4.2: Texts shows "—" with "Texts come with the SMS unit" until 3.8 is built.
+727. 4.2: the Won row's weighted value is the full amount won (Won counts 100%), following `forecastValue` and reporting.md rule 2, not left out as the brief's "open leads" wording suggests.
+728. 4.2: today's "Meetings booked" (4.3a: each lead once, by the mover or else the lead's rep) and the goal's meetings count (4.5a: every move by the person) differ; the Overview shows both, each linking to its own list. Should one definition be chosen?
+810. 3.13: keep the drafting window as it is? The meeting emails are drafted from the start of the Eastern day before the due day, so the day-before confirmation can be drafted up to two days before the meeting, and "new times" as soon as its step exists. After 3 generations a further move of the meeting isn't redrafted; the note names the meeting the draft was written for.
+811. 3.13: when the meeting is cancelled in Google Calendar and the rep hasn't answered yet (status stays Meeting booked), the confirmation and link drafts are still made for it. Should those steps skip the draft, or say the meeting was cancelled?
+812. 3.13: should a morning-of draft that leaves out the Meet link, or adds another link, be refused or fixed by the CRM (for example, append the link) instead of only being flagged in the note?
+813. 3.13: should the invite step's guide wording ("the invite email within 15 minutes" in book-a-meeting.md) be updated to say the calendar invite does it? That is the invite path, out of scope for 3.13.
+814. 3.13: should "Draft with AI" (5.2) on a meeting step also receive the meeting's time and link? Today it gets only the step's name.
+815. 3.13 (review note): meeting steps are re-checked every ~2 minutes after the meetings sync; a cost, not a defect.
+816. 3.13 (review note): the confirmation prompt states the invite was sent as fact.
+817. 3.13 merge: drafts stop while a track is paused and are not re-made on their own at Resume; the next job run drafts once the track is active again (5.5a's known limit). Acceptable?
+831. 3.11: which script shows: the step's script if the step has a call and a script, else the default, else nothing (admins see "No script for this step"). Keep?
+832. 3.11: scripts attach only to steps with a call; Nurture shares the 30 / 60 / 90 scripts. Keep?
+833. 3.11: an incoming call shows the default script once the caller card knows the lead. Keep?
+834. 3.11: calls the dock can't see (JustCall's own window, the phone app, Sales Dialer campaigns) are ticked from the record and attach by time. Keep?
+835. 3.11: record sheets resume for 2 hours, with 2 minutes of slack either side, so two quick calls ticked from the record can land on the nearer call. Acceptable?
+836. 3.11: a new reps Help page "Use the call script" (order 44) was added. Keep?
+837. 3.11: add a questions-asked column to the Calls list CSV?
+840. 3.11 merge: on a paused track (the lead replied), the dock shows the default first-call script instead of the step's script, because `resolveScript` reads only active tracks. Should a paused track show its current step's script?
+841. 3.11 merge: each tick save that changes the ticks writes one audit row, so a rep ticking questions several seconds apart makes several rows per call. Keep one row per save, or collapse to one row per call?
+891. 3.33 (review note): 2.6b's older text says turning the dock on applies "on next load"; since 3.33 a phone-button press turns it on at once. Update the older wording?
+893. 3.33 (review note): changing page while the server is still answering a phone-button press leaves that press behind (the new page starts clean). Acceptable?
+894. 3.33 (review note): on a computer the open dock covers the row icons at the bottom of a long list. Acceptable, or should lists leave room under the dock?
+895. 3.33 merge: if a lead is marked do-not-call or paused while its number waits for the dock, the number is dropped only if the live event reaches the tab; otherwise it can still dial within 3 minutes on the server's earlier approval (in known-limits). Should the dock ask the server again before a delayed dial?
+896. 3.33 merge: `openJustCallWindow` passes `noopener` together with a named window; some browsers may not reuse the window or may ignore the size. Untested in real browsers.
+897. 3.33 merge: if the rep never signs in and the waiting number is dropped, the timeline still says "Call started" from the press, as on the old window path. Acceptable?
+898. 3.33 merge: at 1366 px with the slide-over open, 3.11's script panel (left of the dock) covers part of the slide-over and the list. 3.11's layout, not the merge.
 
 ## C. Real-world checks (staging or production)
 

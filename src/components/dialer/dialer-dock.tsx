@@ -1,6 +1,8 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import {
+  Suspense,
   createContext,
   useCallback,
   useContext,
@@ -17,13 +19,21 @@ import { CallOutcomePrompt, CallOutcomeResult } from "@/components/dock/call-out
 import { CallScriptPanel } from "@/components/dock/call-script-panel";
 import { DialEntry } from "@/components/dock/dial-entry";
 import { InboundCallCard } from "@/components/dock/inbound-call-card";
-import { isHandheld } from "@/lib/click-to-call";
+import { useLeadChanges, useLeadHidden, useLeadTrashed } from "@/components/workspace/live";
+import {
+  isHandheld,
+  JUSTCALL_DIALER_WINDOW,
+  JUSTCALL_DIALER_WINDOW_NAME,
+  JUSTCALL_WEB_DIALER_URL,
+} from "@/lib/click-to-call";
+import type { DockSuggestion } from "@/lib/dock";
 import {
   DIALER_FRAME,
   DIALER_LOAD_TIMEOUT_MS,
   DIALER_LOGIN_CHECK_TIMEOUT_MS,
   DIALER_SIGNED_OUT_POLL_MS,
   ENDED_CALL_SHOWN_MS,
+  PENDING_DIAL_MS,
   callLine,
   dockNotReadyReason,
   dockPillLabel,
@@ -33,6 +43,7 @@ import {
   initialDockState,
   isDialableNumber,
   isDockUsable,
+  pendingDialLine,
   withOff,
   type DialerClient,
   type DialerFactory,
@@ -49,10 +60,17 @@ import {
  * "Call" opens the JustCall app there, as in unit 2.6 (see unit 2.14 below).
  *
  * "Call" (CallButton) asks the server first; only when the server agrees does
- * it hand the returned number to the dock (`dial`), which opens the dock.
- * When the dock can't take it (still loading, not signed in to JustCall,
- * failed, turned off) `usable` is false and "Call" opens JustCall's web
- * dialer in its own window instead.
+ * it hand the returned number to the dock (`callFromButton`), which opens the
+ * dock. Unit 3.33 (docs/done/in-app-dialer.md): on a computer a phone button
+ * never opens JustCall's window. Pressed while the dock is turned off, it
+ * turns the dock back on (`wake`, at the press, so JustCall loads while the
+ * server answers). When the dock can't take the number yet (still loading,
+ * not signed in to JustCall, failed), the dock opens with the number in its
+ * field and the reason on its status line, and the number waits (one at a
+ * time, the newest press wins) and is dialled as soon as the dock is ready;
+ * it is dropped after `PENDING_DIAL_MS`, when the person moves to another
+ * page, or when the dock is turned off. JustCall's separate window is only
+ * behind the dock's "Open JustCall in a window" link.
  *
  * Our styling covers the dock's frame (header, status line, minimise, turn
  * off), never JustCall's dialer inside it. Turning the dock off is remembered
@@ -103,20 +121,39 @@ export interface DockView {
   state: DockState;
   /** The clock for "On a call 0:42" (ticks while a call is live). */
   now: number;
-  /** Whether "Call" should put its number here rather than open JustCall's window. */
+  /** Whether JustCall's dialer in the dock can take a number right now. */
   usable: boolean;
 }
 
 /** What the server rendered, and what every Call button sees while it hydrates: no dock. */
 const SERVER_VIEW: DockView = { state: initialDockState, now: 0, usable: false };
 
-type DialInput = { leadId: string | null; label: string; number: string };
+type DialInput = { leadId: string | null; label: string; number: string; webDialerUrl?: string };
+
+/** Unit 3.33: what a phone button hands the dock once the server has agreed to the call. */
+export type ButtonCallInput = { leadId: string; label: string; number: string; phoneDisplay: string; webDialerUrl: string };
+
+/**
+ * Unit 3.33: what the dock did with a phone button's number: dialled it now,
+ * left it waiting in the open dock until the dock is ready, or couldn't take
+ * it at all (no JustCall dock in this browser, or not a number shaped like
+ * the server's).
+ */
+export type ButtonCallOutcome = "dialed" | "waiting" | "no-dock";
+
+/** A phone button's number waiting for the dock (unit 3.33). */
+type PendingDial = ButtonCallInput & { at: number };
+
+/** Unit 3.33: what the dock's number field is filled with when a phone button's number waits. */
+type EntrySeed = { key: number; value: string; picked: DockSuggestion };
 
 /** The dock as the Call buttons see it; one per workspace, never replaced. */
 export class DockStore {
   private view: DockView = SERVER_VIEW;
   private listeners = new Set<() => void>();
   private dialer: (input: DialInput) => boolean = () => false;
+  private caller: (input: ButtonCallInput) => ButtonCallOutcome = () => "no-dock";
+  private waker: () => void = () => {};
   private opener: () => void = () => {};
 
   /** The provider's "open the dock at its number field" (the pill, and the "c" key). */
@@ -157,6 +194,31 @@ export class DockStore {
    */
   dial(input: DialInput): boolean {
     return this.dialer(input);
+  }
+
+  /** The provider's phone-button call and wake-up (see `callFromButton`, `wake`). */
+  setCaller(caller: (input: ButtonCallInput) => ButtonCallOutcome, waker: () => void) {
+    this.caller = caller;
+    this.waker = waker;
+  }
+
+  /**
+   * Unit 3.33: a phone button was pressed (on a computer). Turns the dock
+   * back on if it was off, so JustCall starts loading while the server
+   * answers. Opens nothing.
+   */
+  wake() {
+    this.waker();
+  }
+
+  /**
+   * Unit 3.33: a number the server has just approved for a phone button.
+   * Dialled now when the dock is ready; otherwise the dock opens with the
+   * number in its field and the reason, and dials it as soon as it is ready.
+   * Never opens a window.
+   */
+  callFromButton(input: ButtonCallInput): ButtonCallOutcome {
+    return this.caller(input);
   }
 }
 
@@ -241,6 +303,47 @@ function writeOff(off: boolean) {
   window.dispatchEvent(new Event(STORAGE_EVENT));
 }
 
+/**
+ * Unit 3.33 (docs/done/in-app-dialer.md rule 4): the dock's "Open JustCall in
+ * a window" link, the only way to JustCall's separate window on a computer
+ * (for a browser where the dialer in the dock can't work, e.g. the microphone
+ * is blocked for the CRM). The small window JustCall's guide suggests; it
+ * gets no handle back to the CRM's page.
+ */
+function openJustCallWindow(url: string) {
+  window.open(
+    url,
+    JUSTCALL_DIALER_WINDOW_NAME,
+    `popup,width=${JUSTCALL_DIALER_WINDOW.width},height=${JUSTCALL_DIALER_WINDOW.height},noopener,noreferrer`,
+  );
+}
+
+/** Unit 3.33: a phone button's lead, as the dock's number field shows a picked lead. */
+function seedPick(input: ButtonCallInput): DockSuggestion {
+  return {
+    leadId: input.leadId,
+    organizationName: input.label,
+    personName: null,
+    phone: input.number.slice(2),
+    phoneDisplay: input.phoneDisplay,
+    workingEmail: null,
+    blocked: null,
+  };
+}
+
+/**
+ * Unit 3.33: tells the dock when the page's address changes (a waiting phone
+ * button's number is dropped then). Reads the pathname, so it sits in its own
+ * <Suspense> (cacheComponents); the slide-over's ?lead= isn't a new page.
+ */
+function PathWatcher({ onChange }: { onChange: (pathname: string) => void }) {
+  const pathname = usePathname();
+  useEffect(() => {
+    onChange(pathname);
+  }, [pathname, onChange]);
+  return null;
+}
+
 async function loadFactory(testDialer: boolean): Promise<DialerFactory> {
   // `process.env.NODE_ENV` is replaced at build time, so a production build drops the fake altogether.
   if (process.env.NODE_ENV !== "production" && testDialer) return (await import("./fake-dialer-client")).createFakeDialerClient;
@@ -263,6 +366,11 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
   const [focusKey, setFocusKey] = useState(0);
   // Unit 3.11: the lead the caller card settled on for the incoming call on screen (keyed by that call).
   const [inboundLead, setInboundLead] = useState<{ key: string; leadId: string } | null>(null);
+  // Unit 3.33: a phone button's number waiting for the dock to be ready, and what the number field was filled with.
+  const [pending, setPending] = useState<PendingDial | null>(null);
+  const [seed, setSeed] = useState<EntrySeed | null>(null);
+  const pendingHidden = useLeadHidden(pending?.leadId ?? "");
+  const pendingTrashed = useLeadTrashed(pending?.leadId ?? "");
   const [slot] = useState(() => new PillsSlot());
   const pills = useSyncExternalStore(slot.subscribe, slot.getSnapshot, noPills);
   const setPillsRow = useCallback((element: HTMLDivElement | null) => slot.set(element), [slot]);
@@ -270,8 +378,10 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
   const clientRef = useRef<DialerClient | null>(null);
   const checkRef = useRef<() => void>(() => {});
   const stateRef = useRef(state);
+  const enabledRef = useRef(enabled);
   useEffect(() => {
     stateRef.current = state;
+    enabledRef.current = enabled;
   });
 
   // Build the dialer once per page load (and again after Turn on / Try again).
@@ -359,7 +469,7 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
         (error: unknown) => {
           if (cancelled) return;
           clearTimeout(loadTimer);
-          console.warn("JustCall's dialer didn't load; Call opens JustCall's window instead.", error instanceof Error ? error.message : error);
+          console.warn("JustCall's dialer didn't load in the dock.", error instanceof Error ? error.message : error);
           dispatch({ type: "unavailable", reason: "load-failed" });
         },
       );
@@ -429,35 +539,83 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
     };
   }, [mode]);
 
+  /** Turns the dock back on if the person had turned it off (a new dialer starts loading). */
+  // Decided by what this tab shows, not by the stored choice alone: another tab's Turn off is in storage before
+  // this tab has rendered it (it is read at this tab's next render; subscribeOff only hears this tab's own
+  // choice), and restarting a dock that is still working here would leave it on "loading".
+  const turnOn = useCallback(() => {
+    if (stateRef.current.availability === "off") {
+      dispatch({ type: "start" });
+      writeOff(false);
+    } else if (readOff()) {
+      // Another tab turned its dock off; this tab's dock is on and in use, so only the stored choice changes.
+      writeOff(false);
+    }
+  }, []);
+
+  /** Puts a number into JustCall's dialer and opens the dock, if the dock can take it now. */
+  const dialNow = useCallback((input: DialInput): boolean => {
+    const client = clientRef.current;
+    // Only a number shaped like the server's, into a dialer that is up and signed in.
+    if (!client || !isDockUsable(stateRef.current) || !isDialableNumber(input.number)) return false;
+    try {
+      client.dialNumber(input.number);
+    } catch {
+      return false;
+    }
+    const { leadId, label, number, webDialerUrl } = input;
+    dispatch({ type: "dialed", dialed: { leadId, label, number, at: Date.now(), webDialerUrl } });
+    setExpanded(true);
+    // Unit 3.33: whatever was dialled now replaces a phone button's number still waiting.
+    setPending(null);
+    return true;
+  }, []);
+
   // The pill and the "c" key: open the dock at its number field (turning it back on if it was off).
   useEffect(() => {
     store.setOpener(() => {
-      if (readOff()) {
-        dispatch({ type: "start" });
-        writeOff(false);
-      }
+      turnOn();
       setExpanded(true);
       setFocusKey((n) => n + 1);
     });
     return () => store.setOpener(() => {});
-  }, [store]);
+  }, [store, turnOn]);
 
   useEffect(() => {
-    store.setDialer(({ leadId, label, number }) => {
-      const client = clientRef.current;
-      // Only a number shaped like the server's, into a dialer that is up and signed in.
-      if (!client || !isDockUsable(stateRef.current) || !isDialableNumber(number)) return false;
-      try {
-        client.dialNumber(number);
-      } catch {
-        return false;
-      }
-      dispatch({ type: "dialed", dialed: { leadId, label, number, at: Date.now() } });
-      setExpanded(true);
-      return true;
-    });
-    return () => store.setDialer(() => false);
-  }, [store]);
+    store.setDialer(dialNow);
+    // Unit 3.33: a phone button's number, on a computer. Never a window.
+    store.setCaller(
+      (input) => {
+        if (!enabledRef.current || !isDialableNumber(input.number)) return "no-dock";
+        turnOn();
+        if (dialNow(input)) {
+          // A field still holding an earlier waiting number now shows this one, so it matches the status line.
+          setSeed((previous) => (previous ? { key: previous.key + 1, value: input.phoneDisplay, picked: seedPick(input) } : previous));
+          return "dialed";
+        }
+        // Not ready (loading, signed out, failed, just turned on): the dock opens with the number in its
+        // field and the reason; the number waits for the dock (the newest press replaces an older one).
+        setPending({ ...input, at: Date.now() });
+        setSeed((previous) => ({
+          key: (previous?.key ?? 0) + 1,
+          value: input.phoneDisplay,
+          picked: seedPick(input),
+        }));
+        setExpanded(true);
+        return "waiting";
+      },
+      () => {
+        if (enabledRef.current) turnOn();
+      },
+    );
+    return () => {
+      store.setDialer(() => false);
+      store.setCaller(
+        () => "no-dock",
+        () => {},
+      );
+    };
+  }, [store, dialNow, turnOn]);
 
   // What the Call buttons see (after hydration; see DockStore).
   const usable = enabled && isDockUsable(state);
@@ -465,8 +623,51 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
     store.publish(enabled ? { state, now, usable } : SERVER_VIEW);
   }, [store, enabled, state, now, usable]);
 
+  // Unit 3.33: the waiting number goes as soon as the dock is ready (signed in, loaded, tried again)...
+  // (Handed to JustCall's frame from a task, after this render, as the dock's other calls into the frame are.)
+  // Tried again every second while the dock says it is ready but the frame refuses it (e.g. it is reloading),
+  // until it goes or the wait runs out. A lead moved to Trash or out of the person's reach meanwhile is dropped.
+  const pendingGone = pendingHidden || pendingTrashed;
+  useEffect(() => {
+    if (!pending || !usable) return;
+    const attempt = () => {
+      if (pendingGone) setPending((current) => (current === pending ? null : current));
+      else dialNow(pending);
+    };
+    const first = setTimeout(attempt, 0);
+    const again = setInterval(attempt, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(again);
+    };
+  }, [pending, usable, pendingGone, dialNow]);
+  // ...unless it waited too long (the number stays in the field; the person presses Call there)...
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(
+      () => setPending((current) => (current === pending ? null : current)),
+      Math.max(0, pending.at + PENDING_DIAL_MS - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [pending]);
+  // ...or its lead may no longer be called (marked do not call or paused since the server approved the press,
+  // heard live): the server's answer at the press doesn't outlive that...
+  useLeadChanges((event) => {
+    if (event.lead.doNotCall || event.lead.outreachBlock) {
+      setPending((current) => (current && current.leadId === event.lead.id ? null : current));
+    }
+  });
+  // ...or the person moved to another page.
+  const lastPathname = useRef<string | null>(null);
+  const onPathname = useCallback((pathname: string) => {
+    if (lastPathname.current !== null && lastPathname.current !== pathname) setPending(null);
+    lastPathname.current = pathname;
+  }, []);
+
   const dialFromField = (input: DialInput) => store.dial(input);
   const notReady = dockNotReadyReason(state) ?? "";
+  // Unit 3.33: the in-dock window link carries the number waiting (or just handed to the dialer), else opens JustCall's plain dialer.
+  const windowUrl = pending?.webDialerUrl ?? state.dialed?.webDialerUrl ?? JUSTCALL_WEB_DIALER_URL;
 
   // Unit 3.25: the last CRM call's outcome prompt, or what JustCall's disposition logged in its place.
   const prompt = state.prompt;
@@ -525,22 +726,41 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
     <DockContext.Provider value={store}>
       <PillsContext.Provider value={slot}>
         {children}
+        <Suspense fallback={null}>
+          <PathWatcher onChange={onPathname} />
+        </Suspense>
         {enabled ? (
           <Dock
             state={state}
             now={now}
             expanded={expanded}
             containerRef={containerRef}
+            windowUrl={windowUrl}
             onCollapse={() => setExpanded(false)}
             onTurnOff={() => {
               setExpanded(false);
+              setPending(null);
+              // The field starts empty when the dock is turned back on (no old number reappears).
+              setSeed(null);
               writeOff(true);
             }}
             onRetry={() => {
               dispatch({ type: "start" });
               setAttempt((n) => n + 1);
             }}
-            entry={<DialEntry mode="embedded" ready={usable} notReady={notReady} dial={dialFromField} focusKey={focusKey} />}
+            entry={
+              <DialEntry
+                key={seed?.key ?? 0}
+                mode="embedded"
+                ready={usable}
+                notReady={notReady}
+                dial={dialFromField}
+                focusKey={focusKey}
+                initialValue={seed?.value}
+                initialPicked={seed?.picked}
+                waiting={pending ? pendingDialLine(pending.label) : null}
+              />
+            }
             inbound={inboundNode}
             script={scriptNode}
             prompt={promptNode}
@@ -677,6 +897,7 @@ function Dock({
   now,
   expanded,
   containerRef,
+  windowUrl,
   onCollapse,
   onTurnOff,
   onRetry,
@@ -689,6 +910,8 @@ function Dock({
   now: number;
   expanded: boolean;
   containerRef: React.RefObject<HTMLDivElement | null>;
+  /** Unit 3.33: where "Open JustCall in a window" goes (JustCall's web dialer, with the number when there is one). */
+  windowUrl: string;
   onCollapse: () => void;
   onTurnOff: () => void;
   onRetry: () => void;
@@ -743,7 +966,7 @@ function Dock({
           onClick={onTurnOff}
           disabled={live}
           aria-label="Turn off the dialer"
-          title={live ? "End the call first" : "Turn off the dialer (Call opens JustCall in its own window)"}
+          title={live ? "End the call first" : "Turn off the dialer (a phone button turns it back on)"}
           className="inline-flex size-9 items-center justify-center rounded-chip hover:bg-wash disabled:opacity-40"
         >
           <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -770,6 +993,24 @@ function Dock({
           </button>
         </div>
       ) : null}
+      {/* Unit 3.33 (docs/done/in-app-dialer.md rule 4): the only way to JustCall's separate window on a computer. */}
+      <p className="border-b border-ruling px-3 py-1.5 text-xs leading-snug text-copy" data-dialer-window-link>
+        Microphone blocked, or JustCall not working here?{" "}
+        <a
+          href={windowUrl}
+          target={JUSTCALL_DIALER_WINDOW_NAME}
+          rel="noopener noreferrer"
+          onClick={(event) => {
+            // A plain click opens JustCall's small window; Ctrl/Cmd/Shift-click keeps the browser's own handling.
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            openJustCallWindow(windowUrl);
+          }}
+          className="font-semibold whitespace-nowrap text-carbon underline underline-offset-2 hover:text-focus"
+        >
+          Open JustCall in a window
+        </a>
+      </p>
       {/* JustCall's frame goes in here (the SDK appends it); React never renders children into it. */}
       <div className="min-h-0 overflow-auto">
         <div

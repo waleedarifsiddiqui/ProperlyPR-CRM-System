@@ -13,9 +13,11 @@ import type { LeadSummary } from "./lead-types";
  * URL scheme"). The server decides whether a lead may be called and only then
  * hands these links to the browser; screens never build them themselves.
  *
- * - On a computer: JustCall's web dialer, `https://app.justcall.io/dialer?numbers=+1XXXXXXXXXX`,
- *   in a small window (JustCall's guide: about 385 × 665). The rep must be
- *   signed in to JustCall in that browser.
+ * - On a computer: the number goes into JustCall's dialer in the CRM's own
+ *   dock (unit 2.6b; since unit 3.33 always, src/components/dialer/dialer-dock.tsx).
+ *   JustCall's web dialer, `https://app.justcall.io/dialer?numbers=+1XXXXXXXXXX`,
+ *   in a small window (JustCall's guide: about 385 × 665) is only opened by
+ *   the dock's own "Open JustCall in a window" link.
  * - On a phone: the JustCall app, `justcall://app/call?number=+1XXXXXXXXXX`
  *   (the deep link JustCall's team gives for its iOS and Android apps; not on
  *   the developer site), with the web dialer link shown as a fallback.
@@ -29,6 +31,8 @@ export const JUSTCALL_APP_CALL_URL = "justcall://app/call";
 
 /** The web dialer's window size, from JustCall's setup guide. */
 export const JUSTCALL_DIALER_WINDOW = { width: 385, height: 665 } as const;
+/** The web dialer window's name, so a second open reuses it. */
+export const JUSTCALL_DIALER_WINDOW_NAME = "justcall-dialer";
 
 export interface DialTargets {
   /** `+1` and the lead's ten digits. */

@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { startTransition, useEffect, useRef, useState } from "react";
 import { startJustCallCallAction } from "@/app/actions/click-to-call";
 import { useDialerDock, useDialerDockView } from "@/components/dialer/dialer-dock";
-import { isHandheld, JUSTCALL_DIALER_WINDOW } from "@/lib/click-to-call";
+import { isHandheld, JUSTCALL_DIALER_WINDOW_NAME } from "@/lib/click-to-call";
 import { callLine } from "@/lib/dialer";
 import { formatPhone } from "@/lib/phone";
 import { callableContacts, contactPhoneChoice, type ContactView } from "@/lib/contacts";
@@ -25,21 +25,22 @@ import { useToast } from "@/components/workspace/toasts";
  * after its checks (src/server/click-to-call.ts, done rules 2 and 5).
  *
  * A tap asks the server first ("Starting call…"). If it agrees:
- *  - on a computer with the JustCall dock ready (unit 2.6b, signed in to
- *    JustCall in it), the number the server returned goes into the dock's
- *    dialer, which opens. Pressed in the slide-over, the slide-over stays
- *    open behind the dock, no longer modal (Run 4, `keepOpenBehind`), since
- *    a modal dialog would make the dock unusable;
- *  - on a computer without it (the dock still loading, not signed in, failed
- *    or turned off), JustCall's web dialer opens in a small window, as in
- *    unit 2.6. That window is opened (blank) during the click itself, so
- *    pop-up blockers allow it, then sent to the dialer once the server has
- *    answered, or closed if it refused;
- *  - on a phone, the JustCall app opens with the number filled in.
- * Then it says "Calling through JustCall…" with a link to the web dialer in
- * case nothing opened, and, for a call placed from the dock, the call's state
- * ("Ringing…", "On a call 0:42", "Call ended, 1:03"). If the server refuses,
- * it says why, and nothing is dialled or opened.
+ *  - on a computer, the number the server returned always goes to the
+ *    JustCall dock (unit 2.6b; unit 3.33, docs/done/in-app-dialer.md): a
+ *    press turns a dock that was turned off back on (at the press, so
+ *    JustCall loads while the server answers); a ready dock dials the number
+ *    and opens; a dock that isn't ready yet (loading, not signed in to
+ *    JustCall, failed) opens with the number in its field and the reason,
+ *    and dials it as soon as it is ready. No window ever opens from here:
+ *    JustCall's separate window is only the dock's own "Open JustCall in a
+ *    window" link. Pressed in the slide-over, the slide-over stays open
+ *    behind the dock, no longer modal (Run 4, `keepOpenBehind`), since a
+ *    modal dialog would make the dock unusable;
+ *  - on a phone, the JustCall app opens with the number filled in, with a
+ *    link to JustCall's web dialer in case it didn't (unchanged, rule 5).
+ * Then it says "Calling through JustCall…" and, for a call placed from the
+ * dock, the call's state ("Ringing…", "On a call 0:42", "Call ended, 1:03").
+ * If the server refuses, it says why, and nothing is dialled or opened.
  *
  * The number itself stays on screen as plain text next to the button, for
  * anyone who dials by hand.
@@ -47,17 +48,20 @@ import { useToast } from "@/components/workspace/toasts";
 
 type CallLead = Pick<LeadSummary, "id" | "organizationName" | "phone" | "outreachBlock">;
 
-/** Where the number went: the dock, JustCall's window, the JustCall app, or nowhere (the dock stopped being ready meanwhile). */
-type Via = "dock" | "window" | "app" | "dock-failed";
+/**
+ * Where the number went: dialled in the dock, waiting in the open dock until
+ * it is ready (unit 3.33), or the JustCall app (phones).
+ */
+type Via = "dock" | "waiting" | "app";
 
 type State =
   | { state: "idle" }
   | { state: "pending" }
-  | { state: "calling"; webDialerUrl: string; via: Via; windowOpened: boolean }
+  | { state: "calling"; webDialerUrl: string; via: Via }
   | { state: "error"; message: string };
 
-const DIALER_WINDOW_NAME = "justcall-dialer";
-const DIALER_FEATURES = `popup,width=${JUSTCALL_DIALER_WINDOW.width},height=${JUSTCALL_DIALER_WINDOW.height}`;
+/** Unit 3.33: the computer found no JustCall dock to take the number (not expected inside the workspace). */
+const NO_DOCK_MESSAGE = "JustCall's dialer isn't on this page. Reload the page, then press Call again.";
 /** How long "Calling through JustCall…" stays. */
 const CALLING_NOTICE_MS = 20_000;
 
@@ -121,34 +125,12 @@ export function CallButton({
   const call = (contactId: string | null = contact?.id ?? null) => {
     setPicking(false);
     const handheld = isHandheld(navigator);
-    // Decided at the click: the dock if it is up and signed in, else JustCall's window.
-    const viaDock = !handheld && dock !== null && dock.getSnapshot().usable;
-    // Opened during the click, so the browser treats it as the person's own
-    // window; it gets the dialer's address only if the server allows the call.
-    let dialer: Window | null = null;
-    if (!handheld && !viaDock) {
-      dialer = window.open("", DIALER_WINDOW_NAME, DIALER_FEATURES);
-      try {
-        if (dialer && dialer.location.href === "about:blank") {
-          dialer.document.title = "JustCall";
-          dialer.document.body.textContent = "Opening JustCall…";
-        }
-      } catch {
-        // Already showing JustCall (another origin) from an earlier call: leave it.
-      }
-    }
+    // Unit 3.33 (rule 2): on a computer the press turns the dock back on if it was off, now, so
+    // JustCall loads while the server answers. It opens nothing; the server still decides below.
+    if (!handheld) dock?.wake();
     setStatus({ state: "pending" });
     local.begin(lead.id);
-    /** Closes the window opened for this tap if it is still blank (a JustCall window from an earlier call stays). */
-    const closeBlankDialer = () => {
-      try {
-        if (dialer && dialer.location.href === "about:blank") dialer.close();
-      } catch {
-        // A JustCall window from an earlier call: leave it open.
-      }
-    };
     const fail = (message: string) => {
-      closeBlankDialer();
       setStatus({ state: "error", message });
       toast({ message, tone: "error" });
     };
@@ -167,48 +149,48 @@ export function CallButton({
         fail(result.error);
         return;
       }
-      const { appUrl, webDialerUrl, number } = result.data;
-      let via: Via = "window";
-      let windowOpened = false;
+      const { appUrl, webDialerUrl, number, phoneDisplay } = result.data;
+      let via: Via;
       if (handheld) {
         // Opens the JustCall app; the page stays where it is.
         window.location.href = appUrl;
         via = "app";
-      } else if (viaDock) {
-        // Only the number the server has just approved goes into the dock.
-        via = dock?.dial({ leadId: lead.id, label: lead.organizationName, number }) ? "dock" : "dock-failed";
-      } else if (dialer && !dialer.closed) {
-        try {
-          // JustCall's page gets no handle back to the CRM's window.
-          dialer.opener = null;
-        } catch {
-          // Not allowed on a window already showing JustCall; it has none to the CRM's page anyway.
+      } else {
+        // Only the number the server has just approved goes to the dock: dialled now, or waiting in the
+        // open dock until it is ready (unit 3.33). Never a window.
+        const outcome = dock
+          ? dock.callFromButton({ leadId: lead.id, label: lead.organizationName, number, phoneDisplay, webDialerUrl })
+          : "no-dock";
+        if (outcome === "no-dock") {
+          // The call was recorded, but there is no dock in this page to take the number (not expected).
+          setStatus({ state: "error", message: NO_DOCK_MESSAGE });
+          toast({ message: NO_DOCK_MESSAGE, tone: "error" });
+          if (result.data.lead) local.apply(result.data.lead);
+          onCalled?.();
+          router.refresh();
+          return;
         }
-        dialer.location.href = webDialerUrl;
-        dialer.focus();
-        windowOpened = true;
+        via = outcome === "dialed" ? "dock" : "waiting";
       }
-      setStatus({ state: "calling", webDialerUrl, via, windowOpened });
-      // Unit 3.26: the icon has no line under it; the toast says what happened, with the web dialer as a fallback.
-      if (variant === "icon" && via !== "dock") {
+      setStatus({ state: "calling", webDialerUrl, via });
+      // Unit 3.26: the icon has no line under it; the toast says what happened. Unit 3.33 (rule 4): on a
+      // computer the toast no longer offers JustCall's window; a phone keeps its web dialer fallback (rule 5).
+      if (variant === "icon" && via === "app") {
         toast({
-          message: `Calling ${lead.organizationName} through JustCall…${
-            via === "app"
-              ? " The JustCall app should open."
-              : via === "dock-failed"
-                ? " JustCall's dialer at the bottom right wasn't ready."
-                : windowOpened
-                  ? " Place the call in JustCall's dialer window."
-                  : " Your browser didn't open JustCall's window."
-          }`,
-          action: { label: "Open dialer", run: () => window.open(webDialerUrl, DIALER_WINDOW_NAME, "noopener,noreferrer") },
+          message: `Calling ${lead.organizationName} through JustCall… The JustCall app should open.`,
+          action: { label: "Open dialer", run: () => window.open(webDialerUrl, JUSTCALL_DIALER_WINDOW_NAME, "noopener,noreferrer") },
+        });
+      } else if (variant === "icon" && via === "waiting") {
+        toast({
+          message: `Calling ${lead.organizationName}: JustCall's dialer at the bottom right isn't ready yet. The call goes as soon as it is.`,
         });
       }
       if (result.data.lead) local.apply(result.data.lead);
       onCalled?.();
       // A modal slide-over would cover the dock and make it unusable. Run 4 (walkthrough friction 5): it
-      // no longer closes; it stays open behind the dock, no longer modal, so the rep keeps the lead in view.
-      if (via === "dock") keepOpenBehind(buttonRef.current);
+      // no longer closes; it stays open behind the dock, no longer modal, so the rep keeps the lead in view
+      // (and, unit 3.33, can sign in to JustCall in the dock while the number waits).
+      if (via !== "app") keepOpenBehind(buttonRef.current);
       router.refresh();
     });
   };
@@ -245,8 +227,8 @@ export function CallButton({
       <button
         ref={buttonRef}
         type="button"
-        // Unit 3.10: with several contacts that have a phone, ask which one first (each choice is its own click,
-        // so JustCall's window still opens from a click).
+        // Unit 3.10: with several contacts that have a phone, ask which one first; each choice is its own press
+        // and goes the same way as a plain Call (unit 3.33: the in-app dialer on a computer, the app on a phone).
         onClick={() => (choices.length > 1 ? setPicking((p) => !p) : call())}
         disabled={status.state === "pending"}
         aria-expanded={choices.length > 1 ? picking : undefined}
@@ -286,25 +268,25 @@ export function CallButton({
       ) : status.state === "calling" ? (
         <span role="status" className="min-w-0 basis-full text-sm break-words" data-call-status="calling">
           <span className="font-semibold">Calling through JustCall…</span>{" "}
-          <span className="text-copy">
-            {status.via === "app"
-              ? "The JustCall app should open with the number. Didn't open? "
-              : status.via === "dock"
-                ? "The number is in the JustCall dialer at the bottom right; press call there if it hasn't started. Not working? "
-                : status.via === "dock-failed"
-                  ? "JustCall's dialer at the bottom right wasn't ready. "
-                  : status.windowOpened
-                    ? "Place the call in JustCall's dialer window. Not there? "
-                    : "Your browser didn't open JustCall's window. "}
-          </span>
-          <a
-            href={status.webDialerUrl}
-            target={DIALER_WINDOW_NAME}
-            rel="noopener noreferrer"
-            className="font-semibold underline underline-offset-2"
-          >
-            Open JustCall&apos;s dialer
-          </a>
+          {status.via === "app" ? (
+            <>
+              <span className="text-copy">The JustCall app should open with the number. Didn&apos;t open? </span>
+              <a
+                href={status.webDialerUrl}
+                target={JUSTCALL_DIALER_WINDOW_NAME}
+                rel="noopener noreferrer"
+                className="font-semibold underline underline-offset-2"
+              >
+                Open JustCall&apos;s dialer
+              </a>
+            </>
+          ) : (
+            <span className="text-copy">
+              {status.via === "dock"
+                ? "The number is in the JustCall dialer at the bottom right; press call there if it hasn't started."
+                : "JustCall's dialer at the bottom right isn't ready yet; the call goes as soon as it is."}
+            </span>
+          )}
         </span>
       ) : null}
       {status.state === "error" ? (
