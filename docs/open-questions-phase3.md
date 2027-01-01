@@ -208,6 +208,23 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 175. **320px screens (3.23, pre-existing):** on an iPhone SE the app shell's header is 340px wide, so every screen (the compose panel included) is 20px wider than the screen. Predates this unit. Should a unit fix it?
 176. **Leading spaces in signature lines (3.23 merge):** kept when saved; they make no difference to sent emails. Should the editor strip them?
 177. **Local databases that ran the branch-numbered migration (3.23 merge):** any dev PGlite that applied the branch's original `0040_sender_signature` (the CRM-323 worktree) must be reset before running staging's migrations. Orchestrator note, no decision needed.
+220. **Imported next-step text and Never called (Run 2):** a New lead with imported next-step text only ("Cold call 3", "Send case studies") and an empty or future due date is Never called. Should imported text count as an attempt, or send the lead to Review?
+221. **Review volume (Run 2):** many imported leads that are unassigned or carry past due dates will show state Review (no owner, stale step). Is that volume expected?
+222. **Do not email alone (Run 2):** is not a contact stop for calls; only do-not-call and a dnc_phone match are. Confirm.
+223. **Warm lead with a contact stop (Run 2):** stays on Interested with state Do not call. Leave this to R06's reading (see 230–238)?
+224. **A later follow-up step outranks a rep's own task (Run 2):** the lead then leaves the Due today and Overdue list filters (the task still shows in Today's other tasks). Acceptable?
+225. **Reassignment and rep-added tasks (Run 2):** reassignment moves only follow-up steps; tasks reps added stay with the old rep (existing behaviour). Change it?
+226. **Emails due / bell day (Run 2):** the bell and Emails due now count the Eastern day after the merge with 3.15; the overdue notification (rule 1(c)) still uses the imported due date. Should it switch to the obligation? (Same as 321.)
+227. **Passed meeting (Run 2):** a booked meeting whose time has passed stays a missed agreed time until the status changes. R04's (Run 3) to decide?
+228. **Meeting lead twice on Today (Run 2):** the meeting row plus its preparation-step row. OK?
+229. **Custom tasks (Run 2):** never count toward the obligation or block a first call. Confirm.
+320. **Closed for now and the due filters (Run 2 merge):** Organizations and Interested's due filters now leave out Closed-for-now leads (matching Today), even when a rep's own task is open on one. Right, or should such a task put the lead on Today instead?
+321. **Lead overdue notification (Run 2 merge):** still uses the imported due date while every screen uses the obligation. Switch it to the obligation's Overdue?
+322. **One obligation per lead on Today (Run 2 merge):** a do-not-email lead whose current step is an email is off Today even with a later call pending. Acceptable?
+323. **Shared-rule SQL cost (Run 2 merge):** a `DISTINCT ON` over all open tasks plus per-row subqueries; not measured at production size (~50–100 ms per list query at 6,000 leads on PGlite). Measure before release?
+324. **Board card for a DNC lead (Run 2 merge):** shows the Do not call mark instead of the state chip. Fine?
+325. **State chip on the Do Not Call, Trash and Review lists (Run 2 merge):** lead-states.md 2 says "every list"; these three don't show it. Add it?
+326. **Old `?tab=` links (Run 2 merge):** now show the unfiltered list silently. Show a notice, or map to a state?
 
 ## C. Real-world checks (staging or production)
 
