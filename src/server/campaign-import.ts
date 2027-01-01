@@ -26,6 +26,7 @@ import {
 } from "./justcall-api";
 import { applyLeadChangeInTx, displayName, publishAppliedChange, type AppliedLeadChange, type Tx } from "./leads";
 import { insertReviewItemsInTx, notifyLeadsAssignedInTx, personActor } from "./notifications";
+import { assignNewLeadsByRulesInTx } from "./lead-rotation";
 import { kickOutreachRemovals, queueDialerRemovalRequestInTx } from "./outreach-removal-queue";
 import { sharedPhoneReview } from "./record-checks";
 import { findActiveDialerCampaign } from "./sales-dialer";
@@ -61,7 +62,7 @@ import { findActiveDialerCampaign } from "./sales-dialer";
  *   - else a new organization and lead: organization = the contact's company,
  *     else its name, else its number; person name, phone, email; status New;
  *     assigned to the campaign's one JustCall agent when that agent's email is
- *     an approved CRM user's, else nobody; the timeline row "Imported from
+ *     an approved CRM user's, else (unit 3.3) the next reps in the lead rotation (`assignNewLeadsByRulesInTx`); the timeline row "Imported from
  *     Sales Dialer campaign “X” by <admin>"; a `lead_dialer_campaigns` row, so
  *     2.12's removal applies; an import batch, so "View imported" lists them.
  *     A second contact with the same number makes no second lead: it is
@@ -119,8 +120,8 @@ async function campaignAssignee(db: Database, campaign: DialerCampaign): Promise
       repId: null,
       repName: null,
       note: campaign.agents.length
-        ? `New leads are unassigned: JustCall assigns this campaign to ${campaign.agents.length} agents.`
-        : "New leads are unassigned: JustCall assigns this campaign to no agent.",
+        ? `New leads go to the reps in the lead rotation, in turn: JustCall assigns this campaign to ${campaign.agents.length} agents.`
+        : "New leads go to the reps in the lead rotation, in turn: JustCall assigns this campaign to no agent.",
     };
   }
   const [agent] = campaign.agents;
@@ -136,7 +137,7 @@ async function campaignAssignee(db: Database, campaign: DialerCampaign): Promise
     return {
       repId: null,
       repName: null,
-      note: `New leads are unassigned: the campaign's JustCall agent, ${agent.email}, isn't an approved CRM user.`,
+      note: `New leads go to the reps in the lead rotation, in turn: the campaign's JustCall agent, ${agent.email}, isn't an approved CRM user.`,
     };
   }
   const name = displayName(user) ?? user.email;
@@ -570,5 +571,11 @@ async function writePage(tx: Tx, state: RunState, contacts: DialerCampaignContac
   }
   // Unit 3.2a (notifications.md 1(a)): the campaign's agent is told of each lead given to them by the admin.
   work.notified.push(...(await notifyLeadsAssignedInTx(tx, newAssignments, admin.id)));
+  // Unit 3.3 (done rule lead-assignment.md 1): with no agent to give them to, the page's new leads get
+  // the next reps in the rotation, last, so the page's Review items are in place. The
+  // `leads.imported` refresh shows them with their rep; the reps given one are notified.
+  const unassigned = newAssignments.filter((a) => a.repId === null).map((a) => a.leadId);
+  const byRules = await assignNewLeadsByRulesInTx(tx, unassigned, admin);
+  work.notified.push(...byRules.notified);
   return work;
 }

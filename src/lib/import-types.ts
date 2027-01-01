@@ -169,6 +169,12 @@ export interface ImportResult {
   fileName: string;
   counts: ImportCounts;
   reasons: ImportReasonCount[];
+  /**
+   * Unit 3.3 (done rule lead-assignment.md 1): new organizations that had no
+   * rep in the file (or an empty "Assigned rep") and were given one by the
+   * lead assignment rules (round-robin).
+   */
+  assignedByRules?: number;
 }
 
 /** One import, for the batch filter on Organizations. */

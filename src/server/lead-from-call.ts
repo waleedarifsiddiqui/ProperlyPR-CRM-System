@@ -108,7 +108,8 @@ export async function createLeadFromCall(itemId: string): Promise<LeadFromCallRe
     itemId: id,
     organizationId: created.organizationId,
     organizationName: created.name,
-    lead: created.lead,
+    // Unit 3.3: not when the assignment rules gave it to a rep this person can't see.
+    lead: created.visible === false ? null : created.lead,
     alsoAttached: sweep.attached,
   };
 }

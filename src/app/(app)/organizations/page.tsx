@@ -7,6 +7,7 @@ import { BoardFilterBar } from "@/components/leads/filter-bar";
 import { PipelineBoard } from "@/components/leads/pipeline-board";
 import { SmartTable } from "@/components/leads/smart-table";
 import { ViewSwitch } from "@/components/leads/view-switch";
+import { AssignUnassignedButton } from "@/components/organizations/assign-unassigned";
 import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { BOARD_WIDTH_COOKIE, parseBoardWidth } from "@/lib/board-layout";
@@ -85,6 +86,8 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
           >
             Import CSV
           </Link>
+          {/* Unit 3.3 (done rule lead-assignment.md 1): the assignment rules over every unassigned lead (admins). */}
+          {user.role === "admin" ? <AssignUnassignedButton /> : null}
           <ViewSwitch view={view} params={listParams(params)} />
         </>
       }
