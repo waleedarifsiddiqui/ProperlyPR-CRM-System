@@ -698,6 +698,31 @@ Railway redeploys the service. Settings → **Files** should now say "Files are 
 
 **What the lines mean.** "This download link has expired or isn't valid…": the link is older than 10 minutes or was made for someone else; choose Download again. "This file's content is missing from storage. Tell an admin.": the row exists but the bucket has no object (wrong bucket variables, or files uploaded while the CRM was on local disk before step 2; those are gone after a redeploy).
 
+### Google Sheets (unit 6.5)
+
+Three uses of Google Sheets (done rules `docs/done/google-sheets.md` 1–3): **Send to Google Sheet** beside every Download CSV (a new Sheet in the person's own Drive), **import from a Sheet link** on Organizations → Import, and a **live reporting Sheet** in social@properlypr.com's Drive with four tabs, refreshed every 15 minutes, that every approved admin and rep can edit. How it works: `docs/architecture.md`, "Google Sheets (unit 6.5)".
+
+**1. Google Cloud (the user's step, rule 5).** In the Google Cloud project of the CRM's OAuth client, the same one sign-in uses:
+
+1. **APIs & Services → Library → Google Sheets API → Enable**, and **Google Drive API → Enable** (the Drive API shares the live Sheet with the team). Without them, Send to Google Sheet and the live Sheet's job say "Google Sheets isn't switched on for the CRM yet (the Google Sheets API or the Google Drive API isn't enabled in its Google Cloud project)".
+2. **Google Auth Platform → Data access (OAuth consent screen → Scopes) → Add or remove scopes**: add `https://www.googleapis.com/auth/drive.file` ("See, edit, create and delete only the specific Google Drive files you use with this app"), `https://www.googleapis.com/auth/spreadsheets.readonly` ("See all your Google Sheets spreadsheets", for the import) and `https://www.googleapis.com/auth/spreadsheets` ("See, edit, create and delete all your Google Sheets spreadsheets", asked only of social@properlypr.com). Save. The consent screen is Internal, so no Google verification is needed.
+3. Nothing else changes: no new redirect URI (the trip comes back to `/api/auth/callback/google`), no new environment variable.
+
+**2. Migration.** `drizzle/0060_google_sheets.sql` creates `google_sheets_connections` and `live_sheet` and adds `target` (default `zip`) and `sheet_url` to `data_exports`. Additive; no existing row changes.
+
+**3. One new scheduled job.** `sheets.live_report` ("Refresh the live reporting Sheet"), every 15 minutes on the in-app timer. It does nothing until social@properlypr.com connects (step 4).
+
+**4. Release day: social@properlypr.com connects the live Sheet, once.** Sign in to the CRM as social@properlypr.com (that address must be a CRM user's primary or extra sign-in email: Settings → Users → add it to someone, or approve the account), open **Settings → Live reporting Sheet**, press **Connect social@properlypr.com**, choose that account on Google's page and leave every box ticked. Then **Settings → Scheduled jobs → Run now** on "Refresh the live reporting Sheet" (or wait up to 15 minutes): the card shows **Open the live Sheet**, and every approved admin and rep finds it under "Shared with me" in Google Drive (no email is sent) and on Settings and Help.
+
+**5. What to check (staging, then production):**
+
+1. As a rep, **Settings → Google Sheets → Connect Google Sheets**, your own account. Back on Settings: "Google Sheets is connected…".
+2. On Organizations, **Send to Google Sheet**: the result says how many rows and links to a new Sheet in your Drive named like the CSV, with the same columns and rows as **Download CSV** for the same filter; a do-not-call lead is not in it; a cell that starts with "=" shows as text. Same on Calls, Sales Analytics and Forecast, and from the bulk bar with a selection. As an admin with Google Sheets connected, **Settings → Full export → Send to Google Sheet**: one Sheet, one tab per table, times ending in "ET"; **Open the Sheet** on its line.
+3. **Organizations → Import → Or paste a Google Sheet link**: a Sheet you can open previews like a CSV (pick another tab if it has several); Import creates the leads, all New, with the usual Review items. A Sheet you can't open says "Share the Sheet with <your address> or download it as CSV".
+4. The live Sheet has the four tabs, each starting "Refreshed … US Eastern"; disable a test user on Settings → Users, Run now: their editor access is gone.
+5. **Disconnect Google Sheets** (and Disconnect the live Sheet): the CRM forgets its token only; at myaccount.google.com/permissions the CRM is still listed and the shared mailbox and company calendar keep working. Nothing is revoked, by design.
+6. On a phone: the two Settings cards, the Send to Google Sheet buttons and the import's Sheet box fit with no sideways scrolling.
+
 ## Known limits
 
 - Click-to-call (unit 2.6) opens JustCall; it can't tell whether the rep then dialled. "Call started by …" on the timeline means the CRM allowed the call and opened JustCall; the call itself appears on the Calls panel when JustCall's webhook reports it. The phone deep link (`justcall://app/call?number=`) comes from JustCall's team on a public forum, not JustCall's developer docs, and wasn't tried on a real phone.

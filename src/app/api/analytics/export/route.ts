@@ -1,5 +1,5 @@
 import { connection, type NextRequest } from "next/server";
-import { csvHeading, csvMetric, METRIC_GROUPS, metricValue, parsePeriod } from "@/lib/analytics";
+import { analyticsExportName, analyticsExportTable, parsePeriod } from "@/lib/analytics";
 import { toCsv } from "@/lib/csv";
 import { getSalesAnalytics } from "@/server/analytics";
 import { apiUser } from "@/server/api-auth";
@@ -11,6 +11,8 @@ import { apiUser } from "@/server/api-auth";
  * signed out, then `getSalesAnalytics` runs `requireUser()`): admins get every person's row and
  * Team total, a rep only their own row and Team average (rule 4). The period
  * is in the file name and in two columns, as US Eastern dates. Reads only.
+ * Unit 6.5: the header and rows come from `analyticsExportTable`, which Send
+ * to Google Sheet uses too.
  */
 export async function GET(request: NextRequest) {
   await connection();
@@ -19,20 +21,11 @@ export async function GET(request: NextRequest) {
   const period = parsePeriod(request.nextUrl.searchParams);
   // `getSalesAnalytics` runs `requireUser()` itself and shapes the rows by that user's role.
   const data = await getSalesAnalytics(period);
-  const metrics = METRIC_GROUPS.flatMap((g) => g.metrics);
-  const header = ["Person", "Role", "Period start (ET)", "Period end (ET)", ...metrics.map(csvHeading)];
-  const rows = data.rows.map((row) => {
-    const people = row.kind === "team_average" ? row.people : 1;
-    const name =
-      row.kind === "team_total" ? "Team total" : row.kind === "team_average" ? `Team average (of ${row.people} people)` : (row.person?.name ?? "");
-    const role = row.person ? (row.person.role === "admin" ? "Admin" : "Rep") : "";
-    return [name, role, period.from, period.to, ...metrics.map((key) => csvMetric(key, metricValue(key, row.counts, people)))];
-  });
-  const range = period.from === period.to ? period.from : `${period.from}-to-${period.to}`;
+  const { header, rows } = analyticsExportTable(data.rows, period);
   return new Response(toCsv(header, rows), {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="properlypr-sales-analytics-${range}.csv"`,
+      "Content-Disposition": `attachment; filename="${analyticsExportName(period)}.csv"`,
       "Cache-Control": "no-store",
       "X-Row-Count": String(rows.length),
     },

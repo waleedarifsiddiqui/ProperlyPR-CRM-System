@@ -53,9 +53,15 @@ export interface GoogleConfig {
   gmailUrl: string;
   /** Unit 5.6: Google Calendar API v3 (src/server/google-calendar.ts). */
   calendarUrl: string;
+  /** Unit 6.5: Google Sheets API v4 (src/server/google-sheets.ts). */
+  sheetsUrl: string;
+  /** Unit 6.5: Google Drive API v3, permissions only (src/server/google-sheets.ts). */
+  driveUrl: string;
 }
 
 export const CALENDAR_API_URL = "https://www.googleapis.com/calendar/v3";
+export const SHEETS_API_URL = "https://sheets.googleapis.com/v4";
+export const DRIVE_API_URL = "https://www.googleapis.com/drive/v3";
 
 export const GOOGLE_NOT_CONFIGURED_MESSAGE =
   "Sending from Gmail isn't set up on this server: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are needed.";
@@ -76,6 +82,8 @@ export function googleConfig(env: Env = process.env): GoogleConfig | null {
       revokeUrl: `${base}/revoke`,
       gmailUrl: `${base}/gmail/v1`,
       calendarUrl: `${base}/calendar/v3`,
+      sheetsUrl: `${base}/sheets/v4`,
+      driveUrl: `${base}/drive/v3`,
     };
   }
   return {
@@ -86,6 +94,8 @@ export function googleConfig(env: Env = process.env): GoogleConfig | null {
     revokeUrl: GOOGLE_REVOKE_URL,
     gmailUrl: GMAIL_API_URL,
     calendarUrl: CALENDAR_API_URL,
+    sheetsUrl: SHEETS_API_URL,
+    driveUrl: DRIVE_API_URL,
   };
 }
 

@@ -297,3 +297,48 @@ export function csvDollars(cents: number | null): string {
   const abs = Math.abs(cents);
   return `${sign}${Math.trunc(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
 }
+
+/**
+ * The Forecast export as header and rows (unit 6.5: Download CSV and Send to
+ * Google Sheet both write these, and the live Sheet's Forecast tab). One row
+ * per person × month, as `rows` holds them.
+ */
+export function forecastExportTable(months: readonly ForecastMonth[], rows: readonly ForecastRow[]): { header: string[]; rows: (string | number)[][] } {
+  const header = [
+    "Person",
+    "Role",
+    "Month (ET)",
+    "Month start",
+    "Month end",
+    "Weighted total (USD)",
+    "Best case (USD)",
+    "Open leads",
+    "Won so far (USD)",
+    "Won leads",
+  ];
+  const out = rows.flatMap((row) => {
+    const name = row.kind === "team" ? "Team" : (row.person?.name ?? "");
+    const role = row.person?.role === "admin" ? "Admin" : row.person?.role === "rep" ? "Rep" : "";
+    return months.map((month, i) => {
+      const cell = row.cells[i];
+      return [
+        name,
+        role,
+        month.label,
+        month.from,
+        month.to,
+        csvDollars(cell.weighted),
+        csvDollars(cell.bestCase),
+        cell.openCount,
+        csvDollars(cell.wonSoFar),
+        cell.wonSoFar === null ? "" : cell.wonCount,
+      ];
+    });
+  });
+  return { header, rows: out };
+}
+
+/** The Forecast file's name, without ".csv" ("properlypr-forecast-2027-01"). */
+export function forecastExportName(months: readonly ForecastMonth[]): string {
+  return `properlypr-forecast-${months[0]?.key ?? ""}`;
+}

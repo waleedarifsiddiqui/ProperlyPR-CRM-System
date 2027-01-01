@@ -8,6 +8,10 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 
 | Item | From | Where it goes |
 | --- | --- | --- |
+| Google Sheets (6.5): two-way sync with an existing Sheet (google-sheets.md rule 4, part (d)) is not built: the user hasn't named the Sheet or its columns. | 6.5 | 6.5 (d), when the user names it |
+| Google Sheets (6.5): a full export sent to a Google Sheet has no files tab (files.csv's download links last 10 minutes); download the zip for that list. | 6.5 | later, if wanted |
+| Google Sheets (6.5): no audit-log row for a Send to Google Sheet or a Sheet import (6.3 isn't on staging yet). | 6.5 | 6.3 |
+| Google Sheets (6.5): no Google Picker; the import takes a pasted link. | 6.5 | later, if wanted |
 | Sales Analytics (4.3a): texts sent and received are shown as "—" and count nothing, because SMS isn't built. | 4.3a | 3.8 (on hold) |
 | Sales Analytics (4.3a): lead source and attribution (the second half of roadmap 4.3) is not built; its rule is still to be written. | 4.3a | 4.3b |
 | Sales Analytics (4.3a): "Leads without a next step" is a snapshot taken now (no daily history is stored), so it is "—" for periods that ended before today and for past weeks in the trend. | 4.3a | a nightly snapshot table, if wanted |
@@ -121,6 +125,7 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 
 | Item | From | User's answer |
 | --- | --- | --- |
+| The live reporting Sheet shows every rep's numbers to every approved rep (they are all editors), although the app shows a rep only their own (reporting.md rule 4). | 6.5 | "One Sheet, everyone sees all" |
 | Download CSV includes paused leads (only do-not-call leads are left out). | 2.3c | "both are fine as is" |
 | Reps cannot resolve Review items on their own unassigned hand-added organizations. | 2.3c | "both are fine as is" |
 | Missed inbound calls matching several organizations get no Review item. | 2.3b | "both are fine as is" |
@@ -314,6 +319,8 @@ Checked against documentation and the test fakes only. Staging checks for the us
 
 | Item | From |
 | --- | --- |
+| Google Sheets (6.5): built against a fake Google Sheets and Drive (`src/server/fake-google-sheets.ts`) from memory of the Sheets v4 and Drive v3 references (Google's developer site wasn't reachable from the build sandbox): the scopes each request accepts, the "exceeds grid limits" behaviour, the 403 for a Sheet the person can't open, and `sendNotificationEmail=false` are checked by the staging steps in deployment.md, "Google Sheets (unit 6.5)". | 6.5 |
+| Google Sheets (6.5): the live Sheet is up to 15 minutes old (the job's interval); sharing changes are capped at 20 per run, so a large team's first run shares over a few runs. A Send to Google Sheet is refused over Google's 10-million-cell limit before anything is made. | 6.5 |
 | Files (3.6): the `s3` driver was run against the in-process fake bucket only (`/api/test/s3`), not a Railway Storage Bucket: path-style addressing, `auto` region and the SDK's checksum settings against Railway (Tigris) are checked by the staging steps in deployment.md, "Files on leads (unit 3.6)". | 3.6 |
 | Inbound calls (3.9): built against the SDK's README and types and the e2e fake dialer only. Not seen for real: that JustCall's frame sends `call-ringing` for an incoming call before it is answered, with the caller in `from` (the card looks up `from`); how `from` is written for a withheld or non-US caller; what several open CRM tabs do when a call rings in each (each looks the number up; a pick in one counts for all). |
 | JustCall: what an update with `""` values does; whether `across_team` makes one contact or a copy per agent; the create response; whether a PUT without `notes` leaves notes alone; the order and time format of notes; whether the phone lookup carries notes; AI-report delivery and recording URL lifetime; payloads for call types other than missed/answered; whether `call_info.type` changes on update; the webhook signature does not cover the body (third-party design). | 2.1, 2.3, 2.3b, 2.4, 2.4c |

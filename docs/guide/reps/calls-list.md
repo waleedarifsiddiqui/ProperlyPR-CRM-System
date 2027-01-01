@@ -13,7 +13,7 @@ Every call JustCall reports comes into the CRM. [Calls](/calls) lists them, and 
 3. Press the organization to open the lead.
 4. On the lead, scroll to **Calls**. Each call shows its **Outcome**, a **Recording** link, and the AI notes and transcript when JustCall has sent them.
 5. If a call says **No outcome** and has **Log outcome**, press it to log what happened on that call.
-6. Press **Download CSV** to get the list you see as a spreadsheet.
+6. Press **Download CSV** to get the list you see as a spreadsheet, or **Send to Google Sheet** to put the same list in a new Sheet in your Drive ([Send a list to a Google Sheet](send-to-google-sheet.md)).
 
 ## What happens next, by itself
 

@@ -532,3 +532,27 @@ export function trendValues(key: MetricKey, trend: readonly AnalyticsCounts[], p
 export function isUncountedMetric(key: MetricKey): boolean {
   return key === "textsSent" || key === "textsReceived" || (key === "won" && WON_STATUS === null);
 }
+
+/**
+ * The Sales Analytics export as header and rows (unit 6.5: Download CSV and
+ * Send to Google Sheet both write these, and the live Sheet's Sales Analytics
+ * tab): the rows as the viewer sees them, the period as two US Eastern dates.
+ */
+export function analyticsExportTable(rows: readonly AnalyticsRow[], period: Pick<AnalyticsPeriod, "from" | "to">): { header: string[]; rows: string[][] } {
+  const metrics = METRIC_GROUPS.flatMap((g) => g.metrics);
+  const header = ["Person", "Role", "Period start (ET)", "Period end (ET)", ...metrics.map(csvHeading)];
+  const out = rows.map((row) => {
+    const people = row.kind === "team_average" ? row.people : 1;
+    const name =
+      row.kind === "team_total" ? "Team total" : row.kind === "team_average" ? `Team average (of ${row.people} people)` : (row.person?.name ?? "");
+    const role = row.person ? (row.person.role === "admin" ? "Admin" : "Rep") : "";
+    return [name, role, period.from, period.to, ...metrics.map((key) => csvMetric(key, metricValue(key, row.counts, people)))];
+  });
+  return { header, rows: out };
+}
+
+/** The Sales Analytics file's name, without ".csv" ("properlypr-sales-analytics-2027-01-01-to-2027-01-07"). */
+export function analyticsExportName(period: Pick<AnalyticsPeriod, "from" | "to">): string {
+  const range = period.from === period.to ? period.from : `${period.from}-to-${period.to}`;
+  return `properlypr-sales-analytics-${range}`;
+}

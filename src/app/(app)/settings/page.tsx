@@ -11,6 +11,8 @@ import { FollowUpTimesCard } from "@/components/settings/follow-up-times";
 import { FullExportCard } from "@/components/settings/full-export";
 import { LeadRotationCard } from "@/components/settings/lead-rotation";
 import { SharedMailboxCard } from "@/components/settings/gmail-connection";
+import { LiveSheetCard } from "@/components/settings/live-sheet";
+import { SheetsConnectionCard } from "@/components/settings/sheets-connection";
 import { NotificationDigestCard } from "@/components/settings/notification-digest";
 import { PendingCount } from "@/components/settings/pending-count";
 import { ProbabilityCard } from "@/components/settings/probability-card";
@@ -19,6 +21,7 @@ import { YourDetailsCard } from "@/components/settings/your-details";
 import { TagsCard } from "@/components/tags/tags-card";
 import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
+import { isLiveSheetPerson } from "@/lib/google-sheets";
 import { ROLE_LABEL } from "@/lib/user-types";
 import { requireUser } from "@/server/auth";
 import { getCompanyCalendar } from "@/server/calendar-connect";
@@ -32,6 +35,7 @@ import { describeFileStorage } from "@/server/file-storage";
 import { getGoalsSettings } from "@/server/goals";
 import { getSharedMailbox } from "@/server/gmail-connect";
 import { listScheduledJobs } from "@/server/job-admin";
+import { getLiveSheetCard, getMySheetsConnection } from "@/server/sheets-connect";
 import { canAssignReps } from "@/server/lead-access";
 import { getLeadRotation } from "@/server/lead-rotation";
 import { getDigestMinutes } from "@/server/notification-settings";
@@ -59,7 +63,8 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature, rotation, tagList, probabilities, goals, contests, exports] =
+  const canConnectLiveSheet = isLiveSheetPerson(user);
+  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature, rotation, tagList, probabilities, goals, contests, exports, sheets, liveSheet] =
     await Promise.all([
     admin ? getPendingUserCount() : Promise.resolve(null),
     getSharedMailbox(),
@@ -81,6 +86,10 @@ async function SettingsIndex() {
     admin ? getContestsSettings() : Promise.resolve(null),
     // Unit 6.4: the Full export card (admins).
     admin ? listDataExports() : Promise.resolve(null),
+    // Unit 6.5: everyone's own Google Sheets connection (and the live Sheet's link).
+    getMySheetsConnection(),
+    // Unit 6.5: the live reporting Sheet's connection (admins, and the person who signs in as social@).
+    admin || canConnectLiveSheet ? getLiveSheetCard() : Promise.resolve(null),
   ]);
 
   return (
@@ -188,6 +197,12 @@ async function SettingsIndex() {
 
       {/* Unit 3.19a: the one company meetings calendar every meeting goes on (admins; reps see no calendar card). */}
       {calendar ? <CompanyCalendarCard initial={calendar} /> : null}
+
+      {/* Unit 6.5: the person's own Google Sheets (Send to Google Sheet, import from a Sheet link; everyone). */}
+      <SheetsConnectionCard initial={sheets} />
+
+      {/* Unit 6.5: the live reporting Sheet on social@properlypr.com (admins, and social@ to connect). */}
+      {liveSheet ? <LiveSheetCard initial={liveSheet} /> : null}
 
       {/* Unit 5.4: the in-app timer's jobs, their last run and error, and Run now (admins). */}
       {jobs ? <ScheduledJobsCard jobs={jobs} /> : null}

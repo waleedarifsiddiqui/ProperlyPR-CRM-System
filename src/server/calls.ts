@@ -330,8 +330,14 @@ export async function listCallDispositions(): Promise<string[]> {
   return out;
 }
 
-export interface CallsCsv {
+export interface CallsCsv extends CallsExport {
   csv: string;
+}
+
+/** The export's header, rows and counts: Download CSV and Send to Google Sheet (unit 6.5) both write these. */
+export interface CallsExport {
+  header: readonly string[];
+  rows: (string | number | null)[][];
   rowCount: number;
   /** Calls the filter matches, before the cap. */
   matchingRows: number;
@@ -346,6 +352,16 @@ export interface CallsCsv {
  * the contact details left out (module comment).
  */
 export async function exportCallsCsv(query: CallQuery): Promise<CallsCsv> {
+  const table = await exportCallsTable(query);
+  return { ...table, csv: toCsv(table.header, table.rows) };
+}
+
+/**
+ * The export as header and rows (unit 6.5: the one builder Download CSV and
+ * Send to Google Sheet share). Runs `requireUser()`; same filter, cap and
+ * do-not-call handling as the CSV.
+ */
+export async function exportCallsTable(query: CallQuery): Promise<CallsExport> {
   const user = await requireUser();
   const db = await getDb();
   const where = and(visibleCalls(user), callFilters(user, query));
@@ -403,7 +419,8 @@ export async function exportCallsCsv(query: CallQuery): Promise<CallsCsv> {
     ];
   });
   return {
-    csv: toCsv(CALL_CSV_COLUMNS, body),
+    header: CALL_CSV_COLUMNS,
+    rows: body,
     rowCount: rows.length,
     matchingRows,
     truncated: matchingRows > EXPORT_LIMIT,

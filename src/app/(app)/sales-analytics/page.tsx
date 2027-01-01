@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { AnalyticsTable } from "@/components/analytics/analytics-table";
 import { AnalyticsDefinitions, AnalyticsSource } from "@/components/analytics/definitions";
 import { PeriodPicker } from "@/components/analytics/period-picker";
+import { SendToSheetButton } from "@/components/sheets/send-to-sheet";
 import { PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { parsePeriod, periodSearch } from "@/lib/analytics";
@@ -54,13 +55,17 @@ async function AnalyticsContent({ searchParams }: Pick<PageProps<"/sales-analyti
         title={section.label}
         description={description(admin)}
         actions={
-          <a
-            href={`/api/analytics/export?${periodSearch(period)}`}
-            download
-            className="inline-flex min-h-10 items-center rounded-chip bg-carbon px-3 text-sm font-semibold text-sheet"
-          >
-            Download CSV
-          </a>
+          <>
+            <a
+              href={`/api/analytics/export?${periodSearch(period)}`}
+              download
+              className="inline-flex min-h-10 items-center rounded-chip bg-carbon px-3 text-sm font-semibold text-sheet"
+            >
+              Download CSV
+            </a>
+            {/* Unit 6.5: the same rows as a new Google Sheet in the person's Drive. */}
+            <SendToSheetButton kind="analytics" params={periodSearch(period)} />
+          </>
         }
       />
       <PeriodPicker period={period} basePath="/sales-analytics" />

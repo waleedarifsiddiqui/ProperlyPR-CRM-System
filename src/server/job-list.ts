@@ -5,6 +5,7 @@ import { runAllAiDrafts } from "./ai-draft-follow-up";
 import { runExportBuildJob, runExportPurgeJob } from "./data-export";
 import { every, type JobDefinition } from "./jobs";
 import { runFilePurgeJob } from "./lead-files";
+import { LIVE_SHEET_INTERVAL_MS, LIVE_SHEET_JOB, runLiveSheetJob } from "./live-sheet";
 import { MAILBOX_POLL_JOB, pollSharedMailbox } from "./mailbox-poll";
 import { MEETINGS_SYNC_INTERVAL_MS, MEETINGS_SYNC_JOB, syncMeetings } from "./meetings-sync";
 import { recordMissedInvitations } from "./missed-invitations";
@@ -142,6 +143,16 @@ export const SCHEDULED_JOBS: readonly JobDefinition[] = [
     next: nextEasternMidnight,
     leaseMs: 30 * 60_000,
     run: async ({ db, now }) => runExportPurgeJob({ db, now }),
+  },
+  // Unit 6.5 (done rule google-sheets.md 3; src/server/live-sheet.ts).
+  {
+    name: LIVE_SHEET_JOB,
+    label: "Refresh the live reporting Sheet",
+    description:
+      "Every 15 minutes, rewrites the four tabs of the live reporting Sheet in social@properlypr.com's Drive (Pipeline, Sales Analytics, Forecast, Goals & leaderboard) and makes every approved admin and rep an editor. Does nothing until social@properlypr.com connects it on Settings.",
+    next: every(LIVE_SHEET_INTERVAL_MS),
+    leaseMs: 5 * 60_000,
+    run: async ({ db, now }) => runLiveSheetJob({ db, now }),
   },
 ];
 

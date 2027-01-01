@@ -2112,11 +2112,15 @@ const DEAL_CSV_COLUMNS = ["Deal value (USD)", "Expected close date"] as const;
  * Do-not-call leads are always left out: nothing the CRM produces may carry a
  * do-not-call lead's contact details out of it (done rules 2 and 5).
  */
-export async function exportLeadsCsv(
-  query: LeadQuery,
-  options: Clock & { warm?: boolean; ids?: string[] } = {},
-): Promise<{
-  csv: string;
+export async function exportLeadsCsv(query: LeadQuery, options: Clock & { warm?: boolean; ids?: string[] } = {}): Promise<LeadsExport & { csv: string }> {
+  const { header, rows, ...counts } = await exportLeadsTable(query, options);
+  return { csv: toCsv(header, rows), header, rows, ...counts };
+}
+
+/** The export's counts, header and rows: Download CSV and Send to Google Sheet (unit 6.5) both write these. */
+export interface LeadsExport {
+  header: readonly string[];
+  rows: (string | number | null)[][];
   rowCount: number;
   /** Rows the filter matches that could be downloaded (not do-not-call), before the cap. */
   matchingRows: number;
@@ -2128,7 +2132,14 @@ export async function exportLeadsCsv(
    * person may see (moved to Trash since, another rep's, unknown). 0 without `ids`.
    */
   leftOutNotFound: number;
-}> {
+}
+
+/**
+ * The export as header and rows (unit 6.5: the one builder Download CSV and
+ * Send to Google Sheet share, so the two can never differ). Runs
+ * `requireUser()`; the same visibility, cap and do-not-call rule as above.
+ */
+export async function exportLeadsTable(query: LeadQuery, options: Clock & { warm?: boolean; ids?: string[] } = {}): Promise<LeadsExport> {
   const user = await requireUser();
   const db = await getDb();
   const now = options.now ?? new Date();
@@ -2241,7 +2252,8 @@ export async function exportLeadsCsv(
     ];
   });
   return {
-    csv: toCsv([...ORGANIZATION_CSV_COLUMNS, ...LEAD_STATE_CSV_COLUMNS, ...DEAL_CSV_COLUMNS], body),
+    header: [...ORGANIZATION_CSV_COLUMNS, ...LEAD_STATE_CSV_COLUMNS, ...DEAL_CSV_COLUMNS],
+    rows: body,
     rowCount: rows.length,
     matchingRows,
     truncated: matchingRows > EXPORT_LIMIT,

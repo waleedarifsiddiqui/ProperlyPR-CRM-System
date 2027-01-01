@@ -19,8 +19,10 @@ screens: /settings
    - **Files**: says where files added to leads are kept.
    - **Contests**: see [Contests, ramp goals, scorecards and celebrations](contests-ramps-celebrations.md).
    - **Sending email** and **Company meetings calendar**: see [Connect the shared mailbox and the company calendar](mailbox-and-calendar.md).
+   - **Google Sheets**: your own Google account, for Send to Google Sheet and importing from a Sheet link. Everyone has this card. See [Send a list to a Google Sheet](../reps/send-to-google-sheet.md).
+   - **Live reporting Sheet**: the team's Sheet in social@properlypr.com's Drive. See [Connect the live reporting Sheet](live-sheet.md).
    - **Scheduled jobs**: see [The daily digest and the scheduled jobs](digest-and-jobs.md).
-   - **Full export**: every table as CSV files in one zip. See [Download everything in the CRM (full export)](full-export.md).
+   - **Full export**: every table as CSV files in one zip, or one Google Sheet with a tab per table. See [Download everything in the CRM (full export)](full-export.md).
    - **Follow-up times**: see [Change the follow-up times and email templates](follow-up-settings.md).
    - **Daily digest**: see [The daily digest and the scheduled jobs](digest-and-jobs.md).
    - **Company phone** and **Email signature**: see [Set the email signature and company phone](signature-and-phone.md).

@@ -4,17 +4,19 @@ import { and, asc, desc, eq, gt, is, isNull, lt, lte, or, sql, type SQL } from "
 import { alias, getTableConfig, PgTable, type PgColumn } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import * as schema from "@/db/schema";
-import { dataExports, leadFiles, leads, organizations, userEvents, users } from "@/db/schema";
+import { dataExports, googleSheetsConnections, leadFiles, leads, organizations, userEvents, users } from "@/db/schema";
 import { csvCell } from "@/lib/csv";
 import {
   EXPORT_HISTORY_LIMIT,
   EXPORT_KEEP_DAYS,
   isActiveExport,
   type DataExportStatus,
+  type DataExportTarget,
   type DataExportsOverview,
   type DataExportView,
 } from "@/lib/data-export";
 import { FILE_LINK_TTL_MS, formatFileSize } from "@/lib/files";
+import { SHEET_CELL_LIMIT, sheetCell } from "@/lib/google-sheets";
 import { isUuid } from "@/lib/lead-query";
 import { formatEastern } from "@/lib/tasks";
 import { easternParts } from "@/lib/time";
@@ -22,7 +24,11 @@ import { requireAdmin, type CurrentUser } from "./auth";
 import { ConflictError, ForbiddenError, NotFoundError } from "./errors";
 import { exportKeyFor, getExportStorage, type ExportStorage } from "./export-storage";
 import { jobErrorText } from "./jobs";
+import { GoogleApiError } from "./google-api";
+import { tabRange, type SheetCellValue, type SheetsClient, type SpreadsheetInfo } from "./google-sheets";
 import { makeFileToken } from "./lead-files";
+import { SheetsNotConnectedError, SheetsReconnectError, withPersonSheets } from "./sheets-connect";
+import { emailsOfUser } from "./users";
 import { ZipWriter } from "./zip-writer";
 
 /**
@@ -45,6 +51,10 @@ import { ZipWriter } from "./zip-writer";
  *   OFFSET). After each page the row's progress and its lease
  *   (`locked_until`) are updated; a run whose lease ran out (the server
  *   stopped) is marked failed by the next run or the next look at the card.
+ * - Unit 6.5: `target: "sheet"` builds the same tables and columns as one
+ *   Google Sheet (a tab per table) in the requesting admin's Drive instead
+ *   (`buildSheetExport`), refused before anything is made over Google's
+ *   10-million-cell limit.
  * - Columns never exported: any whose name contains token, secret, hash,
  *   refresh, access or password, the column `permission_evidence`, and any
  *   with `enc` as a word of its name (`refresh_token_enc`). Listed in the
@@ -120,10 +130,12 @@ export function exportTables(): ExportTable[] {
  * timestamps as ISO 8601 in UTC ("2027-01-01T15:04:05.123456Z"), arrays and
  * JSON as JSON, booleans as true/false, everything else as Postgres' text.
  */
-function columnText(column: PgColumn): SQL {
+function columnText(column: PgColumn, zone: "utc" | "eastern" = "utc"): SQL {
   const id = sql.identifier(column.name);
   const type = column.getSQLType();
   if (type.startsWith("timestamp") && type.includes("with time zone")) {
+    // Unit 6.5 (docs/done/eastern-times.md): a time written into a Google Sheet is US Eastern, labelled.
+    if (zone === "eastern") return sql`to_char(${id} AT TIME ZONE 'America/New_York', 'YYYY-MM-DD HH24:MI:SS') || ' ET'`;
     return sql`to_char(${id} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
   }
   if (type.startsWith("timestamp")) return sql`to_char(${id}, 'YYYY-MM-DD"T"HH24:MI:SS.US')`;
@@ -146,12 +158,31 @@ async function* tableCsv(
   onPage: (rowsSoFar: number) => Promise<void>,
 ): AsyncGenerator<string> {
   yield csvLine(table.included.map((column) => column.name));
+  for await (const rows of tableRows(db, table, onPage)) {
+    let page = "";
+    for (const row of rows) page += csvLine(row);
+    yield page;
+  }
+}
+
+/**
+ * Unit 6.5: the rows of one table, a page at a time, as the CSV's cells
+ * (the same text, before quoting): the zip and the Sheet both write these.
+ * `onPage` runs after each page is taken (it records progress). `zone`:
+ * the zip keeps 6.4's UTC times; the Sheet writes US Eastern ("… ET").
+ */
+async function* tableRows(
+  db: Database,
+  table: ExportTable,
+  onPage: (rowsSoFar: number) => Promise<void>,
+  zone: "utc" | "eastern" = "utc",
+): AsyncGenerator<(string | null)[][]> {
   const keyed = table.key.length > 0;
   const keyExprs = keyed ? table.key.map((column) => sql.identifier(column.name)) : [sql.raw("ctid")];
   const keyTypes = keyed ? table.key.map((column) => column.getSQLType()) : ["tid"];
   const selectList = sql.join(
     [
-      ...table.included.map((column, i) => sql`${columnText(column)} AS ${sql.identifier(`c${i}`)}`),
+      ...table.included.map((column, i) => sql`${columnText(column, zone)} AS ${sql.identifier(`c${i}`)}`),
       ...keyExprs.map((expr, i) => sql`${expr}::text AS ${sql.identifier(`k${i}`)}`),
     ],
     sql`, `,
@@ -171,10 +202,8 @@ async function* tableCsv(
     );
     const rows = result.rows as Record<string, string | null>[];
     if (!rows.length) break;
-    let page = "";
-    for (const row of rows) page += csvLine(table.included.map((_, i) => row[`c${i}`]));
     total += rows.length;
-    yield page;
+    yield rows.map((row) => table.included.map((_, i) => row[`c${i}`]));
     await onPage(total);
     if (rows.length < EXPORT_BATCH) break;
     const last = rows[rows.length - 1];
@@ -448,6 +477,8 @@ export async function runExportBuildJob(
 }
 
 async function buildExport(db: Database, row: ExportRow, storage: ExportStorage): Promise<ExportBuildResult> {
+  // Unit 6.5: the same tables and columns as one Google Sheet instead of a zip.
+  if (row.target === "sheet") return buildSheetExport(db, row);
   const startedAt = row.startedAt ?? new Date();
   const mine = and(eq(dataExports.id, row.id), eq(dataExports.status, "running"));
   const key = exportKeyFor(row.id);
@@ -571,6 +602,184 @@ async function buildExport(db: Database, row: ExportRow, storage: ExportStorage)
   }
 }
 
+// --- to a Google Sheet (unit 6.5) ---------------------------------------------------------
+
+/** Rows added to a tab beyond its count, for rows written while the export runs. */
+const SHEET_ROW_HEADROOM = 200;
+const SHEET_WRITE_BYTES = 1_800_000;
+/** Waits before trying a write again when Google is busy (the build runs on its own, not in the timer's tick). */
+const SHEET_RETRY_WAITS_MS = [5_000, 10_000, 10_000] as const;
+
+export const FULL_EXPORT_TOO_LARGE_FOR_SHEET =
+  "Too large for a Google Sheet: Google allows 10 million cells in one spreadsheet, and this export has more. Start a zip export instead.";
+
+/**
+ * The full export as one Google Sheet in the requesting admin's own Drive
+ * (unit 6.5, done rule google-sheets.md 1, "6.4 included"): one tab per table
+ * of `exportTables()`, the same columns (the secret-column rule unchanged) and
+ * the same cell text as the zip's CSVs, written RAW with the admin's own
+ * Google Sheets connection. files.csv isn't written (its download links last
+ * 10 minutes). Before anything is made, the cells are counted: over Google's
+ * 10,000,000 the export stops with a plain note on its row. Progress and the
+ * lease are kept on the row as for the zip; a 429 or 5xx is tried again a few
+ * times, then the export fails with Google's reason.
+ */
+async function buildSheetExport(db: Database, row: ExportRow): Promise<ExportBuildResult> {
+  const startedAt = row.startedAt ?? new Date();
+  const mine = and(eq(dataExports.id, row.id), eq(dataExports.status, "running"));
+  try {
+    const [person] = row.requestedById
+      ? await db
+          .select({ id: users.id, email: users.email, name: users.name, image: users.image, role: users.role, status: users.status, canAssignReps: users.canAssignReps })
+          .from(users)
+          .where(eq(users.id, row.requestedById))
+          .limit(1)
+      : [];
+    if (!person || person.role !== "admin" || person.status !== "approved") {
+      throw new Error("The admin who asked for it is no longer an approved admin.");
+    }
+    const requester: CurrentUser = { ...person, emails: await emailsOfUser(db, person.id) };
+    const tables = exportTables();
+    const counts = new Map<string, number>();
+    for (const table of tables) {
+      const result = await db.execute(sql`SELECT count(*)::bigint AS n FROM ${sql.identifier(table.name)}`);
+      counts.set(table.name, Number((result.rows[0] as { n: string | number } | undefined)?.n ?? 0));
+    }
+    // Counted as the tabs are made: header, rows and the headroom rows all count towards Google's limit.
+    const cells = tables.reduce((sum, t) => sum + ((counts.get(t.name) ?? 0) + 1 + SHEET_ROW_HEADROOM) * Math.max(1, t.included.length), 0);
+    if (cells > SHEET_CELL_LIMIT) throw new SheetTooLargeError();
+    await db.update(dataExports).set({ tableCount: tables.length, updatedAt: new Date() }).where(mine);
+
+    let bytes = 0;
+    let rowsDone = 0;
+    const progress = async (set: Partial<typeof dataExports.$inferInsert>) => {
+      const at = new Date();
+      const updated = await db
+        .update(dataExports)
+        .set({ ...set, bytes, lockedUntil: new Date(at.getTime() + LEASE_MS), updatedAt: at })
+        .where(mine)
+        .returning({ id: dataExports.id });
+      if (!updated.length) throw new ExportStoppedError();
+    };
+
+    const title = exportFileName(startedAt).replace(/\.zip$/, "");
+    const gridRows = new Map<string, number>(tables.map((t) => [t.name, (counts.get(t.name) ?? 0) + 1 + SHEET_ROW_HEADROOM]));
+    let sheet: SpreadsheetInfo | null = null;
+    // Not tried again when Google is slow or busy: a create that timed out may still have made the Sheet.
+    sheet = await withPersonSheets(db, requester, async (token, sheets) => {
+      // After a 401 the call runs again with a fresh token: the spreadsheet made the first time is reused.
+      sheet ??= await sheets.createSpreadsheet(token, {
+        title,
+        tabs: tables.map((t) => ({ title: t.name, rowCount: gridRows.get(t.name)!, columnCount: Math.max(1, t.included.length) })),
+      });
+      return sheet;
+    });
+    const made = sheet;
+    const sheetIdOf = new Map(made.tabs.map((t) => [t.title, t.sheetId]));
+
+    let batch: { range: string; values: SheetCellValue[][] }[] = [];
+    let batchBytes = 0;
+    const flush = async () => {
+      if (!batch.length) return;
+      const data = batch;
+      batch = [];
+      batchBytes = 0;
+      await sheetCall(db, requester, (token, sheets) => sheets.writeValues(token, made.spreadsheetId, data));
+    };
+    const push = async (table: ExportTable, startRow: number, values: SheetCellValue[][]) => {
+      const needed = startRow + values.length;
+      if (needed > gridRows.get(table.name)!) {
+        // Rows added since the count: make the tab taller before writing past its end.
+        await flush();
+        const rowCount = needed + SHEET_ROW_HEADROOM;
+        await sheetCall(db, requester, (token, sheets) =>
+          sheets.batchUpdate(token, made.spreadsheetId, [
+            { updateSheetProperties: { properties: { sheetId: sheetIdOf.get(table.name), gridProperties: { rowCount } }, fields: "gridProperties.rowCount" } },
+          ]),
+        );
+        gridRows.set(table.name, rowCount);
+      }
+      const size = values.reduce((sum, r) => sum + JSON.stringify(r).length + 1, 0);
+      if (batch.length && batchBytes + size > SHEET_WRITE_BYTES) await flush();
+      batch.push({ range: tabRange(table.name, `A${startRow + 1}`), values });
+      batchBytes += size;
+      bytes += size;
+    };
+
+    for (const [index, table] of tables.entries()) {
+      await progress({ tablesDone: index, currentTable: table.name, rowCount: rowsDone });
+      await push(table, 0, [table.included.map((column) => column.name)]);
+      let written = 0;
+      for await (const page of tableRows(db, table, async (soFar) => progress({ rowCount: rowsDone + soFar }), "eastern")) {
+        await push(table, 1 + written, page.map((r) => r.map((v) => sheetCell(v))));
+        written += page.length;
+      }
+      rowsDone += written;
+    }
+    await flush();
+
+    const doneAt = new Date();
+    const details = { exportId: row.id, step: "made", target: "sheet", tables: tables.length, rows: rowsDone };
+    const marked = await db.transaction(async (tx) => {
+      const [done] = await tx
+        .update(dataExports)
+        .set({
+          status: "done",
+          finishedAt: doneAt,
+          expiresAt: null,
+          lockedUntil: null,
+          currentTable: null,
+          tablesDone: tables.length,
+          rowCount: rowsDone,
+          bytes,
+          sheetUrl: made.url,
+          updatedAt: doneAt,
+        })
+        .where(mine)
+        .returning({ id: dataExports.id });
+      if (!done) return false;
+      await tx.insert(userEvents).values({ actorId: requester.id, subjectId: requester.id, subjectEmail: requester.email, action: "data_export", details });
+      return true;
+    });
+    if (!marked) throw new ExportStoppedError();
+    return {
+      summary: `Made a full export to a Google Sheet: ${tables.length} tables, ${rowsDone.toLocaleString("en-US")} rows.`,
+      exportId: row.id,
+      tables: tables.length,
+      rows: rowsDone,
+    };
+  } catch (error) {
+    const message =
+      error instanceof ExportStoppedError
+        ? STOPPED_TEXT
+        : error instanceof SheetTooLargeError
+          ? FULL_EXPORT_TOO_LARGE_FOR_SHEET
+          : jobErrorText(error);
+    const at = new Date();
+    await db
+      .update(dataExports)
+      .set({ status: "failed", error: message, finishedAt: at, lockedUntil: null, currentTable: null, updatedAt: at })
+      .where(mine)
+      .catch(() => undefined);
+    throw new Error(`The full export failed: ${message}`);
+  }
+}
+
+class SheetTooLargeError extends Error {}
+
+/** One Google request with the admin's connection; Google busy (429, 5xx, network) is tried again a few times. */
+async function sheetCall<T>(db: Database, user: CurrentUser, work: (token: string, sheets: SheetsClient) => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await withPersonSheets(db, user, work);
+    } catch (error) {
+      const busy = error instanceof GoogleApiError && ["rate_limited", "server", "network", "timeout"].includes(error.kind);
+      if (!busy || attempt >= SHEET_RETRY_WAITS_MS.length) throw error;
+      await new Promise((resolve) => setTimeout(resolve, SHEET_RETRY_WAITS_MS[attempt]));
+    }
+  }
+}
+
 // --- purge --------------------------------------------------------------------------------
 
 export interface ExportPurgeResult extends Record<string, unknown> {
@@ -641,6 +850,8 @@ function toView(row: ExportRow, requester: { name: string | null; email: string 
     error: row.error,
     downloadable: status === "done" && !expired && Boolean(row.storageKey),
     expired,
+    target: row.target === "sheet" ? "sheet" : "zip",
+    sheetUrl: row.target === "sheet" && status === "done" ? row.sheetUrl : null,
   };
 }
 
@@ -667,14 +878,30 @@ export async function listDataExports(): Promise<DataExportsOverview> {
  * ConflictError while one is requested or running. `publicUrl` is the CRM's
  * address for the links in files.csv (crmPublicUrl, read in the request).
  */
-export async function startDataExport({ publicUrl }: { publicUrl: string | null }): Promise<DataExportsOverview> {
+export async function startDataExport({
+  publicUrl,
+  target = "zip",
+}: {
+  publicUrl: string | null;
+  /** Unit 6.5: `sheet` makes one Google Sheet in the admin's Drive instead of a zip; they must have connected Google Sheets. */
+  target?: DataExportTarget;
+}): Promise<DataExportsOverview> {
   const user = await requireAdmin();
   const db = await getDb();
   const now = new Date();
   await failStaleExports(db, now);
+  if (target === "sheet") {
+    const [connection] = await db
+      .select({ needsReconnect: googleSheetsConnections.needsReconnect })
+      .from(googleSheetsConnections)
+      .where(eq(googleSheetsConnections.userId, user.id))
+      .limit(1);
+    if (!connection) throw new SheetsNotConnectedError();
+    if (connection.needsReconnect) throw new SheetsReconnectError();
+  }
   const inserted = await db
     .insert(dataExports)
-    .values({ requestedById: user.id, status: "requested", publicUrl })
+    .values({ requestedById: user.id, status: "requested", publicUrl, target })
     .onConflictDoNothing()
     .returning({ id: dataExports.id });
   if (!inserted.length) throw new ConflictError("An export is already running. Wait for it to finish, then start another.");

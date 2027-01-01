@@ -14,7 +14,7 @@ As an admin, [Sales Analytics](/sales-analytics) shows every person's calls, con
 4. Open **How each number is counted** under the table to see what each column counts. For example, **Connected** means an outgoing call JustCall marks answered. A move to **Interested** or **Meeting booked** counts for the person who made it, or for the lead's rep when JustCall or Instantly made it.
 5. On a computer, the small bars under the **Team total** numbers (and your own row, if you are listed) show the last eight weeks.
 6. Press a person's name for their detail: every number with the team average, the eight-week bars, and the dispositions on their calls. **Calls made**, **Connected** and **Talk time** open all their calls for the period on [Calls](/calls), made and taken, so that list can hold more calls than the number.
-7. Press **Download CSV** to get the table as shown, with the period in the file name.
+7. Press **Download CSV** to get the table as shown, with the period in the file name, or **Send to Google Sheet** for the same rows in a new Sheet in your Drive. The live reporting Sheet has this week and this month for everyone ([Connect the live reporting Sheet](live-sheet.md)).
 
 ## What happens next, by itself
 

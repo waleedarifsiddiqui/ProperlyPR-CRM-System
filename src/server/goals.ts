@@ -458,6 +458,29 @@ async function loadCelebrationsEnabled(db: Reader): Promise<boolean> {
   return row ? row.on : true;
 }
 
+/**
+ * The full board for one metric and period, every active rep ranked, with no
+ * viewer (unit 6.5: the live Sheet's "Goals & leaderboard" tab, where the
+ * user chose "One Sheet, everyone sees all"). `getLeaderboard` shapes the same
+ * board by the viewer's role for the app.
+ */
+export async function loadLeaderboardRanks(
+  db: Reader,
+  metric: GoalMetric,
+  period: LeaderboardPeriod,
+  now: Date,
+): Promise<{ range: DateRange; ranked: { id: string; name: string; count: number; rank: number }[] }> {
+  const range = leaderboardRange(period, easternDate(now));
+  const reps = await activeReps(db);
+  const counts = await metricCounts(
+    db,
+    metric,
+    range,
+    reps.map((r) => r.id),
+  );
+  return { range, ranked: rankBoard(reps.map((r) => ({ id: r.id, name: r.name, count: counts.get(r.id) ?? 0 }))) };
+}
+
 export async function getLeaderboard(input: { period?: unknown; metric?: unknown } = {}, options: { now?: Date } = {}): Promise<LeaderboardView> {
   const user = await requireUser();
   const now = options.now ?? new Date();
@@ -466,15 +489,7 @@ export async function getLeaderboard(input: { period?: unknown; metric?: unknown
   const period: LeaderboardPeriod = isLeaderboardPeriod(input.period) ? input.period : "today";
   const metric: GoalMetric = isGoalMetric(input.metric) ? input.metric : defaultMetric;
   const today = easternDate(now);
-  const range = leaderboardRange(period, today);
-  const reps = await activeReps(db);
-  const counts = await metricCounts(
-    db,
-    metric,
-    range,
-    reps.map((r) => r.id),
-  );
-  const ranked = rankBoard(reps.map((r) => ({ id: r.id, name: r.name, count: counts.get(r.id) ?? 0 })));
+  const { range, ranked } = await loadLeaderboardRanks(db, metric, period, now);
   const total = ranked.reduce((sum, r) => sum + r.count, 0);
   const base: LeaderboardBase = {
     period,

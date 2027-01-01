@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { ForecastCards } from "@/components/forecast/forecast-cards";
 import { ForecastLeadList } from "@/components/forecast/forecast-lead-list";
 import { ForecastTable } from "@/components/forecast/forecast-table";
+import { SendToSheetButton } from "@/components/sheets/send-to-sheet";
 import { PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import {
@@ -69,13 +70,17 @@ async function ForecastContent({ searchParams }: Pick<PageProps<"/forecast">, "s
         title={section.label}
         description={description(admin)}
         actions={
-          <a
-            href="/api/forecast/export"
-            download
-            className="inline-flex min-h-10 items-center rounded-chip bg-carbon px-3 text-sm font-semibold text-sheet"
-          >
-            Download CSV
-          </a>
+          <>
+            <a
+              href="/api/forecast/export"
+              download
+              className="inline-flex min-h-10 items-center rounded-chip bg-carbon px-3 text-sm font-semibold text-sheet"
+            >
+              Download CSV
+            </a>
+            {/* Unit 6.5: the same rows as a new Google Sheet in the person's Drive. */}
+            <SendToSheetButton kind="forecast" params="" />
+          </>
         }
       />
       {view.notice ? (

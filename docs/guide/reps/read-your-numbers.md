@@ -14,7 +14,7 @@ screens: /sales-analytics
 4. The columns come in four groups: **Calls**, **Conversion**, **Follow-up discipline** and **Emails and texts**. Each group says in one line what it counts. Open **How each number is counted** under the table for every column.
 5. On a computer, the small bars under each number show the last eight weeks, the darkest being this week so far.
 6. Press your name to open **Your numbers**: every number with the team average, the eight-week bars (also on a phone), and the dispositions you set in JustCall. Press the **Calls made** number to see all your calls in the period on [Calls](/calls), made and taken.
-7. Press **Download CSV** to get your row and the team average as a spreadsheet, with the period in the file name.
+7. Press **Download CSV** to get your row and the team average as a spreadsheet, with the period in the file name, or **Send to Google Sheet** for the same rows in a new Sheet in your Drive ([Send a list to a Google Sheet](send-to-google-sheet.md)). The team's live reporting Sheet, linked at the top of [Help](/help), shows everyone's numbers.
 
 ## What happens next, by itself
 

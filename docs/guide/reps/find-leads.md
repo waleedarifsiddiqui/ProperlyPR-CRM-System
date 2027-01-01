@@ -13,7 +13,7 @@ screens: /organizations
 3. Use the filters: **Status**, **State**, **Rep**, **Due** (**Overdue**, **Due today**, **Due today or overdue**, **Due this week**, **No due date**), **Tag** and **Has deal value**. **Due today** includes work that is already late today.
 4. Press a column heading to sort by it.
 5. To keep this set of filters, press **Saved views**, type a name under **Save the current filters as**, for example "My overdue calls", and press **Save view**. Next time, press **Saved views** and pick it.
-6. Press **Download CSV** to get the list you see as a spreadsheet.
+6. Press **Download CSV** to get the list you see as a spreadsheet, or **Send to Google Sheet** to put the same list in a new Sheet in your Drive ([Send a list to a Google Sheet](send-to-google-sheet.md)).
 7. Tick leads to act on several at once. A bar appears with, for example, **Export to JustCall**, **Add to Sales Dialer** and **Add to Instantly campaign**. To act on every lead that matches, not just this page, see [Select many leads and act on them all at once](select-many.md).
 
 ## What happens next, by itself

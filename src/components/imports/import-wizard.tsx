@@ -9,6 +9,7 @@ import type {
   ImportReasonCount,
   ImportResult,
 } from "@/lib/import-types";
+import type { SheetsErrorCode } from "@/lib/google-sheets";
 import { IMPORT_MAX_BYTES } from "@/lib/org-import";
 import { formatPhone } from "@/lib/phone";
 import { formatEasternMoment, formatShortDate } from "@/lib/time";
@@ -19,16 +20,33 @@ import { DoNotCallMark, StatusTag } from "@/components/leads/status";
  * preview, import. The file goes to POST /api/imports twice (preview, then
  * import), so nothing is saved until the person presses Import, and the
  * import re-checks everything against the CRM as it is at that moment.
+ *
+ * Unit 6.5: or a Google Sheet link. POST /api/imports/sheet reads the tab on
+ * the server with the person's Google Sheets connection, for the preview and
+ * again for the import, which goes ahead only if the tab still holds what was
+ * previewed (otherwise the new preview is shown and nothing is saved).
  */
 
+/** Unit 6.5: what the import reads, a CSV file or a Google Sheet's tab (read on the server with the person's connection). */
+type Source = { kind: "file"; file: File } | { kind: "sheet"; url: string; sheet: SheetInfo };
+
+type ChooseError = { message: string; code: SheetsErrorCode | null };
+
 type Step =
-  | { name: "choose"; error: string | null }
-  | { name: "previewing"; file: File }
-  | { name: "preview"; file: File; preview: ImportPreview; error: string | null }
-  | { name: "importing"; file: File; preview: ImportPreview }
+  | { name: "choose"; error: ChooseError | null }
+  | { name: "previewing"; label: string }
+  | { name: "preview"; source: Source; preview: ImportPreview; error: string | null }
+  | { name: "importing"; source: Source; preview: ImportPreview }
   | { name: "done"; result: ImportResult };
 
-const STEPS = ["Choose a file", "Check the preview", "Import"] as const;
+interface SheetInfo {
+  title: string;
+  tabs: { sheetId: number; title: string }[];
+  tab: number;
+  hash: string;
+}
+
+const STEPS = ["Choose a file or Sheet", "Check the preview", "Import"] as const;
 
 function stepIndex(step: Step): number {
   if (step.name === "choose" || step.name === "previewing") return 0;
@@ -53,6 +71,28 @@ async function send<T>(file: File, step: "preview" | "import"): Promise<{ ok: tr
   }
 }
 
+/** Unit 6.5: the same two steps for a Google Sheet link (POST /api/imports/sheet). */
+async function sendSheet<T>(
+  body: { step: "preview" | "import"; url: string; tab?: number | null; hash?: string },
+): Promise<{ ok: true; data: T } | { ok: false; error: string; code: SheetsErrorCode | null }> {
+  try {
+    const response = await fetch("/api/imports/sheet", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = (await response.json().catch(() => null)) as (T & { error?: string; code?: SheetsErrorCode }) | null;
+    if (!response.ok || !data) {
+      return { ok: false, error: data?.error ?? "The server didn't answer. Check your connection and try again.", code: data?.code ?? null };
+    }
+    return { ok: true, data };
+  } catch {
+    return { ok: false, error: "The Sheet couldn't be read. Check your connection and try again.", code: null };
+  }
+}
+
+type SheetPreview = ImportPreview & { sheet: SheetInfo };
+
 const noSubscribe = () => () => {};
 
 /** False in the server HTML and until this component has hydrated; then true. */
@@ -73,18 +113,42 @@ export function ImportWizard({ isAdmin = true }: { isAdmin?: boolean }) {
   const hydrated = useHydrated();
   const current = stepIndex(step);
 
+  const [sheetUrl, setSheetUrl] = useState("");
+
   const choose = async (file: File | undefined) => {
     if (!file) return;
     if (file.size > IMPORT_MAX_BYTES) {
       setStep({
         name: "choose",
-        error: `${file.name} is larger than 10 MB. Split it into smaller files and import them one at a time.`,
+        error: { message: `${file.name} is larger than 10 MB. Split it into smaller files and import them one at a time.`, code: null },
       });
       return;
     }
-    setStep({ name: "previewing", file });
+    setStep({ name: "previewing", label: file.name });
     const result = await send<ImportPreview>(file, "preview");
-    setStep(result.ok ? { name: "preview", file, preview: result.data, error: null } : { name: "choose", error: result.error });
+    setStep(
+      result.ok
+        ? { name: "preview", source: { kind: "file", file }, preview: result.data, error: null }
+        : { name: "choose", error: { message: result.error, code: null } },
+    );
+  };
+
+  // Unit 6.5: preview a Sheet's tab (the link's tab, else the first; `tab` when the person picks another).
+  const previewSheet = async (url: string, tab: number | null, error: string | null = null) => {
+    const link = url.trim();
+    if (!link) return;
+    setStep({ name: "previewing", label: "the Google Sheet" });
+    const result = await sendSheet<SheetPreview>({ step: "preview", url: link, tab });
+    if (!result.ok) {
+      setStep({ name: "choose", error: { message: result.error, code: result.code } });
+      return;
+    }
+    const { sheet, ...preview } = result.data;
+    setStep({ name: "preview", source: { kind: "sheet", url: link, sheet }, preview, error });
+  };
+
+  const pickTab = (tab: number) => {
+    if (step.name === "preview" && step.source.kind === "sheet") void previewSheet(step.source.url, tab);
   };
 
   const startOver = () => {
@@ -94,10 +158,22 @@ export function ImportWizard({ isAdmin = true }: { isAdmin?: boolean }) {
 
   const runImport = async () => {
     if (step.name !== "preview") return;
-    const { file, preview } = step;
-    setStep({ name: "importing", file, preview });
-    const result = await send<ImportResult>(file, "import");
-    setStep(result.ok ? { name: "done", result: result.data } : { name: "preview", file, preview, error: result.error });
+    const { source, preview } = step;
+    setStep({ name: "importing", source, preview });
+    if (source.kind === "file") {
+      const result = await send<ImportResult>(source.file, "import");
+      setStep(result.ok ? { name: "done", result: result.data } : { name: "preview", source, preview, error: result.error });
+      return;
+    }
+    const result = await sendSheet<ImportResult>({ step: "import", url: source.url, tab: source.sheet.tab, hash: source.sheet.hash });
+    if (result.ok) {
+      setStep({ name: "done", result: result.data });
+    } else if (result.code === "changed") {
+      // The tab changed since the preview: nothing was saved; show the new preview with the reason.
+      await previewSheet(source.url, source.sheet.tab, result.error);
+    } else {
+      setStep({ name: "preview", source, preview, error: result.error });
+    }
   };
 
   return (
@@ -143,14 +219,60 @@ export function ImportWizard({ isAdmin = true }: { isAdmin?: boolean }) {
             onChange={(event) => void choose(event.target.files?.[0])}
             className="mt-1 block w-full max-w-full min-w-0 text-sm file:mr-3 file:min-h-11 file:rounded-chip file:border-0 file:bg-carbon file:px-4 file:font-semibold file:text-sheet disabled:opacity-60"
           />
+          {/* Unit 6.5 (done rule google-sheets.md 2): the same import from a Google Sheet link. */}
+          <form
+            className="mt-5 border-t border-ruling pt-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void previewSheet(sheetUrl, null);
+            }}
+          >
+            <label htmlFor={`${inputId}-sheet`} className="block text-sm font-semibold">
+              Or paste a Google Sheet link
+            </label>
+            <p className="mt-1 max-w-[65ch] text-sm leading-relaxed text-copy">
+              The same columns and rules as a CSV. The tab the link opens on is read (the first tab otherwise); you can pick another
+              tab in the preview. Connect Google Sheets on <Link href="/settings#google-sheets" className="font-semibold underline underline-offset-2">Settings</Link> first.
+            </p>
+            <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+              <input
+                id={`${inputId}-sheet`}
+                type="url"
+                inputMode="url"
+                autoComplete="off"
+                placeholder="https://docs.google.com/spreadsheets/d/…"
+                value={sheetUrl}
+                onChange={(event) => setSheetUrl(event.target.value)}
+                disabled={!hydrated || step.name === "previewing"}
+                data-sheet-link-input
+                className="min-h-11 w-full min-w-0 rounded-chip border border-ruling bg-sheet px-3 text-sm disabled:opacity-60 sm:flex-1"
+              />
+              <button
+                type="submit"
+                disabled={!hydrated || step.name === "previewing" || !sheetUrl.trim()}
+                data-sheet-preview
+                className="min-h-11 shrink-0 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet hover:bg-focus disabled:opacity-50"
+              >
+                Preview the Sheet
+              </button>
+            </div>
+          </form>
           {step.name === "previewing" ? (
             <p role="status" className="mt-3 text-sm text-copy">
-              Reading {step.file.name}…
+              Reading {step.label}…
             </p>
           ) : null}
           {step.name === "choose" && step.error ? (
-            <p role="alert" className="mt-3 rounded-chip bg-stop-wash px-3 py-2 text-sm font-semibold text-stop">
-              {step.error}
+            <p role="alert" className="mt-3 rounded-chip bg-stop-wash px-3 py-2 text-sm font-semibold wrap-break-word text-stop" data-import-error={step.error.code ?? "error"}>
+              {step.error.message}
+              {step.error.code === "not_connected" || step.error.code === "reconnect" ? (
+                <>
+                  {" "}
+                  <Link href="/settings#google-sheets" className="underline underline-offset-2">
+                    Open Settings
+                  </Link>
+                </>
+              ) : null}
             </p>
           ) : null}
         </section>
@@ -163,6 +285,8 @@ export function ImportWizard({ isAdmin = true }: { isAdmin?: boolean }) {
           error={step.name === "preview" ? step.error : null}
           onImport={() => void runImport()}
           onStartOver={startOver}
+          sheet={step.source.kind === "sheet" ? step.source.sheet : null}
+          onPickTab={pickTab}
         />
       ) : null}
 
@@ -246,13 +370,19 @@ function PreviewPanel({
   error,
   onImport,
   onStartOver,
+  sheet = null,
+  onPickTab,
 }: {
   preview: ImportPreview;
   busy: boolean;
   error: string | null;
   onImport: () => void;
   onStartOver: () => void;
+  /** Unit 6.5: the Google Sheet the preview was read from, with its tabs. */
+  sheet?: SheetInfo | null;
+  onPickTab?: (tab: number) => void;
 }) {
+  const tabId = useId();
   const { counts, columns } = preview;
   const importable = counts.created + counts.updated;
   // Do not call from skipped rows, or onto another rep's organization.
@@ -267,6 +397,32 @@ function PreviewPanel({
       <h2 id="preview-heading" className="text-lg font-bold break-words">
         Preview of {preview.fileName}
       </h2>
+      {sheet ? (
+        <div className="mt-2 flex flex-col gap-1 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-3" data-sheet-source>
+          <span className="min-w-0 text-copy wrap-break-word">From the Google Sheet &ldquo;{sheet.title}&rdquo;.</span>
+          {sheet.tabs.length > 1 && onPickTab ? (
+            <span className="flex min-w-0 items-center gap-2">
+              <label htmlFor={tabId} className="font-semibold">
+                Tab
+              </label>
+              <select
+                id={tabId}
+                value={sheet.tab}
+                disabled={busy}
+                onChange={(event) => onPickTab(Number(event.target.value))}
+                data-sheet-tab
+                className="min-h-10 max-w-full min-w-0 rounded-chip border border-ruling bg-sheet px-2 text-sm"
+              >
+                {sheet.tabs.map((t) => (
+                  <option key={t.sheetId} value={t.sheetId}>
+                    {t.title}
+                  </option>
+                ))}
+              </select>
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       {preview.blocked ? (
         <p role="alert" className="mt-3 rounded-chip bg-stop-wash px-3 py-2 text-[0.9375rem] font-semibold text-stop">
           {preview.blocked}
@@ -311,7 +467,7 @@ function PreviewPanel({
           disabled={busy}
           className="min-h-11 rounded-chip border border-ruling px-4 text-sm font-semibold hover:border-copy disabled:opacity-50"
         >
-          Choose another file
+          {sheet ? "Choose another file or Sheet" : "Choose another file"}
         </button>
       </div>
 
