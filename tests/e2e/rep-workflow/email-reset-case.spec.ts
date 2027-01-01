@@ -122,8 +122,10 @@ test("5A: an email request survives a status change to New and a transfer A → 
     await expect(todayRow).toHaveCount(1);
     await expect(todayRow.locator("[data-today-owed]")).toHaveText("Email requested: Send the email within 15 min");
     await expect(todayRow.locator("[data-today-due]")).toContainText("Due 1:53 PM ET · 96 minutes late");
-    await expect(todayRow.locator("[data-today-blocker]")).toHaveText("No working email.");
-    await expect(todayRow.getByRole("button", { name: "Add email" })).toBeVisible();
+    // The blocker as 8.3 derives it for every surface (src/lib/email-blockers.ts): no working email, fixed by Add email.
+    await expect(todayRow.locator('[data-email-block="no_email"]')).toHaveAttribute("data-email-action", "add_email");
+    await expect(todayRow.locator('[data-email-blocker="no_email"]')).toContainText("No working email.");
+    await expect(todayRow.getByRole("button", { name: "Add email" }).first()).toBeVisible();
     await expect(b.locator(`[data-today-section="first_calls"] [data-lead-row="${s.leadId}"]`)).toHaveCount(0);
     await expect(b.locator("[data-today-overdue-count]")).toHaveAttribute("data-today-overdue-count", "1");
     // Not listed a second time under Today's tasks (the work row above already shows it).
@@ -139,7 +141,8 @@ test("5A: an email request survives a status change to New and a transfer A → 
     await expect(dueRow.locator("[data-task-overdue]")).toHaveText("Overdue · 96 minutes late");
     await expect(dueRow.locator("[data-due-owner]")).toHaveText(`Owner: ${s.repB.name}`);
     await expect(dueRow).toContainText("1:53 PM ET");
-    await expect(dueRow.getByRole("button", { name: "Add email" })).toBeVisible();
+    await expect(dueRow.locator('[data-email-blocker="no_email"]')).toContainText("No working email.");
+    await expect(dueRow.getByRole("button", { name: "Add email" }).first()).toBeVisible();
 
     // Organizations and Interested Leads: the lead, Email due, 1:53 PM ET · 96 minutes late, B's.
     for (const path of ["/organizations", "/interested"]) {
@@ -158,8 +161,8 @@ test("5A: an email request survives a status change to New and a transfer A → 
       await expect(bWork.locator('[data-work="next-step"]')).toHaveText("Email requested: Send the email within 15 min");
       await expect(bWork.locator('[data-work="due"]')).toHaveText("Email due 1:53 PM ET · 96 minutes late");
       await expect(bWork.locator('[data-work="owner"]')).toHaveText(s.repB.name);
-      await expect(bWork.locator('[data-work="blocker"]')).toContainText("No working email yet");
-      await expect(bWork.locator("[data-work-add-email]")).toBeVisible();
+      await expect(bWork.locator('[data-work="blocker"] [data-email-blocker="no_email"]')).toContainText("No working email.");
+      await expect(bWork.locator('[data-work="blocker"]').getByRole("button", { name: "Add email" })).toBeVisible();
       await expect(bWork.locator('[data-lead-state="email_due"]')).toBeVisible();
       await expect(bWork.locator('[data-work="saved-step"]')).toContainText("History only");
       const openTasks = sheet.locator('[data-lead-tasks] [data-task-status="open"]');
