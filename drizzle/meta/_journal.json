@@ -323,6 +323,13 @@
       "when": 1798767512598,
       "tag": "0045_user_emails",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1798775671920,
+      "tag": "0046_stop_on_reply",
+      "breakpoints": true
     }
   ]
 }

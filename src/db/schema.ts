@@ -1337,6 +1337,14 @@ export const receivedEmails = pgTable(
     attachmentNames: jsonb("attachment_names").$type<string[]>().notNull().default([]),
     /** Gmail's `sizeEstimate` of the whole message, in bytes. */
     rawSize: integer("raw_size"),
+    /**
+     * Unit 5.5a (migration 0046; done rule cadences.md 2): why the message is
+     * an automated one (an auto-reply, a bounce, bulk mail, a machine sender:
+     * `pauseExemptReason` in src/lib/mailbox.ts), read from its headers and
+     * subject when it arrived; null for a person's reply. Such a message never
+     * pauses a follow-up, also when an admin attaches it from Review later.
+     */
+    automatedReason: text("automated_reason"),
     matchedBy: text("matched_by"),
     attachedById: uuid("attached_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     attachedAt: timestamp("attached_at", { withTimezone: true }),
@@ -1502,6 +1510,15 @@ export const tasks = pgTable(
      * people add (the job looks at follow-up steps only).
      */
     dueNotifiedAt: timestamp("due_notified_at", { withTimezone: true }),
+    /**
+     * Unit 5.5a (migration 0046; done rule cadences.md 2): set while the step's
+     * track is paused because the lead replied by email (`lead_tracks.paused_at`
+     * is the same instant). The step stays `open` and keeps its due time, but it
+     * is not due: Today, the bell, the step-due job, the overdue digest and the
+     * lead's obligation all skip a step with this set. Cleared by Resume (or by
+     * completing the step by hand); a step the track's end cancels keeps it.
+     */
+    pausedAt: timestamp("paused_at", { withTimezone: true }),
     ...timestamps,
   },
   (table) => [
@@ -1552,9 +1569,17 @@ export const tasks = pgTable(
  *   counted from it: a day step is due on Day N + `shiftDays` (at its default
  *   time), an "after N minutes" step `shiftMinutes` later. `dayOne` stays
  *   the real Day 1. Steps that go by the meeting time are not moved.
+ * - Unit 5.5a (migration 0046; done rule cadences.md 2): `status` `paused`:
+ *   the lead replied by email while the track had an open step. It is still
+ *   the lead's running track (the "one per lead" index covers it, and the
+ *   engine applies outcomes, stops and rep changes to it), but its open step
+ *   (`tasks.paused_at`) is not due until someone chooses Resume or ends the
+ *   track with an outcome. `pausedAt`: when; `pausedBy`: who replied, as the
+ *   timeline and the panel name them ("Jane Doe replied"). Both stay on the
+ *   row after it resumes or ends, as the last pause.
  */
 export const LEAD_TRACK_KINDS = ["no_answer", "callback", "email", "nurture", "meeting", "missed_meeting"] as const;
-export const LEAD_TRACK_STATUSES = ["active", "finished", "stopped", "replaced"] as const;
+export const LEAD_TRACK_STATUSES = ["active", "paused", "finished", "stopped", "replaced"] as const;
 
 export const leadTracks = pgTable(
   "lead_tracks",
@@ -1574,13 +1599,16 @@ export const leadTracks = pgTable(
     endReason: text("end_reason"),
     shiftDays: integer("shift_days").notNull().default(0),
     shiftMinutes: integer("shift_minutes").notNull().default(0),
+    pausedAt: timestamp("paused_at", { withTimezone: true }),
+    pausedBy: text("paused_by"),
     ...timestamps,
   },
   (table) => [
-    uniqueIndex("lead_tracks_one_active").on(table.leadId).where(sql`${table.status} = 'active'`),
+    // Unit 5.5a: a paused track is still the lead's one running track, so no second track can start underneath it.
+    uniqueIndex("lead_tracks_one_active").on(table.leadId).where(sql`${table.status} IN ('active', 'paused')`),
     index("lead_tracks_lead_idx").on(table.leadId, table.createdAt),
     check("lead_tracks_kind_known", sql`${table.kind} IN ('no_answer', 'callback', 'email', 'nurture', 'meeting', 'missed_meeting')`),
-    check("lead_tracks_status_known", sql`${table.status} IN ('active', 'finished', 'stopped', 'replaced')`),
+    check("lead_tracks_status_known", sql`${table.status} IN ('active', 'paused', 'finished', 'stopped', 'replaced')`),
     check("lead_tracks_variant_known", sql`${table.variant} IS NULL OR ${table.variant} = 'after_not_interested'`),
     check("lead_tracks_step_index", sql`${table.stepIndex} >= 0`),
   ],
@@ -1772,6 +1800,8 @@ export interface NotificationDetails {
   dueDate?: string;
   stepName?: string;
   count?: number;
+  /** Unit 5.5a: an `email_reply` whose reply paused the lead's follow-up ("Jane Doe replied, follow-up paused"). */
+  followUpPaused?: boolean;
 }
 
 /**

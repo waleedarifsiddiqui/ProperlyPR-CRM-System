@@ -173,9 +173,16 @@ export async function notifyUnmatchedCallInTx(
  * arrived in the shared mailbox. The lead's rep gets "<name> replied", opening
  * the lead; a lead with no rep (or in Trash) notifies nobody. `sender` is the
  * sender's name or address, kept as the notification's `actorLabel`.
+ * Unit 5.5a (done rule cadences.md 2): `followUpPaused` when the reply paused
+ * the lead's follow-up; the same one bell then says "<name> replied,
+ * follow-up paused" (`details.followUpPaused`). Also written for Instantly's
+ * `reply_received` when it paused a follow-up (src/server/instantly.ts).
  * Returns who was notified.
  */
-export async function notifyEmailReplyInTx(tx: Tx, input: { leadId: string; sender: string }): Promise<string[]> {
+export async function notifyEmailReplyInTx(
+  tx: Tx,
+  input: { leadId: string; sender: string; followUpPaused?: boolean },
+): Promise<string[]> {
   const [lead] = await tx
     .select({ repId: leads.assignedRepId })
     .from(leads)
@@ -189,6 +196,7 @@ export async function notifyEmailReplyInTx(tx: Tx, input: { leadId: string; send
     leadId: input.leadId,
     actorId: null,
     actorLabel: input.sender.slice(0, 200),
+    ...(input.followUpPaused ? { details: { followUpPaused: true } } : {}),
   });
   return [lead.repId];
 }
@@ -434,6 +442,8 @@ export async function loadLeadNotifications(reader: Reader, viewer: Viewer): Pro
       reviewReason: (r.reviewReason as ReviewReason | null) ?? null,
       dueDate: r.details?.dueDate ?? null,
       stepName: r.details?.stepName ?? null,
+      // Unit 5.5a: the reply paused the lead's follow-up ("Jane Doe replied, follow-up paused").
+      followUpPaused: r.details?.followUpPaused === true,
       digest: null,
     };
     if (r.kind === "overdue_digest" && r.subjectId && r.subjectEmail) {

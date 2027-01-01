@@ -143,6 +143,8 @@ export async function runStepDueJob({ db, now }: NotificationJobContext): Promis
           isNotNull(tasks.trackId),
           isNull(tasks.dueNotifiedAt),
           lte(tasks.dueAt, now),
+          // Unit 5.5a (cadences.md 2): a step paused after a reply isn't due; it is announced once resumed.
+          isNull(tasks.pausedAt),
           // Like the bell and Today: not on a lead in Trash or Closed for now (a step there waits, unannounced).
           isNull(leads.deletedAt),
           isNull(organizations.deletedAt),
@@ -194,6 +196,8 @@ async function suppressedSteps(db: Database, now: Date): Promise<number> {
         isNotNull(tasks.trackId),
         isNull(tasks.dueNotifiedAt),
         lte(tasks.dueAt, now),
+        // Unit 5.5a: a paused step isn't held back by a contact stop; it isn't due at all.
+        isNull(tasks.pausedAt),
         isNull(leads.deletedAt),
         isNull(organizations.deletedAt),
         ne(leads.status, "closed_for_now"),
@@ -224,6 +228,8 @@ export async function loadOverdueStepCounts(reader: Database | Tx, now: Date): P
         isNotNull(tasks.trackId),
         isNotNull(tasks.ownerId),
         lt(tasks.dueAt, now),
+        // Unit 5.5a (cadences.md 2): a step paused after a reply isn't overdue.
+        isNull(tasks.pausedAt),
         isNull(leads.deletedAt),
         isNull(organizations.deletedAt),
         ne(leads.status, "closed_for_now"),

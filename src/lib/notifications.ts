@@ -1,5 +1,6 @@
 import type { ReviewReason } from "./import-types";
 import { replyNotificationTitle } from "./mailbox";
+import { replyPausedTitle } from "./track-pause";
 import { formatPhone } from "./phone";
 import { formatEastern } from "./tasks";
 import { formatShortDate } from "./time";
@@ -74,6 +75,8 @@ export interface LeadNotification {
   stepName?: string | null;
   /** Unit 3.2b, `overdue_digest`: the rep it is about; it opens Today filtered to them instead of a lead. */
   digest?: DigestNotice | null;
+  /** Unit 5.5a, `email_reply`: the reply paused the lead's follow-up. */
+  followUpPaused?: boolean;
 }
 
 /** The person's notifications for the bell. */
@@ -121,7 +124,7 @@ export function todayForRepHref(repId: string, you: boolean): string {
 }
 
 type TitleFields = Pick<LeadNotification, "kind" | "reviewReason"> &
-  Partial<Pick<LeadNotification, "actorName" | "stepName" | "digest">>;
+  Partial<Pick<LeadNotification, "actorName" | "stepName" | "digest" | "followUpPaused">>;
 
 /**
  * What happened, in a few words: "Lead assigned to you", "Review item: Email
@@ -131,7 +134,8 @@ type TitleFields = Pick<LeadNotification, "kind" | "reviewReason"> &
 export function notificationTitle(n: TitleFields): string {
   if (n.kind === "lead_assigned") return "Lead assigned to you";
   // Unit 5.4 (email-replies.md rule 4): the sender's name (or address).
-  if (n.kind === "email_reply") return replyNotificationTitle(n.actorName ?? null);
+  // Unit 5.5a (cadences.md 2): "Jane Doe replied, follow-up paused" when the reply paused the follow-up.
+  if (n.kind === "email_reply") return n.followUpPaused ? replyPausedTitle(n.actorName ?? null) : replyNotificationTitle(n.actorName ?? null);
   // Unit 3.2b (rule 1(c)): the lead is in the Overdue filter now; the row's second line names it.
   if (n.kind === "lead_overdue") return "Past its due date";
   // Unit 3.2b (rule 9(a)): the step by name; the second line names the lead.

@@ -44,6 +44,7 @@ import { useToast } from "@/components/workspace/toasts";
 import { CallStepChoices } from "./call-step-choices";
 import { CallButton } from "./click-to-call";
 import { FollowUpChip } from "./follow-up-chip";
+import { PausedStepChip } from "./follow-up-paused";
 import { RescheduleTask } from "./reschedule-task";
 
 export { FollowUpChip };
@@ -241,6 +242,8 @@ function OpenTask({
         {/* Run 2 (the shared rule): the task that is the lead's current obligation, as Today and the lists show it. */}
         {lead.obligation?.taskId === task.id ? <NextStepChip /> : null}
         {overdue ? <OverdueChip /> : null}
+        {/* Unit 5.5a (cadences.md 2): a step paused after the lead replied isn't due. */}
+        {task.paused ? <PausedStepChip by={task.paused.by} /> : null}
       </p>
       <EasternDueTime
         instant={task.dueAt}
@@ -321,7 +324,8 @@ function OpenTask({
                 </button>
               ) : null}
               {/* Unit 3.21 (reschedule-step.md 1): a day and a time in Eastern, one tap to save. */}
-              <RescheduleTask task={task} zone={zone} disabled={busy} onChanged={onChanged} />
+              {/* Unit 5.5a: a paused step is resumed first (the server refuses the move too). */}
+              {task.paused ? null : <RescheduleTask task={task} zone={zone} disabled={busy} onChanged={onChanged} />}
             </div>
           )}
         </>

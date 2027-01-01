@@ -187,6 +187,54 @@ export function automatedReason(headers: Record<string, string>, labelIds: reado
 }
 
 /**
+ * Unit 5.5a (done rule cadences.md 2, "a reply that is an automated message
+ * (out of office, bounce) does not pause anything"): subjects that mark an
+ * automatic reply or a delivery failure, in English as the mail servers and
+ * clients write them. Matched at the start of the subject (after any "Re:" or
+ * "Fwd:"), except the bounce markers, matched anywhere.
+ */
+const AUTO_SUBJECT_START =
+  /^\s*(?:(?:re|fwd?|aw|sv|wg)\s*:\s*)*(?:automatic reply|auto(?:matic)?[- ]?(?:reply|response)|autoreply|out of (?:the )?office|ooo\b|away from (?:the )?office|i am out of the office|i'm out of the office|on vacation|vacation reply)/i;
+const BOUNCE_SUBJECT =
+  /(undeliverable|undelivered mail|delivery status notification|delivery (?:has )?failed|delivery failure|mail delivery (?:failed|subsystem)|returned mail|failure notice|could not be delivered|message not delivered)/i;
+
+/** Unit 5.5a: why a subject marks an automated message ("out of office", "bounce"), or null. */
+export function automatedSubjectReason(subject: string | null | undefined): string | null {
+  const text = decodeHeaderWords(subject ?? "");
+  if (!text.trim()) return null;
+  if (BOUNCE_SUBJECT.test(text)) return "bounce";
+  if (AUTO_SUBJECT_START.test(text)) return "out of office";
+  return null;
+}
+
+/**
+ * Unit 5.5a (done rule cadences.md 2): why a message on a lead is an automated
+ * one that must not pause the lead's follow-up, or null for a person's reply.
+ * The header classification of rule 7 (`automatedReason`): a mailing list or
+ * bulk mail, an `Auto-Submitted` message, a machine sender (no-reply,
+ * mailer-daemon, postmaster, ...); and the out-of-office and bounce subjects
+ * (`automatedSubjectReason`). Gmail's own categories and mail from inside
+ * ProperlyPR aren't counted here: a real reply can land in "Updates", and
+ * neither says the message was written by a machine.
+ */
+export function pauseExemptReason(headers: Record<string, string>, from: MailAddress): string | null {
+  const byHeaders = automatedReason(headers, [], from);
+  if (byHeaders && byHeaders !== "internal") return byHeaders;
+  return automatedSubjectReason(headers["subject"]);
+}
+
+/**
+ * Unit 5.5a: the same question for a stored message with no headers left
+ * (one an admin attaches from Review): the reason kept when it arrived, else
+ * its sender and subject.
+ */
+export function storedPauseExemptReason(row: { automatedReason: string | null; fromEmail: string; subject: string }): string | null {
+  if (row.automatedReason) return row.automatedReason;
+  if (MACHINE_SENDER.test(row.fromEmail)) return "machine sender";
+  return automatedSubjectReason(row.subject);
+}
+
+/**
  * C0 control characters other than tab, LF and CR. U+0000 among them: Postgres
  * refuses it in `text` and in `jsonb`, so one email carrying it would fail to
  * store every time; the rest have no business in an email the CRM shows.

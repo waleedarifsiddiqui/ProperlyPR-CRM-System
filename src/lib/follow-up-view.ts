@@ -1,6 +1,6 @@
 import type { StepAiDraft } from "./ai-draft";
 import type { FollowUpTemplateKey } from "./email-templates";
-import type { StepAction, TrackKind, TrackStatus } from "./follow-up";
+import type { StepAction, TrackEndStatus, TrackKind } from "./follow-up";
 import type { LeadStatus } from "./status-values";
 
 /**
@@ -62,12 +62,28 @@ export interface FollowUpTrackSummary {
   meetingAt: string | null;
 }
 
+/**
+ * Unit 5.5a (done rule cadences.md 2): a running track paused because the lead
+ * replied by email. Its open step is kept but isn't due; anyone who may change
+ * the lead chooses Resume or End the track.
+ */
+export interface FollowUpPause {
+  /** ISO instant it was paused (the reply's arrival). */
+  since: string;
+  /** Who replied, as the timeline names them ("Jane Doe", or the address). */
+  by: string;
+  /** The viewer may Resume or End it (`canEditLead`). */
+  canAct: boolean;
+}
+
 export type FollowUpView =
   /** The lead has never had a track. */
   | { state: "none" }
   | {
       state: "active";
       track: FollowUpTrackSummary;
+      /** Unit 5.5a: set while the track is paused after a reply; null while it runs. */
+      paused: FollowUpPause | null;
       /** The steps in order: done ones, the open one, then the ones to come. Nurture shows its next check-ins only. */
       steps: FollowUpStepView[];
       /** Nurture: how many check-ins are already behind it (not listed). */
@@ -81,7 +97,7 @@ export type FollowUpView =
       /** No track running; the latest one ended (`lead_tracks`). */
       state: "ended";
       track: FollowUpTrackSummary;
-      status: Exclude<TrackStatus, "active">;
+      status: TrackEndStatus;
       /** ISO instant it ended. */
       endedAt: string | null;
       /** In words: "Finished after No answer: Day 6 call, new time of day", "the lead is now Interested". */
@@ -100,7 +116,7 @@ export const STOPPED_FOLLOW_UP_TEXT = "Contact stopped: no follow-up runs, and l
 export const PAUSED_FOLLOW_UP_TEXT = "Contact stopped: outreach is paused, so no follow-up is worked until the Review item is resolved.";
 
 /** "finished", "stopped", "replaced" as the panel says it. */
-export const TRACK_END_VERBS: Record<Exclude<TrackStatus, "active">, string> = {
+export const TRACK_END_VERBS: Record<TrackEndStatus, string> = {
   finished: "finished",
   stopped: "stopped",
   replaced: "was replaced",

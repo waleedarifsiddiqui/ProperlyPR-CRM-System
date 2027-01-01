@@ -19,6 +19,7 @@ import { FollowUpChip } from "@/components/leads/follow-up-chip";
 import { CallStepChoices } from "@/components/leads/call-step-choices";
 import { CallButton } from "@/components/leads/click-to-call";
 import { TASK_SECONDARY_BUTTON, useTaskActions } from "@/components/leads/lead-tasks";
+import { PausedStepChip } from "@/components/leads/follow-up-paused";
 import { RescheduleTask } from "@/components/leads/reschedule-task";
 import { useNow } from "@/components/time/use-now";
 import { useSetTaskSummary, useTaskSummary } from "@/components/workspace/live";
@@ -206,7 +207,7 @@ export function NotificationBell({ className = "" }: { className?: string }) {
               <p className="py-4 text-[0.9375rem] text-copy" data-bell-loading>
                 Counting your tasks…
               </p>
-            ) : buckets.assigned.length + buckets.overdue.length + buckets.dueToday.length + notificationList.length === 0 ? (
+            ) : buckets.assigned.length + buckets.overdue.length + buckets.dueToday.length + buckets.paused.length + notificationList.length === 0 ? (
               <p className="py-4 text-[0.9375rem]" data-bell-empty>
                 <span className="font-semibold">You&apos;re all caught up.</span>{" "}
                 <span className="text-copy">Nothing overdue, nothing due today and nothing new.</span>
@@ -223,9 +224,12 @@ export function NotificationBell({ className = "" }: { className?: string }) {
             <BellList title="Assigned to you" kind="assigned" items={buckets.assigned} now={now} onOpen={(id) => { close(); openLead(id); }} onClose={close} />
             <BellList title="Overdue" kind="overdue" items={buckets.overdue} now={now} onOpen={(id) => { close(); openLead(id); }} onClose={close} />
             <BellList title="Due today" kind="today" items={buckets.dueToday} now={now} onOpen={(id) => { close(); openLead(id); }} onClose={close} />
-            {summary && summary.items.length < summary.counts.total ? (
+            {/* Unit 5.5a (cadences.md 2): follow-up steps paused because the lead replied; listed, not due, not counted. */}
+            <BellList title="Paused after a reply" kind="paused" items={buckets.paused} now={now} onOpen={(id) => { close(); openLead(id); }} onClose={close} />
+            {/* Unit 5.5a: paused steps are listed but not counted, so they are left out of "Showing N of M". */}
+            {summary && summary.items.filter((item) => !item.pausedBy).length < summary.counts.total ? (
               <p className="mt-3 text-sm text-copy">
-                Showing {summary.items.length} of {summary.counts.total}. Today lists them all.
+                Showing {summary.items.filter((item) => !item.pausedBy).length} of {summary.counts.total}. Today lists them all.
               </p>
             ) : null}
             <Link
@@ -370,7 +374,7 @@ function BellList({
   onClose,
 }: {
   title: string;
-  kind: "assigned" | "overdue" | "today";
+  kind: "assigned" | "overdue" | "today" | "paused";
   items: NotificationItem[];
   now: Date;
   onOpen: (leadId: string) => void;
@@ -386,7 +390,7 @@ function BellList({
       </h3>
       <ul className="mt-1 divide-y divide-ruling border-y border-ruling">
         {items.map((item) => {
-          const overdue = new Date(item.at).getTime() < now.getTime();
+          const overdue = !item.pausedBy && new Date(item.at).getTime() < now.getTime();
           const body = (
             <>
               <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -397,10 +401,16 @@ function BellList({
                 {item.followUp ? <FollowUpChip /> : null}
               </span>
               <span className="block text-sm wrap-break-word text-copy">{item.leadName}</span>
-              <span className={`block text-sm ${overdue ? "font-semibold text-stop" : "text-copy"}`}>
-                {overdue ? `Overdue ${overdueFor(item.at, now)} · ` : "Due "}
-                {formatEastern(item.at)}
-              </span>
+              {item.pausedBy ? (
+                <span className="mt-0.5 block text-sm text-copy">
+                  <PausedStepChip by={item.pausedBy} /> <span className="whitespace-nowrap">Was due {formatEastern(item.at)}</span>
+                </span>
+              ) : (
+                <span className={`block text-sm ${overdue ? "font-semibold text-stop" : "text-copy"}`}>
+                  {overdue ? `Overdue ${overdueFor(item.at, now)} · ` : "Due "}
+                  {formatEastern(item.at)}
+                </span>
+              )}
               {kind === "assigned" && item.fromName ? (
                 <span className="block text-sm text-copy">From {item.fromName}</span>
               ) : null}
@@ -457,7 +467,8 @@ function BellList({
                   ) : (
                     <BellComplete item={item} />
                   )}
-                  <RescheduleTask task={{ id: item.id, title: item.title, dueAt: item.at }} />
+                  {/* Unit 5.5a: a paused step is resumed first (the server refuses the move too). */}
+                  {item.pausedBy ? null : <RescheduleTask task={{ id: item.id, title: item.title, dueAt: item.at }} />}
                 </div>
               ) : null}
             </li>

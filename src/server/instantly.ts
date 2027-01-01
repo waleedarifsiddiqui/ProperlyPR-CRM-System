@@ -25,7 +25,9 @@ import { instantlyClientFromEnv, type InstantlyClient, type InstantlyLead } from
 import { queueRemovalsForAddress, readRepliesBeforeLeaving, recordCampaignsLeft } from "./outreach-removals";
 import { fetchThreadForDelivery, type ThreadRequest, type WebhookReply } from "./instantly-replies";
 import { addNotified, applyLeadChangeInTx, INSTANTLY_ACTOR, publishAppliedChange, type AppliedLeadChange, type Tx } from "./leads";
-import { insertReviewItemsInTx, labelActor } from "./notifications";
+import { publishTaskChanged } from "./events";
+import { insertReviewItemsInTx, labelActor, notifyEmailReplyInTx } from "./notifications";
+import { pauseFollowUpForReplyInTx } from "./track-pause";
 
 /**
  * Instantly.ai's webhook (unit 2.7; done rules instantly.md 2–5 and 7;
@@ -383,6 +385,8 @@ function webhookReply(payload: Json, event: InstantlyEvent, rule: InstantlyEvent
 }
 
 type Applied = { leadId: string; outcome: AppliedLeadChange };
+/** Unit 5.5a: a lead whose follow-up a reply paused, and the paused step's owners (published after the commit). */
+type Paused = { leadId: string; ownerIds: string[] };
 
 /**
  * Applies one authenticated delivery, once. Exported for tests; the route
@@ -419,12 +423,27 @@ export async function processInstantlyEvent(
         .insert(instantlyWebhookEvents)
         .values({ ...base, payload: null, outcome: "ignored", detail })
         .returning({ id: instantlyWebhookEvents.id });
-      return { outcome: "ignored" as const, detail, logId: repeat.id, applied: [] as Applied[], removeEmail: null, thread: null };
+      return {
+        outcome: "ignored" as const,
+        detail,
+        logId: repeat.id,
+        applied: [] as Applied[],
+        paused: [] as Paused[],
+        removeEmail: null,
+        thread: null,
+      };
     }
     const finish = async (
       outcome: "processed" | "ignored",
       detail: string,
-      extra: { leadIds?: string[]; reviewItemId?: string | null; applied?: Applied[]; removeEmail?: string | null; thread?: ThreadRequest | null } = {},
+      extra: {
+        leadIds?: string[];
+        reviewItemId?: string | null;
+        applied?: Applied[];
+        paused?: Paused[];
+        removeEmail?: string | null;
+        thread?: ThreadRequest | null;
+      } = {},
     ) => {
       await tx
         .update(instantlyWebhookEvents)
@@ -436,7 +455,15 @@ export async function processInstantlyEvent(
           updatedAt: new Date(),
         })
         .where(eq(instantlyWebhookEvents.id, row.id));
-      return { outcome, detail, logId: row.id, applied: extra.applied ?? [], removeEmail: extra.removeEmail ?? null, thread: extra.thread ?? null };
+      return {
+        outcome,
+        detail,
+        logId: row.id,
+        applied: extra.applied ?? [],
+        paused: extra.paused ?? [],
+        removeEmail: extra.removeEmail ?? null,
+        thread: extra.thread ?? null,
+      };
     };
 
     if (!event.eventType) return finish("ignored", "The delivery has no event_type.");
@@ -485,11 +512,14 @@ export async function processInstantlyEvent(
     }
 
     const applied: Applied[] = [];
+    const paused: Paused[] = [];
     const notes: string[] = [];
     let reviewItemId: string | null = null;
     // In id order (matchLeadsByEmail sorts), so two events for one address can't deadlock.
     for (const lead of matched) {
+      let replier: string = event.leadEmail;
       const outcome = await applyLeadChangeInTx(tx, INSTANTLY_ACTOR, lead.id, (current) => {
+        replier = current.personName?.trim() || event.leadEmail!;
         const target = stopReply ? null : rule.status;
         const moves = moveStatus(current.status, target);
         const lines = [timelineLine(rule, event.text)];
@@ -536,6 +566,20 @@ export async function processInstantlyEvent(
             };
       });
       if (outcome.row) applied.push({ leadId: lead.id, outcome });
+      // Unit 5.5a (done rule cadences.md 2): a person's reply (never `auto_reply_received`) pauses the lead's running
+      // follow-up, with one bell, "<name> replied, follow-up paused". Instantly sends no bell for a reply otherwise.
+      if (rule.kind === "reply") {
+        const pause = await pauseFollowUpForReplyInTx(tx, { leadId: lead.id, by: replier });
+        addNotified(outcome, pause.notified);
+        if (pause.paused) {
+          addNotified(outcome, await notifyEmailReplyInTx(tx, { leadId: lead.id, sender: replier, followUpPaused: true }));
+          if (!outcome.row) applied.push({ leadId: lead.id, outcome });
+          notes.push(`lead ${lead.id}: follow-up paused`);
+        } else if (pause.alreadyPaused) {
+          notes.push(`lead ${lead.id}: follow-up already paused`);
+        }
+        if (pause.ownerIds.length) paused.push({ leadId: lead.id, ownerIds: pause.ownerIds });
+      }
       if (rule.bounce) {
         const item = await bouncedReviewItem(tx, lead, event, row.id);
         if (item) {
@@ -568,6 +612,7 @@ export async function processInstantlyEvent(
       leadIds: [...matched.map((l) => l.id), ...trashedMarked],
       reviewItemId,
       applied,
+      paused,
       removeEmail,
       thread,
     });
@@ -580,6 +625,15 @@ export async function processInstantlyEvent(
     } catch (error) {
       // Saved; only the live update failed. Screens catch up on their next refresh.
       log.error(`Instantly webhook: the change to lead ${leadId} was saved but couldn't be published live.`, error);
+    }
+  }
+  // Unit 5.5a: a paused step leaves its owner's Today and bell; open records show the pause.
+  for (const { leadId, ownerIds } of done.paused) {
+    try {
+      const [lead] = await db.select({ assignedRepId: leads.assignedRepId }).from(leads).where(eq(leads.id, leadId)).limit(1);
+      publishTaskChanged({ leadId, leadAssignedRepId: lead?.assignedRepId ?? null, ownerIds });
+    } catch (error) {
+      log.error(`Instantly webhook: the paused follow-up on lead ${leadId} was saved but couldn't be published live.`, error);
     }
   }
   return { outcome: done.outcome, detail: done.detail, logId: done.logId, removeEmail: done.removeEmail, thread: done.thread };
