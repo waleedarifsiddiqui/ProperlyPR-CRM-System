@@ -53,7 +53,7 @@ import {
   type LeadWorkField,
 } from "@/lib/lead-work";
 import { REPEATABLE_OUTCOMES } from "@/lib/follow-up";
-import { CLOSED_STATUSES, INTERESTED_STATUSES, isChoosableStatus, isLeadStatus, PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
+import { CLOSED_STATUSES, EMAIL_REQUESTED_NEEDS_ADDRESS, INTERESTED_STATUSES, isChoosableStatus, isLeadStatus, PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
 import { parseOrganizationEdit } from "@/lib/organization-record";
 import type { LeadStatus } from "@/lib/status-values";
 import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
@@ -1269,8 +1269,15 @@ async function changeStatusAs(
     inTx,
     requestKey,
     email,
+    requestNeedsAddress = false,
   }: {
     how: StatusChangeHow;
+    /**
+     * R05-E (sales-small-fixes.md 2): Email requested logged with the status
+     * controls (`changeLeadStatusReporting`) must come with an address when
+     * the lead has no working email.
+     */
+    requestNeedsAddress?: boolean;
     alsoTask?: ParsedTask;
     agreedTime?: Date;
     inTx?: (tx: Tx) => Promise<void>;
@@ -1335,6 +1342,13 @@ async function changeStatusAs(
     user,
     leadId,
     (lead) => {
+      // R05-E (sales-small-fixes.md 2): a person logging Email requested on a lead with no working email gives
+      // the address with it, so the request doesn't start blocked. The outcome buttons ask first; this refuses a
+      // call that skips them (the board's Move to included). Undo, bulk changes and a meeting cancellation's
+      // answer don't pass `requestNeedsAddress`, and are left as they were.
+      if (requestNeedsAddress && toStatus === "email_requested" && how === "log" && !givenEmail && !lead.workingEmail?.trim()) {
+        throw new InvalidInputError(EMAIL_REQUESTED_NEEDS_ADDRESS);
+      }
       const emailChange = withEmail(lead);
       if (lead.status === toStatus) {
         // Unit 3.7a-1: an outcome logged again ("No answer" on the Day 3
@@ -1525,6 +1539,7 @@ export async function changeLeadStatusReporting(
   const email = parseOutcomeEmail(toStatus, options?.email);
   return changeStatusAs(db, user, leadId, toStatus, cleaned, {
     how: options?.undo === true ? "undo" : "log",
+    requestNeedsAddress: true,
     alsoTask,
     agreedTime: parseCallbackTime(toStatus, agreedTime),
     ...(requestKey ? { requestKey } : {}),

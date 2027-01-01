@@ -1,4 +1,4 @@
-import { and, desc, eq, ne, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
 import { followUpSettings, leadStatusHistory, leadTracks, leads, meetings, tasks } from "@/db/schema";
 import {
@@ -586,20 +586,31 @@ export async function followUpInviteSentInTx(
 }
 
 /**
- * Whether the lead has a scheduled meeting at its agreed time: its invite
- * went with the booking (Google sent it). Meetings booked before Run 3 left
- * the invite step open (open question 136), and so can Meeting booked logged
+ * Whether the lead has a meeting booked at its agreed time, scheduled or
+ * since cancelled (in Google, or in the CRM answered "keep"): its invite went
+ * with the booking (Google sent it). Meetings booked before Run 3 left the
+ * invite step open (open question 136), and so can Meeting booked logged
  * again at the same time when the invite can't be re-sent: such a step is
- * closed as sent, never recorded as missed.
+ * closed as sent, never recorded as missed. A cancelled one is never pending
+ * either, and no invite goes for its time again (`pendingSlot` in
+ * src/server/meeting-views.ts, `sendInviteAs` in src/server/meetings.ts).
+ * Returns the meeting's status (a scheduled one first), or null.
  */
-export async function hasMeetingAtAgreedTime(tx: Tx, lead: Pick<LeadRow, "id" | "agreedTime">): Promise<boolean> {
-  if (!lead.agreedTime) return false;
+export async function meetingAtAgreedTime(tx: Tx, lead: Pick<LeadRow, "id" | "agreedTime">): Promise<"scheduled" | "cancelled" | null> {
+  if (!lead.agreedTime) return null;
   const rows = await tx
-    .select({ id: meetings.id })
+    .select({ status: meetings.status })
     .from(meetings)
-    .where(and(eq(meetings.leadId, lead.id), eq(meetings.status, "scheduled"), eq(meetings.startsAt, lead.agreedTime)))
-    .limit(1);
-  return rows.length > 0;
+    .where(and(eq(meetings.leadId, lead.id), inArray(meetings.status, ["scheduled", "cancelled"]), eq(meetings.startsAt, lead.agreedTime)));
+  if (rows.some((r) => r.status === "scheduled")) return "scheduled";
+  return rows.length ? "cancelled" : null;
+}
+
+/** Why an open invite step whose meeting was booked at the agreed time closes as sent (`meetingAtAgreedTime`). */
+export function bookedInviteWhy(state: "scheduled" | "cancelled"): string {
+  return state === "scheduled"
+    ? "the invite was sent by Google Calendar when the meeting was booked"
+    : "the invite was sent by Google Calendar when the meeting was booked; that meeting was cancelled since, so no invite goes for that time again";
 }
 
 /**
@@ -618,10 +629,10 @@ export async function recordMissedInvitationInTx(tx: Tx, leadId: string, now: Da
   if (!track || track.kind !== "meeting" || track.stepIndex !== 0) return null;
   const step = await openStep(tx, track.id);
   if (!step || step.trackStep !== 0) return null;
-  // The meeting is on the calendar at that time: its invite went when it was booked, so nothing was missed.
-  if (await hasMeetingAtAgreedTime(tx, lead)) {
-    return followUpInviteSentInTx(tx, { leadId: lead.id, by: null, why: "the invite was sent by Google Calendar when the meeting was booked" });
-  }
+  // A meeting was booked at that time (still on the calendar, or cancelled since): its invite went when it was
+  // booked, so nothing was missed.
+  const booked = await meetingAtAgreedTime(tx, lead);
+  if (booked) return followUpInviteSentInTx(tx, { leadId: lead.id, by: null, why: bookedInviteWhy(booked) });
   const run = await startRun(tx, null);
   await cancelStep(run, step, CANCEL_REASON_INVITE_MISSED);
   await endTrack(run, track, "finished", "Missed invitation: the meeting started before the invite was sent");

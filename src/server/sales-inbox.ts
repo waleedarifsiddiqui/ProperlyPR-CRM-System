@@ -455,9 +455,10 @@ export async function loadEmailsDue(
         // rows instead (the reason shown, nothing to send). A do-not-call lead stays out.
         eq(leads.doNotCall, false),
         // Run 3: an invite step whose meeting is on the calendar at the agreed time isn't owed (its invite went
-        // with the booking; the meetings job closes such steps, src/server/missed-invitations.ts).
+        // with the booking; the meetings job closes such steps, src/server/missed-invitations.ts). Nor is one whose
+        // meeting at that time was cancelled since: no invite goes for that time again (src/server/meetings.ts).
         sql`not (${T.trackKind} = 'meeting' and ${T.trackStep} = 0 and exists (select 1 from meetings ed_m
-          where ed_m.lead_id = ${leads.id} and ed_m.status = 'scheduled' and ed_m.starts_at = ${leads.agreedTime}))`,
+          where ed_m.lead_id = ${leads.id} and ed_m.status in ('scheduled', 'cancelled') and ed_m.starts_at = ${leads.agreedTime}))`,
         scope === "mine" ? eq(T.ownerId, user.id) : ownerFilter ? eq(T.ownerId, ownerFilter.id) : undefined,
       ),
     )

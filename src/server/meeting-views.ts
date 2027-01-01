@@ -174,9 +174,14 @@ const agreedById = sql<string | null>`(select lt.started_by_id from lead_tracks 
 /** The open invite step's deadline (the Meeting booked track's first step), if any. */
 const inviteDueAt = sql<Date | null>`(select t.due_at from tasks t join lead_tracks lt on lt.id = t.track_id
   where t.lead_id = ${leads.id} and t.status = 'open' and t.track_step = 0 and lt.kind = 'meeting' and lt.status = 'active' limit 1)`;
-/** An agreed meeting time with no scheduled meeting at that time: pending until its invite is sent. */
+/**
+ * An agreed meeting time with no meeting at that time: pending until its invite is sent. A meeting at the
+ * agreed time that was cancelled (in Google, or in the CRM answered "keep") is not pending either: its
+ * invite went out and the lead was told it is off, so the CRM must not offer to invite them again
+ * (`cancelledAtAgreedTime` in src/server/meetings.ts refuses the send too).
+ */
 const pendingSlot = sql`(${leads.status} = 'meeting_booked' and ${leads.agreedTime} is not null
-  and not exists (select 1 from meetings pm where pm.lead_id = ${leads.id} and pm.status = 'scheduled' and pm.starts_at = ${leads.agreedTime}))`;
+  and not exists (select 1 from meetings pm where pm.lead_id = ${leads.id} and pm.status in ('scheduled', 'cancelled') and pm.starts_at = ${leads.agreedTime}))`;
 /** Missed invitations stay on Upcoming this long after the start, to verify or reschedule. */
 const MISSED_SHOWN_MS = 14 * 24 * 60 * 60_000;
 

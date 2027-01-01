@@ -3,7 +3,7 @@
 import { startTransition, useId, useRef, useState } from "react";
 import { REPEATABLE_OUTCOMES } from "@/lib/follow-up";
 import type { LeadSummary } from "@/lib/lead-types";
-import { MORE_STATUSES, OUTCOME_BUTTONS, STATUS_META, statusLabel } from "@/lib/statuses";
+import { EMAIL_REQUESTED_NEEDS_ADDRESS, MORE_STATUSES, OUTCOME_BUTTONS, STATUS_META, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { easternDate } from "@/lib/time";
 import { AgreedPreview } from "@/components/time/agreed-preview";
@@ -186,7 +186,7 @@ export function OutcomeButtons({
   /** R05-E: Email requested needs the address when the lead has none, so the request doesn't start blocked. */
   function saveEmailRequested() {
     if (!looksLikeEmail(email)) {
-      setProblem("Enter the email address they want it sent to: the lead has no working email.");
+      setProblem(EMAIL_REQUESTED_NEEDS_ADDRESS);
       return;
     }
     save("email_requested", { email: email.trim() });

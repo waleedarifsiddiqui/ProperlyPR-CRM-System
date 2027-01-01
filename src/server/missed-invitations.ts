@@ -1,7 +1,7 @@
-import { and, asc, eq, isNull, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { leads, leadTracks, meetings, organizations, tasks } from "@/db/schema";
-import { followUpInviteSentInTx, hasMeetingAtAgreedTime, publishFollowUp, recordMissedInvitationInTx, type FollowUpResult } from "./follow-up";
+import { bookedInviteWhy, followUpInviteSentInTx, meetingAtAgreedTime, publishFollowUp, recordMissedInvitationInTx, type FollowUpResult } from "./follow-up";
 
 /**
  * R04 (Run 3): a meeting whose start has come while its invite step is still
@@ -18,8 +18,10 @@ import { followUpInviteSentInTx, hasMeetingAtAgreedTime, publishFollowUp, record
  * An open invite step whose meeting IS on the calendar at the agreed time
  * (booked before Run 3, when booking left the step open, open question 136;
  * or Meeting booked logged again at the same time) is closed as sent instead,
- * ahead of the meeting or after it: its invite went with the booking. On the
- * release this closes those steps on the first run (data review: nothing
+ * ahead of the meeting or after it: its invite went with the booking. So is
+ * one whose meeting at that time was booked and then cancelled (in Google, or
+ * in the CRM answered "keep"): never pending, never a missed invitation. On
+ * the release this closes those steps on the first run (data review: nothing
  * else changes on those leads).
  *
  * Safe to repeat: each lead is rechecked under its lock, so a second run (or
@@ -43,7 +45,7 @@ export async function recordMissedInvitations({
     .from(tasks)
     .innerJoin(leadTracks, eq(tasks.trackId, leadTracks.id))
     .innerJoin(leads, eq(tasks.leadId, leads.id))
-    .innerJoin(meetings, and(eq(meetings.leadId, leads.id), eq(meetings.status, "scheduled"), eq(meetings.startsAt, leads.agreedTime)))
+    .innerJoin(meetings, and(eq(meetings.leadId, leads.id), inArray(meetings.status, ["scheduled", "cancelled"]), eq(meetings.startsAt, leads.agreedTime)))
     .where(and(eq(tasks.status, "open"), eq(tasks.trackStep, 0), eq(leadTracks.kind, "meeting"), eq(leadTracks.status, "active"), isNull(leads.deletedAt)))
     .orderBy(asc(tasks.leadId))
     .limit(BATCH);
@@ -51,8 +53,9 @@ export async function recordMissedInvitations({
   for (const { leadId } of booked) {
     const result = await db.transaction(async (tx) => {
       const [lead] = await tx.select({ id: leads.id, agreedTime: leads.agreedTime }).from(leads).where(eq(leads.id, leadId)).for("update").limit(1);
-      if (!lead || !(await hasMeetingAtAgreedTime(tx, lead))) return null;
-      return followUpInviteSentInTx(tx, { leadId, by: null, why: "the invite was sent by Google Calendar when the meeting was booked" });
+      const booked = lead ? await meetingAtAgreedTime(tx, lead) : null;
+      if (!lead || !booked) return null;
+      return followUpInviteSentInTx(tx, { leadId, by: null, why: bookedInviteWhy(booked) });
     });
     if (!result) continue;
     alreadySent += 1;

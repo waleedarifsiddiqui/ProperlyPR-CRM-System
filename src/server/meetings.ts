@@ -874,6 +874,25 @@ async function bookingCredit(reader: Reader, leadId: string, fallback: string): 
   return credit ?? fallback;
 }
 
+/** R04: the words when an invite is asked for at an agreed time whose meeting was cancelled. */
+export const CANCELLED_AT_AGREED_MESSAGE = "This meeting was cancelled. Log what happened, or book a new time.";
+
+/**
+ * R04: a meeting at the agreed time was cancelled (in Google Calendar, or in
+ * the CRM answered "keep"). Its invite went out and the lead was told it is
+ * off, so no invite is sent for that time again (the Meetings page doesn't
+ * show it as pending either: `pendingSlot` in src/server/meeting-views.ts).
+ * Booking a new time, or logging a new agreed time, starts again.
+ */
+async function assertNotCancelledAtAgreed(reader: Reader, leadId: string, start: Date): Promise<void> {
+  const [row] = await reader
+    .select({ id: meetings.id })
+    .from(meetings)
+    .where(and(eq(meetings.leadId, leadId), eq(meetings.status, "cancelled"), eq(meetings.startsAt, start)))
+    .limit(1);
+  if (row) throw new ConflictError(CANCELLED_AT_AGREED_MESSAGE);
+}
+
 /** The lead's scheduled meeting that hasn't ended, if any. */
 async function upcomingMeeting(reader: Reader, leadId: string, now: Date): Promise<MeetingRow | null> {
   const rows = await reader
@@ -953,6 +972,8 @@ async function sendInviteAs(
     if (!view) throw new NotFoundError(NOT_FOUND);
     return { meeting: view, already: true, lead: null };
   }
+  // A meeting at this time was cancelled: don't invite the lead again, nor move another meeting onto it.
+  await assertNotCancelledAtAgreed(db, lead.id, start);
   if (upcoming) return moveToAgreed(db, user, lead, upcoming, start, zone, now, deps);
 
   const end = new Date(start.getTime() + durationMinutes * 60_000);
@@ -979,6 +1000,7 @@ async function sendInviteAs(
           const again = await agreedStart(tx, lead.id, new Date());
           if (again.getTime() !== start.getTime()) throw new ConflictError("The agreed meeting time changed meanwhile. Reload and try again.");
           await assertNoUpcoming(tx, lead.id, now);
+          await assertNotCancelledAtAgreed(tx, lead.id, start);
           await tx.insert(meetings).values(
             meetingRow({ id: meetingId, leadId: lead.id, creditId, userId: user.id, organizerEmail, event, title, pick: { start, end }, leadEmail: lead.leadEmail, guests, now }),
           );
@@ -1118,6 +1140,13 @@ export async function changeStatusWithMeeting(
       },
     };
   } catch (error) {
+    // R04: a meeting at that time was cancelled: no invite for it again, and the slot isn't pending (no card).
+    if (error instanceof ConflictError && error.message === CANCELLED_AT_AGREED_MESSAGE) {
+      return {
+        ...result,
+        meeting: { state: "pending", message: "No invite went out: the meeting at that time was cancelled. To meet then after all, use Book a meeting, or log a different time." },
+      };
+    }
     const reason = isExpectedError(error) || error instanceof GoogleApiError ? error.message : "The invite couldn't be sent just now.";
     if (!isExpectedError(error) && !(error instanceof GoogleApiError)) console.error("Meetings: the invite after Meeting booked failed", error);
     return { ...result, meeting: { state: "pending", message: `The meeting is pending: no invite went out. ${reason}` } };
