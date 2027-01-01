@@ -21,11 +21,12 @@ import {
 import { firstName } from "@/lib/email-templates";
 import { isUuid } from "@/lib/lead-query";
 import { formatPhone } from "@/lib/phone";
+import { withoutSignOff } from "@/lib/signature";
 import { statusLabel } from "@/lib/statuses";
 import { classifyApiError, currentAiDraftClient, type AiDraftClient, type DraftRequest } from "./ai-draft";
 import { loadLeadHistory, type LeadHistory } from "./ai-draft-follow-up";
 import { requireUser, type CurrentUser } from "./auth";
-import { loadCompanyPhone } from "./company-settings";
+import { loadCompanyPhone, loadSignature } from "./company-settings";
 import { InvalidInputError, NotConfiguredError, NotFoundError, RateLimitedError } from "./errors";
 import { canEditLead } from "./lead-access";
 import type { Tx } from "./leads";
@@ -65,8 +66,9 @@ import { readEmailStep } from "./step-email";
  * **What leaves the CRM, only to Anthropic:** what the follow-up drafts send
  * (the lead's newest call transcripts, the emails sent and the replies,
  * capped and with written addresses and phone numbers replaced; the
- * organization's name and the contact's first name), the company phone the
- * email is signed with (done rule follow-up.md 9b), and: the rep's
+ * organization's name and the contact's first name), who signs the email
+ * (Hunza Khan, ProperlyPR and the company phone, so the model leaves the
+ * signature to the CRM: unit 3.23, done rule sender-identity.md 2), and: the rep's
  * instruction (redacted, escaped, and said to be data), the lead's status and
  * its logged outcomes (status names, when, and who in words such as "the
  * rep" or "JustCall"; never the notes typed with them), and for a Reply the
@@ -212,7 +214,12 @@ export async function draftLeadEmail(leadId: unknown, input: unknown, deps: Deps
   const log = deps.log ?? console;
   takeSlot(user.id, now());
   try {
-    const [history, outcomes, companyPhone] = await Promise.all([loadLeadHistory(db, leadId), loadOutcomeLog(db, leadId), loadCompanyPhone(db)]);
+    const [history, outcomes, companyPhone, signature] = await Promise.all([
+      loadLeadHistory(db, leadId),
+      loadOutcomeLog(db, leadId),
+      loadCompanyPhone(db),
+      loadSignature(db),
+    ]);
     const request = anyEmailDraftRequest({
       instruction: parsed.instruction,
       replyingTo: lead.reply ? { receivedAt: lead.reply.receivedAt.toISOString(), subject: lead.reply.subject } : null,
@@ -235,7 +242,10 @@ export async function draftLeadEmail(leadId: unknown, input: unknown, deps: Deps
       const read = parseDraftAnswer(answer);
       if (read.ok) {
         const sources = sourcesFor(history, outcomes);
-        return { ok: true, ...read.draft, note: anyEmailReadyNote(sources, parsed.instruction !== null), sources };
+        // Unit 3.23 (done rule sender-identity.md 2): Send appends Hunza Khan's signature; a sign-off the
+        // model wrote anyway is taken off, so there is never a second one.
+        const body = withoutSignOff(read.draft.body, signature);
+        return { ok: true, ...read.draft, body, note: anyEmailReadyNote(sources, parsed.instruction !== null), sources };
       }
       failure = read.failure;
       log.warn(`AI draft (asked for): no usable draft for lead ${leadId} (${failure}, stop reason ${answer.stop_reason ?? "none"}).`);
