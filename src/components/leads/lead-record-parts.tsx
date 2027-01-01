@@ -5,6 +5,7 @@ import { parseEmailSentNote } from "@/lib/email";
 import { parseInstantlyReplyNote } from "@/lib/instantly-replies";
 import { parseReceivedEmailNote, receivedEmailHeadline } from "@/lib/mailbox";
 import { parsePromotedEmailNote } from "@/lib/promote-email";
+import { RULES_ACTOR_LABEL } from "@/lib/lead-rotation";
 import type { LeadSummary, TimelineEntry } from "@/lib/lead-types";
 import { statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
@@ -172,24 +173,33 @@ export function LeadTimeline({
   entries,
   headingId,
   entryAction,
+  extraItems = [],
 }: {
   entries: TimelineEntry[];
   headingId: string;
   /** Unit 3.1a: something to offer under an entry ("Call back" on a JustCall row). */
   entryAction?: (entry: TimelineEntry) => React.ReactNode;
+  /** Unit 3.5: rows kept elsewhere (comments, lead-comments.tsx), each an `<li>`, placed in order by `at`. */
+  extraItems?: { id: string; at: string; node: React.ReactNode }[];
 }) {
+  const rows = [
+    ...entries.map((entry) => ({
+      id: entry.id,
+      at: entry.at,
+      node: <TimelineItem key={entry.id} entry={entry} action={entryAction?.(entry)} />,
+    })),
+    ...extraItems,
+  ].sort((a, b) => b.at.localeCompare(a.at));
   return (
     <>
       <h3 id={headingId} className="text-sm font-semibold text-copy">
         Timeline
       </h3>
-      {entries.length === 0 ? (
+      {rows.length === 0 ? (
         <p className="mt-2 text-sm text-copy">Nothing has happened yet.</p>
       ) : (
         <ol aria-label="Timeline" className="mt-3 space-y-0">
-          {entries.map((entry) => (
-            <TimelineItem key={entry.id} entry={entry} action={entryAction?.(entry)} />
-          ))}
+          {rows.map((row) => row.node)}
         </ol>
       )}
     </>
@@ -235,7 +245,9 @@ function TimelineItem({ entry, action }: { entry: TimelineEntry; action?: React.
               ? "CRM (automatic)"
               : entry.source === "calendar"
                 ? "Google Calendar"
-                : "The CRM");
+                : entry.source === "rules"
+                  ? RULES_ACTOR_LABEL
+                  : "The CRM");
   let what: React.ReactNode;
   let note = entry.note;
   const task = taskHeadline(entry, who);

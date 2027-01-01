@@ -2,6 +2,8 @@ import { eq, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
   instantlyCampaignReps,
+  leadComments,
+  leadRotation,
   receivedEmailReads,
   userEmails,
   users,
@@ -27,7 +29,15 @@ import {
  * nothing is duplicated: `instantly_campaign_reps` (one per campaign and
  * person), `received_email_reads` (one per email and person) and the
  * `notifications` overdue digests (one per admin, rep and day) drop the
- * merged row's copy where the kept row already has one.
+ * merged row's copy where the kept row already has one; so do unit 3.5's
+ * `mention` notifications (one per person and comment). Unit 3.3's
+ * `lead_rotation` (one row per person) is settled the same way: the kept row
+ * keeps its own in/out choice (or its default) and takes the later of the
+ * two "last got a lead from the rules" instants; the merged row's
+ * `rule_assignments` move with the generic pass below, so the kept row's
+ * 30-day count includes them. Unit 3.5's comment mentions (ids in an array
+ * and `<@id>` tokens, not foreign keys) are rewritten to the kept row
+ * (`moveCommentMentions`) before the generic pass.
  * Then the kept row takes what it lacks from the merged one (name, picture,
  * phone, board pins), its latest sign-in becomes the later of the two, the
  * merged row is deleted, and its email becomes one of the kept row's extra
@@ -74,6 +84,17 @@ async function settleOnePerPerson(tx: Tx, keepId: string, mergeId: string): Prom
     where m.user_id = ${mergeId}
       and exists (select 1 from ${receivedEmailReads} k where k.user_id = ${keepId} and k.received_email_id = m.received_email_id)
   `);
+  // Unit 3.3: the lead rotation, keyed by user_id. The kept row's in/out choice stays as it is (no
+  // row, or null, is its default by role); its last instant from the rules becomes the later of the
+  // two, so the person's place in the round-robin is where their latest lead put them.
+  await tx.execute(sql`
+    insert into ${leadRotation} (user_id, last_assigned_at)
+    select ${keepId}::uuid, m.last_assigned_at from ${leadRotation} m
+    where m.user_id = ${mergeId} and m.last_assigned_at is not null
+    on conflict (user_id) do update
+      set last_assigned_at = greatest(${leadRotation}.last_assigned_at, excluded.last_assigned_at), updated_at = now()
+  `);
+  await tx.execute(sql`delete from ${leadRotation} where user_id = ${mergeId}`);
   // Overdue digests: one per (user_id, subject_user_id, for_day). Once the
   // merged id reads as the kept one, keep one row per key: a row without the
   // merged id wins, otherwise the lowest id.
@@ -96,6 +117,52 @@ async function settleOnePerPerson(tx: Tx, keepId: string, mergeId: string): Prom
           and (not b.touched or b.id < a.id)
       )
   `);
+  // Unit 3.5: one `mention` per person per comment (`notifications_mention_once`). Where both rows were
+  // mentioned in the same comment, the merged row's copy goes, so moving `user_id` below can't collide.
+  // If that copy was still unread, the kept copy becomes unread too, so the bell doesn't lose it.
+  await tx.execute(sql`
+    update notifications k set read_at = null, updated_at = now()
+    where k.kind = 'mention' and k.user_id = ${keepId} and k.read_at is not null
+      and exists (
+        select 1 from notifications m
+        where m.kind = 'mention' and m.user_id = ${mergeId} and m.comment_id = k.comment_id and m.read_at is null
+      )
+  `);
+  await tx.execute(sql`
+    delete from notifications m
+    where m.kind = 'mention' and m.user_id = ${mergeId}
+      and exists (select 1 from notifications k where k.kind = 'mention' and k.user_id = ${keepId} and k.comment_id = m.comment_id)
+  `);
+}
+
+/**
+ * Unit 3.5: a comment's mentions are ids in `lead_comments.mentions` and
+ * `<@id>` tokens in its body, not foreign keys, so the catalog loop doesn't
+ * see them. The merged id becomes the kept one in both (once each, first
+ * place kept), so the kept row keeps the read-only access those mentions give
+ * and the comments show the kept person's name. Not an edit: `edited_at`
+ * stays. Returns how many comments changed.
+ */
+async function moveCommentMentions(tx: Tx, keepId: string, mergeId: string): Promise<number> {
+  const result = await tx.execute<{ n: number }>(sql`
+    with changed as (
+      update ${leadComments} c set
+        mentions = (
+          select array_agg(s.id order by s.first)
+          from (
+            select case when t.m = ${mergeId}::uuid then ${keepId}::uuid else t.m end as id, min(t.ord) as first
+            from unnest(c.mentions) with ordinality as t(m, ord)
+            group by 1
+          ) s
+        ),
+        body = regexp_replace(c.body, '<@' || ${mergeId}::text || '>', '<@' || ${keepId}::text || '>', 'gi'),
+        updated_at = now()
+      where c.mentions @> array[${mergeId}::uuid]
+      returning 1
+    )
+    select count(*)::int as n from changed
+  `);
+  return Number(result.rows[0]?.n ?? 0);
 }
 
 /**
@@ -113,6 +180,8 @@ export async function mergeUserRowsInTx(
   await settleOnePerPerson(tx, keep.id, merge.id);
 
   const moved: MergeCounts = {};
+  const mentions = await moveCommentMentions(tx, keep.id, merge.id);
+  if (mentions > 0) moved["lead_comments.mentions"] = mentions;
   for (const ref of await userReferences(tx)) {
     // Identifiers come from the catalog, quoted by sql.identifier; the ids are parameters.
     const result = await tx.execute<{ n: number }>(sql`

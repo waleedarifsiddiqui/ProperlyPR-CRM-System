@@ -13,13 +13,14 @@ import {
   type OrganizationRecord,
   type ParsedValue,
 } from "@/lib/organization-record";
-import type { CreateOrganizationResult, DuplicateMatch, DuplicateReason } from "@/lib/record-sections";
+import type { CreateOrganizationBrowserResult, CreateOrganizationResult, DuplicateMatch, DuplicateReason } from "@/lib/record-sections";
 import type { LeadStatus } from "@/lib/status-values";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { assertCallCanBeSortedOut, attachCallToNewLeadInTx, publishAttachedCall } from "./call-review";
 import { promotedEmailNote } from "@/lib/promote-email";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { canAssignReps, canEditOrganization, canViewLead } from "./lead-access";
+import { mentionAccess } from "./comment-reads";
 import {
   addNotified,
   applyLeadChangeInTx,
@@ -30,6 +31,7 @@ import {
   type Tx,
 } from "./leads";
 import { insertReviewItemsInTx, notifyLeadsAssignedInTx, personActor } from "./notifications";
+import { assignNewLeadsByRulesInTx, rulesActorFor } from "./lead-rotation";
 import { doNotCallLeadsWithPhone, emailKey, hasOpenDncPhoneItem, unsubscribedAddresses } from "./outreach";
 import { queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import {
@@ -164,7 +166,7 @@ export async function getOrganizationRecord(organizationId: string): Promise<Org
     .leftJoin(users, eq(organizations.assignedRepId, users.id))
     .where(eq(organizations.id, organizationId))
     .limit(1);
-  if (!row || !canViewLead(user, row.organization.assignedRepId)) throw new NotFoundError(NOT_FOUND);
+  if (!row) throw new NotFoundError(NOT_FOUND);
   const org = row.organization;
 
   const [first] = await db
@@ -174,7 +176,15 @@ export async function getOrganizationRecord(organizationId: string): Promise<Org
     .orderBy(asc(leads.createdAt), asc(leads.id))
     .limit(1);
   // The lead's rep is the one that counts for a rep (they are kept in step).
-  if (first && !canViewLead(user, first.assignedRepId)) throw new NotFoundError(NOT_FOUND);
+  const sees = canViewLead(user, org.assignedRepId) && (!first || canViewLead(user, first.assignedRepId));
+  // Unit 3.5 (comments.md rule 4): or a live comment on its lead mentions them
+  // (`mentionAccess` is null for a lead or organization in Trash): the record
+  // opens read-only, through `loadLeadDetail`'s same check.
+  // Only when the lead itself is hidden from them, so `loadLeadDetail` takes the same read-only path (all
+  // `can…` false); an organization and lead whose reps differ keeps the old answer, not found.
+  const viaMention =
+    !sees && first && !org.deletedAt && !canViewLead(user, first.assignedRepId) ? await mentionAccess(db, user, first.id) : null;
+  if (!sees && !viaMention) throw new NotFoundError(NOT_FOUND);
 
   if (org.deletedAt) {
     const [deleter] = org.deletedById
@@ -237,7 +247,7 @@ export async function getOrganizationRecord(organizationId: string): Promise<Org
     lead,
     reviewItems,
     importBatch,
-    canEdit: canEditOrganization(user, first ? first.assignedRepId : org.assignedRepId),
+    canEdit: !viaMention && canEditOrganization(user, first ? first.assignedRepId : org.assignedRepId),
   };
 }
 
@@ -600,7 +610,11 @@ function handAddReviews(phone: string | null, matches: OrganizationMatch[]): Rev
 export interface NewOrganizationInput {
   /** Field → text, as the form has it (the same fields as editing). */
   values: Partial<Record<OrganizationField, string>>;
-  /** The rep: a user id, or null (or left out) for nobody, the default (unit 2.3c). */
+  /**
+   * The rep: a user id, or null (or left out), the default: since unit 3.3 the
+   * assignment rules then give the lead to the next rep in the rotation (it
+   * stays unassigned when nobody is in it). Unit 2.3c's default was nobody.
+   */
   assignedRepId?: string | null;
   /** True once the person has seen the possible duplicates and still wants to add it. */
   acknowledgeDuplicates?: boolean;
@@ -617,7 +631,10 @@ export interface NewOrganizationInput {
  *
  * Rep (unit 2.3c, user decision 2026-12-19: "Organizations manually created
  * by sales representatives should remain unassigned by default"): nobody,
- * unless the person picks someone. Anyone may pick themselves (as "Assign to
+ * unless the person picks someone; since unit 3.3 (done rule
+ * lead-assignment.md 1) "nobody picked" means the assignment rules give the
+ * lead to the next rep in the rotation (`assignNewLeadsByRulesInTx`), or it
+ * stays unassigned when nobody is in the rotation. Anyone may pick themselves (as "Assign to
  * me" would); picking someone else is assigning, so it needs `canAssignReps`
  * (admins, and reps an admin has allowed to). The rep must be an approved
  * user.
@@ -759,6 +776,12 @@ export async function createOrganization(
       notified.push(...items.notified);
     }
     const callChanges = fromCallId ? await attachCallToNewLeadInTx(tx, user, fromCallId, newLead.id) : [];
+    // Unit 3.3 (done rule lead-assignment.md 1): added with nobody picked, the lead gets the next rep
+    // in the rotation, last (after the Review items, so a paused lead stays unassigned, and after the
+    // call, whose rep's claim comes first). The person adding it isn't notified if it goes to them.
+    const byRules = repId === null ? await assignNewLeadsByRulesInTx(tx, [newLead.id], user) : null;
+    if (byRules) notified.push(...byRules.notified);
+    const ruleRep = byRules?.assigned[0] ?? null;
     return {
       organizationId: row.id,
       leadId: newLead.id,
@@ -766,6 +789,8 @@ export async function createOrganization(
       callChanges,
       reviewReasons: reviews.map((r) => r.reason),
       notified,
+      ruleRepId: ruleRep?.repId ?? null,
+      ruleOutcome: ruleRep?.outcome ?? null,
     };
   });
 
@@ -778,15 +803,40 @@ export async function createOrganization(
     row: created.history,
     ...(created.notified.length ? { notified: created.notified } : {}),
   });
+  if (created.ruleOutcome) {
+    // Unit 3.3: the rules' own change, so Today's "What changed" and the lead's open screens show who
+    // gave it the rep (its notification went out with the change above).
+    try {
+      await publishAppliedChange(db, rulesActorFor(user), created.leadId, { ...created.ruleOutcome, notified: undefined });
+    } catch (error) {
+      console.error(`Add organization: the rules' assignment of lead ${created.leadId} was saved but couldn't be published live.`, error instanceof Error ? error.message : error);
+    }
+  }
   const base = {
     state: "created" as const,
     organizationId: created.organizationId,
     name,
     reviewReasons: created.reviewReasons,
+    // Unit 3.3: who the assignment rules gave it to, and whether the person adding it can still see it
+    // (if not, `forBrowser` drops the lead before it leaves the server).
+    ...(created.ruleRepId
+      ? { assignedByRules: result.lead.assignedRepName ?? "a rep", visible: canViewLead(user, result.lead.assignedRepId) }
+      : {}),
   };
   if (!fromCallId) return { ...base, lead: result.lead };
   const afterCall = await publishAttachedCall(db, user, created.callChanges);
   return { ...base, lead: afterCall ?? result.lead, attachedCall: true };
+}
+
+/**
+ * Unit 3.3: what `createOrganization` answers, as it may reach the browser:
+ * when the assignment rules gave the new lead to a rep this person can't see
+ * the leads of (`visible: false`), the lead's summary is dropped and only
+ * its rep's name (`assignedByRules`) stays.
+ */
+export function createdForBrowser(result: CreateOrganizationResult): CreateOrganizationBrowserResult {
+  if (result.state !== "created" || result.visible !== false) return result;
+  return { ...result, lead: null };
 }
 
 /** One organization with the ids of its leads. */
