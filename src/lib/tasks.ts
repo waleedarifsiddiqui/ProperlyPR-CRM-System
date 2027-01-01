@@ -1,5 +1,6 @@
 import { CANCEL_REASON_TRASHED, type DefaultStepKind } from "./default-steps";
 import type { FollowUpTemplateKey } from "./email-templates";
+import type { StepAction } from "./follow-up";
 import { OUTREACH_BLOCK_TEXT, type OutreachBlock } from "./outreach";
 import { addDays, easternDate, easternInstant, easternParts, formatDayIn, formatTimeIn, EASTERN } from "./time";
 
@@ -89,10 +90,16 @@ export interface TaskView {
   /**
    * Unit 3.7a-2 (done rules follow-up.md 5 and 7): for a follow-up step, its
    * track and step ("No answer", "Day 3 call, new time of day") and the email
-   * template its "Email from template" opens with (email and call-and-email
+   * template its "Write email" (unit 3.26) opens with (email and call-and-email
    * steps); null for other tasks.
    */
   step: TaskStepInfo | null;
+  /**
+   * Unit 3.26 (done rule sales-small-fixes.md 6): a follow-up email step
+   * whose AI draft is ready (the "AI draft ready" chip beside Write email,
+   * and the step's note without "template"). False or absent otherwise.
+   */
+  aiDraftReady?: boolean;
   /**
    * Unit 3.27 (done rules next-step-always.md 1 and 2): a default next step
    * the CRM set after Interested or Not connected ("Interested: next step"),
@@ -107,6 +114,24 @@ export interface TaskStepInfo {
   trackLabel: string;
   name: string;
   templateKey: FollowUpTemplateKey | null;
+  /**
+   * Unit 3.26: what the step asks for. A `call` step offers "No answer" and
+   * "They answered" instead of Complete (done rule sales-small-fixes.md 1).
+   * Absent on views made before 3.26 (read with `isCallStep`).
+   */
+  action?: StepAction;
+}
+
+/**
+ * Unit 3.26 (done rule sales-small-fixes.md 1): a follow-up step that is only
+ * a call. Its row offers "No answer" and "They answered → log outcome"
+ * instead of a bare Complete; a hand-made task (and an email or call-and-email
+ * step) keeps Complete. Unit 3.27: so does the lead's default next step after
+ * Interested or Not connected (a call): either choice logs an outcome, which
+ * completes it (next-step-always.md rule 1).
+ */
+export function isCallStep(task: { step?: Pick<TaskStepInfo, "action"> | null; defaultStep?: DefaultStepKind | null }): boolean {
+  return task.step?.action === "call" || Boolean(task.defaultStep);
 }
 
 /** Unit 3.7a-1: why a done follow-up step can't be reopened. */

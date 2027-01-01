@@ -30,7 +30,8 @@ import { StatusLamp, StatusTag } from "./status";
  * - A running track: its name, Day 1 (US Eastern) and who started it, then
  *   its steps on a rail, in order: the ones done (who, when), the one that is
  *   due (due time in US Eastern and the lead's own time, overdue in red, with Call
- *   and, for an email step, "Email from template" for its owner and admins),
+ *   and, for an email step, "Write email" for its owner and admins; unit
+ *   3.26: the draft line's chip reads "AI draft ready"),
  *   the ones to come (their day), and how the track ends, down to the status
  *   the lead moves to. Nurture never ends, so it shows the open check-in and
  *   the next one, and counts the earlier ones. Unit 3.7c: the Meeting booked
@@ -271,11 +272,8 @@ function StepItem({
               <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden" data-follow-up-actions>
                 {step.action !== "email" ? <CallButton lead={lead} /> : null}
                 {step.templateKey && step.taskId ? (
-                  <EmailButton
-                    lead={lead}
-                    step={{ taskId: step.taskId, title }}
-                    label={step.aiDraft?.state === "ready" ? "Email from AI draft" : undefined}
-                  />
+                  // Unit 3.26: "Write email"; the draft line just above carries the one "AI draft ready" chip.
+                  <EmailButton lead={lead} step={{ taskId: step.taskId, title }} />
                 ) : null}
               </div>
             )
@@ -295,13 +293,18 @@ function StepItem({
 /**
  * Units 3.7b and 3.7b-2 (done rules follow-up.md 9 and 9a, "the step says
  * so"): on an open email step, whether the email is drafted by the CRM (a
- * ready draft gets the "AI draft" chip) or starts from the template, and why.
+ * ready draft gets the "AI draft ready" chip, unit 3.26) or starts from the template, and why.
  */
 function AiDraftLine({ draft }: { draft: NonNullable<FollowUpStepView["aiDraft"]> }) {
   const ready = draft.state === "ready";
   return (
     <p className="mt-1 max-w-prose text-sm leading-snug wrap-break-word text-copy" data-follow-up-ai-draft={draft.state}>
-      {ready ? <span className="mr-1.5 rounded-chip border border-ruling bg-pad px-1.5 py-px text-xs font-semibold text-carbon">AI draft</span> : null}
+      {/* Unit 3.26 (sales-small-fixes.md 6): the same words as the chip beside "Write email" elsewhere. */}
+      {ready ? (
+        <span className="mr-1.5 rounded-chip border border-ruling bg-pad px-1.5 py-px text-xs font-semibold text-carbon" data-ai-draft-ready>
+          AI draft ready
+        </span>
+      ) : null}
       {draft.note}
     </p>
   );

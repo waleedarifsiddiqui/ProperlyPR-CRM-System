@@ -36,6 +36,7 @@ import {
   publishFollowUp,
   type FollowUpResult,
 } from "./follow-up";
+import { aiDraftReadySql } from "./ai-draft-ready";
 import { canEditLead, canViewLead } from "./lead-access";
 import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
@@ -102,6 +103,8 @@ export const taskColumns = {
   completerEmail: completers.email,
   trackKind: leadTracks.kind,
   trackVariant: leadTracks.variant,
+  // Unit 3.26 (done rule sales-small-fixes.md 6): the step's AI draft is ready ("AI draft ready").
+  aiDraftReady: aiDraftReadySql(),
 };
 
 export type TaskRow = {
@@ -114,6 +117,7 @@ export type TaskRow = {
   completerEmail: string | null;
   trackKind: TrackKind | null;
   trackVariant: string | null;
+  aiDraftReady?: boolean | null;
 };
 
 const nameOf = (name: string | null, email: string | null) => (email ? displayName({ name, email }) : null);
@@ -142,7 +146,7 @@ export function canDeleteTask(
 export function taskStepInfo(task: { trackId: string | null; trackStep: number | null }, kind: TrackKind | null, variant: string | null): TaskStepInfo | null {
   if (!task.trackId || !kind || task.trackStep === null) return null;
   const step = trackStep(kind, variant as TrackVariant, task.trackStep);
-  return step ? { trackLabel: TRACK_LABELS[kind], name: step.name, templateKey: step.templateKey } : null;
+  return step ? { trackLabel: TRACK_LABELS[kind], name: step.name, templateKey: step.templateKey, action: step.action } : null;
 }
 
 export function toView(row: TaskRow, viewer: Pick<CurrentUser, "id" | "role">): TaskView {
@@ -167,6 +171,7 @@ export function toView(row: TaskRow, viewer: Pick<CurrentUser, "id" | "role">): 
     canDelete: canDeleteTask(viewer, t),
     followUp: t.trackId !== null,
     step: taskStepInfo(t, row.trackKind, row.trackVariant),
+    aiDraftReady: Boolean(row.aiDraftReady),
     defaultStep: isDefaultStepKind(t.defaultStep) ? t.defaultStep : null,
   };
 }
@@ -491,7 +496,8 @@ export async function updateTask(taskId: string, input: unknown): Promise<TaskVi
     const now = new Date();
     const dueMoved = task.dueAt.getTime() !== parsed.dueAt.getTime();
     const moved = dueMoved ? await followUpStepMovedInTx(tx, { lead, task, from: task.dueAt, to: parsed.dueAt }) : null;
-    const remind = Boolean(task.trackId) && dueMoved && parsed.dueAt.getTime() > now.getTime();
+    // Unit 3.27: a default next step is announced like a step (notification-jobs.ts), so its reminder follows too.
+    const remind = Boolean(task.trackId || task.defaultStep) && dueMoved && parsed.dueAt.getTime() > now.getTime();
     await tx
       .update(tasks)
       .set({
@@ -579,11 +585,13 @@ export async function rescheduleTask(taskId: string, input: unknown): Promise<Re
     if (task.status !== "open") throw new ConflictError("Only open tasks can be rescheduled.");
     if (task.dueAt.getTime() === dueAt.getTime()) return { change: null, notified: [] as string[], line: null };
     const moved = await followUpStepMovedInTx(tx, { lead, task, from: task.dueAt, to: dueAt });
+    // Steps and (unit 3.27) default next steps are announced when due: their reminder follows the new time.
+    const announced = Boolean(task.trackId || task.defaultStep);
     await tx
       .update(tasks)
-      .set({ dueAt, ...(task.trackId ? { dueNotifiedAt: null } : {}), updatedAt: now })
+      .set({ dueAt, ...(announced ? { dueNotifiedAt: null } : {}), updatedAt: now })
       .where(eq(tasks.id, task.id));
-    const notified = task.trackId ? await retireStepDueNotificationsInTx(tx, task.id, now) : [];
+    const notified = announced ? await retireStepDueNotificationsInTx(tx, task.id, now) : [];
     await writeHistory(tx, lead, user, "task_edited", withNote([rescheduledLine(task.title, task.dueAt, dueAt), moved?.line ?? null]));
     const change = { leadId: lead.id, leadAssignedRepId: lead.assignedRepId, ownerIds: task.ownerId ? [task.ownerId] : [] } satisfies TaskChange;
     return { change, notified, line: moved?.line ?? null };
