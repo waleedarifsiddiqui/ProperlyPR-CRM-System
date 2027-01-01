@@ -4,7 +4,7 @@ import { leads, organizations, receivedEmails, reviewItems, users } from "@/db/s
 import type { EmailReviewView } from "@/lib/import-types";
 import { isUuid } from "@/lib/lead-query";
 import type { LeadSummary } from "@/lib/lead-types";
-import { receivedEmailNote, senderLabel, snippetOf } from "@/lib/mailbox";
+import { receivedEmailNote, senderLabel, snippetOf, storedPauseExemptReason } from "@/lib/mailbox";
 import { requireUser, type CurrentUser } from "./auth";
 import { ConflictError, ForbiddenError, NotFoundError } from "./errors";
 import { displayName, loadSummary } from "./lead-summary";
@@ -135,7 +135,10 @@ export async function attachEmailToLead(itemId: unknown, leadId: unknown): Promi
       .set({ leadId, matchedBy: "attached", attachedById: user.id, attachedAt: at, updatedAt: at })
       .where(eq(receivedEmails.id, email.id));
     const actor: MailboxActor = { system: "mailbox", label: senderLabel(email.fromName, email.fromEmail).slice(0, 200) };
-    const applied = await recordOnLeadInTx(tx, actor, leadId, email.id, receivedEmailNote(email.subject, email.fromName, email.fromEmail, attachedBy));
+    // Unit 5.5a (cadences.md 2): a person's reply attached to the lead pauses its follow-up; an automated one doesn't.
+    const applied = await recordOnLeadInTx(tx, actor, leadId, email.id, receivedEmailNote(email.subject, email.fromName, email.fromEmail, attachedBy), {
+      automated: storedPauseExemptReason(email) !== null,
+    });
     await tx.update(reviewItems).set({ resolvedAt: at, resolvedById: user.id, updatedAt: at }).where(eq(reviewItems.id, itemId));
     return { actor, applied, organizationName: lead.organizationName };
   });

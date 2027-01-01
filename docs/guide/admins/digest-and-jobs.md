@@ -17,6 +17,8 @@ The CRM does some work by itself on a timer: reading replies, drafting emails, t
    - **Send admins the daily digest of overdue follow-ups**: once a day, at the digest time.
    - **Read meeting changes from Google Calendar**: about every 2 minutes.
    - **Delete read notifications after 30 days**: at midnight US Eastern.
+   - **Build full exports**: starts an export an admin asked for; see [Download everything in the CRM (full export)](full-export.md).
+   - **Delete full exports after 7 days**: at midnight US Eastern.
 3. Press **Run now** on a job to run it at once, for example after fixing a connection.
 4. When the digest arrives on your bell ("Ali has 7 overdue follow-ups"), press it to open that person's tasks on [Today](/today).
 

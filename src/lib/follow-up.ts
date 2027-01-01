@@ -50,7 +50,10 @@ export const TRACK_KINDS = ["no_answer", "callback", "email", "nurture", "meetin
 export type TrackKind = (typeof TRACK_KINDS)[number];
 /** A nurture started by Not interested: first check-in after 90 days, then every 90 days. */
 export type TrackVariant = "after_not_interested" | null;
-export type TrackStatus = "active" | "finished" | "stopped" | "replaced";
+/** Unit 5.5a: `paused`, the lead replied by email; still the lead's running track (src/lib/track-pause.ts). */
+export type TrackStatus = "active" | "paused" | "finished" | "stopped" | "replaced";
+/** How a track that is no longer running ended. */
+export type TrackEndStatus = Exclude<TrackStatus, "active" | "paused">;
 
 /**
  * How a track is named in step titles, on the timeline and on the record's
