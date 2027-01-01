@@ -11,13 +11,13 @@ import {
   addLeadNote,
   assignRep,
   bulkChangeLeadStatus,
-  changeLeadStatusReporting,
   claimLead,
   markLeadDoNotCall,
   unassignLead,
   updateLeadWork,
   type StatusChangeResult,
 } from "@/server/leads";
+import { changeStatusWithMeeting, type AgreedMeetingOutcome } from "@/server/meetings";
 
 /**
  * Server Actions for the workspace. Each one is a thin wrapper: the server
@@ -63,9 +63,11 @@ export async function changeStatusAction(
   agreedTime?: string,
   undo?: boolean,
   extra?: { requestKey?: string; email?: string },
-): Promise<ActionResult<StatusChangeResult>> {
+): Promise<ActionResult<StatusChangeResult & { meeting?: AgreedMeetingOutcome }>> {
+  // Run 3 (company-calendar.md 2): Meeting booked with an agreed time also sends the calendar invite, as
+  // "Book a meeting" does; any other status is the plain status change.
   return run(() =>
-    changeLeadStatusReporting(leadId, toStatus, note, task, agreedTime, {
+    changeStatusWithMeeting(leadId, toStatus, note, task, agreedTime, {
       undo: undo === true,
       requestKey: extra?.requestKey,
       email: extra?.email,

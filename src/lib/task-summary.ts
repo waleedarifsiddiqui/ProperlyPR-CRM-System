@@ -49,7 +49,14 @@ export interface NotificationItem {
    * viewer may email now; the row offers "Email from template", which opens
    * the compose panel for this step. Null otherwise.
    */
-  emailStep?: { toName: string | null; toEmail: string } | null;
+  /** Run 3: `toEmail` is "" when the lead has no working email (the row's button is then Add email). */
+  emailStep?: {
+    toName: string | null;
+    toEmail: string;
+    publishedEmailCandidate?: string | null;
+    invite?: boolean;
+    meetingAt?: string | null;
+  } | null;
 }
 
 /** The bell's numbers, as the server counted them. */
@@ -169,7 +176,8 @@ export type TodayTaskLead = Pick<
   | "outreachBlock"
   | "mailingAddress"
   | "assignedRepId"
-> & {
+> &
+  Partial<Pick<LeadSummary, "publishedEmailCandidate" | "agreedTime">> & {
   /** The lead or its organization is in Trash: shown, marked, no call or email (rule 4). */
   inTrash: boolean;
   /** The viewer may open it (sees it, not in Trash). A task's owner keeps it on a lead since given to another rep. */

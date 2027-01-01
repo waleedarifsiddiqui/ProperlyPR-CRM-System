@@ -4,6 +4,7 @@ import { getDb, type Database } from "@/db/client";
 import { leadEmails, leads, organizations, receivedEmailReads, receivedEmails, users } from "@/db/schema";
 import { trackStep, type TrackKind, type TrackVariant } from "@/lib/follow-up";
 import { salesDayBounds } from "@/lib/obligation";
+import type { LeadStatus } from "@/lib/status-values";
 import { easternDate } from "@/lib/time";
 import {
   obligationDueAt,
@@ -18,6 +19,10 @@ import { senderLine } from "@/lib/mailbox";
 import { outreachBlock } from "@/lib/outreach";
 import {
   EMAILS_DUE_LIMIT,
+  dueAction,
+  dueBlocker,
+  dueBlockerText,
+  duePromise,
   emailStepBlock,
   firstLine,
   easternDayRange,
@@ -34,7 +39,6 @@ import {
 import { SHARED_SENDER_FROM } from "@/lib/shared-sender";
 import { requireUser, type CurrentUser } from "./auth";
 import { NotFoundError } from "./errors";
-import { notEmailStopped } from "./contact-stop";
 import { canEditLead } from "./lead-access";
 import { displayName, summaryColumns } from "./lead-summary";
 import { visibleTo } from "./leads";
@@ -391,14 +395,20 @@ export async function loadEmailsDue(
   }
   // Run 2 (the shared rule, R02): each lead's current obligation (src/server/obligation.ts) when it is an email
   // to send (an email step, an invite, or a call-and-email step with a template), due before the end of the
-  // Eastern sales day (late ones too). A lead whose obligation is something else (a callback first, a meeting,
-  // a contact stop) isn't listed: Today, the lists and this tab agree on what is next.
+  // Eastern sales day (late ones too). A lead whose obligation is something else (a callback first, a meeting)
+  // isn't listed: Today, the lists and this tab agree on what is next.
+  // Run 3 (R05-C; it governs 3.30's reading, open question 340): a lead stopped for email (paused by a
+  // do-not-call phone match, or do not email) whose email step is still open is listed, blocked, with the stop
+  // as the reason and no send action, so the rep sees what is owed and why it can't go. A do-not-call lead has
+  // no open step (marking it cancels the follow-up), so it has no row.
   const T = obligationTask;
+  // The original deadline: the obligation's, or (on a paused lead, whose obligation is the stop) its step's own.
+  const dueAtSql = sql`coalesce(${obligationDueAt}, ${T.dueAt})`;
   const rows = await db
     .select({
       taskId: sql<string>`${T.id}`,
       title: sql<string>`${T.title}`,
-      dueAt: obligationDueAt.mapWith((v: unknown) => new Date(v as string)),
+      dueAt: sql<Date>`${dueAtSql}`.mapWith((v: unknown) => new Date(v as string)),
       ownerId: T.ownerId,
       ownerName: obligationOwners.name,
       ownerEmail: obligationOwners.email,
@@ -411,6 +421,10 @@ export async function loadEmailsDue(
       personName: leads.personName,
       phone: leads.phone,
       workingEmail: leads.workingEmail,
+      publishedEmailCandidate: leads.publishedEmailCandidate,
+      status: leads.status,
+      version: leads.version,
+      agreedTime: leads.agreedTime,
       mailingAddress: organizations.mailingAddress,
       emailAllowed: leads.emailAllowed,
       doNotEmail: leads.doNotEmail,
@@ -426,20 +440,28 @@ export async function loadEmailsDue(
       and(
         // An email to send, or a call-and-email step (a nurture check-in, the meeting's morning call); the step's
         // template below confirms each. A meeting or a contact stop first means nothing is listed.
-        inArray(obligationKind, ["email", "invite", "nurture_check_in", "follow_up_call"]),
+        // Run 3 (R05-C): or a paused lead's open step (its obligation is the stop).
+        or(
+          inArray(obligationKind, ["email", "invite", "nurture_check_in", "follow_up_call"]),
+          and(eq(obligationKind, "contact_stop"), eq(leads.doNotCall, false)),
+        ),
         inArray(T.type, ["send_info", "follow_up"]),
         // Before the next US Eastern midnight (unit 3.15): today's and late ones.
-        sql`${obligationDueAt} < ${salesDayBounds(easternDate(now)).end.toISOString()}::timestamptz`,
+        sql`${dueAtSql} < ${salesDayBounds(easternDate(now)).end.toISOString()}::timestamptz`,
         ne(leads.status, "closed_for_now"),
         isNull(leads.deletedAt),
         isNull(organizations.deletedAt),
-        // R06 (unit 3.30): Emails due is a work queue: no step on a stopped contact (do not call, paused, or do
-        // not email). The step stays on the lead's record.
-        notEmailStopped(),
+        // R06 (unit 3.30) kept stopped contacts out of this queue; R05-C lists their open email steps as blocked
+        // rows instead (the reason shown, nothing to send). A do-not-call lead stays out.
+        eq(leads.doNotCall, false),
+        // Run 3: an invite step whose meeting is on the calendar at the agreed time isn't owed (its invite went
+        // with the booking; the meetings job closes such steps, src/server/missed-invitations.ts).
+        sql`not (${T.trackKind} = 'meeting' and ${T.trackStep} = 0 and exists (select 1 from meetings ed_m
+          where ed_m.lead_id = ${leads.id} and ed_m.status = 'scheduled' and ed_m.starts_at = ${leads.agreedTime}))`,
         scope === "mine" ? eq(T.ownerId, user.id) : ownerFilter ? eq(T.ownerId, ownerFilter.id) : undefined,
       ),
     )
-    .orderBy(asc(obligationDueAt), asc(T.id))
+    .orderBy(asc(dueAtSql), asc(T.id))
     .limit(EMAILS_DUE_LIMIT + 1);
 
   const items: DueItem[] = [];
@@ -454,6 +476,9 @@ export async function loadEmailsDue(
       personName: canEdit ? r.personName : null,
       phone: canEdit ? r.phone : null,
       workingEmail: canEdit ? r.workingEmail : null,
+      publishedEmailCandidate: canEdit ? r.publishedEmailCandidate : null,
+      status: r.status as LeadStatus,
+      version: r.version,
       mailingAddress: canEdit ? r.mailingAddress : null,
       emailAllowed: r.emailAllowed ?? "unknown",
       doNotEmail: Boolean(r.doNotEmail),
@@ -462,6 +487,11 @@ export async function loadEmailsDue(
       assignedRepId: canEdit ? r.assignedRepId : null,
       canEdit,
     };
+    // Run 3 (R05): the promise, the blocker and the one valid next action, worked out the same way as the server
+    // refuses a send (src/lib/sales-inbox.ts `dueBlocker`); R04: an invitation whose meeting has started.
+    const promise = duePromise(r.trackKind, r.trackStep);
+    const appointmentAt = promise === "invitation" && r.agreedTime ? r.agreedTime.toISOString() : null;
+    const blocker = dueBlocker(lead, promise, appointmentAt, now);
     items.push({
       channel: "email",
       taskId: r.taskId,
@@ -470,7 +500,11 @@ export async function loadEmailsDue(
       ownerId: r.ownerId,
       ownerName: r.ownerEmail ? displayName({ name: r.ownerName, email: r.ownerEmail }) : null,
       lead,
-      blocked: emailStepBlock(lead),
+      blocked: blocker ? dueBlockerText(blocker, lead, promise) : emailStepBlock(lead),
+      promise,
+      blocker,
+      action: dueAction(promise, blocker),
+      appointmentAt,
     });
   }
   return { scope, owner: ownerFilter, now: now.toISOString(), items, truncated: rows.length > EMAILS_DUE_LIMIT };

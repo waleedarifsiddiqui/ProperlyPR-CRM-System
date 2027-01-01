@@ -114,12 +114,28 @@ export function taskCanDelete(task: Pick<TaskView, "canDelete" | "canManage" | "
   return task.canDelete ?? (task.canManage && !task.followUp);
 }
 
+/**
+ * R05 (Run 3): a follow-up step that is done only by sending (an email step,
+ * or the meeting's invite, a Send info step with a template): no Complete is
+ * offered, and the server refuses it (src/server/tasks.ts `assertNotSendStep`).
+ */
+export function completesBySending(task: Pick<TaskView, "type" | "step">): boolean {
+  return task.type === "send_info" && Boolean(task.step?.templateKey);
+}
+
+/** R04/R05: the meeting's invite step (done by the calendar invite, Prepare invite). */
+export function isInviteTask(task: Pick<TaskView, "step">): boolean {
+  return task.step?.templateKey === "follow_up.meeting.invite";
+}
+
 /** How a cancelled task says why (`tasks.cancelReason`). */
 export function cancelledTaskLine(cancelReason: string | null): string {
   if (cancelReason === CANCEL_REASON_DO_NOT_CALL) return "Cancelled: the lead is do not call";
   // Unit 3.7a-1: the follow-up engine's reasons (src/server/follow-up.ts).
   if (cancelReason === "follow_up_stopped") return "Cancelled: the follow-up stopped";
   if (cancelReason === "follow_up_replaced") return "Cancelled: another outcome started a new follow-up";
+  // R04 (Run 3): the meeting started before its invite was sent (src/server/follow-up.ts `recordMissedInvitationInTx`).
+  if (cancelReason === "invite_missed") return "Missed invitation: the meeting started before the invite was sent";
   return "Cancelled";
 }
 

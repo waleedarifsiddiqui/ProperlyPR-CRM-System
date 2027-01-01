@@ -62,13 +62,15 @@ export function useLeadActions() {
         toast({ message: result.error, tone: "error" });
         return null;
       }
-      const { lead: saved, followUpChanged, duplicate } = result.data;
+      const { lead: saved, followUpChanged, duplicate, meeting } = result.data;
+      // Run 3 (company-calendar.md 2): what happened to the meeting's invite with Meeting booked and a time.
+      const meetingLine = meeting ? ` ${meeting.message}` : "";
       local.apply(saved);
       // R08-C: the same click reached the server twice; the first one is the one that counted (and toasted).
       if (duplicate) return saved;
       if (lead.status === to && !options.isUndo) {
         // Unit 3.7a-1: an outcome logged again ("No answer" on the Day 3 call); nothing to undo on the status.
-        toast({ message: `Logged ${statusLabel(to)} again on ${lead.organizationName}.` });
+        toast({ message: `Logged ${statusLabel(to)} again on ${lead.organizationName}.${meetingLine}`, ...(meeting?.state === "pending" ? { tone: "error" as const } : {}) });
         return saved;
       }
       const stillDnc = saved.doNotCall && to !== "do_not_call" ? " It stays do-not-call." : "";
@@ -81,7 +83,8 @@ export function useLeadActions() {
       toast({
         message: options.isUndo
           ? `Moved ${lead.organizationName} back to ${statusLabel(to)}.${stillDnc}`
-          : `Moved ${lead.organizationName} to ${statusLabel(to)}${withNote}.${movedOn}${stillDnc}${noUndo}`,
+          : `Moved ${lead.organizationName} to ${statusLabel(to)}${withNote}.${movedOn}${stillDnc}${meetingLine}${noUndo}`,
+        ...(meeting?.state === "pending" ? { tone: "error" as const } : {}),
         action:
           options.isUndo || followUpChanged
             ? undefined

@@ -12,7 +12,7 @@ import {
   type TodayTask,
   type TodayTasks,
 } from "@/lib/task-summary";
-import { isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
+import { completesBySending, isTaskOverdue, taskOutreachBlock } from "@/lib/tasks";
 import { FollowUpChip, OverdueChip, TASK_SECONDARY_BUTTON, TaskOutreach, useTaskActions } from "@/components/leads/lead-tasks";
 import { RescheduleTask } from "@/components/leads/reschedule-task";
 import { EasternDueTime, useLeadZone } from "@/components/time/two-zone";
@@ -307,12 +307,15 @@ function TodayTaskRow({
           <div inert={!hydrated} className="contents">
             <TaskOutreach lead={lead} blocked={blocked} task={task} />
           </div>
-          <div className="mt-2">
-            {/* Gone from the list at once (useOptimistic above); back if the server refuses. */}
-            <button type="button" onClick={() => onComplete(item)} disabled={!hydrated} className={TASK_SECONDARY_BUTTON}>
-              Complete
-            </button>
-          </div>
+          {/* R05 (Run 3): a step done only by sending (an email, the invite) has no Complete. */}
+          {completesBySending(task) ? null : (
+            <div className="mt-2">
+              {/* Gone from the list at once (useOptimistic above); back if the server refuses. */}
+              <button type="button" onClick={() => onComplete(item)} disabled={!hydrated} className={TASK_SECONDARY_BUTTON}>
+                Complete
+              </button>
+            </div>
+          )}
           {/* Unit 3.21 (reschedule-step.md 1): on a lead the person can still open (not in Trash, not another rep's). */}
           {lead.canOpen && !lead.inTrash ? <RescheduleTask task={task} zone={zone} disabled={!hydrated} buttonClassName="mt-2" /> : null}
         </div>

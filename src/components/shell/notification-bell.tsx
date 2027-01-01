@@ -420,11 +420,16 @@ function BellList({
                       organizationName: item.leadName,
                       personName: item.emailStep.toName,
                       workingEmail: item.emailStep.toEmail,
+                      publishedEmailCandidate: item.emailStep.publishedEmailCandidate ?? null,
                       outreachBlock: null,
                       emailAllowed: "yes",
                       doNotEmail: false,
                     }}
-                    step={{ taskId: item.id, title: item.title }}
+                    step={{
+                      taskId: item.id,
+                      title: item.title,
+                      ...(item.emailStep.invite ? { invite: true, meetingAt: item.emailStep.meetingAt ?? null, now } : {}),
+                    }}
                   />
                 </div>
               ) : null}

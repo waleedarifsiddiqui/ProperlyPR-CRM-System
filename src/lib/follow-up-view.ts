@@ -21,6 +21,8 @@ export interface FollowUpStepView {
   /** "Day 6, Jan 5"; "Within 15 minutes"; "Right after the call before it, if that call isn't answered". */
   when: string;
   state: "done" | "open" | "upcoming" | "skipped";
+  /** Run 3 (R04): a meeting reminder skipped (or to be skipped) because its time had passed. */
+  skippedPassed?: boolean;
   /** The step's task (done and open steps; null for steps not set yet). */
   taskId: string | null;
   /** ISO instant the step is (or was) due; null for steps not set yet. */

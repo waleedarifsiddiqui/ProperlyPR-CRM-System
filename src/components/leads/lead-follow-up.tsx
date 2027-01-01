@@ -123,7 +123,14 @@ export function LeadFollowUp({ lead, heading }: { lead: FollowUpLead; heading: R
       </p>
       <ol aria-label={`${track.label} follow-up steps`} className="mt-3">
         {view.steps.map((step) => (
-          <StepItem key={step.index} step={step} trackLabel={track.label} lead={lead} zone={zone} />
+          <StepItem
+            key={step.index}
+            step={step}
+            trackLabel={track.label}
+            lead={lead}
+            zone={zone}
+            invite={track.kind === "meeting" && step.index === 0 ? { meetingAt: track.meetingAt } : null}
+          />
         ))}
         <li className="relative pl-6" data-follow-up-end>
           {view.endStatus ? (
@@ -159,11 +166,14 @@ function StepItem({
   trackLabel,
   lead,
   zone,
+  invite = null,
 }: {
   step: FollowUpStepView;
   trackLabel: string;
   lead: FollowUpLead;
   zone: LeadZone | null;
+  /** Run 3 (R04, R05): the Meeting booked invite step, done by Prepare invite (the calendar invite). */
+  invite?: { meetingAt: string | null } | null;
 }) {
   const now = useNow();
   const labelId = useId();
@@ -200,7 +210,9 @@ function StepItem({
           {step.completedAt ? `, ${formatEastern(step.completedAt)}` : ""}
         </p>
       ) : step.state === "skipped" ? (
-        <p className="mt-0.5 text-sm text-copy">Passed without being completed.</p>
+        <p className="mt-0.5 text-sm text-copy" data-follow-up-skipped={step.skippedPassed ? "time-passed" : undefined}>
+          {step.skippedPassed ? "Skipped: its time had already passed, so it was never set." : "Passed without being completed."}
+        </p>
       ) : step.state === "upcoming" ? (
         <p className="mt-0.5 text-sm text-copy" data-follow-up-when>
           {step.when}
@@ -220,7 +232,7 @@ function StepItem({
                 {step.templateKey && step.taskId ? (
                   <EmailButton
                     lead={lead}
-                    step={{ taskId: step.taskId, title }}
+                    step={{ taskId: step.taskId, title, ...(invite ? { invite: true, meetingAt: invite.meetingAt, now: now === null ? undefined : new Date(now) } : {}) }}
                     label={step.aiDraft?.state === "ready" ? "Email from AI draft" : undefined}
                   />
                 ) : null}

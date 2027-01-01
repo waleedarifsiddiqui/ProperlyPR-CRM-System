@@ -25,8 +25,16 @@ import { useLeadActions } from "./use-lead-actions";
  *  - Callback requested: the date and time agreed (US Eastern, eastern-times.md 2).
  *  - Meeting booked: the meeting's date and time, and the email for the invite
  *    when the lead has no working email.
- *  - Email requested: the email, only when the lead has no working email
- *    (pre-filled with the published address).
+ *  - Email requested: the email, only when the lead has no working email.
+ * Run 3 (R05-E, sales-small-fixes.md 2): with no working email, both ask for
+ * the email before saving, pre-filled with the published address when there
+ * is one (the rep checks it with them: saving it is the confirmation), so the
+ * promise starts unblocked. Email requested requires it (sales-small-fixes.md
+ * 2: "required to save"); Meeting booked asks for it but saves without it as a
+ * pending slot whose invite waits for "Add email" (R04-A agrees a meeting with
+ * no working email). Meeting booked with its time then sends the calendar
+ * invite (company-calendar.md 2, the server's `changeStatusWithMeeting`); the
+ * toast says whether it went.
  * Do not call asks to confirm (it is sticky: nothing clears it but an admin).
  * R06: a lead already do not call (whatever its status) gets no "Do not call"
  * button, and a line saying an outcome starts no follow-up on it.
@@ -85,6 +93,7 @@ export function OutcomeButtons({
   onLogged,
   noteField = "inline",
   label = "Log the outcome",
+  startWith,
 }: {
   lead: OutcomeLead;
   /**
@@ -96,17 +105,19 @@ export function OutcomeButtons({
   noteField?: "inline" | "toggle";
   /** The group's accessible name. */
   label?: string;
+  /** Run 3 (R04): open with Meeting booked's details (Reschedule a meeting whose invite was missed). */
+  startWith?: "meeting_booked";
 }) {
   const id = useId();
   const { changeStatus } = useLeadActions();
-  const [open, setOpen] = useState<Details | null>(null);
+  const [open, setOpen] = useState<Details | null>(startWith ?? null);
   const [busy, setBusy] = useState<LeadStatus | null>(null);
   const [note, setNote] = useState("");
   const [noteOpen, setNoteOpen] = useState(noteField === "inline");
   const [problem, setProblem] = useState<string | null>(null);
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => (startWith && !lead.workingEmail?.trim() ? lead.publishedEmailCandidate?.trim() || "" : ""));
   const zone = useLeadZone({ mailingAddress: lead.mailingAddress ?? null, phone: lead.phone ?? null });
   // R08-C: one id per click, reused by a second click on the same outcome while the lead hasn't changed or
   // within SAME_CLICK_MS (a double click); the server saves each id once.
@@ -141,6 +152,8 @@ export function OutcomeButtons({
     setProblem(null);
     if (to === "callback_requested" || to === "meeting_booked") {
       setDate((d) => d || easternDate(new Date()));
+      // R05-E: the invite's address, pre-filled with the published one when the lead has no working email.
+      if (to === "meeting_booked" && !hasEmail) setEmail((e) => e || lead.publishedEmailCandidate?.trim() || "");
       setOpen(open === to ? null : to);
       return;
     }
@@ -161,7 +174,22 @@ export function OutcomeButtons({
       setProblem(to === "meeting_booked" ? "Enter the meeting's date and time (US Eastern)." : "Enter the date and time agreed for the callback (US Eastern).");
       return;
     }
+    // R05-E: the invite's address is asked for (pre-filled with the published one), so the invitation starts
+    // unblocked. Left empty, the meeting is saved as a pending slot whose invite waits for "Add email" (R04-A).
+    if (to === "meeting_booked" && !hasEmail && email.trim() && !looksLikeEmail(email)) {
+      setProblem(`${email.trim()} isn't an email address. Check it, or leave it empty to add it later.`);
+      return;
+    }
     save(to, { agreedTime: `${date}T${time}`, ...(to === "meeting_booked" && !hasEmail && email.trim() ? { email: email.trim() } : {}) });
+  }
+
+  /** R05-E: Email requested needs the address when the lead has none, so the request doesn't start blocked. */
+  function saveEmailRequested() {
+    if (!looksLikeEmail(email)) {
+      setProblem("Enter the email address they want it sent to: the lead has no working email.");
+      return;
+    }
+    save("email_requested", { email: email.trim() });
   }
 
   // R06: a lead that is already do not call gets no second "Do not call" (whatever its status now): the
@@ -278,8 +306,14 @@ export function OutcomeButtons({
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@example.org"
                   autoComplete="off"
+                  data-outcome-email
                   className="mt-1 block min-h-11 w-full min-w-0 rounded-chip border border-ruling bg-sheet px-3 text-base placeholder:text-copy"
                 />
+                <span className="mt-1 block text-xs text-copy">
+                  {lead.publishedEmailCandidate && email.trim() === lead.publishedEmailCandidate.trim()
+                    ? "Filled in from the published email. Check it with them: saving confirms it as the working email."
+                    : "It becomes the lead's working email, and the calendar invite goes there. Without it the meeting is saved as pending until an address is added."}
+                </span>
               </label>
             )
           ) : null}
@@ -295,9 +329,11 @@ export function OutcomeButtons({
       {open === "email_requested" ? (
         <div className="mt-2 space-y-2 rounded-chip border border-ruling bg-sheet p-3" data-outcome-details="email_requested">
           <label className="block text-sm">
-            <span className="block font-semibold">Which email should we send it to?</span>
+            <span className="block font-semibold">Which email should we send it to? (required)</span>
             <input
               type="email"
+              required
+              data-outcome-email
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="name@example.org"
@@ -307,13 +343,13 @@ export function OutcomeButtons({
           </label>
           <p className="text-xs text-copy">
             {lead.publishedEmailCandidate && email.trim() === lead.publishedEmailCandidate.trim()
-              ? "Filled in from the published email. Check it with them before saving."
-              : "It becomes the lead's working email. Leave it empty if you don't have it yet; the email step waits for an address."}
+              ? "Filled in from the published email. Check it with them: saving confirms it as the working email."
+              : "It becomes the lead's working email, so the email can go as soon as it is written."}
           </p>
           <DetailButtons
             busy={busy !== null}
             label="Save Email requested"
-            onSave={() => save("email_requested", email.trim() ? { email: email.trim() } : {})}
+            onSave={saveEmailRequested}
             onCancel={() => setOpen(null)}
           />
         </div>
@@ -365,6 +401,11 @@ export function OutcomeButtons({
       ) : null}
     </div>
   );
+}
+
+/** A quick shape check before saving (the server reads the address with Edit's rules). */
+function looksLikeEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
 
 function DetailButtons({ busy, label, onSave, onCancel }: { busy: boolean; label: string; onSave: () => void; onCancel: () => void }) {

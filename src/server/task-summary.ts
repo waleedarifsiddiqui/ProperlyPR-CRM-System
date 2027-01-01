@@ -1,3 +1,4 @@
+import { isInviteStep } from "@/lib/follow-up";
 import { and, asc, eq, inArray, lt, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
@@ -107,6 +108,10 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
       trackVariant: leadTracks.variant,
       personName: leads.personName,
       workingEmail: leads.workingEmail,
+      // Run 3 (sales-small-fixes.md 2, R05): "Confirm this address" in place of the Email button.
+      publishedEmailCandidate: leads.publishedEmailCandidate,
+      // Run 3 (R04): the invite step's Prepare invite needs the agreed meeting time.
+      agreedTime: leads.agreedTime,
       emailAllowed: leads.emailAllowed,
       doNotEmail: leads.doNotEmail,
       doNotCall: leads.doNotCall,
@@ -143,14 +148,10 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
     const step = taskStepInfo({ trackId: r.trackId, trackStep: r.trackStep }, r.trackKind, r.trackVariant);
     // "Email from template" on the bell's row: an email step on a lead this person may email now
     // (the Email button's own rule, so the row never offers what the record wouldn't; the server checks again).
+    // Run 3 (sales-small-fixes.md 2): a lead with no working email still gets the row's button, which is
+    // then "Add email" (or "Confirm this address"), as everywhere the Email button would be.
     const emailable =
-      canOpen &&
-      canEditLead(viewer, r.leadRepId) &&
-      Boolean(r.workingEmail?.trim()) &&
-      !r.doNotCall &&
-      !r.dncPhoneReviewOpen &&
-      !r.doNotEmail &&
-      r.emailAllowed !== "no";
+      canOpen && canEditLead(viewer, r.leadRepId) && !r.doNotCall && !r.dncPhoneReviewOpen && !r.doNotEmail && r.emailAllowed !== "no";
     return {
       kind: "task",
       id: r.id,
@@ -165,7 +166,13 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
       followUp: r.trackId !== null,
       emailStep:
         step?.templateKey && emailable
-          ? { toName: r.personName?.trim() || null, toEmail: r.workingEmail!.trim() }
+          ? {
+              toName: r.personName?.trim() || null,
+              toEmail: r.workingEmail?.trim() ?? "",
+              publishedEmailCandidate: r.publishedEmailCandidate?.trim() || null,
+              // Run 3 (R04, R05): the meeting's invite step is done by the calendar invite (Prepare invite).
+              ...(isInviteStep(r.trackKind, r.trackStep) ? { invite: true, meetingAt: r.agreedTime?.toISOString() ?? null } : {}),
+            }
           : null,
     };
   });
@@ -251,6 +258,8 @@ export async function getTodayTasks({
         personName: summaryColumns.personName,
         phone: summaryColumns.phone,
         workingEmail: summaryColumns.workingEmail,
+        publishedEmailCandidate: leads.publishedEmailCandidate,
+        agreedTime: leads.agreedTime,
         emailAllowed: summaryColumns.emailAllowed,
         doNotEmail: summaryColumns.doNotEmail,
         doNotCall: summaryColumns.doNotCall,
@@ -296,6 +305,9 @@ export async function getTodayTasks({
         personName: sees ? (l.personName ?? null) : null,
         phone: sees ? (l.phone ?? null) : null,
         workingEmail: sees ? (l.workingEmail ?? null) : null,
+        // Run 3: "Confirm this address" and the invite step's meeting time (Prepare invite).
+        publishedEmailCandidate: sees ? (l.publishedEmailCandidate ?? null) : null,
+        agreedTime: sees && l.agreedTime ? new Date(l.agreedTime).toISOString() : null,
         emailAllowed: l.emailAllowed ?? "unknown",
         doNotEmail: Boolean(l.doNotEmail),
         doNotCall: Boolean(l.doNotCall),
