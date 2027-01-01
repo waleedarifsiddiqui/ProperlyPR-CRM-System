@@ -5,8 +5,11 @@
  * "hunza.k@properlypr.com" and nothing else."
  *
  * The address is this one constant (no environment variable: "nothing
- * else"). The From line is always `ProperlyPR <hunza.k@properlypr.com>`: a
- * fixed company name, never a person's (user's choice, 2026-12-24).
+ * else"). Since unit 3.23 (docs/done/sender-identity.md rule 1, superseding
+ * the "Fixed company name" choice of 2026-12-24: "have every email that is
+ * sent out with hunza khan and signed with his name") the From line is
+ * always `Hunza Khan <hunza.k@properlypr.com>`, whoever writes: the shared
+ * mailbox's owner, never the rep's name.
  *
  * Pure and safe in the browser: the compose panel and Settings show it.
  */
@@ -14,8 +17,8 @@
 /** The only address the CRM sends email from. */
 export const SHARED_SENDER_EMAIL = "hunza.k@properlypr.com";
 
-/** The display name on every email the CRM sends (no person's name). */
-export const SHARED_SENDER_NAME = "ProperlyPR";
+/** The display name on every email the CRM sends (unit 3.23: Hunza Khan, never the rep). */
+export const SHARED_SENDER_NAME = "Hunza Khan";
 
 /** The From header, exactly as Gmail receives it. */
 export const SHARED_SENDER_FROM = `${SHARED_SENDER_NAME} <${SHARED_SENDER_EMAIL}>`;

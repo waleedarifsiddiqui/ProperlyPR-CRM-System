@@ -22,7 +22,9 @@ export async function GET(request: NextRequest) {
   const auth = await apiUser();
   if ("response" in auth) return auth.response;
   const query = parseLeadQuery(request.nextUrl.searchParams);
-  return csvResponse(await exportLeadsCsv(query));
+  // Run 2 (R01): Interested's download is its list: a warm status or a warm open obligation (?list=interested).
+  const warm = request.nextUrl.searchParams.get("list") === "interested";
+  return csvResponse(await exportLeadsCsv(query, { warm }));
 }
 
 /**

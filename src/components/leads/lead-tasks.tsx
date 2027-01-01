@@ -82,7 +82,8 @@ export type TaskLead = Pick<
   | "doNotCall"
   | "outreachBlock"
   | "mailingAddress"
-> & {
+> &
+  Partial<Pick<LeadSummary, "obligation">> & {
   canEdit?: boolean;
   canAddTask?: boolean;
   tasks?: TaskView[];
@@ -232,6 +233,8 @@ function OpenTask({
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold break-words">
         <span data-task-title>{task.title}</span>
         {task.followUp ? <FollowUpChip /> : null}
+        {/* Run 2 (the shared rule): the task that is the lead's current obligation, as Today and the lists show it. */}
+        {lead.obligation?.taskId === task.id ? <NextStepChip /> : null}
         {overdue ? <OverdueChip /> : null}
       </p>
       <EasternDueTime
@@ -308,6 +311,15 @@ function OpenTask({
         </>
       ) : null}
     </li>
+  );
+}
+
+/** Run 2: marks the open task that is the lead's current obligation (its next step everywhere). */
+function NextStepChip() {
+  return (
+    <span className="rounded-chip border border-carbon bg-sheet px-2 py-0.5 text-xs font-semibold text-carbon" data-task-next-step>
+      Next step
+    </span>
   );
 }
 

@@ -30,8 +30,10 @@ import { formatPhone } from "@/lib/phone";
 import type { TrashChange } from "@/lib/record-sections";
 import { PIPELINE_ORDER, STATUS_META, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
-import { describeDue, easternDate, formatShortDate } from "@/lib/time";
-import { TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
+import { easternDate } from "@/lib/time";
+import { isWarmLead, obligationOf } from "@/lib/obligation";
+import { ObligationDue, ObligationLine, StateTag } from "./obligation-parts";
+import { leadHalfText, TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
 import { TypedDeleteConfirm } from "@/components/trash/typed-delete-confirm";
 import { useFlashKey, useLiveLeads, useLocalChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
@@ -68,20 +70,24 @@ interface Props {
   query: LeadQuery;
   today: string;
   basePath: string;
-  workTabs: string[];
   team: TeamMember[];
   canAssign: boolean;
   userId: string;
   statusOptions: readonly LeadStatus[];
-  /** Statuses the page always shows (Interested leads); used when no status filter is chosen. */
-  lockedStatuses?: readonly LeadStatus[];
+  /**
+   * Run 2 (R01): the Interested list. A lead belongs while it has one of these
+   * warm statuses or a warm open obligation (an email request kept after a
+   * reset to New), as the server's `warmWhere` decides; live updates check the same.
+   */
+  warmStatuses?: readonly LeadStatus[];
   /** CSV imports for the batch filter (every import for admins, their own for a rep). */
   batches?: ImportBatchOption[];
   /**
-   * The working columns (Interested leads, unit 1.6): next step, due date and
-   * agreed time each get a column, shown on phone cards too, and the
-   * agreed time can be sorted. The work tab column gives way to them. The
-   * agreed time shows in US Eastern, with the lead's time under it (unit 3.15).
+   * The working columns (Interested leads, unit 1.6): next step, due time and
+   * agreed time each get a column, shown on phone cards too, and the agreed
+   * time can be sorted. Run 2: next step and due time are the lead's current
+   * obligation (the shared rule), never the stored cold step. The agreed time
+   * shows in US Eastern, with the lead's time under it (unit 3.15).
    */
   workColumns?: boolean;
   /**
@@ -95,7 +101,7 @@ const SORTABLE: { key: SortKey; label: string }[] = [
   { key: "organization", label: "Organization" },
   { key: "status", label: "Status" },
   { key: "rep", label: "Rep" },
-  { key: "tab", label: "Work tab" },
+  { key: "state", label: "State" },
   { key: "due", label: "Due" },
 ];
 
@@ -103,7 +109,7 @@ const SORT_LABELS: Record<SortKey, string> = {
   organization: "Organization",
   status: "Status",
   rep: "Rep",
-  tab: "Work tab",
+  state: "State",
   due: "Due",
   agreed: "Agreed time",
   updated: "Last change",
@@ -114,23 +120,21 @@ export function SmartTable({
   query,
   today,
   basePath,
-  workTabs,
   team,
   canAssign,
   userId,
   statusOptions,
-  lockedStatuses,
+  warmStatuses,
   batches,
   workColumns = false,
   canBulkTrash = false,
 }: Props) {
   const { go: navigate, isPending } = useQueryNavigation(basePath);
   const toast = useToast();
-  const effectiveQuery = useMemo(
-    () => (lockedStatuses && query.statuses.length === 0 ? { ...query, statuses: [...lockedStatuses] } : query),
-    [query, lockedStatuses],
+  const include = useCallback(
+    (lead: LeadSummary) => matchesQuery(lead, query, today) && (!warmStatuses || isWarmLead(lead, warmStatuses)),
+    [query, today, warmStatuses],
   );
-  const include = useCallback((lead: LeadSummary) => matchesQuery(lead, effectiveQuery, today), [effectiveQuery, today]);
   const rows = useLiveLeads(page.rows, include, { addNew: false });
   // Run 4, R10: the rows as shown (filter, search, sort), for the slide-over's Previous and Next.
   useRegisterLeadSequence(rows.map((r) => r.id));
@@ -148,7 +152,11 @@ export function SmartTable({
   // What the last "Add to Sales Dialer" from the bulk bar did (unit 2.16).
   const [dialerResult, setDialerResult] = useState<DialerAddResult | null>(null);
   const params = leadQueryToParams(query).toString();
-  const exportParams = leadQueryToParams({ ...effectiveQuery, page: 1 }).toString();
+  const exportSearch = leadQueryToParams({ ...query, page: 1 });
+  // Run 2 (R01): Interested's download is its own list (warm status or warm obligation).
+  if (warmStatuses) exportSearch.set("list", "interested");
+  // Unit 3.17: the same string resolves "Select all N matching", so the selection is this list too.
+  const exportParams = exportSearch.toString();
   // The selection across pages belongs to the filters and sort it was made from (not the page).
   const activeQuery = querySelection && querySelection.key === exportParams ? querySelection : null;
   const inQuery = useMemo(() => new Set(activeQuery?.leadIds ?? []), [activeQuery]);
@@ -243,7 +251,6 @@ export function SmartTable({
         <FilterBar
           query={query}
           onChange={go}
-          workTabs={workTabs}
           team={team}
           statusOptions={statusOptions}
           batches={batches}
@@ -278,7 +285,7 @@ export function SmartTable({
 
       <div className={`mt-3 transition-opacity ${isPending ? "opacity-60" : ""}`} aria-busy={isPending}>
         {rows.length === 0 ? (
-          <EmptyState onClear={() => go({ ...query, q: "", statuses: [], workTabs: [], reps: [], due: null, batch: null, page: 1 })} />
+          <EmptyState onClear={() => go({ ...query, q: "", statuses: [], states: [], reps: [], due: null, batch: null, page: 1 })} />
         ) : (
           <>
             {/* Unit 3.17: phones have no header row, so the page's select-all sits above the cards. */}
@@ -310,6 +317,7 @@ export function SmartTable({
                       <SortHeader sortKey="organization" query={query} onSort={sortBy} />
                       <SortHeader sortKey="status" query={query} onSort={sortBy} />
                       <SortHeader sortKey="rep" query={query} onSort={sortBy} />
+                      <SortHeader sortKey="state" query={query} onSort={sortBy} />
                       <th scope="col" className="border-b border-ruling px-2 py-2 font-normal">
                         Next step
                       </th>
@@ -324,7 +332,6 @@ export function SmartTable({
                           sortKey={col.key}
                           query={query}
                           onSort={sortBy}
-                          className={col.key === "tab" ? "max-lg:hidden" : ""}
                         />
                       ))}
                       <th scope="col" className="border-b border-ruling px-2 py-2 font-normal max-xl:hidden">
@@ -457,7 +464,8 @@ function LeadRow({
 }) {
   const { openLead } = useWorkspace();
   const flashKey = useFlashKey(lead.id);
-  const overdue = lead.dueDate !== null && lead.dueDate < today && !lead.doNotCall && lead.status !== "not_interested";
+  // Run 2: next step, due time and state come from the lead's obligation (the shared rule).
+  const obligation = obligationOf(lead);
   const agreedToday = lead.agreedTime && easternDate(new Date(lead.agreedTime)) === today;
   const zone = useLeadZone(lead);
   const cell = "border-b border-ruling px-2 py-2.5 align-top max-md:border-0 max-md:p-0";
@@ -510,28 +518,20 @@ function LeadRow({
       <td className={`${cell} max-md:text-right max-md:text-sm max-md:text-copy`}>
         {lead.assignedRepName ?? <span className="text-copy">Unassigned</span>}
       </td>
+      {/* Run 2 (lead-states.md 2 and 4): the derived state where the imported work tab was. */}
+      <td className={`${cell} whitespace-nowrap`} data-cell="state">
+        <StateTag state={obligation.state} />
+      </td>
       {workColumns ? (
         <>
+          {/* Run 2: the current obligation (the shared rule), never the stored cold step. */}
           <td className={`${cell} max-md:col-span-2 max-md:text-sm md:max-w-64`} data-cell="next-step">
             <span className="text-copy md:hidden">Next step: </span>
-            {lead.nextStep ? (
-              <span className="break-words md:line-clamp-3">{lead.nextStep}</span>
-            ) : (
-              <span className="text-copy">None set</span>
-            )}
+            <ObligationLine lead={lead} className="md:line-clamp-3" />
           </td>
           <td className={`${cell} max-md:text-sm md:whitespace-nowrap`} data-cell="due">
             <span className="text-copy md:hidden">Due </span>
-            {lead.dueDate ? (
-              <span className={overdue ? "font-semibold text-stop" : ""}>
-                {describeDue(lead.dueDate, today)}
-                {describeDue(lead.dueDate, today) !== formatShortDate(lead.dueDate)
-                  ? ` (${formatShortDate(lead.dueDate)})`
-                  : ""}
-              </span>
-            ) : (
-              <span className="text-copy">No due date</span>
-            )}
+            <ObligationDue obligation={obligation} />
           </td>
           {/* The Eastern time stays on one line; the lead's line under it may wrap, so the column stays narrow (unit 3.15). */}
           <td className={`${cell} max-md:text-right max-md:text-sm md:min-w-36`} data-cell="agreed">
@@ -551,19 +551,18 @@ function LeadRow({
         </>
       ) : (
         <>
-          <td className={`${cell} max-lg:hidden`}>{lead.workTab ?? <span className="text-copy">None</span>}</td>
-          {/* The agreed time's second line (the lead's time, unit 3.15) may wrap; the rest stays on one line. */}
+          {/* Run 2 (R02): the obligation's due time in Eastern, with how late it is (unit 3.15: Eastern only). */}
           <td className={`${cell} max-md:text-sm md:min-w-28`} data-cell="next">
-            {agreedToday ? (
-              <TwoZoneTime instant={lead.agreedTime!} zone={zone} variant="cell" leadClassName="font-semibold" />
-            ) : lead.dueDate ? (
-              <span className={`md:whitespace-nowrap ${overdue ? "font-semibold text-stop" : ""}`}>{describeDue(lead.dueDate, today)}</span>
-            ) : (
-              <span className="text-copy md:whitespace-nowrap">No due date</span>
-            )}
+            <ObligationDue obligation={obligation} className="md:whitespace-nowrap" />
+            {/* Unit 3.15 (lead-time.md 4): an agreed time (callback, meeting) shows the lead's own time under the Eastern one. */}
+            {obligation.dueAt && (obligation.kind === "callback" || obligation.kind === "meeting") ? (
+              <span className="block text-sm text-copy" data-zone-time="lead">
+                {leadHalfText(obligation.dueAt, zone, false)}
+              </span>
+            ) : null}
           </td>
-          <td className={`${cell} max-w-56 max-xl:hidden`}>
-            <span className="line-clamp-2">{lead.nextStep ?? ""}</span>
+          <td className={`${cell} max-w-56 max-xl:hidden`} data-cell="next-step">
+            <ObligationLine lead={lead} className="line-clamp-2" />
           </td>
         </>
       )}

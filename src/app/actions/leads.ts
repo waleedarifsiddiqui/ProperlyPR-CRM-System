@@ -123,7 +123,10 @@ export async function selectLeadsAction(params: string, count: number | null): P
     if (count !== null && (typeof count !== "number" || !Number.isFinite(count))) {
       return { ok: false, error: "Type how many leads to select, from 1." };
     }
-    return { ok: true, data: await selectLeadIds(parseLeadQuery(new URLSearchParams(params)), count) };
+    const search = new URLSearchParams(params);
+    // Run 2 (R01): Interested's list is its own query (`list=interested`, as its Download CSV link has it).
+    const warm = search.get("list") === "interested";
+    return { ok: true, data: await selectLeadIds(parseLeadQuery(search), count, { warm }) };
   } catch (error) {
     unstable_rethrow(error);
     if (isExpectedError(error)) return { ok: false, error: error.message };

@@ -13,7 +13,7 @@ import { formatEasternMoment } from "@/lib/time";
  * Settings → "Sending email" (unit 2.15; docs/done/shared-sender.md rules 2
  * and 3). Shown to admins and to hunza.k@properlypr.com (the Settings page
  * decides; reps see nothing about Gmail on Settings): every email from the
- * CRM goes out from the shared mailbox, `ProperlyPR <hunza.k@properlypr.com>`,
+ * CRM goes out from the shared mailbox, `SHARED_SENDER_FROM` (since unit 3.23 `Hunza Khan <hunza.k@properlypr.com>`),
  * and whether that is connected; when it isn't, "hunza.k@properlypr.com is
  * not connected". Only someone signed in as exactly hunza.k@properlypr.com
  * (`canConnect`, whatever their role) sees Connect and Disconnect; the server

@@ -52,9 +52,12 @@ import { useToast } from "@/components/workspace/toasts";
  * email, ...). Sending is `sendLeadEmailAction`; the server checks
  * everything again under the lead's lock, so nothing here is the gate.
  *
- * Unit 2.15 (docs/done/shared-sender.md): From is always
- * `ProperlyPR <hunza.k@properlypr.com>`, whoever writes, and can't be
- * changed. While that mailbox isn't connected the status line says
+ * Unit 2.15 (docs/done/shared-sender.md): From is always the shared
+ * mailbox, since unit 3.23 (docs/done/sender-identity.md)
+ * `Hunza Khan <hunza.k@properlypr.com>`, whoever writes, and can't be
+ * changed; his signature (`ComposeInfo.signature`, Settings → Email
+ * signature) shows read-only under the message and the server appends it on
+ * Send. While that mailbox isn't connected the status line says
  * "hunza.k@properlypr.com is not connected" and there is no Send button
  * (rule 3); it follows `mailbox.changed`, so a disconnect on another screen
  * shows at once. Only someone signed in as hunza.k@properlypr.com gets a
@@ -89,8 +92,9 @@ import { useToast } from "@/components/workspace/toasts";
  *
  * Unit 5.2 (done rules inbox-templates.md 5 and follow-up.md 9b): "Draft
  * with AI" (`AiDraftStrip`) on any email to a lead: the CRM drafts the
- * subject and message from the lead's history, signed "ProperlyPR", the rep
- * edits or undoes it, and nothing goes until Send.
+ * subject and message from the lead's history, ending at its closing (the
+ * signature is added on Send, unit 3.23), the rep edits or undoes it, and
+ * nothing goes until Send.
  */
 
 export interface ComposeTarget {
@@ -1078,7 +1082,8 @@ function AiDraftStrip({
         </div>
         <p id={hintId} className="mt-1 text-xs text-copy">
           Empty: the natural next email from this lead&apos;s history. The draft replaces the {compose.target.gmailReply ? "message" : "subject and message"}{" "}
-          below (Undo puts {compose.target.gmailReply ? "it" : "them"} back) and is signed ProperlyPR. Nothing is sent until you press Send.
+          below (Undo puts {compose.target.gmailReply ? "it" : "them"} back) and ends at its closing; the signature below is added on Send. Nothing is
+          sent until you press Send.
         </p>
       </div>
     );
@@ -1304,135 +1309,150 @@ function ComposePanel({
             else if (!needsGoogle) onSend();
           }}
         >
-          <dl className="divide-y divide-ruling border-b border-ruling text-[0.9375rem]">
-            <div className="flex min-w-0 items-baseline gap-3 px-3 py-2">
-              <dt className="w-14 shrink-0 text-sm text-copy">From</dt>
-              <dd className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2" data-email-from>
-                {reply ? (
-                  <>
-                    <span className="break-all text-copy">{replyInfo?.fromMailbox ?? reply.fromMailbox}</span>
-                    <span className="rounded-chip bg-wash px-2 py-0.5 text-xs font-semibold text-carbon" data-email-instantly-mailbox>
-                      Instantly mailbox
-                    </span>
-                  </>
-                ) : info ? (
-                  // Unit 2.15: always the shared sender, fixed (not a field); no person's name or address.
-                  <>
-                    <span className="min-w-0 break-all" data-email-from-line>
-                      {info.fromName ? <span className="font-semibold">{info.fromName}</span> : null}{" "}
-                      <span className="text-copy">&lt;{info.fromEmail}&gt;</span>
-                    </span>
-                    <span
-                      className={`rounded-chip px-2 py-0.5 text-xs font-semibold ${info.connected ? "bg-wash text-carbon" : "bg-slip-wash text-carbon"}`}
-                      data-email-gmail={info.connected ? "connected" : "not-connected"}
-                    >
-                      {info.connected ? "Shared mailbox" : "Not connected"}
-                    </span>
-                  </>
-                ) : (
-                  <span className="block h-4 w-48 max-w-full rounded-chip bg-wash" aria-hidden="true" />
-                )}
-              </dd>
-            </div>
-            {freeTo ? (
-              // Unit 2.14: any address, or a lead picked from the suggestions.
-              <div className="flex min-w-0 items-center gap-3 px-3">
-                <dt className="w-14 shrink-0 text-sm text-copy">To</dt>
-                <dd className="flex min-w-0 flex-1" data-email-to>
-                  <DockSearchField
-                    channel="email"
-                    name="to"
-                    label="To: an address, or a lead's name or organization"
-                    placeholder="Address, organization or name"
-                    value={target.toEmail}
-                    picked={false}
-                    inputRef={toRef}
-                    readOnly={busy}
-                    onChange={(value) => {
-                      onRetarget({ ...NEW_DOCK_TARGET, toEmail: value });
-                      if (phase.kind === "error" && phase.refusal === "error") onChange({ phase: info ? { kind: "ready" } : phase });
-                    }}
-                    onPick={(s: DockSuggestion) =>
-                      onRetarget({
-                        leadId: s.leadId,
-                        organizationName: s.organizationName,
-                        toName: s.personName,
-                        toEmail: s.workingEmail ?? "",
-                        dock: true,
-                      })
-                    }
-                  />
-                </dd>
-              </div>
-            ) : (
+          {/* The fields and the signature scroll together when the screen is short (a phone), so the footer and Send
+              below stay on screen and the message never runs over the signature (all-features.md rule 3). */}
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain" data-email-compose-body>
+            <dl className="divide-y divide-ruling border-b border-ruling text-[0.9375rem]">
               <div className="flex min-w-0 items-baseline gap-3 px-3 py-2">
-                <dt className="w-14 shrink-0 text-sm text-copy">To</dt>
-                <dd className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2" data-email-to>
-                  {toLabel ? <span className="font-semibold">{toLabel}</span> : null}
-                  <span className="break-all">{toEmail}</span>
-                  <span className="text-xs text-copy">
-                    {reply
-                      ? "the address in this conversation"
-                      : target.gmailReply
-                        ? "who wrote the email"
-                        : target.dock
-                          ? `${target.organizationName}'s working email`
-                          : "the lead's working email"}
-                  </span>
-                  {target.dock && !busy ? (
-                    <button
-                      type="button"
-                      onClick={() => onRetarget({ ...NEW_DOCK_TARGET })}
-                      data-email-change-to
-                      className="min-h-9 rounded-chip px-2 text-sm font-semibold text-copy underline underline-offset-2 hover:text-carbon"
-                    >
-                      Change
-                    </button>
-                  ) : null}
+                <dt className="w-14 shrink-0 text-sm text-copy">From</dt>
+                <dd className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2" data-email-from>
+                  {reply ? (
+                    <>
+                      <span className="break-all text-copy">{replyInfo?.fromMailbox ?? reply.fromMailbox}</span>
+                      <span className="rounded-chip bg-wash px-2 py-0.5 text-xs font-semibold text-carbon" data-email-instantly-mailbox>
+                        Instantly mailbox
+                      </span>
+                    </>
+                  ) : info ? (
+                    // Unit 2.15: always the shared sender, fixed (not a field); since 3.23 as Hunza Khan, never the rep.
+                    <>
+                      <span className="min-w-0 break-all" data-email-from-line>
+                        {info.fromName ? <span className="font-semibold">{info.fromName}</span> : null}{" "}
+                        <span className="text-copy">&lt;{info.fromEmail}&gt;</span>
+                      </span>
+                      <span
+                        className={`rounded-chip px-2 py-0.5 text-xs font-semibold ${info.connected ? "bg-wash text-carbon" : "bg-slip-wash text-carbon"}`}
+                        data-email-gmail={info.connected ? "connected" : "not-connected"}
+                      >
+                        {info.connected ? "Shared mailbox" : "Not connected"}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="block h-4 w-48 max-w-full rounded-chip bg-wash" aria-hidden="true" />
+                  )}
                 </dd>
               </div>
-            )}
-          </dl>
+              {freeTo ? (
+                // Unit 2.14: any address, or a lead picked from the suggestions.
+                <div className="flex min-w-0 items-center gap-3 px-3">
+                  <dt className="w-14 shrink-0 text-sm text-copy">To</dt>
+                  <dd className="flex min-w-0 flex-1" data-email-to>
+                    <DockSearchField
+                      channel="email"
+                      name="to"
+                      label="To: an address, or a lead's name or organization"
+                      placeholder="Address, organization or name"
+                      value={target.toEmail}
+                      picked={false}
+                      inputRef={toRef}
+                      readOnly={busy}
+                      onChange={(value) => {
+                        onRetarget({ ...NEW_DOCK_TARGET, toEmail: value });
+                        if (phase.kind === "error" && phase.refusal === "error") onChange({ phase: info ? { kind: "ready" } : phase });
+                      }}
+                      onPick={(s: DockSuggestion) =>
+                        onRetarget({
+                          leadId: s.leadId,
+                          organizationName: s.organizationName,
+                          toName: s.personName,
+                          toEmail: s.workingEmail ?? "",
+                          dock: true,
+                        })
+                      }
+                    />
+                  </dd>
+                </div>
+              ) : (
+                <div className="flex min-w-0 items-baseline gap-3 px-3 py-2">
+                  <dt className="w-14 shrink-0 text-sm text-copy">To</dt>
+                  <dd className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2" data-email-to>
+                    {toLabel ? <span className="font-semibold">{toLabel}</span> : null}
+                    <span className="break-all">{toEmail}</span>
+                    <span className="text-xs text-copy">
+                      {reply
+                        ? "the address in this conversation"
+                        : target.gmailReply
+                          ? "who wrote the email"
+                          : target.dock
+                            ? `${target.organizationName}'s working email`
+                            : "the lead's working email"}
+                    </span>
+                    {target.dock && !busy ? (
+                      <button
+                        type="button"
+                        onClick={() => onRetarget({ ...NEW_DOCK_TARGET })}
+                        data-email-change-to
+                        className="min-h-9 rounded-chip px-2 text-sm font-semibold text-copy underline underline-offset-2 hover:text-carbon"
+                      >
+                        Change
+                      </button>
+                    ) : null}
+                  </dd>
+                </div>
+              )}
+            </dl>
 
-          {/* Unit 3.7a-2 (done rule follow-up.md 7): the follow-up step this email is for, or an offer of it. */}
-          {!reply && !loading && !blocked ? (
-            <StepStrip compose={compose} busy={busy} dirty={dirty} onChange={onChange} onUseStep={onUseStep} />
-          ) : null}
+            {/* Unit 3.7a-2 (done rule follow-up.md 7): the follow-up step this email is for, or an offer of it. */}
+            {!reply && !loading && !blocked ? (
+              <StepStrip compose={compose} busy={busy} dirty={dirty} onChange={onChange} onUseStep={onUseStep} />
+            ) : null}
 
-          {/* Unit 5.2 (done rule inbox-templates.md 5): "Draft with AI", for any email to a lead from the shared mailbox. */}
-          {target.leadId && !reply && info && !loading && !blocked ? (
-            <AiDraftStrip compose={compose} busy={busy} onChange={onChange} onDraft={onAiDraft} onCancel={onAiCancel} onUndo={onAiUndo} />
-          ) : null}
+            {/* Unit 5.2 (done rule inbox-templates.md 5): "Draft with AI", for any email to a lead from the shared mailbox. */}
+            {target.leadId && !reply && info && !loading && !blocked ? (
+              <AiDraftStrip compose={compose} busy={busy} onChange={onChange} onDraft={onAiDraft} onCancel={onAiCancel} onUndo={onAiUndo} />
+            ) : null}
 
-          <label className="flex min-w-0 items-center gap-3 border-b border-ruling px-3">
-            <span className="w-14 shrink-0 text-sm text-copy">Subject</span>
-            <input
-              ref={subjectRef}
-              value={compose.subject}
-              onChange={(event) => onChange({ subject: event.target.value, phase: phase.kind === "error" && phase.refusal === "error" ? { kind: "ready" } : phase })}
-              maxLength={SUBJECT_MAX}
-              readOnly={busy || drafting}
-              disabled={loading || blocked}
-              autoComplete="off"
-              className="min-h-11 min-w-0 flex-1 bg-transparent py-2 text-base font-semibold outline-none placeholder:font-normal placeholder:text-copy disabled:opacity-60"
-              placeholder="What it's about"
-            />
-          </label>
+            <label className="flex min-w-0 items-center gap-3 border-b border-ruling px-3">
+              <span className="w-14 shrink-0 text-sm text-copy">Subject</span>
+              <input
+                ref={subjectRef}
+                value={compose.subject}
+                onChange={(event) => onChange({ subject: event.target.value, phase: phase.kind === "error" && phase.refusal === "error" ? { kind: "ready" } : phase })}
+                maxLength={SUBJECT_MAX}
+                readOnly={busy || drafting}
+                disabled={loading || blocked}
+                autoComplete="off"
+                className="min-h-11 min-w-0 flex-1 bg-transparent py-2 text-base font-semibold outline-none placeholder:font-normal placeholder:text-copy disabled:opacity-60"
+                placeholder="What it's about"
+              />
+            </label>
 
-          <label className="flex min-h-0 flex-1 flex-col">
-            <span className="sr-only">Message</span>
-            <textarea
-              ref={bodyRef}
-              value={compose.body}
-              onChange={(event) => onChange({ body: event.target.value, phase: phase.kind === "error" && phase.refusal === "error" ? { kind: "ready" } : phase })}
-              maxLength={BODY_MAX}
-              readOnly={busy || drafting}
-              disabled={loading || blocked}
-              rows={10}
-              className="min-h-48 w-full flex-1 resize-none bg-transparent px-3 py-3 text-base leading-relaxed outline-none placeholder:text-copy disabled:opacity-60 sm:min-h-56"
-              placeholder={`Hi${toLabel ? ` ${toLabel.split(" ")[0]}` : ""},`}
-            />
-          </label>
+            <label className="flex flex-1 flex-col">
+              <span className="sr-only">Message</span>
+              <textarea
+                ref={bodyRef}
+                value={compose.body}
+                onChange={(event) => onChange({ body: event.target.value, phase: phase.kind === "error" && phase.refusal === "error" ? { kind: "ready" } : phase })}
+                maxLength={BODY_MAX}
+                readOnly={busy || drafting}
+                disabled={loading || blocked}
+                rows={10}
+                className="min-h-48 w-full flex-1 resize-none bg-transparent px-3 py-3 text-base leading-relaxed outline-none placeholder:text-copy disabled:opacity-60 sm:min-h-56"
+                placeholder={`Hi${toLabel ? ` ${toLabel.split(" ")[0]}` : ""},`}
+              />
+            </label>
+
+            {/* Unit 3.23 (done rule sender-identity.md 2): Hunza Khan's signature, which the server appends under the
+                message on Send. Read-only here, so the rep sees what goes out. Not for an Instantly reply (unit 2.9). */}
+            {!reply && info?.signature ? (
+              <div className="shrink-0 border-t border-dashed border-ruling px-3 py-2" data-email-signature>
+                <p className="text-xs text-copy">Signature, added under your message when it&apos;s sent:</p>
+                <p className="mt-0.5 max-h-28 overflow-y-auto text-sm leading-relaxed wrap-break-word whitespace-pre-line text-copy">
+                  {info.signature}
+                </p>
+              </div>
+            ) : null}
+          </div>
 
           {compose.confirmDiscard ? (
             <div role="group" aria-label={`Discard this ${what.toLowerCase()}?`} className="flex flex-wrap items-center gap-2 border-t border-ruling bg-pad px-3 py-2 text-sm">

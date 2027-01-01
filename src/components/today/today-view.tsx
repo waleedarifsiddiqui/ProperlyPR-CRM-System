@@ -22,6 +22,7 @@ import { CallButton } from "@/components/leads/click-to-call";
 import { EmailButton } from "@/components/email/email-button";
 import { FollowUpChip } from "@/components/leads/follow-up-chip";
 import { OutcomeButtons } from "@/components/leads/outcome-buttons";
+import { StateTag } from "@/components/leads/obligation-parts";
 import { StatusTag } from "@/components/leads/status";
 import { TodayMeetings } from "@/components/meetings/today-meetings";
 import { leadHalfText, useLeadZone } from "@/components/time/two-zone";
@@ -125,6 +126,13 @@ export function TodayView({
     target?.scrollIntoView({ block: "nearest" });
   }, [logged]);
 
+  // R02-C: a header count opens only its own rows (the agreed-time sections narrowed to callbacks or meetings).
+  const [agreedOnly, setAgreedOnly] = useState<"callback" | "meeting" | null>(null);
+  const shown = (section: TodaySection): TodayWorkRow[] =>
+    agreedOnly && (section === "missed" || section === "upcoming")
+      ? arranged.sections[section].filter((r) => r.kind === agreedOnly)
+      : arranged.sections[section];
+
   const shownAbove = useMemo(() => new Set(all.flatMap((r) => (r.taskId ? [r.taskId] : []))), [all]);
   const who = work.owner ? `${work.owner.name} has` : everyone ? "The team has" : "You have";
 
@@ -146,7 +154,8 @@ export function TodayView({
                 .
               </span>
             )}{" "}
-            Times are US Eastern (ET), with the lead&apos;s own time under each.
+            <AgreedCounts agreed={arranged.agreed} only={agreedOnly} onPick={setAgreedOnly} /> Times are US Eastern (ET), with
+            the lead&apos;s own time under each.
           </p>
         </div>
         {work.canSeeEveryone ? <ScopeSwitch everyone={everyone} filtered={Boolean(work.owner)} hydrated={hydrated} /> : null}
@@ -159,8 +168,10 @@ export function TodayView({
           <TodaySectionList
             key={section}
             section={section}
-            rows={arranged.sections[section]}
-            count={arranged.counts[section]}
+            rows={shown(section)}
+            count={section === "missed" || section === "upcoming" ? shown(section).length : arranged.counts[section]}
+            narrowedTo={section === "missed" || section === "upcoming" ? agreedOnly : null}
+            onShowAll={() => setAgreedOnly(null)}
             now={now}
             everyone={everyone}
             onLogged={onLogged}
@@ -179,6 +190,44 @@ export function TodayView({
   );
 }
 
+/**
+ * Run 2 (R02-C): today's agreed times in the header, callbacks and meetings
+ * counted apart ("1 callback · 1 meeting"). Each count opens only its own
+ * rows: the agreed-time sections narrow to callbacks or to meetings (pressed
+ * again, or "Show all agreed times", it shows both). A meeting is never
+ * called a call.
+ */
+function AgreedCounts({
+  agreed,
+  only,
+  onPick,
+}: {
+  agreed: TodayWork["agreed"];
+  only: "callback" | "meeting" | null;
+  onPick: (kind: "callback" | "meeting" | null) => void;
+}) {
+  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  const pick = (kind: "callback" | "meeting") => {
+    onPick(only === kind ? null : kind);
+    document.getElementById("today-missed")?.scrollIntoView({ block: "start" });
+  };
+  const style = (kind: "callback" | "meeting") =>
+    `min-h-9 font-semibold text-carbon underline-offset-2 hover:underline ${only === kind ? "underline" : ""}`;
+  return (
+    <span data-today-agreed>
+      Agreed times:{" "}
+      <button type="button" onClick={() => pick("callback")} aria-pressed={only === "callback"} className={style("callback")} data-today-callbacks={agreed.callbacks}>
+        {plural(agreed.callbacks, "callback")}
+      </button>{" "}
+      ·{" "}
+      <button type="button" onClick={() => pick("meeting")} aria-pressed={only === "meeting"} className={style("meeting")} data-today-meetings={agreed.meetings}>
+        {plural(agreed.meetings, "meeting")}
+      </button>
+      .
+    </span>
+  );
+}
+
 const EMPTY: Record<TodaySection, string> = {
   missed: "No missed agreed times.",
   upcoming: "No more callbacks or meetings at agreed times today.",
@@ -194,6 +243,8 @@ function TodaySectionList({
   now,
   everyone,
   onLogged,
+  narrowedTo = null,
+  onShowAll,
 }: {
   section: TodaySection;
   rows: TodayWorkRow[];
@@ -201,6 +252,9 @@ function TodaySectionList({
   now: Date;
   everyone: boolean;
   onLogged: (row: TodayWorkRow) => void;
+  /** R02-C: the header's count chosen, so only callbacks or only meetings are listed here. */
+  narrowedTo?: "callback" | "meeting" | null;
+  onShowAll?: () => void;
 }) {
   const id = `today-${section}`;
   const urgent = section === "missed" && count > 0;
@@ -214,6 +268,14 @@ function TodaySectionList({
       >
         {TODAY_SECTION_LABELS[section]} <span data-today-count={count}>({count})</span>
       </h2>
+      {narrowedTo ? (
+        <p className="mt-1 text-sm text-copy" data-today-narrowed={narrowedTo}>
+          Showing {narrowedTo === "callback" ? "callbacks" : "meetings"} only.{" "}
+          <button type="button" onClick={onShowAll} className="min-h-9 font-semibold text-carbon underline underline-offset-2">
+            Show all agreed times
+          </button>
+        </p>
+      ) : null}
       {rows.length === 0 ? (
         <p className="mt-2 text-sm text-copy">{EMPTY[section]}</p>
       ) : (
@@ -278,12 +340,13 @@ function TodayRow({
             </span>
             {row.followUp ? <FollowUpChip /> : null}
             <StatusTag status={lead.status} className="text-sm text-copy" />
+            {lead.obligation ? <StateTag state={lead.obligation.state} /> : null}
           </p>
           <p className="mt-0.5 text-[0.9375rem]" data-today-due>
             {due ? (
               <>
                 <span className={row.overdue ? "font-semibold text-stop" : "font-semibold"}>
-                  {row.kind === "callback" || row.kind === "meeting" ? "Agreed for " : "Due "}
+                  {row.kind === "callback" || row.kind === "meeting" ? "Agreed for " : row.invite ? "Invite due " : "Due "}
                   {due.at}
                 </span>
                 {due.late ? <span className="font-semibold text-stop"> · {due.late}</span> : null}
@@ -295,6 +358,28 @@ function TodayRow({
               <span className="text-copy">No call on record yet</span>
             )}
           </p>
+          {/* Run 2 (R02): the meeting's own time, apart from the invitation's deadline. */}
+          {row.appointmentAt ? (
+            <p className="mt-0.5 text-[0.9375rem] text-copy" data-today-appointment>
+              Meeting {describeTodayDue(row.appointmentAt, now).at}
+            </p>
+          ) : null}
+          {/* Run 2 (R01): the email can't go yet; the repair opens the lead (Edit details there adds the address). */}
+          {row.blocker ? (
+            <p className="mt-0.5 text-[0.9375rem]" data-today-blocker={row.blocker}>
+              <span className="font-semibold text-stop">{row.blocker === "no_email" ? "No working email." : "Do not email."}</span>{" "}
+              {row.blocker === "no_email" ? (
+                <button
+                  type="button"
+                  onClick={() => openLead(lead.id)}
+                  className="min-h-9 font-semibold underline underline-offset-2"
+                  data-today-add-email
+                >
+                  Add email
+                </button>
+              ) : null}
+            </p>
+          ) : null}
           {everyone ? (
             <p className="mt-0.5 text-sm text-copy" data-today-owner>
               Owner: {row.ownerName ?? "Nobody"}

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { DUE_FILTERS, hasFilters, leadQueryToParams, type DueFilter, type LeadQuery } from "@/lib/lead-query";
+import { DUE_FILTER_LABELS, LEAD_STATE_LABELS, LEAD_STATES, type LeadState } from "@/lib/obligation";
 import { batchLabel, type ImportBatchOption } from "@/lib/import-types";
 import type { TeamMember } from "@/lib/lead-types";
 import { STATUS_META } from "@/lib/statuses";
@@ -15,12 +16,8 @@ import { StatusLamp } from "./status";
  * re-renders the page on the server (the list dims while it loads).
  */
 
-export const DUE_LABELS: Record<DueFilter, string> = {
-  overdue: "Overdue",
-  today: "Due today",
-  week: "Due this week",
-  none: "No due date",
-};
+/** Run 2 (R02): the due filters read the lead's obligation; "Due today" includes work already late today. */
+export const DUE_LABELS: Record<DueFilter, string> = DUE_FILTER_LABELS;
 
 /** Navigates to the same page with a new query, keeping extra params (e.g. view=board). */
 export function useQueryNavigation(basePath: string, extraParams: Record<string, string> = {}) {
@@ -39,7 +36,6 @@ export function useQueryNavigation(basePath: string, extraParams: Record<string,
 export function FilterBar({
   query,
   onChange,
-  workTabs,
   team,
   statusOptions,
   showStatus = true,
@@ -48,7 +44,6 @@ export function FilterBar({
 }: {
   query: LeadQuery;
   onChange: (next: LeadQuery) => void;
-  workTabs: string[];
   team: TeamMember[];
   statusOptions: readonly LeadStatus[];
   showStatus?: boolean;
@@ -73,12 +68,15 @@ export function FilterBar({
             onChange={(values) => set({ statuses: values as LeadStatus[] })}
           />
         ) : null}
+        {/* Run 2 (lead-states.md 2 and 4): the derived state replaced the imported work tab as a filter;
+            "Never called" is R03's first-call filter. */}
         <FilterMenu
-          label="Work tab"
-          summary={summarise(query.workTabs)}
-          options={workTabs.map((t) => ({ value: t, label: t }))}
-          selected={query.workTabs}
-          onChange={(values) => set({ workTabs: values })}
+          label="State"
+          summary={summarise(query.states.map((s) => LEAD_STATE_LABELS[s]))}
+          // In Trash is left out: these lists never show trashed leads (the Trash page does).
+          options={LEAD_STATES.filter((s) => s !== "in_trash").map((s) => ({ value: s, label: LEAD_STATE_LABELS[s] }))}
+          selected={query.states}
+          onChange={(values) => set({ states: values as LeadState[] })}
         />
         <FilterMenu
           label="Rep"
@@ -116,7 +114,7 @@ export function FilterBar({
         {hasFilters(query) ? (
           <button
             type="button"
-            onClick={() => onChange({ ...query, q: "", statuses: [], workTabs: [], reps: [], due: null, batch: null, page: 1 })}
+            onClick={() => onChange({ ...query, q: "", statuses: [], states: [], reps: [], due: null, batch: null, page: 1 })}
             className="min-h-10 rounded-chip px-2 text-sm font-semibold text-copy underline-offset-2 hover:text-carbon hover:underline"
           >
             Clear filters
@@ -132,13 +130,11 @@ export function FilterBar({
 /** The board's filters (status is the board's columns, so it isn't a filter there). */
 export function BoardFilterBar({
   query,
-  workTabs,
   team,
   batches,
   trailing,
 }: {
   query: LeadQuery;
-  workTabs: string[];
   team: TeamMember[];
   batches?: ImportBatchOption[];
   /** The Columns control (unit 1.2c). */
@@ -150,7 +146,6 @@ export function BoardFilterBar({
       <FilterBar
         query={{ ...query, statuses: [] }}
         onChange={go}
-        workTabs={workTabs}
         team={team}
         statusOptions={[]}
         showStatus={false}
