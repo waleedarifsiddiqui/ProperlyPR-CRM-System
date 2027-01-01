@@ -1,9 +1,9 @@
-import { and, asc, count, eq, isNotNull, isNull, lt, lte, ne, not, notInArray, or } from "drizzle-orm";
+import { and, asc, count, eq, isNotNull, isNull, lt, lte, not, notInArray, or } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { leadOverdueNotices, leadTracks, leads, notificationSettings, organizations, tasks, users } from "@/db/schema";
 import { easternMinuteOfDay, formatTimeOfDay, trackStep, type TrackKind, type TrackVariant } from "@/lib/follow-up";
 import type { JobTrigger } from "@/lib/jobs";
-import { CLOSED_STATUSES } from "@/lib/statuses";
+import { CLOSED_STATUSES, RESTING_STATUSES } from "@/lib/statuses";
 import { easternDate } from "@/lib/time";
 import { notContactStopped, taskNotStopped } from "./contact-stop";
 import { publishNotificationsChanged } from "./events";
@@ -64,6 +64,8 @@ const BATCH = 1000;
 const MAX_BATCHES = 50;
 
 const CLOSED = [...CLOSED_STATUSES];
+/** Closed for now and (unit 4.1b) Won: their steps wait unannounced and aren't counted as overdue. */
+const RESTING = [...RESTING_STATUSES];
 
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -153,10 +155,10 @@ export async function runStepDueJob({ db, now }: NotificationJobContext): Promis
           lte(tasks.dueAt, now),
           // Unit 5.5a (cadences.md 2): a step paused after a reply isn't due; it is announced once resumed.
           isNull(tasks.pausedAt),
-          // Like the bell and Today: not on a lead in Trash or Closed for now (a step there waits, unannounced).
+          // Like the bell and Today: not on a lead in Trash, Closed for now or Won (a step there waits, unannounced).
           isNull(leads.deletedAt),
           isNull(organizations.deletedAt),
-          ne(leads.status, "closed_for_now"),
+          notInArray(leads.status, RESTING),
           // R06: no step on a stopped contact is announced (do not call, paused, or an email step on a lead
           // marked do not email); `suppressedSteps` below records how many were held back.
           taskNotStopped(),
@@ -208,7 +210,7 @@ async function suppressedSteps(db: Database, now: Date): Promise<number> {
         isNull(tasks.pausedAt),
         isNull(leads.deletedAt),
         isNull(organizations.deletedAt),
-        ne(leads.status, "closed_for_now"),
+        notInArray(leads.status, RESTING),
         not(taskNotStopped()),
       ),
     );
@@ -219,7 +221,7 @@ async function suppressedSteps(db: Database, now: Date): Promise<number> {
 
 /**
  * Who has overdue follow-up steps now, and how many: open steps due before
- * `now` whose owner is known, on leads outside Trash and not Closed for now
+ * `now` whose owner is known, on leads outside Trash and not Closed for now or Won
  * (as the bell counts; Today, filtered to the person, also lists their own
  * tasks and steps on leads in Trash, marked "In Trash", so its Overdue list
  * can hold more than the digest's count).
@@ -240,7 +242,7 @@ export async function loadOverdueStepCounts(reader: Database | Tx, now: Date): P
         isNull(tasks.pausedAt),
         isNull(leads.deletedAt),
         isNull(organizations.deletedAt),
-        ne(leads.status, "closed_for_now"),
+        notInArray(leads.status, RESTING),
         // R06: a step on a stopped contact isn't overdue work.
         taskNotStopped(),
       ),

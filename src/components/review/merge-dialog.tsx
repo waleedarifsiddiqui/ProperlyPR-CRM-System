@@ -19,7 +19,9 @@ import {
   type MergeSideView,
   type MergeValue,
 } from "@/lib/merge";
+import { formatUsd } from "@/lib/deal";
 import { formatPhone } from "@/lib/phone";
+import { formatLongDate } from "@/lib/time";
 import { PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 
@@ -178,6 +180,9 @@ function shownValue(field: MergeField, value: MergeValue, side: MergeSideView): 
   if (field === "emailAllowed") return value === "yes" ? "Yes" : value === "no" ? "No" : "Not known yet";
   if (field === "reportedRevenueUsd" && typeof value === "number") return `$${value.toLocaleString("en-US")}`;
   if (field === "justcallContactId") return "Linked";
+  // Unit 4.1's deal: cents as dollars, the close date as a calendar date (no time, so no zone).
+  if (field === "dealValueCents" && typeof value === "number") return formatUsd(value);
+  if (field === "expectedCloseDate" && typeof value === "string") return formatLongDate(value);
   return String(value);
 }
 
