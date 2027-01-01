@@ -60,6 +60,8 @@ const APP_ROOTS = new Set([
   "trash",
   "forecast",
   "settings",
+  // Unit 6.3: the audit log (admins only; only an admins page may link to it).
+  "audit",
   "help",
 ]);
 
