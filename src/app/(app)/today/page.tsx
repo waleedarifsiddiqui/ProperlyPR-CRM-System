@@ -2,9 +2,11 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { ListSkeleton, PageBody } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
+import { ContestPanel } from "@/components/goals/contest-panel";
 import { PacePanel } from "@/components/goals/pace-panel";
 import { TodayView } from "@/components/today/today-view";
 import { requireUser } from "@/server/auth";
+import { getTodayContests } from "@/server/contests";
 import { getTodayPace } from "@/server/goals";
 import { getTodayChanges } from "@/server/leads";
 import { getTodayMeetings } from "@/server/meetings";
@@ -40,7 +42,7 @@ async function TodayContent({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
   const everyone = admin && params.tasks === "everyone";
   const owner = typeof params.owner === "string" ? params.owner : null;
-  const [work, pending, tasks, meetings, changes, pace] = await Promise.all([
+  const [work, pending, tasks, meetings, changes, pace, contests] = await Promise.all([
     todayWork({ everyone, ownerId: owner }),
     admin ? getPendingUserCount() : null,
     getTodayTasks({ everyone, owner }),
@@ -50,6 +52,8 @@ async function TodayContent({ searchParams }: { searchParams: SearchParams }) {
     everyone ? getTodayChanges() : null,
     // Unit 4.5a: the rep's pace and streak, or the team goal for an admin.
     getTodayPace(),
+    // Unit 4.5b: contests the person is in (admins: every one), running or over in the last 7 days.
+    getTodayContests(),
   ]);
   return (
     <TodayView
@@ -59,7 +63,12 @@ async function TodayContent({ searchParams }: { searchParams: SearchParams }) {
       viewerId={user.id}
       meetings={meetings}
       changes={changes}
-      pace={<PacePanel view={pace} />}
+      pace={
+        <>
+          <PacePanel view={pace} />
+          <ContestPanel view={contests} />
+        </>
+      }
     />
   );
 }

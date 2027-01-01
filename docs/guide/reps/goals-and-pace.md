@@ -17,7 +17,7 @@ Your admin can give you goals: calls per day, meetings booked per week, deals wo
 
 ## What happens next, by itself
 
-- The numbers count on their own. A call counts once JustCall reports it: an outgoing call you made, answered or not. A meeting counts when you change a lead to Meeting booked. A deal counts when you change a lead to Won, and its deal value adds to your revenue.
+- The numbers count on their own. A call counts once JustCall reports it: an outgoing call you made, answered or not. A meeting counts when you change a lead to Meeting booked. A deal counts when you change a lead to Won, while it stays Won, and its deal value adds to your revenue.
 - Days, weeks and months are US Eastern. A week runs Monday to Sunday. Today resets at midnight US Eastern.
 - Until you hit today's call goal, your streak says **at risk**. Hit the goal before midnight US Eastern to keep it. Weekends don't count and don't break it.
 - When your admin changes a goal, the new goal starts today. Earlier days keep the goal they had.
@@ -28,4 +28,4 @@ Your admin can give you goals: calls per day, meetings booked per week, deals wo
 - A meeting isn't counted? Only changing a lead to Meeting booked yourself counts. A meeting set by a JustCall disposition, or logged again on a lead that was already Meeting booked, doesn't.
 - A deal isn't counted? Only changing a lead to Won yourself counts, and only while the lead is still Won. A lead moved back out of Won, or put in Trash, drops out.
 - Revenue is lower than you expected? A won lead with no deal value adds $0. Add the **Deal value** on the lead.
-- Your goal looks wrong? Only admins set goals. Ask your admin.
+- Your goal looks wrong? Only admins set goals. Ask your admin. If it says **Ramp goal**, it is a lower goal for your first weeks; see [Contests, your scorecard and celebrations](contests-and-scorecard.md).

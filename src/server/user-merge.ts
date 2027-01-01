@@ -1,6 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
+  contestParticipants,
   inboundCallPicks,
   instantlyCampaignReps,
   leadComments,
@@ -31,7 +32,10 @@ import {
  * person), `received_email_reads` (one per email and person) and the
  * `notifications` overdue digests (one per admin, rep and day) drop the
  * merged row's copy where the kept row already has one; so do unit 3.5's
- * `mention` notifications (one per person and comment). Unit 3.3's
+ * `mention` notifications (one per person and comment) and unit 4.5b's
+ * `contest_participants` (one per contest and person), and unit 4.5b's
+ * `celebration` notifications (one per person and move; a celebration of the
+ * person's own move goes too). Unit 3.3's
  * `lead_rotation` (one row per person) is settled the same way: the kept row
  * keeps its own in/out choice (or its default) and takes the later of the
  * two "last got a lead from the rules" instants; the merged row's
@@ -79,6 +83,12 @@ async function settleOnePerPerson(tx: Tx, keepId: string, mergeId: string): Prom
     delete from ${instantlyCampaignReps} m
     where m.user_id = ${mergeId}
       and exists (select 1 from ${instantlyCampaignReps} k where k.user_id = ${keepId} and k.campaign_id = m.campaign_id)
+  `);
+  // Unit 4.5b: both accounts in one contest stay one participant.
+  await tx.execute(sql`
+    delete from ${contestParticipants} m
+    where m.user_id = ${mergeId}
+      and exists (select 1 from ${contestParticipants} k where k.user_id = ${keepId} and k.contest_id = m.contest_id)
   `);
   await tx.execute(sql`
     delete from ${receivedEmailReads} m
@@ -133,6 +143,32 @@ async function settleOnePerPerson(tx: Tx, keepId: string, mergeId: string): Prom
     delete from notifications m
     where m.kind = 'mention' and m.user_id = ${mergeId}
       and exists (select 1 from notifications k where k.kind = 'mention' and k.user_id = ${keepId} and k.comment_id = m.comment_id)
+  `);
+  // Unit 4.5b: a `celebration` goes to every approved user except the rep who made the move, so both accounts
+  // got one for the same move (same lead, same rep, same instant). The merged row's copy goes; if it was still
+  // unread, the kept copy becomes unread. A celebration of the person's own move (one account told about the
+  // other's) goes too, as the rep is never told about their own move.
+  await tx.execute(sql`
+    update notifications k set read_at = null, updated_at = now()
+    where k.kind = 'celebration' and k.user_id = ${keepId} and k.read_at is not null
+      and exists (
+        select 1 from notifications m
+        where m.kind = 'celebration' and m.user_id = ${mergeId} and m.read_at is null
+          and m.lead_id is not distinct from k.lead_id and m.actor_id is not distinct from k.actor_id and m.created_at = k.created_at
+      )
+  `);
+  await tx.execute(sql`
+    delete from notifications m
+    where m.kind = 'celebration' and m.user_id = ${mergeId}
+      and exists (
+        select 1 from notifications k
+        where k.kind = 'celebration' and k.user_id = ${keepId}
+          and k.lead_id is not distinct from m.lead_id and k.actor_id is not distinct from m.actor_id and k.created_at = m.created_at
+      )
+  `);
+  await tx.execute(sql`
+    delete from notifications
+    where kind = 'celebration' and user_id in (${keepId}, ${mergeId}) and actor_id in (${keepId}, ${mergeId})
   `);
   // Unit 3.9: one inbound-call pick per (user_id, phone) (`inbound_call_picks_user_phone_unique`). Where
   // both rows picked a lead for the same number, the older pick goes, so moving `user_id` below can't collide.

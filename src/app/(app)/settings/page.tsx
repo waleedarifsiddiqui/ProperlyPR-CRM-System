@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { ContestSettingsCard } from "@/components/goals/contest-settings";
 import { GoalsCard } from "@/components/goals/goals-card";
 import { CompanyCalendarCard } from "@/components/settings/calendar-connection";
 import { CompanyPhoneCard } from "@/components/settings/company-phone";
@@ -23,6 +24,7 @@ import { getCompanyCalendar } from "@/server/calendar-connect";
 import { getCompanyPhone, getEmailSignature } from "@/server/company-settings";
 import { getProbabilityCard } from "@/server/deal";
 import { getMyDetails, listFollowUpTemplates } from "@/server/email-templates";
+import { getContestsSettings } from "@/server/contests";
 import { getFollowUpTimes } from "@/server/follow-up";
 import { describeFileStorage } from "@/server/file-storage";
 import { getGoalsSettings } from "@/server/goals";
@@ -55,7 +57,7 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature, rotation, tagList, probabilities, goals] =
+  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature, rotation, tagList, probabilities, goals, contests] =
     await Promise.all([
     admin ? getPendingUserCount() : Promise.resolve(null),
     getSharedMailbox(),
@@ -73,6 +75,8 @@ async function SettingsIndex() {
     admin ? getProbabilityCard() : Promise.resolve(null),
     // Unit 4.5a: goals and quotas (admins).
     admin ? getGoalsSettings() : Promise.resolve(null),
+    // Unit 4.5b: contests (admins).
+    admin ? getContestsSettings() : Promise.resolve(null),
   ]);
 
   return (
@@ -170,6 +174,9 @@ async function SettingsIndex() {
 
       {/* Unit 3.6 (done rule files.md 7): where files on leads are kept. */}
       <FilesStorageCard />
+
+      {/* Unit 4.5b: contests, create, edit before the start, cancel, and the history (admins; full width). */}
+      {contests ? <ContestSettingsCard initial={contests} /> : null}
 
       {/* Unit 2.15: the shared mailbox every email goes from, for admins and hunza.k (Connect and
           Disconnect for hunza.k only); reps see nothing about Gmail here. */}

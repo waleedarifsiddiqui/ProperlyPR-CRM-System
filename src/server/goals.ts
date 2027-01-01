@@ -1,8 +1,22 @@
-import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { calls, goalSettings, goals, leads, leadStatusHistory, organizations, users } from "@/db/schema";
+import { calls, goalRamps, goalSettings, goals, leads, leadStatusHistory, organizations, users } from "@/db/schema";
 import { WON_STATUSES } from "@/lib/deal";
+import {
+  isCalendarDate,
+  needsHelp,
+  needsHelpText,
+  parseRampWeeks,
+  RAMP_START_WINDOW_DAYS,
+  rampAt,
+  rampEnd,
+  rampLabel,
+  type NeedsHelpFlag,
+  type RampEntry,
+  type RampLabel,
+} from "@/lib/goal-ramps";
 import { isUuid } from "@/lib/lead-query";
+import { scorecardHref } from "@/lib/scorecard";
 import {
   computeStreak,
   DEFAULT_LEADERBOARD_METRIC,
@@ -30,13 +44,15 @@ import {
   type LeaderboardView,
   type MyGoalLine,
   type PaceView,
+  type RampView,
   type Streak,
   type TeamGoalLine,
 } from "@/lib/goals";
-import { addDays, easternDate, easternInstant } from "@/lib/time";
+import { addDays, daysBetween, easternDate, easternInstant } from "@/lib/time";
 import { requireAdmin, requireUser, type CurrentUser } from "./auth";
 import { InvalidInputError } from "./errors";
 import { displayName } from "./lead-summary";
+import type { Tx } from "./leads";
 
 /**
  * Unit 4.5a (done rules docs/done/reporting.md 11, 12, 13 and 17): goals and
@@ -76,14 +92,25 @@ import { displayName } from "./lead-summary";
  *   (`leads.deal_value_cents`, unit 4.1), in whole US dollars (the cents
  *   summed, then rounded). A won lead with no deal value counts $0 toward
  *   revenue (it still counts as a deal won).
+ *
+ * Unit 4.5b (done rules reporting.md 14–17): contests (src/server/contests.ts)
+ * and the scorecard (src/server/scorecard.ts) count through `metricCounts`
+ * here, so every number means the same everywhere. Ramp goals: `goalFor`
+ * reads a rep's ramp (`goal_ramps`) first, so Today's pace, the team goal,
+ * the streak and the scorecard use the ramp while it lasts (the leaderboard
+ * still ranks raw counts); Settings keeps showing and setting the normal goal
+ * (`normalGoalFor`). The needs-help flag (admins' Today) is computed live in
+ * `loadTodayPace`. The writes added: `goal_ramps` rows (`setRamp`,
+ * `endRamp`) and the `goal_settings` celebrations switch (`setCelebrations`),
+ * admins only.
  */
 
-type Reader = Database;
+type Reader = Database | Tx;
 
 const RANGE_LABEL: Record<"day" | "week" | "month", string> = { day: "today", week: "this week", month: "this month" };
 
 /** The people on the board and in the team goal: approved reps, by name. */
-async function activeReps(db: Reader): Promise<{ id: string; name: string }[]> {
+export async function activeReps(db: Reader): Promise<{ id: string; name: string }[]> {
   const rows = await db
     .select({ id: users.id, name: users.name, email: users.email })
     .from(users)
@@ -96,8 +123,20 @@ async function activeReps(db: Reader): Promise<{ id: string; name: string }[]> {
  * The goal in force on `onDate` for one rep or the team (reporting.md 11):
  * the row with the latest `effectiveFrom` on or before the date, the latest
  * written first. Null: no goal (never set, or removed).
+ *
+ * Unit 4.5b (reporting.md 15, "a ramp goal replaces the normal goal while it
+ * lasts"): for a rep, a ramp in force on the date (`goal_ramps`) comes first.
  */
 export async function goalFor(db: Reader, metric: GoalMetric, scope: GoalScope, userId: string | null, onDate: string): Promise<number | null> {
+  if (scope === "rep" && userId) {
+    const ramp = await rampFor(db, metric, userId, onDate);
+    if (ramp) return ramp.target;
+  }
+  return normalGoalFor(db, metric, scope, userId, onDate);
+}
+
+/** The normal goal (`goals` only, no ramp) in force on `onDate`: what Settings sets and shows. */
+async function normalGoalFor(db: Reader, metric: GoalMetric, scope: GoalScope, userId: string | null, onDate: string): Promise<number | null> {
   const [row] = await db
     .select({ target: goals.target })
     .from(goals)
@@ -114,6 +153,54 @@ export async function goalFor(db: Reader, metric: GoalMetric, scope: GoalScope, 
   return row?.target ?? null;
 }
 
+/**
+ * Unit 4.5b: the ramp in force on `onDate` for one rep and metric (`startsOn`
+ * ≤ date < `endsOn`, the latest written first), or null.
+ */
+export async function rampFor(db: Reader, metric: GoalMetric, userId: string, onDate: string): Promise<(RampEntry & { label: RampLabel }) | null> {
+  const [row] = await db
+    .select({ target: goalRamps.target, startsOn: goalRamps.startsOn, endsOn: goalRamps.endsOn, weeks: goalRamps.weeks, createdAt: goalRamps.createdAt })
+    .from(goalRamps)
+    .where(and(eq(goalRamps.userId, userId), eq(goalRamps.metric, metric), lte(goalRamps.startsOn, onDate), gt(goalRamps.endsOn, onDate)))
+    .orderBy(desc(goalRamps.createdAt), desc(goalRamps.id))
+    .limit(1);
+  if (!row) return null;
+  const entry = { ...row, createdAt: row.createdAt.toISOString() };
+  return { ...entry, label: rampLabel(entry, onDate) };
+}
+
+/** Unit 4.5b: every ramp row of some reps for one metric (or all metrics), keyed `userId:metric`, for `rampAt`. */
+export async function rampHistory(db: Reader, userIds: readonly string[], metric?: GoalMetric): Promise<Map<string, RampEntry[]>> {
+  const result = new Map<string, RampEntry[]>();
+  if (userIds.length === 0) return result;
+  const rows = await db
+    .select({
+      userId: goalRamps.userId,
+      metric: goalRamps.metric,
+      target: goalRamps.target,
+      startsOn: goalRamps.startsOn,
+      endsOn: goalRamps.endsOn,
+      weeks: goalRamps.weeks,
+      createdAt: goalRamps.createdAt,
+    })
+    .from(goalRamps)
+    .where(and(inArray(goalRamps.userId, [...userIds]), metric ? eq(goalRamps.metric, metric) : undefined))
+    .orderBy(asc(goalRamps.startsOn), asc(goalRamps.createdAt));
+  for (const row of rows) {
+    const key = `${row.userId}:${row.metric}`;
+    const list = result.get(key) ?? [];
+    list.push({ target: row.target, startsOn: row.startsOn, endsOn: row.endsOn, weeks: row.weeks, createdAt: row.createdAt.toISOString() });
+    result.set(key, list);
+  }
+  return result;
+}
+
+/** The ramp label of one rep and metric on `onDate` from `rampHistory`'s map, or null. */
+function rampLabelFrom(ramps: Map<string, RampEntry[]>, userId: string, metric: GoalMetric, onDate: string): RampLabel | null {
+  const ramp = rampAt(ramps.get(`${userId}:${metric}`) ?? [], onDate);
+  return ramp ? rampLabel(ramp, onDate) : null;
+}
+
 /** The instants an Eastern date range covers: [start of `from`, start of `to`). */
 function instants(range: DateRange): { start: Date; end: Date } {
   return { start: easternInstant(range.from), end: easternInstant(range.to) };
@@ -123,7 +210,7 @@ function instants(range: DateRange): { start: Date; end: Date } {
  * Each rep's count of one metric over an Eastern date range (see the file
  * comment for what counts). Reps with nothing have no entry.
  */
-async function metricCounts(db: Reader, metric: GoalMetric, range: DateRange, userIds: readonly string[]): Promise<Map<string, number>> {
+export async function metricCounts(db: Reader, metric: GoalMetric, range: DateRange, userIds: readonly string[]): Promise<Map<string, number>> {
   const result = new Map<string, number>();
   if (userIds.length === 0) return result;
   const { start, end } = instants(range);
@@ -218,7 +305,7 @@ async function callsPerDay(db: Reader, userId: string, from: string, to: string)
 }
 
 /** Every goal row of one rep (or the team) for one metric, oldest first, for `goalAt`. */
-async function goalHistory(db: Reader, metric: GoalMetric, scope: GoalScope, userId: string | null): Promise<GoalHistoryEntry[]> {
+export async function goalHistory(db: Reader, metric: GoalMetric, scope: GoalScope, userId: string | null): Promise<GoalHistoryEntry[]> {
   const rows = await db
     .select({ target: goals.target, effectiveFrom: goals.effectiveFrom, createdAt: goals.createdAt })
     .from(goals)
@@ -227,24 +314,37 @@ async function goalHistory(db: Reader, metric: GoalMetric, scope: GoalScope, use
   return rows.map((r) => ({ target: r.target, effectiveFrom: r.effectiveFrom, createdAt: r.createdAt.toISOString() }));
 }
 
-/** The daily call streak of one rep on `today` (computed from calls and the goal history; reporting.md 13). */
-async function streakFor(db: Reader, userId: string, today: string): Promise<Streak> {
-  const history = await goalHistory(db, "calls_per_day", "rep", userId);
-  if (history.length === 0) return { days: 0, todayMet: false, atRisk: false, capped: false };
+/**
+ * The goal in force on each date for one rep and metric, in memory: the ramp
+ * in force that day (unit 4.5b), else the normal goal (`goalAt`). The same
+ * answer as `goalFor`, for loops over many days.
+ */
+export function goalOnFrom(history: readonly GoalHistoryEntry[], ramps: readonly RampEntry[]): (date: string) => number | null {
+  return (date) => rampAt(ramps, date)?.target ?? goalAt(history, date);
+}
+
+/**
+ * The daily call streak of one rep on `today` (computed from calls and the
+ * goal history; reporting.md 13). Unit 4.5b: a ramp's calls-per-day goal is
+ * the goal on its days.
+ */
+export async function streakFor(db: Reader, userId: string, today: string): Promise<Streak> {
+  const [history, ramps] = await Promise.all([
+    goalHistory(db, "calls_per_day", "rep", userId),
+    rampHistory(db, [userId], "calls_per_day").then((m) => m.get(`${userId}:calls_per_day`) ?? []),
+  ]);
+  if (history.length === 0 && ramps.length === 0) return { days: 0, todayMet: false, atRisk: false, capped: false };
   const window = streakWindowStart(today);
-  const first = history[0].effectiveFrom;
+  const firsts = [...(history[0] ? [history[0].effectiveFrom] : []), ...ramps.map((r) => r.startsOn)].sort();
+  const first = firsts[0];
   const perDay = await callsPerDay(db, userId, first > window ? first : window, addDays(today, 1));
-  return computeStreak(
-    today,
-    (date) => perDay.get(date) ?? 0,
-    (date) => goalAt(history, date),
-  );
+  return computeStreak(today, (date) => perDay.get(date) ?? 0, goalOnFrom(history, ramps));
 }
 
 // --- Today: pace and the team goal (reporting.md 12) ----------------------------------------
 
 /** Where a number on Today or the board leads (reporting.md 6's spirit), or null where no list exists. */
-function listHref(metric: GoalMetric, range: DateRange, userId: string | null, viewer: CurrentUser): string | null {
+export function listHref(metric: GoalMetric, range: DateRange, userId: string | null, viewer: CurrentUser): string | null {
   if (metric === "calls_per_day") {
     const params = new URLSearchParams();
     if (userId) params.set("rep", userId);
@@ -284,7 +384,8 @@ export async function loadTodayPace(db: Reader, user: CurrentUser, now: Date): P
     let callGoal: number | null = null;
     for (const metric of GOAL_METRICS) {
       const info = GOAL_METRIC_INFO[metric];
-      const target = await goalFor(db, metric, "rep", user.id, today);
+      const ramp = await rampFor(db, metric, user.id, today);
+      const target = ramp ? ramp.target : await normalGoalFor(db, metric, "rep", user.id, today);
       if (metric === "calls_per_day") callGoal = target;
       if (target === null) continue;
       const range = periodRange(info.period, today);
@@ -295,6 +396,7 @@ export async function loadTodayPace(db: Reader, user: CurrentUser, now: Date): P
         target,
         pace: paceFor(metric, target, done, today),
         href: listHref(metric, range, user.id, user),
+        ramp: ramp?.label ?? null,
       });
     }
     // A streak needs a call goal in its history; with none ever set there is nothing to count.
@@ -304,6 +406,8 @@ export async function loadTodayPace(db: Reader, user: CurrentUser, now: Date): P
   const reps = await activeReps(db);
   const ids = reps.map((r) => r.id);
   const lines: TeamGoalLine[] = [];
+  const flags: NeedsHelpFlag[] = [];
+  const ramps = await rampHistory(db, ids);
   for (const metric of GOAL_METRICS) {
     const info = GOAL_METRIC_INFO[metric];
     const range = periodRange(info.period, today);
@@ -318,7 +422,14 @@ export async function loadTodayPace(db: Reader, user: CurrentUser, now: Date): P
       count: counts.get(r.id) ?? 0,
       goal: repGoals[i],
       href: listHref(metric, range, r.id, user),
+      ramp: rampLabelFrom(ramps, r.id, metric, today),
     }));
+    // Unit 4.5b (reporting.md 15): a rep under 60% of pace by mid-period, for admins only. Computed live.
+    for (const row of rows) {
+      if (row.goal === null) continue;
+      const flag = needsHelp(metric, row.goal, row.count, today);
+      if (flag) flags.push({ ...flag, userId: row.id, name: row.name, text: needsHelpText(row.name, flag), href: scorecardHref(row.id) });
+    }
     lines.push({
       metric,
       label: info.label,
@@ -329,7 +440,7 @@ export async function loadTodayPace(db: Reader, user: CurrentUser, now: Date): P
       reps: rows.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
     });
   }
-  return { kind: "admin", today, lines };
+  return { kind: "admin", today, lines, flags };
 }
 
 // --- Leaderboard (reporting.md 13) ----------------------------------------------------------
@@ -339,6 +450,12 @@ export async function loadTodayPace(db: Reader, user: CurrentUser, now: Date): P
 async function loadLeaderboardMetric(db: Reader): Promise<GoalMetric> {
   const [row] = await db.select({ metric: goalSettings.leaderboardMetric }).from(goalSettings).where(eq(goalSettings.id, "default")).limit(1);
   return row && isGoalMetric(row.metric) ? row.metric : DEFAULT_LEADERBOARD_METRIC;
+}
+
+/** Unit 4.5b (reporting.md 16): celebrations are on unless an admin turned them off. */
+async function loadCelebrationsEnabled(db: Reader): Promise<boolean> {
+  const [row] = await db.select({ on: goalSettings.celebrationsEnabled }).from(goalSettings).where(eq(goalSettings.id, "default")).limit(1);
+  return row ? row.on : true;
 }
 
 export async function getLeaderboard(input: { period?: unknown; metric?: unknown } = {}, options: { now?: Date } = {}): Promise<LeaderboardView> {
@@ -370,18 +487,90 @@ export async function getLeaderboard(input: { period?: unknown; metric?: unknown
   };
   const href = (id: string) => listHref(metric, range, id, user);
   if (user.role === "admin") {
-    return { ...base, kind: "admin", entries: ranked.map((r) => ({ rank: r.rank, id: r.id, name: r.name, count: r.count, href: href(r.id) })) };
+    const ramps = await rampHistory(
+      db,
+      ranked.map((r) => r.id),
+      metric,
+    );
+    return {
+      ...base,
+      kind: "admin",
+      entries: ranked.map((r) => ({
+        rank: r.rank,
+        id: r.id,
+        name: r.name,
+        count: r.count,
+        href: href(r.id),
+        ramp: rampLabelFrom(ramps, r.id, metric, today),
+      })),
+    };
   }
   const mine = ranked.find((r) => r.id === user.id);
-  return { ...base, kind: "rep", me: mine ? { rank: mine.rank, count: mine.count, href: href(user.id) } : null };
+  const myRamp = mine ? await rampFor(db, metric, user.id, today) : null;
+  return {
+    ...base,
+    kind: "rep",
+    me: mine ? { id: user.id, rank: mine.rank, count: mine.count, href: href(user.id), ramp: myRamp?.label ?? null } : null,
+  };
 }
 
 // --- Settings: "Goals and quotas" (admins; reporting.md 11) ---------------------------------
 
 
+/** Unit 4.5b: each rep's ramps for Settings, newest first, keyed by rep. */
+async function loadRampViews(db: Reader, userIds: readonly string[], today: string): Promise<Map<string, RampView[]>> {
+  const result = new Map<string, RampView[]>();
+  if (userIds.length === 0) return result;
+  const rows = await db
+    .select({
+      id: goalRamps.id,
+      userId: goalRamps.userId,
+      metric: goalRamps.metric,
+      target: goalRamps.target,
+      startsOn: goalRamps.startsOn,
+      endsOn: goalRamps.endsOn,
+      weeks: goalRamps.weeks,
+      endedAt: goalRamps.endedAt,
+      createdAt: goalRamps.createdAt,
+      setByName: users.name,
+      setByEmail: users.email,
+    })
+    .from(goalRamps)
+    .leftJoin(users, eq(goalRamps.setById, users.id))
+    .where(inArray(goalRamps.userId, [...userIds]))
+    .orderBy(desc(goalRamps.createdAt), desc(goalRamps.id));
+  for (const row of rows) {
+    const state: RampView["state"] = row.startsOn > today ? "upcoming" : row.endsOn > today ? "current" : "ended";
+    const list = result.get(row.userId) ?? [];
+    list.push({
+      id: row.id,
+      metric: row.metric,
+      target: row.target,
+      startsOn: row.startsOn,
+      endsOn: row.endsOn,
+      weeks: row.weeks,
+      state,
+      label: state === "current" ? rampLabel(row, today).text : null,
+      setByName: row.setByEmail ? displayName({ name: row.setByName, email: row.setByEmail }) : null,
+      createdAt: row.createdAt.toISOString(),
+      endedEarly: row.endedAt !== null,
+    });
+    result.set(row.userId, list);
+  }
+  return result;
+}
+
 async function loadGoalsSettings(db: Reader, now: Date): Promise<GoalsSettingsView> {
   const today = easternDate(now);
   const reps = await activeReps(db);
+  const repIds = reps.map((r) => r.id);
+  const [ramps, approvals] = await Promise.all([
+    loadRampViews(db, repIds, today),
+    repIds.length
+      ? db.select({ id: users.id, approvedAt: users.approvedAt }).from(users).where(inArray(users.id, repIds))
+      : Promise.resolve([] as { id: string; approvedAt: Date | null }[]),
+  ]);
+  const approvedOn = new Map(approvals.map((a) => [a.id, a.approvedAt ? easternDate(a.approvedAt) : null]));
   const all = await db
     .select({
       id: goals.id,
@@ -423,10 +612,18 @@ async function loadGoalsSettings(db: Reader, now: Date): Promise<GoalsSettingsVi
   return {
     today,
     rows: [
-      { scope: "team", userId: null, name: "Team", cells: cellsFor("team", null) },
-      ...reps.map((r) => ({ scope: "rep" as const, userId: r.id, name: r.name, cells: cellsFor("rep", r.id) })),
+      { scope: "team", userId: null, name: "Team", cells: cellsFor("team", null), ramps: [], approvedOn: null },
+      ...reps.map((r) => ({
+        scope: "rep" as const,
+        userId: r.id,
+        name: r.name,
+        cells: cellsFor("rep", r.id),
+        ramps: ramps.get(r.id) ?? [],
+        approvedOn: approvedOn.get(r.id) ?? null,
+      })),
     ],
     leaderboardMetric: await loadLeaderboardMetric(db),
+    celebrationsEnabled: await loadCelebrationsEnabled(db),
   };
 }
 
@@ -463,7 +660,8 @@ export async function setGoal(input: unknown, options: { now?: Date } = {}): Pro
     repId = rep.id;
   }
   const today = easternDate(now);
-  const current = await goalFor(db, metric, scope, repId, today);
+  // The normal goal (a ramp, unit 4.5b, doesn't change what Settings sets).
+  const current = await normalGoalFor(db, metric, scope, repId, today);
   if (current === parsed.target) {
     throw new InvalidInputError(parsed.target === null ? "There is no goal to remove." : "That is already the goal.");
   }
@@ -482,5 +680,104 @@ export async function setLeaderboardMetric(input: unknown, options: { now?: Date
     .insert(goalSettings)
     .values({ id: "default", ...values })
     .onConflictDoUpdate({ target: goalSettings.id, set: values });
+  return loadGoalsSettings(db, now);
+}
+
+/** Unit 4.5b (reporting.md 16): turns the team's celebration notifications on or off (admins). */
+export async function setCelebrations(input: unknown, options: { now?: Date } = {}): Promise<GoalsSettingsView> {
+  const admin = await requireAdmin();
+  const now = options.now ?? new Date();
+  if (typeof input !== "boolean") throw new InvalidInputError("Choose on or off.");
+  const db = await getDb();
+  const values = { celebrationsEnabled: input, updatedById: admin.id, updatedAt: new Date() };
+  await db
+    .insert(goalSettings)
+    .values({ id: "default", ...values })
+    .onConflictDoUpdate({ target: goalSettings.id, set: values });
+  return loadGoalsSettings(db, now);
+}
+
+// --- Unit 4.5b: ramp goals (reporting.md 15) ------------------------------------------------
+
+/** An approved rep by id, or an `InvalidInputError`. */
+async function approvedRep(db: Reader, userId: unknown): Promise<string> {
+  if (typeof userId !== "string" || !isUuid(userId)) throw new InvalidInputError("Choose a rep.");
+  const [rep] = await db.select({ id: users.id, role: users.role, status: users.status }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!rep || rep.role !== "rep" || rep.status !== "approved") {
+    throw new InvalidInputError("Ramp goals are set for approved reps only. Reload the page to see the current team.");
+  }
+  return rep.id;
+}
+
+/**
+ * Sets a ramp for one rep (admins): from `startsOn` (US Eastern) for `weeks`
+ * weeks, a reduced target for each metric given (at least one; empty means
+ * that metric keeps its normal goal). Each target must be a valid goal and,
+ * when the rep has a normal goal for the metric on the start date, lower
+ * than it. A ramp already set for the same rep and metric that would overlap
+ * is ended where the new one starts (kept in the history). Writes only
+ * `goal_ramps` rows.
+ */
+export async function setRamp(input: unknown, options: { now?: Date } = {}): Promise<GoalsSettingsView> {
+  const admin = await requireAdmin();
+  const now = options.now ?? new Date();
+  const today = easternDate(now);
+  const { userId, startsOn, weeks: rawWeeks, targets } = (input ?? {}) as Record<string, unknown>;
+  if (!isCalendarDate(startsOn)) throw new InvalidInputError("Choose the date the ramp starts.");
+  if (Math.abs(daysBetween(today, startsOn)) > RAMP_START_WINDOW_DAYS) {
+    throw new InvalidInputError("Choose a start date within six months of today.");
+  }
+  const weeks = parseRampWeeks(rawWeeks);
+  if (!weeks.ok) throw new InvalidInputError(weeks.error);
+  const endsOn = rampEnd(startsOn, weeks.weeks);
+  if (endsOn <= today) throw new InvalidInputError("That ramp would already be over. Choose a later start or more weeks.");
+  const given = (targets && typeof targets === "object" ? targets : {}) as Record<string, unknown>;
+  const db = await getDb();
+  const repId = await approvedRep(db, userId);
+  const chosen: { metric: GoalMetric; target: number }[] = [];
+  for (const metric of GOAL_METRICS) {
+    const parsed = parseGoalTarget(metric, given[metric]);
+    if (!parsed.ok) throw new InvalidInputError(`${GOAL_METRIC_INFO[metric].label}: ${parsed.error}`);
+    if (parsed.target === null) continue;
+    const normal = await normalGoalFor(db, metric, "rep", repId, startsOn);
+    if (normal !== null && parsed.target >= normal) {
+      throw new InvalidInputError(
+        `${GOAL_METRIC_INFO[metric].label}: a ramp goal is lower than the normal goal (${normal.toLocaleString("en-US")} on the start date).`,
+      );
+    }
+    chosen.push({ metric, target: parsed.target });
+  }
+  if (chosen.length === 0) throw new InvalidInputError("Enter a ramp goal for at least one metric.");
+  await db.transaction(async (tx) => {
+    for (const { metric, target } of chosen) {
+      // A ramp already set for this rep and metric stops where the new one starts (kept for the past weeks it covered).
+      await tx
+        .update(goalRamps)
+        .set({ endsOn: sql`greatest(${goalRamps.startsOn}, ${startsOn}::date)`, endedAt: now, endedById: admin.id })
+        .where(and(eq(goalRamps.userId, repId), eq(goalRamps.metric, metric), gt(goalRamps.endsOn, startsOn)));
+      await tx.insert(goalRamps).values({ userId: repId, metric, target, startsOn, endsOn, weeks: weeks.weeks, setById: admin.id });
+    }
+  });
+  return loadGoalsSettings(db, now);
+}
+
+/**
+ * Ends a rep's ramp (admins): every ramp of theirs still current or upcoming
+ * stops today (US Eastern), so the normal goals apply from today; past weeks
+ * keep the ramp they had. Refused when there is none.
+ */
+export async function endRamp(input: unknown, options: { now?: Date } = {}): Promise<GoalsSettingsView> {
+  const admin = await requireAdmin();
+  const now = options.now ?? new Date();
+  const today = easternDate(now);
+  const { userId } = (input ?? {}) as Record<string, unknown>;
+  const db = await getDb();
+  const repId = await approvedRep(db, userId);
+  const ended = await db
+    .update(goalRamps)
+    .set({ endsOn: sql`greatest(${goalRamps.startsOn}, ${today}::date)`, endedAt: now, endedById: admin.id })
+    .where(and(eq(goalRamps.userId, repId), gt(goalRamps.endsOn, today)))
+    .returning({ id: goalRamps.id });
+  if (ended.length === 0) throw new InvalidInputError("There is no ramp to end.");
   return loadGoalsSettings(db, now);
 }

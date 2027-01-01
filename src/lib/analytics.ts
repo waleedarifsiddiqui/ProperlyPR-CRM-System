@@ -330,7 +330,7 @@ export const METRICS: Record<MetricKey, MetricDef> = {
     format: "count",
     note: "Leads moved to Meeting booked in the period, each lead once (a rescheduled meeting isn't a new move).",
   },
-  won: { key: "won", label: "Won", format: "count", note: "Leads moved to Won in the period, each lead once. A move counts for the person who made it." },
+  won: { key: "won", label: "Won", format: "count", note: "Leads moved to Won in the period, each lead once. A move counts for the person who made it; moves with no person behind them count for the lead's rep." },
   callToMeeting: { key: "callToMeeting", label: "Call to meeting", format: "rate", note: "Meetings booked ÷ calls made." },
   stepsOnTime: {
     key: "stepsOnTime",

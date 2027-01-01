@@ -1,5 +1,7 @@
 import Link from "next/link";
+import type { NeedsHelpFlag } from "@/lib/goal-ramps";
 import { formatGoalNumber, GOAL_METRIC_INFO, type MyGoalLine, type PaceView, type Streak, type TeamGoalLine } from "@/lib/goals";
+import { scorecardHref } from "@/lib/scorecard";
 
 /**
  * Unit 4.5a (done rules docs/done/reporting.md 12 and 13): the goals block
@@ -18,10 +20,15 @@ import { formatGoalNumber, GOAL_METRIC_INFO, type MyGoalLine, type PaceView, typ
  *   set" with a link to Settings.
  *
  * Every period is US Eastern (today, Monday-to-Sunday week, calendar month).
+ *
+ * Unit 4.5b (reporting.md 15): a ramp goal says "Ramp goal (week 2 of 6)"
+ * beside it; the admin's block starts with the needs-help rows ("Ali is
+ * behind on meetings booked this week: 2 of 10, 60% pace is 4"), which the
+ * server sends to admins only; each rep's name opens their scorecard.
  */
 export function PacePanel({ view }: { view: PaceView }) {
   if (view.kind === "rep") return <RepPace lines={view.lines} streak={view.streak} hasCallGoal={view.callGoal !== null} />;
-  return <TeamGoals lines={view.lines} />;
+  return <TeamGoals lines={view.lines} flags={view.flags} />;
 }
 
 function RepPace({ lines, streak, hasCallGoal }: { lines: MyGoalLine[]; streak: Streak | null; hasCallGoal: boolean }) {
@@ -37,6 +44,11 @@ function RepPace({ lines, streak, hasCallGoal }: { lines: MyGoalLine[]; streak: 
           <li key={line.metric} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2" data-pace-metric={line.metric}>
             <span className="min-w-0 text-[0.9375rem]">
               <span className="text-copy">{line.label}: </span>
+              {line.ramp ? (
+                <span className="mr-1 inline-flex rounded-chip bg-wash px-2 py-0.5 align-middle text-xs font-semibold" data-ramp={line.ramp.week}>
+                  {line.ramp.text}
+                </span>
+              ) : null}
               {/* A monthly goal's line is its progress ("2 of 5 deals this month"): shown once, as the count. */}
               {line.pace.state === "progress" ? (
                 <span className="font-semibold" data-pace-state="progress">
@@ -100,7 +112,7 @@ function Count({ text, href, strong = false }: { text: string; href: string | nu
   );
 }
 
-function TeamGoals({ lines }: { lines: TeamGoalLine[] }) {
+function TeamGoals({ lines, flags }: { lines: TeamGoalLine[]; flags: NeedsHelpFlag[] }) {
   return (
     <section aria-labelledby="team-goals-title" className="mt-4 rounded-panel bg-sheet px-4 py-3 sm:px-5" data-pace="admin">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -116,6 +128,17 @@ function TeamGoals({ lines }: { lines: TeamGoalLine[] }) {
           </Link>
         </span>
       </div>
+      {flags.length ? (
+        <ul aria-label="Reps who need help" className="mt-2 space-y-1" data-needs-help>
+          {flags.map((flag) => (
+            <li key={`${flag.userId}:${flag.metric}`} className="rounded-chip bg-slip-wash px-3 py-1.5 text-[0.9375rem]" data-needs-help-rep={flag.userId}>
+              <Link href={flag.href} className="font-semibold break-words underline-offset-2 hover:underline">
+                {flag.text}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <div className="mt-2 grid gap-4 md:grid-cols-2">
         {lines.map((line) => (
           <TeamLine key={line.metric} line={line} />
@@ -173,9 +196,16 @@ function TeamLine({ line }: { line: TeamGoalLine }) {
       ) : (
         <ul aria-label={`${line.label} by rep`} className="mt-2 space-y-1">
           {line.reps.map((rep) => (
-            <li key={rep.id} className="grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)_minmax(4.5rem,auto)] items-center gap-2 text-sm" data-team-rep={rep.id}>
-              <span className="truncate" title={rep.name}>
-                {rep.name}
+            <li key={rep.id} className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_minmax(4.5rem,auto)] items-center gap-2 text-sm" data-team-rep={rep.id}>
+              <span className="min-w-0">
+                <Link href={scorecardHref(rep.id)} className="block truncate underline-offset-2 hover:underline" title={`${rep.name}'s scorecard`}>
+                  {rep.name}
+                </Link>
+                {rep.ramp ? (
+                  <span className="block truncate text-xs text-copy" title={rep.ramp.text} data-team-rep-ramp={rep.ramp.week}>
+                    {rep.ramp.text}
+                  </span>
+                ) : null}
               </span>
               <span className="h-2 overflow-hidden rounded-chip bg-wash" aria-hidden="true">
                 <span className="block h-full bg-carbon" style={{ width: `${Math.min(100, (rep.count / scale) * 100)}%` }} />

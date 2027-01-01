@@ -1,7 +1,7 @@
 "use client";
 
 import { startTransition, useId, useState, useSyncExternalStore } from "react";
-import { setGoalAction, setLeaderboardMetricAction } from "@/app/actions/goals";
+import { endRampAction, setCelebrationsAction, setGoalAction, setLeaderboardMetricAction, setRampAction } from "@/app/actions/goals";
 import { useToast } from "@/components/workspace/toasts";
 import {
   formatGoalNumber,
@@ -12,8 +12,10 @@ import {
   type GoalMetric,
   type GoalsSettingsRow,
   type GoalsSettingsView,
+  type RampView,
 } from "@/lib/goals";
-import { formatEasternMoment, formatLongDate } from "@/lib/time";
+import { parseRampWeeks, RAMP_MAX_WEEKS } from "@/lib/goal-ramps";
+import { addDays, formatEasternMoment, formatLongDate } from "@/lib/time";
 
 /**
  * Settings → "Goals and quotas" (unit 4.5a; done rules docs/done/reporting.md
@@ -25,6 +27,11 @@ import { formatEasternMoment, formatLongDate } from "@/lib/time";
  * with the date it applies from and who set it). A save adds a new row
  * applying from today (US Eastern); nothing old is edited, so past periods
  * keep the goal they had. Below, the leaderboard's default metric.
+ *
+ * Unit 4.5b (reporting.md 15 and 16): each rep's row has a "Ramp goal" line:
+ * the ramp in force ("Ramp goal (week 2 of 6)") or coming, End ramp, and Set
+ * a ramp (start date, default the rep's approval date, else today; weeks;
+ * a reduced target per metric). At the bottom, the celebrations switch.
  */
 export function GoalsCard({ initial }: { initial: GoalsSettingsView }) {
   const id = useId();
@@ -53,6 +60,7 @@ export function GoalsCard({ initial }: { initial: GoalsSettingsView }) {
         ))}
       </ul>
       <LeaderboardDefault current={view.leaderboardMetric} onSaved={setView} />
+      <CelebrationsSwitch on={view.celebrationsEnabled} onSaved={setView} />
     </section>
   );
 }
@@ -66,6 +74,7 @@ function GoalRow({ row, today, onSaved }: { row: GoalsSettingsRow; today: string
           <GoalCell key={metric} row={row} metric={metric} cell={row.cells[metric]} today={today} onSaved={onSaved} />
         ))}
       </div>
+      {row.scope === "rep" ? <RampLine row={row} today={today} onSaved={onSaved} /> : null}
     </li>
   );
 }
@@ -297,6 +306,325 @@ function LeaderboardDefault({ current, onSaved }: { current: GoalMetric; onSaved
         </p>
       ) : null}
     </form>
+  );
+}
+
+function rampTargets(ramps: RampView[]): string {
+  return ramps.map((r) => `${GOAL_METRIC_INFO[r.metric].label} ${targetText(r.metric, r.target)}`).join(" · ");
+}
+
+/** Unit 4.5b: a rep's ramp goals (reporting.md 15), under their four goals. */
+function RampLine({ row, today, onSaved }: { row: GoalsSettingsRow; today: string; onSaved: (view: GoalsSettingsView) => void }) {
+  const id = useId();
+  const toast = useToast();
+  const hydrated = useHydrated();
+  const [open, setOpen] = useState(false);
+  const [showPast, setShowPast] = useState(false);
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const [startsOn, setStartsOn] = useState(row.approvedOn ?? today);
+  const [weeks, setWeeks] = useState("4");
+  const [targets, setTargets] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const current = row.ramps.filter((r) => r.state === "current");
+  const upcoming = row.ramps.filter((r) => r.state === "upcoming");
+  const past = row.ramps.filter((r) => r.state === "ended");
+
+  function openForm() {
+    setStartsOn(row.approvedOn && addDays(row.approvedOn, 7 * RAMP_MAX_WEEKS) > today ? row.approvedOn : today);
+    setWeeks("4");
+    setTargets({});
+    setProblem(null);
+    setOpen(true);
+  }
+
+  function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const parsedWeeks = parseRampWeeks(weeks);
+    if (!parsedWeeks.ok) {
+      setProblem(parsedWeeks.error);
+      return;
+    }
+    for (const metric of GOAL_METRICS) {
+      const parsed = parseGoalTarget(metric, targets[metric] ?? "");
+      if (!parsed.ok) {
+        setProblem(`${GOAL_METRIC_INFO[metric].label}: ${parsed.error}`);
+        return;
+      }
+    }
+    if (!GOAL_METRICS.some((m) => (targets[m] ?? "").trim())) {
+      setProblem("Enter a ramp goal for at least one metric.");
+      return;
+    }
+    setProblem(null);
+    setBusy(true);
+    startTransition(async () => {
+      let result: Awaited<ReturnType<typeof setRampAction>>;
+      try {
+        result = await setRampAction({ userId: row.userId!, startsOn, weeks, targets });
+      } catch {
+        result = { ok: false, error: "The ramp wasn't saved. Check your connection and try again." };
+      }
+      setBusy(false);
+      if (!result.ok) {
+        setProblem(result.error);
+        return;
+      }
+      setOpen(false);
+      onSaved(result.data);
+      toast({ message: `Ramp set for ${row.name}: ${parsedWeeks.weeks} ${parsedWeeks.weeks === 1 ? "week" : "weeks"} from ${formatLongDate(startsOn)}.` });
+    });
+  }
+
+  function endRamp() {
+    setBusy(true);
+    setProblem(null);
+    startTransition(async () => {
+      let result: Awaited<ReturnType<typeof endRampAction>>;
+      try {
+        result = await endRampAction(row.userId!);
+      } catch {
+        result = { ok: false, error: "The ramp wasn't ended. Check your connection and try again." };
+      }
+      setBusy(false);
+      setConfirmEnd(false);
+      if (!result.ok) {
+        setProblem(result.error);
+        return;
+      }
+      onSaved(result.data);
+      toast({ message: `${row.name}'s ramp ended. The normal goals apply from today.` });
+    });
+  }
+
+  return (
+    <div className="mt-2 text-sm" data-ramp-line={row.userId}>
+      <p className="break-words">
+        {current.length ? null : <span className="font-semibold">Ramp goal: </span>}
+        {current.length ? (
+          <span data-ramp-current>
+            <span className="font-semibold">{current[0].label}:</span> {rampTargets(current)}, until{" "}
+            {formatLongDate(addDays(current[0].endsOn, -1))}
+          </span>
+        ) : upcoming.length ? (
+          <span data-ramp-upcoming>
+            from {formatLongDate(upcoming[0].startsOn)} for {upcoming[0].weeks} {upcoming[0].weeks === 1 ? "week" : "weeks"}: {rampTargets(upcoming)}
+          </span>
+        ) : (
+          <span className="text-copy">none. A ramp is a lower goal for a new rep&apos;s first weeks.</span>
+        )}
+      </p>
+      {problem && !open ? (
+        <p role="alert" className="mt-1 text-sm font-semibold text-stop">
+          {problem}
+        </p>
+      ) : null}
+      {open ? null : (
+        <div className="mt-1 flex flex-wrap gap-x-3">
+          <button
+            type="button"
+            disabled={!hydrated || busy}
+            onClick={openForm}
+            className="min-h-9 font-semibold underline underline-offset-2 disabled:opacity-60"
+            aria-label={`Set a ramp for ${row.name}`}
+          >
+            {current.length || upcoming.length ? "Set a new ramp" : "Set a ramp"}
+          </button>
+          {current.length || upcoming.length ? (
+            confirmEnd ? (
+              <span className="flex flex-wrap items-center gap-x-3">
+                <button type="button" disabled={busy} onClick={endRamp} className="min-h-9 font-semibold text-stop underline underline-offset-2">
+                  {busy ? "Ending" : "Yes, end it today"}
+                </button>
+                <button type="button" disabled={busy} onClick={() => setConfirmEnd(false)} className="min-h-9 font-semibold underline underline-offset-2">
+                  Keep it
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={!hydrated || busy}
+                onClick={() => setConfirmEnd(true)}
+                className="min-h-9 font-semibold text-copy underline underline-offset-2 disabled:opacity-60"
+                aria-label={`End ${row.name}'s ramp`}
+              >
+                End ramp
+              </button>
+            )
+          ) : null}
+          {past.length ? (
+            <button
+              type="button"
+              disabled={!hydrated}
+              onClick={() => setShowPast((v) => !v)}
+              aria-expanded={showPast}
+              className="min-h-9 font-semibold text-copy underline underline-offset-2 disabled:opacity-60"
+            >
+              Past ramps ({past.length})
+            </button>
+          ) : null}
+        </div>
+      )}
+      {showPast && !open ? (
+        <ol className="mt-1 space-y-1 border-t border-ruling pt-1 text-xs" aria-label={`Past ramps for ${row.name}`}>
+          {past.map((r) => (
+            <li key={r.id}>
+              <span className="font-semibold">
+                {GOAL_METRIC_INFO[r.metric].label} {targetText(r.metric, r.target)}
+              </span>{" "}
+              {r.endsOn > r.startsOn
+                ? `from ${formatLongDate(r.startsOn)} to ${formatLongDate(addDays(r.endsOn, -1))}`
+                : `planned from ${formatLongDate(r.startsOn)}, never applied`}
+              {r.endedEarly ? " (ended early)" : ""}
+              <span className="block text-copy">
+                set {formatEasternMoment(r.createdAt)}
+                {r.setByName ? ` by ${r.setByName}` : ""}, {r.weeks} {r.weeks === 1 ? "week" : "weeks"}
+              </span>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {open ? (
+        <form onSubmit={onSubmit} noValidate aria-label={`Ramp for ${row.name}`} className="mt-2 space-y-2 rounded-chip border border-ruling px-3 py-2">
+          {problem ? (
+            <p role="alert" className="text-sm font-semibold text-stop">
+              {problem}
+            </p>
+          ) : null}
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div className="min-w-0">
+              <label htmlFor={`${id}-start`} className="font-semibold">
+                Starts (US Eastern date)
+              </label>
+              <input
+                id={`${id}-start`}
+                type="date"
+                value={startsOn}
+                onChange={(event) => setStartsOn(event.target.value)}
+                className="mt-1 block min-h-11 w-full min-w-0 rounded-chip border border-ruling bg-sheet px-3 text-base"
+              />
+              <p className="mt-0.5 text-xs text-copy">{row.approvedOn ? "Defaults to the day they were approved." : "Defaults to today."}</p>
+            </div>
+            <div className="min-w-0">
+              <label htmlFor={`${id}-weeks`} className="font-semibold">
+                Weeks
+              </label>
+              <input
+                id={`${id}-weeks`}
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                value={weeks}
+                onChange={(event) => setWeeks(event.target.value)}
+                className="mt-1 block min-h-11 w-full min-w-0 rounded-chip border border-ruling bg-sheet px-3 text-base"
+              />
+              <p className="mt-0.5 text-xs text-copy">1 to {RAMP_MAX_WEEKS}.</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+            {GOAL_METRICS.map((metric) => {
+              const info = GOAL_METRIC_INFO[metric];
+              const normal = row.cells[metric].target;
+              return (
+                <div key={metric} className="min-w-0">
+                  <label htmlFor={`${id}-${metric}`} className="block text-copy">
+                    {info.label}
+                  </label>
+                  <input
+                    id={`${id}-${metric}`}
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={targets[metric] ?? ""}
+                    placeholder={normal !== null ? `under ${formatGoalNumber(metric, normal)}` : info.money ? "$25,000" : "10"}
+                    onChange={(event) => setTargets((t) => ({ ...t, [metric]: event.target.value }))}
+                    className="mt-1 block min-h-11 w-full min-w-0 rounded-chip border border-ruling bg-sheet px-3 text-base"
+                  />
+                </div>
+              );
+            })}
+          </div>
+          <p className="text-xs text-copy">
+            Empty keeps the normal goal for that metric. A ramp goal must be lower than the normal goal. While the ramp lasts it
+            replaces the normal goal on Today, the leaderboard and the scorecard; a new ramp replaces the old one from its start.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" disabled={busy} className="min-h-10 rounded-chip bg-carbon px-3 text-sm font-semibold text-sheet disabled:opacity-60">
+              {busy ? "Saving" : "Save ramp"}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setOpen(false)}
+              className="min-h-10 rounded-chip border border-ruling px-3 text-sm font-semibold hover:bg-wash"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
+/** Unit 4.5b (reporting.md 16): the team's celebration notifications, on or off. */
+function CelebrationsSwitch({ on, onSaved }: { on: boolean; onSaved: (view: GoalsSettingsView) => void }) {
+  const id = useId();
+  const toast = useToast();
+  const hydrated = useHydrated();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  function toggle() {
+    setBusy(true);
+    setProblem(null);
+    startTransition(async () => {
+      let result: Awaited<ReturnType<typeof setCelebrationsAction>>;
+      try {
+        result = await setCelebrationsAction(!on);
+      } catch {
+        result = { ok: false, error: "The setting wasn't saved. Check your connection and try again." };
+      }
+      setBusy(false);
+      if (!result.ok) {
+        setProblem(result.error);
+        return;
+      }
+      onSaved(result.data);
+      toast({ message: result.data.celebrationsEnabled ? "Celebrations are on." : "Celebrations are off." });
+    });
+  }
+
+  return (
+    <div className="mt-3 border-t border-ruling pt-3" data-celebrations={on ? "on" : "off"}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p id={`${id}-label`} className="text-sm font-semibold">
+            Celebrations: {on ? "on" : "off"}
+          </p>
+          <p id={`${id}-hint`} className="text-sm text-copy">
+            When someone moves a lead to Meeting booked or Won, everyone else gets a bell notification naming them and the organization.
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-labelledby={`${id}-label`}
+          aria-describedby={`${id}-hint`}
+          disabled={!hydrated || busy}
+          onClick={toggle}
+          className="min-h-11 rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash disabled:opacity-60"
+        >
+          {busy ? "Saving" : on ? "Turn off" : "Turn on"}
+        </button>
+      </div>
+      {problem ? (
+        <p role="alert" className="mt-1 text-sm font-semibold text-stop">
+          {problem}
+        </p>
+      ) : null}
+    </div>
   );
 }
 

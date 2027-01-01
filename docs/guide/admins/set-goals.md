@@ -26,5 +26,6 @@ Give each rep, and the team, goals for calls per day, meetings booked per week, 
 
 - A rep is missing from **Goals and quotas**? Only approved reps are listed. Approve them on [Users](users.md) first.
 - Revenue looks low? Won leads with no **Deal value** add $0. Ask the rep to add the value on the lead.
+- Want contests, ramp goals for new reps or celebrations? See [Contests, ramp goals, scorecards and celebrations](contests-ramps-celebrations.md).
 - You set the wrong number? Press **Edit** again and save the right one. Both stay in the history; the later one counts from today.
 - The save says **That is already the goal**? Nothing changed, so nothing was saved.

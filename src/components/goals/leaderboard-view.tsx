@@ -10,6 +10,7 @@ import {
   type LeaderboardPeriod,
   type LeaderboardView as Board,
 } from "@/lib/goals";
+import { scorecardHref } from "@/lib/scorecard";
 import { addDays, formatShortDate } from "@/lib/time";
 
 /**
@@ -18,6 +19,10 @@ import { addDays, formatShortDate } from "@/lib/time";
  * URL). Admins: a ranked list of every active rep with names; a rep: their
  * own rank ("3rd of 7"), their number and the team average, nothing about
  * anyone else.
+ *
+ * Unit 4.5b (reporting.md 15): each name opens that rep's scorecard (a rep:
+ * "Your scorecard"); a rep on a ramp for this metric shows "Ramp goal (week
+ * 2 of 6)" under their name. The board still ranks raw counts.
  */
 export function LeaderboardView({ board }: { board: Board }) {
   const info = GOAL_METRIC_INFO[board.metric];
@@ -101,9 +106,19 @@ function AdminBoard({ board }: { board: Extract<Board, { kind: "admin" }> }) {
           >
             <span className="text-sm font-bold text-copy tabular-nums">{ordinal(entry.rank)}</span>
             <span className="min-w-0">
-              <span className="block truncate font-semibold" title={entry.name}>
+              <Link
+                href={scorecardHref(entry.id)}
+                className="block truncate font-semibold underline-offset-2 hover:underline"
+                title={`${entry.name}'s scorecard`}
+                data-scorecard-link
+              >
                 {entry.name}
-              </span>
+              </Link>
+              {entry.ramp ? (
+                <span className="block text-xs text-copy" data-leaderboard-ramp={entry.ramp.week}>
+                  {entry.ramp.text}
+                </span>
+              ) : null}
               <span className="mt-1 block h-1.5 overflow-hidden rounded-chip bg-wash" aria-hidden="true">
                 <span className="block h-full bg-focus" style={{ width: `${(entry.count / top) * 100}%` }} />
               </span>
@@ -141,6 +156,9 @@ function RepBoard({ board }: { board: Extract<Board, { kind: "rep" }> }) {
         <p className="text-2xl font-bold tabular-nums" data-leaderboard-rank={board.me.rank} data-leaderboard-size={board.size}>
           {ordinal(board.me.rank)} of {board.size}
         </p>
+        <Link href={scorecardHref(board.me.id)} className="text-sm font-semibold underline underline-offset-2" data-scorecard-link>
+          Your scorecard
+        </Link>
       </div>
       <div className="rounded-panel bg-sheet px-4 py-3">
         <p className="text-sm text-copy">Your {info.countLabel.toLowerCase()}</p>
@@ -153,6 +171,11 @@ function RepBoard({ board }: { board: Extract<Board, { kind: "rep" }> }) {
             mine
           )}
         </p>
+        {board.me.ramp ? (
+          <p className="text-xs text-copy" data-leaderboard-ramp={board.me.ramp.week}>
+            Your goal: {board.me.ramp.text}
+          </p>
+        ) : null}
       </div>
       <div className="rounded-panel bg-sheet px-4 py-3">
         <p className="text-sm text-copy">Team average</p>
