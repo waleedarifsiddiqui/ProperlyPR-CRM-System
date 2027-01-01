@@ -3,6 +3,8 @@ import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { scheduledJobs, users } from "@/db/schema";
 import type { JobTrigger, JobView } from "@/lib/jobs";
+// Unit 8.5: "now" defaults read the Phase 8 test clock (src/lib/clock.ts; the real time outside tests).
+import { now as clockNow } from "@/lib/clock";
 
 /**
  * The in-app timer's engine (unit 5.4, built for unit 3.2b to extend;
@@ -85,7 +87,7 @@ export async function runJob(
   {
     trigger,
     force = false,
-    now = () => new Date(),
+    now = clockNow,
     userId = null,
   }: { trigger: JobTrigger; force?: boolean; now?: () => Date; userId?: string | null },
 ): Promise<JobRunOutcome> {
@@ -154,7 +156,7 @@ export async function runJob(
 export async function runDueJobs(
   db: Database,
   jobs: readonly JobDefinition[],
-  { trigger, now = () => new Date() }: { trigger: JobTrigger; now?: () => Date },
+  { trigger, now = clockNow }: { trigger: JobTrigger; now?: () => Date },
 ): Promise<Record<string, JobRunOutcome>> {
   const out: Record<string, JobRunOutcome> = {};
   for (const job of jobs) {

@@ -3,8 +3,14 @@
  * America/New_York (docs/architecture.md, "Time"). Due dates are calendar
  * dates (YYYY-MM-DD) and are compared with "today" in Eastern time.
  *
- * Pure functions on Intl only, safe on the server and in the browser.
+ * Pure functions on Intl only, safe on the server and in the browser. The
+ * only "now" they read (a default argument) comes from src/lib/clock.ts: the
+ * real time, or the test clock on a dev or test server with the test routes
+ * on (unit 8.5); in the browser always the browser's own clock.
  */
+
+// Unit 8.5: "now" defaults read the Phase 8 test clock (src/lib/clock.ts; the real time outside tests).
+import { now as clockNow } from "./clock";
 
 export const EASTERN = "America/New_York";
 
@@ -45,7 +51,7 @@ export function easternParts(instant: Date): EasternParts {
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** The Eastern calendar date of an instant, as YYYY-MM-DD. */
-export function easternDate(instant: Date = new Date()): string {
+export function easternDate(instant: Date = clockNow()): string {
   const p = easternParts(instant);
   return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
 }
@@ -126,7 +132,7 @@ export function zoneInstant(zone: string, date: string, hour = 0, minute = 0): D
 }
 
 /** Midnight at the start of the Eastern day containing `instant`. */
-export function startOfEasternDay(instant: Date = new Date()): Date {
+export function startOfEasternDay(instant: Date = clockNow()): Date {
   return easternInstant(easternDate(instant));
 }
 

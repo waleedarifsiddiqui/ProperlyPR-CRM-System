@@ -49,6 +49,7 @@ import { resumeForCompletedStepInTx } from "./track-pause";
 import { webhookLeadChangedInTx } from "./webhooks";
 import { runWorkflowRulesInTx } from "./workflow-rules";
 import { isReopen } from "@/lib/workflow-rules";
+import { now as clockNow } from "@/lib/clock";
 
 /**
  * The follow-up engine (unit 3.7a-1; done rules `docs/done/follow-up.md` 1,
@@ -177,7 +178,8 @@ async function startRun(tx: Tx, fallbackOwnerId: string | null): Promise<Run> {
   return {
     tx,
     times: await loadFollowUpTimes(tx),
-    now: new Date(),
+    // Unit 8.5: the engine's "now" is the Phase 8 test clock (src/lib/clock.ts; the real time outside tests).
+    now: clockNow(),
     rowOffsetMs: 3,
     fallbackOwnerId,
     ownerIds: new Set(),

@@ -5,7 +5,8 @@ import { useMemo, useSyncExternalStore, useTransition } from "react";
 import type { TeamMember } from "@/lib/lead-types";
 import { DUE_PROMISE_LABELS, inboxHref, type DueItem, type EmailsDue } from "@/lib/sales-inbox";
 import { formatEasternMoment } from "@/lib/time";
-import { overdueFor } from "@/lib/task-summary";
+// Unit 8.5 (rep-workflow-fixes.md 5A): the lateness in the same words as Today and the lists ("96 minutes late").
+import { describeDueAt } from "@/lib/obligation";
 import { EmailButton } from "@/components/email/email-button";
 import { PrepareInviteButton } from "@/components/email/email-repair";
 import { EmailBlockNotice } from "@/components/email/email-block-notice";
@@ -191,7 +192,7 @@ function DueRow({ item, now, hydrated }: { item: DueItem; now: Date; hydrated: b
           {item.title}
         </span>
         <FollowUpChip />
-        {overdue ? <OverdueChip>{` · ${overdueFor(item.dueAt, now)}`}</OverdueChip> : null}
+        {overdue ? <OverdueChip>{` · ${describeDueAt(item.dueAt, now).late ?? ""}`}</OverdueChip> : null}
       </p>
       {/* The original deadline, in ET with the lead's time; it keeps running while the row is blocked (R05). */}
       <div data-tour="emails-due-time">

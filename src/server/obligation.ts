@@ -17,6 +17,8 @@ import {
 } from "@/lib/obligation";
 import type { LeadStatus } from "@/lib/status-values";
 import { easternDate } from "@/lib/time";
+// Unit 8.5: "now" defaults read the Phase 8 test clock (src/lib/clock.ts; the real time outside tests).
+import { now as clockNow } from "@/lib/clock";
 
 /**
  * Run 2, the shared rule: ONE place that says what a lead owes next and which
@@ -212,7 +214,7 @@ const asDate = (value: unknown): Date | null => (value == null ? null : new Date
  * must join `organizations`, `users` (the rep), `obligationTask` and
  * `obligationOwners` (see `obligationTaskJoin`).
  */
-export function obligationColumns(now: Date = new Date()) {
+export function obligationColumns(now: Date = clockNow()) {
   const today = easternDate(now);
   return {
     obKind: obligationKind,

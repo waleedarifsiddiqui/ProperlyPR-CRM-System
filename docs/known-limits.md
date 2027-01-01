@@ -8,6 +8,9 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 
 | Item | From | Where it goes |
 | --- | --- | --- |
+| Email-reset case (8.5, rep-workflow-fixes.md 5C): cancelling an email request has no reason and no permission level of its own. The only way is an admin deleting its open step (a rep is refused); the timeline and audit log keep who, when and the original deadline. A required reason is R01-D, deferred by `second-walkthrough-runs.md`. | 8.5 | R01-D, when the user schedules it |
+| Email-reset case (8.5): the lateness in words ("96 minutes late") shows on Today's work rows, Organizations, Interested Leads, the Work panel and (since 8.5) Emails due; the record's Tasks list shows "Overdue" with the due time, and Today's "Your tasks", the bell and Nurture still say "Overdue · 1 h". Open question 1030. | 8.5 | 8.1 (Today) or a later unit, if wanted |
+| Fixed test clock (8.5): the test clock (8.1's `src/lib/clock.ts`) now also reaches the lists, Emails due, the obligation, the scheduler and the follow-up engine (docs/architecture.md, unit 8.5); database `now()` defaults (a row's `created_at`) and other `new Date()` calls (a task's `completedAt`) still use the real time, so a timeline row made under a frozen clock is dated now. | 8.5 | later, if wanted |
 | Google Sheets (6.5): two-way sync with an existing Sheet (google-sheets.md rule 4, part (d)) is not built: the user hasn't named the Sheet or its columns. | 6.5 | 6.5 (d), when the user names it |
 | Google Sheets (6.5): a full export sent to a Google Sheet has no files tab (files.csv's download links last 10 minutes); download the zip for that list. | 6.5 | later, if wanted |
 | Google Sheets (6.5): no Google Picker; the import takes a pasted link. | 6.5 | later, if wanted |

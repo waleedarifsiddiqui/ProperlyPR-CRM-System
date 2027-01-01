@@ -72,6 +72,8 @@ import { parseOrganizationEdit } from "@/lib/organization-record";
 import type { NextStepView } from "@/lib/next-step";
 import type { LeadStatus } from "@/lib/status-values";
 import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
+// Unit 8.5: "now" defaults read the Phase 8 test clock (src/lib/clock.ts; the real time outside tests).
+import { now as clockNow } from "@/lib/clock";
 import { clearStaleAgreedTime } from "@/lib/meetings";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { audit, auditFilter } from "./audit";
@@ -288,7 +290,7 @@ function countLeads(db: Database | Tx, where: SQL | undefined) {
  */
 export async function listLeads(
   query: LeadQuery,
-  { now = new Date(), warm = false }: Clock & { warm?: boolean } = {},
+  { now = clockNow(), warm = false }: Clock & { warm?: boolean } = {},
 ): Promise<LeadPage> {
   const user = await requireUser();
   const db = await getDb();
@@ -308,7 +310,7 @@ export async function listLeads(
 /** Every matching lead for the pipeline board (no paging, capped). */
 export async function listBoardLeads(
   query: LeadQuery,
-  { now = new Date() }: Clock = {},
+  { now = clockNow() }: Clock = {},
 ): Promise<{ rows: LeadSummary[]; truncated: boolean }> {
   const user = await requireUser();
   const db = await getDb();
@@ -334,7 +336,7 @@ export async function listBoardLeads(
 export async function selectLeadIds(
   query: LeadQuery,
   limit: number | null,
-  { now = new Date(), warm = false }: Clock & { warm?: boolean } = {},
+  { now = clockNow(), warm = false }: Clock & { warm?: boolean } = {},
 ): Promise<ResolvedSelection> {
   const user = await requireUser();
   const db = await getDb();
@@ -1605,7 +1607,8 @@ async function changeStatusAs(
   // person's status change logs the outcome, note or not, so the follow-up
   // engine starts, advances, replaces or stops the lead's track. Integrations,
   // imports and the CRM's own moves never come through here.
-  const outcome: OutcomeLog | undefined = how === "undo" ? undefined : { at: new Date(), byUserId: user.id };
+  // Unit 8.5: logged at the Phase 8 test clock's "now" (src/lib/clock.ts; the real time outside tests).
+  const outcome: OutcomeLog | undefined = how === "undo" ? undefined : { at: clockNow(), byUserId: user.id };
   // Callback requested carries the agreed time (rule 8); unit 3.7c: Meeting booked carries the meeting time.
   const withTime = carriesAgreedTime(toStatus) && agreedTime ? { agreedTime } : {};
   // R08: the address given with the outcome becomes the working email when the lead has none.

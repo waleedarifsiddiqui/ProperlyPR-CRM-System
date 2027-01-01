@@ -8,7 +8,7 @@ An email step is a follow-up email the CRM set for you, such as "Email requested
 
 ## Steps
 
-1. Find the step on [Today](/today) under **Emails to send**, or on the **Emails due** tab of the [Sales inbox](/sales-inbox). Each row on Emails due says what is owed, for example **Email request**, **Meeting reminder** or **Nurture check-in**, with its owner and its due time in US Eastern.
+1. Find the step on [Today](/today) under **Emails to send**, or on the **Emails due** tab of the [Sales inbox](/sales-inbox). Each row on Emails due says what is owed, for example **Email request**, **Meeting reminder** or **Nurture check-in**, with its owner and its due time in US Eastern. A late one also says how late, in the same words as Today, for example **Overdue · 96 minutes late**.
 2. Press **Write email**. If the row also shows **AI draft ready**, the AI has already written the email.
 3. The email opens at the bottom of the screen with **Subject** and **Message** filled in:
    - With an **AI draft** tag, the AI wrote it from the call's transcript and the lead's history. Read every word. Fix anything that is wrong.

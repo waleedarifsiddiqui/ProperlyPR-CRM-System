@@ -7,6 +7,8 @@ import { salesDayBounds } from "@/lib/obligation";
 import type { LeadStatus } from "@/lib/status-values";
 import { RESTING_STATUSES } from "@/lib/statuses";
 import { easternDate } from "@/lib/time";
+// Unit 8.5: "now" defaults read the Phase 8 test clock (src/lib/clock.ts; the real time outside tests).
+import { now as clockNow } from "@/lib/clock";
 import {
   obligationDueAt,
   obligationKind,
@@ -412,7 +414,7 @@ export async function markInboxEmailUnread(emailId: unknown): Promise<void> {
  * AI draft when one is ready: `getEmailComposeInfo`'s step), so sending it
  * completes the step as from the record.
  */
-export async function listEmailsDue({ owner = null, now = new Date() }: { owner?: unknown; now?: Date } = {}): Promise<EmailsDue> {
+export async function listEmailsDue({ owner = null, now = clockNow() }: { owner?: unknown; now?: Date } = {}): Promise<EmailsDue> {
   const user = await requireUser();
   const db = await getDb();
   return loadEmailsDue(db, user, { owner, now });
@@ -421,7 +423,7 @@ export async function listEmailsDue({ owner = null, now = new Date() }: { owner?
 export async function loadEmailsDue(
   db: Database,
   user: Pick<CurrentUser, "id" | "role">,
-  { owner = null, now = new Date() }: { owner?: unknown; now?: Date },
+  { owner = null, now = clockNow() }: { owner?: unknown; now?: Date },
 ): Promise<EmailsDue> {
   const scope = user.role === "admin" ? "everyone" : "mine";
   let ownerFilter: { id: string; name: string } | null = null;
