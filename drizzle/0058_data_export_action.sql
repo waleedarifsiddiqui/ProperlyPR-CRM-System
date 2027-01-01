@@ -1,0 +1,1 @@
+ALTER TYPE "public"."user_event_action" ADD VALUE 'data_export';

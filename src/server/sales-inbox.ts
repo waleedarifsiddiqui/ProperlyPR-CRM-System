@@ -451,6 +451,8 @@ export async function loadEmailsDue(
           and(eq(obligationKind, "contact_stop"), eq(leads.doNotCall, false)),
         ),
         inArray(T.type, ["send_info", "follow_up"]),
+        // Unit 5.5a (cadences.md 2): a step paused because the lead replied isn't owed until someone resumes it.
+        sql`${T.pausedAt} is null`,
         // Before the next US Eastern midnight (unit 3.15): today's and late ones.
         sql`${dueAtSql} < ${salesDayBounds(easternDate(now)).end.toISOString()}::timestamptz`,
         // Closed for now and (unit 4.1b) Won: off the work queues (`RESTING_STATUSES`).

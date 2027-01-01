@@ -8,6 +8,7 @@ import { CompanyPhoneCard } from "@/components/settings/company-phone";
 import { EmailSignatureCard } from "@/components/settings/email-signature";
 import { FollowUpTemplatesCard } from "@/components/settings/follow-up-templates";
 import { FollowUpTimesCard } from "@/components/settings/follow-up-times";
+import { FullExportCard } from "@/components/settings/full-export";
 import { LeadRotationCard } from "@/components/settings/lead-rotation";
 import { SharedMailboxCard } from "@/components/settings/gmail-connection";
 import { NotificationDigestCard } from "@/components/settings/notification-digest";
@@ -23,6 +24,7 @@ import { ROLE_LABEL } from "@/lib/user-types";
 import { requireUser } from "@/server/auth";
 import { getCompanyCalendar } from "@/server/calendar-connect";
 import { getCompanyPhone, getEmailSignature } from "@/server/company-settings";
+import { listDataExports } from "@/server/data-export";
 import { getProbabilityCard } from "@/server/deal";
 import { getMyDetails, listFollowUpTemplates } from "@/server/email-templates";
 import { getContestsSettings } from "@/server/contests";
@@ -75,6 +77,7 @@ async function SettingsIndex() {
     probabilities,
     goals,
     contests,
+    exports,
     workflowRules,
     workflowOptions,
   ] = await Promise.all([
@@ -96,6 +99,8 @@ async function SettingsIndex() {
     admin ? getGoalsSettings() : Promise.resolve(null),
     // Unit 4.5b: contests (admins).
     admin ? getContestsSettings() : Promise.resolve(null),
+    // Unit 6.4: the Full export card (admins).
+    admin ? listDataExports() : Promise.resolve(null),
     // Unit 6.1: the Workflow rules card and what its editor offers (admins).
     admin ? listWorkflowRules() : Promise.resolve(null),
     admin ? getWorkflowOptions() : Promise.resolve(null),
@@ -209,6 +214,9 @@ async function SettingsIndex() {
 
       {/* Unit 5.4: the in-app timer's jobs, their last run and error, and Run now (admins). */}
       {jobs ? <ScheduledJobsCard jobs={jobs} /> : null}
+
+      {/* Unit 6.4: every table as CSV in a zip, its progress and the last 10 exports (admins). */}
+      {exports ? <FullExportCard initial={exports} /> : null}
 
       {/* Unit 3.7a-1: the times of day follow-up steps are due at (admins). */}
       {followUpTimes ? <FollowUpTimesCard initial={followUpTimes} /> : null}

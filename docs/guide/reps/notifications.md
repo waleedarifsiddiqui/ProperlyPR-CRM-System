@@ -8,7 +8,7 @@ The bell at the top right (on a phone, between Search and Menu) tells you what n
 
 ## Steps
 
-1. Press the bell. The panel lists your tasks (**Assigned to you**, **Overdue**, **Due today**) and your **Notifications**, newest first.
+1. Press the bell. The panel lists your tasks (**Assigned to you**, **Overdue**, **Due today**, and **Paused after a reply** for follow-up steps paused because the lead replied) and your **Notifications**, newest first.
 2. Press a row to open its lead. The notification is marked read.
 3. Press **Mark all read** to clear the unread ones.
 4. What each notification means:
@@ -16,6 +16,7 @@ The bell at the top right (on a phone, between Search and Menu) tells you what n
    - **Follow-up due**: a follow-up step has reached its time, for example "Day 3 call, new time of day".
    - **Past its due date**: one of your leads went past its due date at midnight US Eastern.
    - "Name **replied**": a lead answered an email. It's in the [Sales inbox](/sales-inbox).
+   - "Name **replied, follow-up paused**": the same, and the lead's follow-up steps are paused until you resume or end them. See [When a lead replies](when-a-lead-replies.md).
    - **Review item**: something on one of your leads needs a look on [Review](/review), for example a wrong number.
    - **Your call to** a number: a call you made matched no lead. It opens on Review.
    - "**Rule** name: message", marked **Workflow rule**: a rule an admin set up ran on one of your leads, for example "Rule Hot leads: Call within the hour". It opens the lead. A rule can also give you a task, which shows under **Assigned to you**.

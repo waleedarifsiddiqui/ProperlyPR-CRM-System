@@ -18,7 +18,9 @@ export type UserEventAction =
   // Unit 3.31: extra sign-in emails, and merging one account into another.
   | "email_added"
   | "email_removed"
-  | "merged";
+  | "merged"
+  // Unit 6.4: an admin made or downloaded a full export (the subject is that admin).
+  | "data_export";
 
 /** One person on the Users page. */
 export interface AdminUserRow {
@@ -100,6 +102,13 @@ function textOf(value: unknown): string {
   return typeof value === "string" && value ? value : "another address";
 }
 
+/** Unit 6.4: " (45 tables, 12,345 rows)" from a data_export row's details, or nothing. */
+function exportCounts(details: Record<string, unknown>): string {
+  const { tables, rows } = details;
+  if (typeof tables !== "number" || typeof rows !== "number") return "";
+  return ` (${tables} tables, ${rows.toLocaleString("en-US")} rows)`;
+}
+
 /** "Waleed approved Sehar as a rep." Plain sentences for the history list. */
 export function describeUserEvent(event: Pick<UserEventEntry, "action" | "actorName" | "subjectName" | "details">): string {
   const actor = event.actorName ?? "Someone";
@@ -131,5 +140,7 @@ export function describeUserEvent(event: Pick<UserEventEntry, "action" | "actorN
       return `${actor} removed the sign-in email ${textOf(details.email)} from ${who}.`;
     case "merged":
       return `${actor} merged the account ${textOf(details.mergedEmail)} into ${who}.`;
+    case "data_export":
+      return details.step === "downloaded" ? `${actor} downloaded a full export.` : `${actor} made a full export${exportCounts(details)}.`;
   }
 }

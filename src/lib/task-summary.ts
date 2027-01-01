@@ -76,6 +76,12 @@ export interface NotificationItem {
   leadStatus?: LeadStatus | null;
   phone?: string | null;
   outreachBlock?: OutreachBlock | null;
+  /**
+   * Unit 5.5a (done rule cadences.md 2): a follow-up step paused because the
+   * lead replied, and who replied; the row says "Paused: <name> replied" and
+   * isn't due or counted. Null (or absent) for every other row.
+   */
+  pausedBy?: string | null;
 }
 
 /** The bell's numbers, as the server counted them. */
@@ -133,6 +139,8 @@ export interface NotificationBuckets {
   assigned: NotificationItem[];
   overdue: NotificationItem[];
   dueToday: NotificationItem[];
+  /** Unit 5.5a: follow-up steps paused after a reply (not due). */
+  paused: NotificationItem[];
 }
 
 /**
@@ -147,10 +155,11 @@ export function bucketNotifications(
   now: Date,
   keepAssigned: ReadonlySet<string> = new Set(),
 ): NotificationBuckets {
-  const buckets: NotificationBuckets = { assigned: [], overdue: [], dueToday: [] };
+  const buckets: NotificationBuckets = { assigned: [], overdue: [], dueToday: [], paused: [] };
   for (const item of items) {
     const task = { status: "open" as const, dueAt: item.at };
-    if (item.isNew || keepAssigned.has(item.id)) buckets.assigned.push(item);
+    if (item.pausedBy) buckets.paused.push(item);
+    else if (item.isNew || keepAssigned.has(item.id)) buckets.assigned.push(item);
     else if (isTaskOverdue(task, now)) buckets.overdue.push(item);
     else if (isTaskDueToday(task, now)) buckets.dueToday.push(item);
   }
@@ -158,6 +167,7 @@ export function bucketNotifications(
   buckets.assigned.sort(byDue);
   buckets.overdue.sort(byDue);
   buckets.dueToday.sort(byDue);
+  buckets.paused.sort(byDue);
   return buckets;
 }
 
@@ -233,6 +243,8 @@ export const TODAY_TASK_LIMIT = 300;
 export const TODAY_LATER_DAYS = 7;
 
 export interface TaskGroups<T> {
+  /** Unit 5.5a: follow-up steps paused after the lead replied (not due, not overdue). */
+  paused: T[];
   overdue: T[];
   today: T[];
   /** Due after today, up to `TODAY_LATER_DAYS` days ahead. */
@@ -246,12 +258,12 @@ export interface TaskGroups<T> {
  * top), then due today (US Eastern day), then the next seven days, then the
  * rest. Each list soonest first.
  */
-export function groupOpenTasks<T extends { task: Pick<TaskView, "status" | "dueAt" | "createdAt" | "id"> }>(
+export function groupOpenTasks<T extends { task: Pick<TaskView, "status" | "dueAt" | "createdAt" | "id" | "paused"> }>(
   items: T[],
   now: Date,
   laterDays = TODAY_LATER_DAYS,
 ): TaskGroups<T> {
-  const groups: TaskGroups<T> = { overdue: [], today: [], later: [], beyond: [] };
+  const groups: TaskGroups<T> = { paused: [], overdue: [], today: [], later: [], beyond: [] };
   const horizon = easternInstant(addDays(easternDate(now), laterDays + 1)).getTime();
   const sorted = [...items].sort(
     (a, b) =>
@@ -261,7 +273,8 @@ export function groupOpenTasks<T extends { task: Pick<TaskView, "status" | "dueA
   );
   for (const item of sorted) {
     if (item.task.status !== "open") continue;
-    if (isTaskOverdue(item.task, now)) groups.overdue.push(item);
+    if (item.task.paused) groups.paused.push(item);
+    else if (isTaskOverdue(item.task, now)) groups.overdue.push(item);
     else if (isTaskDueToday(item.task, now)) groups.today.push(item);
     else if (new Date(item.task.dueAt).getTime() < horizon) groups.later.push(item);
     else groups.beyond.push(item);
