@@ -8,6 +8,7 @@ import { REVIEW_REASON_LABELS, type ReviewReason } from "@/lib/import-types";
 import { isLeadStatus } from "@/lib/statuses";
 import { addDays, easternDate, easternInstant } from "@/lib/time";
 import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
+import { createPrimaryContactsInTx } from "@/server/contact-store";
 
 /**
  * POST /api/test/fixtures: end-to-end tests only (see src/server/test-routes.ts).
@@ -95,6 +96,8 @@ export async function POST(request: Request) {
         : {}),
     })
     .returning();
+  // Unit 3.10: the lead's one contact, the primary, as every insert path makes it.
+  await createPrimaryContactsInTx(db, [lead.id], null);
   // Unit 2.12: already in this Instantly campaign, as "Add to Instantly campaign" leaves it.
   const campaign = body.instantlyCampaign as { id?: unknown; name?: unknown } | undefined;
   if (campaign && typeof campaign.id === "string" && typeof campaign.name === "string" && lead.workingEmail) {

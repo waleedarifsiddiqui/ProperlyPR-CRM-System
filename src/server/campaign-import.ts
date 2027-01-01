@@ -32,6 +32,7 @@ import { kickOutreachRemovals, queueDialerRemovalRequestInTx } from "./outreach-
 import { sharedPhoneReview } from "./record-checks";
 import { findActiveDialerCampaign } from "./sales-dialer";
 import { findUserByAnyEmail } from "./users";
+import { createPrimaryContactsInTx, phoneHolders } from "./contact-store";
 import { webhookLeadsCreatedInTx } from "./webhooks";
 
 /**
@@ -344,12 +345,14 @@ async function writePage(tx: Tx, state: RunState, contacts: DialerCampaignContac
 
   // Every lead with these numbers, Trash included (a do-not-call lead in Trash still counts).
   const holders = new Map<string, Holder[]>();
-  if (phones.length) {
+  // Unit 3.10 (several-contacts.md 5 and 6): any contact's number counts, not only the working phone.
+  const pairs = phones.length ? await phoneHolders(tx, phones) : [];
+  const holderIds = [...new Set(pairs.map((p) => p.leadId))];
+  if (holderIds.length) {
     const rows = await tx
       .select({
         leadId: leads.id,
         organizationId: leads.organizationId,
-        phone: leads.phone,
         organizationName: organizations.name,
         doNotCall: leads.doNotCall,
         deletedAt: leads.deletedAt,
@@ -359,20 +362,23 @@ async function writePage(tx: Tx, state: RunState, contacts: DialerCampaignContac
       })
       .from(leads)
       .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-      .where(inArray(leads.phone, phones))
+      .where(inArray(leads.id, holderIds))
       .orderBy(leads.createdAt, leads.id);
     for (const r of rows) {
-      const list = holders.get(r.phone!) ?? [];
-      list.push({
-        leadId: r.leadId,
-        organizationId: r.organizationId,
-        phone: r.phone!,
-        organizationName: r.organizationName,
-        doNotCall: r.doNotCall,
-        inTrash: Boolean(r.deletedAt || r.orgDeletedAt),
-        paused: Boolean(r.paused),
-      });
-      holders.set(r.phone!, list);
+      for (const pair of pairs) {
+        if (pair.leadId !== r.leadId) continue;
+        const list = holders.get(pair.phone) ?? [];
+        list.push({
+          leadId: r.leadId,
+          organizationId: r.organizationId,
+          phone: pair.phone,
+          organizationName: r.organizationName,
+          doNotCall: r.doNotCall,
+          inTrash: Boolean(r.deletedAt || r.orgDeletedAt),
+          paused: Boolean(r.paused),
+        });
+        holders.set(pair.phone, list);
+      }
     }
   }
 
@@ -502,6 +508,8 @@ async function writePage(tx: Tx, state: RunState, contacts: DialerCampaignContac
         assignedRepId: repId,
       })
       .returning({ id: leads.id });
+    // Unit 3.10 (done rule several-contacts.md 5): the lead's one contact, the primary.
+    await createPrimaryContactsInTx(tx, [lead.id], admin.id);
     await tx.insert(leadStatusHistory).values({
       leadId: lead.id,
       kind: "status_change",

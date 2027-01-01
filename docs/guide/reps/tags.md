@@ -8,7 +8,7 @@ A tag is a coloured label you put on a lead, such as "Board member" or "Spring e
 
 ## Steps
 
-1. Open the lead. Find **Tags**, under **Contact**.
+1. Open the lead. In the lead panel, **Tags** is under **Outreach**; on the full record, under **Work**.
 2. Press **Add tag**.
 3. Type in **Search tags** to find one, and tick it. Tick as many as fit. Untick one to take it off.
 4. Press **Done**.

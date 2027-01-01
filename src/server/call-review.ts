@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { calls, leads, organizations, reviewItems, users, type Call } from "@/db/schema";
+import { calls, leadContacts, leads, organizations, reviewItems, users, type Call } from "@/db/schema";
 import { callNumberLabel, callPreposition, safeRecordingUrl } from "@/lib/call-review";
 import { REVIEW_REASON_LABELS, type CallCandidateView, type CallReviewView } from "@/lib/import-types";
 import { formatPhone } from "@/lib/phone";
@@ -15,6 +15,7 @@ import { attachScriptSheetInTx } from "./call-scripts";
 import { canViewLead } from "./lead-access";
 import { displayName } from "./lead-summary";
 import { applyLeadChangeInTx, publishAppliedChange, type Tx } from "./leads";
+import { contactIdForPhone, leadHasPhone } from "./contact-store";
 
 /**
  * Sorting out calls on Review (unit 2.2; docs/architecture.md, "Review" and
@@ -442,7 +443,8 @@ async function attachLocked(
   const work = await applyAttachedCall(tx, user, attached);
   await tx
     .update(calls)
-    .set({ leadId, matchStatus: "matched", resolution, ...work.set, updatedAt: new Date() })
+    // Unit 3.10: which contact of the lead the call was with.
+    .set({ leadId, matchStatus: "matched", resolution, contactId: await contactIdForPhone(tx, leadId, call.contactPhone), ...work.set, updatedAt: new Date() })
     .where(eq(calls.id, call.id));
   await auditCall(tx, user, "call.attached", call, {
     before: { leadId: call.leadId, matchStatus: call.matchStatus, resolution: call.resolution },
@@ -580,8 +582,10 @@ export interface AutoAttachResult {
 }
 
 /** Leads outside Trash with the call's number: exactly one is a match (the webhook's rule). */
+// Unit 3.10: a lead has the number when its working phone or any contact's phone is it.
 const singleLeadMatch = sql`(select count(*) from ${leads} l join ${organizations} o on o.id = l.organization_id
-  where l.phone = ${calls.contactPhone} and l.deleted_at is null and o.deleted_at is null) = 1`;
+  where (l.phone = ${calls.contactPhone} or exists (select 1 from ${leadContacts} lc where lc.lead_id = l.id and lc.phone = ${calls.contactPhone}))
+  and l.deleted_at is null and o.deleted_at is null) = 1`;
 
 /**
  * Done rule campaign-import.md 2: open "matched no lead" Review items whose
@@ -662,14 +666,22 @@ export async function attachCallsMatchingLeads(
           .select({ id: leads.id, organizationName: organizations.name })
           .from(leads)
           .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-          .where(and(eq(leads.phone, call.contactPhone), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
+          .where(and(leadHasPhone(call.contactPhone), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
           .limit(2);
         if (matches.length !== 1) return null;
         const [target] = matches;
         const work = await applyAttachedCall(tx, person, { ...call, leadId: target.id, matchStatus: "matched", resolution: "attached" }, attachedBy);
         await tx
           .update(calls)
-          .set({ leadId: target.id, matchStatus: "matched", resolution: "attached", ...work.set, updatedAt: new Date() })
+          .set({
+            leadId: target.id,
+            matchStatus: "matched",
+            resolution: "attached",
+            // Unit 3.10: which contact of the lead the call was with.
+            contactId: await contactIdForPhone(tx, target.id, call.contactPhone),
+            ...work.set,
+            updatedAt: new Date(),
+          })
           .where(eq(calls.id, call.id));
         const at = new Date();
         await tx

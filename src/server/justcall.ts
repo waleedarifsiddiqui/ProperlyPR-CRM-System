@@ -42,6 +42,7 @@ import {
 } from "./leads";
 import { insertReviewItemsInTx, labelActor, notifyUnmatchedCallInTx } from "./notifications";
 import { findUserByAnyEmail } from "./users";
+import { contactIdForPhone, leadHasPhone } from "./contact-store";
 import { webhookCallLoggedInTx } from "./webhooks";
 
 /**
@@ -750,6 +751,12 @@ async function applyCallEvent(
     notes.push("waiting for the call-completed event to match the number");
   }
 
+  // Unit 3.10 (done rule several-contacts.md 3): which contact of the lead the call was with (the contact
+  // whose phone is the call's number), once the call has its lead.
+  if (call.leadId && call.contactPhone && (set.leadId !== undefined || !stored.contactId)) {
+    const contactId = await contactIdForPhone(tx, call.leadId, call.contactPhone);
+    if (contactId !== stored.contactId) set.contactId = contactId;
+  }
   // Unit 3.11: the rep's call-script tick sheet for this call goes on it (by call id, else by time), whichever came first.
   if (call.matchStatus === "matched" && call.leadId) {
     const sheet = await attachScriptSheetInTx(tx, call);
@@ -802,7 +809,8 @@ function withoutTranscript(data: Json): Json {
  */
 export async function matchLeads(tx: Database | Tx, phone: string | null): Promise<{ ids: string[]; total: number }> {
   if (!phone) return { ids: [], total: 0 };
-  const where = and(eq(leads.phone, phone), isNull(leads.deletedAt), isNull(organizations.deletedAt));
+  // Unit 3.10 (several-contacts.md 5 and 7): a call matches a lead by any of its contacts' numbers.
+  const where = and(leadHasPhone(phone), isNull(leads.deletedAt), isNull(organizations.deletedAt));
   const [{ total }] = await tx
     .select({ total: count() })
     .from(leads)

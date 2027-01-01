@@ -114,6 +114,11 @@ export const AUDIT_ACTIONS = {
   "lead.deal_changed": { group: "leads", label: "Changed the deal" },
   "lead.tag_added": { group: "leads", label: "Added a tag" },
   "lead.tag_removed": { group: "leads", label: "Removed a tag" },
+  // Batch 8 merge: unit 3.10's contacts (the Contacts list and the "Who decides?" step).
+  "lead.contact_added": { group: "leads", label: "Added a contact" },
+  "lead.contact_edited": { group: "leads", label: "Edited a contact" },
+  "lead.contact_removed": { group: "leads", label: "Removed a contact" },
+  "lead.contact_made_primary": { group: "leads", label: "Made a contact the primary" },
   // Unit 6.1: a workflow rule's bell notification (its tasks and tags use the task and tag actions).
   "lead.workflow_notification": { group: "system", label: "Workflow rule sent a notification" },
   "dock.call_started": { group: "leads", label: "Called a number no lead has (dock)" },

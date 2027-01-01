@@ -11,6 +11,7 @@ import { audit } from "./audit";
 import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { canEditOrganization, canViewLead } from "./lead-access";
 import { applyLeadChangeInTx, displayName, publishAppliedChange, type Tx } from "./leads";
+import { createPrimaryContactsInTx } from "./contact-store";
 import { runWorkflowRulesInTx } from "./workflow-rules";
 
 /**
@@ -168,6 +169,13 @@ async function restoreAs(db: Database, user: CurrentUser, organizationId: string
         },
       });
     }
+    // Unit 3.10: a lead whose contacts left it (a merge carried them to the survivor) gets its person back
+    // as its one contact, the primary (nothing for a lead that still has contacts).
+    await createPrimaryContactsInTx(
+      tx,
+      restored.map((r) => r.leadId),
+      user.id,
+    );
     // Unit 6.3: the organization and each lead that came back with it.
     await audit(tx, [
       {

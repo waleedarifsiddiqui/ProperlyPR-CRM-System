@@ -78,8 +78,9 @@ export interface ClickToCallResult extends DialTargets {
  * started by Sehar through JustCall"; the call's disposition arrives later
  * through the webhook, unit 2.1).
  */
-export function callStartedNote(phoneDisplay: string): string {
-  return `To ${phoneDisplay}.`;
+export function callStartedNote(phoneDisplay: string, contactName: string | null = null): string {
+  // Unit 3.10: on a lead with several contacts, the contact called is named ("To Jane Doe (Owner), (609) 520-0900.").
+  return contactName ? `To ${contactName}, ${phoneDisplay}.` : `To ${phoneDisplay}.`;
 }
 
 /**

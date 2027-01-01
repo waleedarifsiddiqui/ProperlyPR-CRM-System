@@ -62,6 +62,12 @@ export function OutreachBanner({ lead, className = "" }: { lead: BannerLead; cla
           {stop.reason ? <>: &ldquo;{stop.reason}&rdquo;</> : stop.at || stop.byName ? "." : " (the CRM has no record of who or when)."}
         </p>
       ) : null}
+      {stop?.askedBy ? (
+        // Unit 3.10 (several-contacts.md 6): who asked; the stop is the lead's and blocks every contact.
+        <p className="mt-1 text-sm leading-relaxed wrap-break-word" data-contact-stop-asked-by>
+          Asked by <span className="font-semibold">{stop.askedBy}</span>. It blocks every contact of this lead.
+        </p>
+      ) : null}
       <p className="mt-1 text-sm leading-relaxed">{text.body}</p>
       {everyChannel && (lead.doNotEmail || stop?.alsoDoNotEmail) ? (
         <p className="mt-1 text-sm leading-relaxed">It is also marked do not email.</p>

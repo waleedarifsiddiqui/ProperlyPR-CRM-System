@@ -8,6 +8,7 @@ import type { ActionResult, LeadSummary } from "@/lib/lead-types";
 import type { LeadWorkField } from "@/lib/lead-work";
 import type { LeadStatus } from "@/lib/status-values";
 import type { TaskInput } from "@/lib/tasks";
+import type { DecisionMakerInput } from "@/lib/contacts";
 import { isExpectedError } from "@/server/errors";
 import {
   addLeadNote,
@@ -64,7 +65,7 @@ export async function changeStatusAction(
   task?: TaskInput,
   agreedTime?: string,
   undo?: boolean,
-  extra?: { requestKey?: string; email?: string },
+  extra?: { requestKey?: string; email?: string; decisionMaker?: DecisionMakerInput | null; doNotCallContactId?: string | null },
 ): Promise<ActionResult<StatusChangeResult & { meeting?: AgreedMeetingOutcome }>> {
   // Run 3 (company-calendar.md 2): Meeting booked with an agreed time also sends the calendar invite, as
   // "Book a meeting" does; any other status is the plain status change.
@@ -73,6 +74,9 @@ export async function changeStatusAction(
       undo: undo === true,
       requestKey: extra?.requestKey,
       email: extra?.email,
+      // Unit 3.10: Not connected's "Who decides?" and Do not call's "Who asked?" (both optional).
+      decisionMaker: extra?.decisionMaker ?? null,
+      doNotCallContactId: extra?.doNotCallContactId ?? null,
     }),
   );
 }

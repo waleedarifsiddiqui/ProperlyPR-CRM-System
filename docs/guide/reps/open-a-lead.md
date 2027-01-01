@@ -9,8 +9,8 @@ Pressing a lead anywhere in the CRM opens its panel on the right, over the page 
 ## Steps
 
 1. Press a lead's name on [Today](/today), [Organizations](/organizations), the board, Interested leads, the bell, the Sales inbox, Meetings or Nurture.
-2. The panel opens. At the top, always in view: the organization, the contact, the phone, **Call**, **Email** and the outcome buttons.
-3. Scroll down for the rest, in this order: **Needs review** (only when something does), **Contact**, **Tags**, **Work**, **Deal**, **Follow-up**, **Meetings**, **Tasks**, **Files**, the note box, the comment box, **Calls**, **Timeline** and **Organization**.
+2. The panel opens. At the top, always in view: the organization, the primary contact (with **+2 contacts**, or however many more there are), the phone, **Call**, **Email** and the outcome buttons.
+3. Scroll down for the rest, in this order: **Needs review** (only when something does), **Contacts**, **Outreach**, **Tags**, **Work**, **Deal**, **Follow-up**, **Meetings**, **Tasks**, **Files**, the note box, the comment box, **Calls**, **Timeline** and **Organization**. See [Contacts on a lead](contacts-on-a-lead.md).
 4. Press **Next** or **Previous** at the top to go to the next lead in the same list, in the same order and with the same filters.
 5. Press **Close** (or Esc) to go back to the list. You land at the same place, with the same filters.
 

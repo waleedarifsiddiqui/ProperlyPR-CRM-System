@@ -37,6 +37,8 @@ const LEAD_AUDIT_COLUMNS = [
   "dueDate",
   "agreedTime",
   "doNotCall",
+  // Batch 8 merge (unit 3.10, several-contacts.md 6): the contact who asked for do not call.
+  "doNotCallContactId",
   "doNotEmail",
   "doNotEmailReason",
   "justcallContactId",

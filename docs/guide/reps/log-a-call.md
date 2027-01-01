@@ -19,6 +19,7 @@ Every call ends with one click that tells the CRM what happened. That click deci
    - **Not interested**: they said no for now.
    - **Do not call**: they asked never to be contacted. Press **Mark do not call** to confirm.
    - **More**: every other status, such as **Interested**, **Nurture** or **Won** (the deal is done; see [Add a deal value and mark a deal Won](deal-and-won.md)).
+   - **Not connected** (under **More**): you didn't reach the person, for example a gatekeeper answered, the line was busy or the number was wrong. The CRM asks **Who decides? (optional)**: pick a contact, or choose **Someone new** and type a name, phone or email, then press **Save Not connected**. Busy or a wrong number? Press **Skip: save without**.
 4. Pressed **Skip** in the dock? You can still log it later: open the lead, find the call under **Calls** and press **Log outcome**.
 
 ## What happens next, by itself
@@ -28,6 +29,7 @@ Every call ends with one click that tells the CRM what happened. That click deci
 - A message at the bottom of the screen says what comes next. It often has an **Undo**.
 - If you picked **Email requested**, the CRM drafts the email with AI once JustCall has sent the call's transcript. That usually takes a few minutes. You read it, change it and send it. The CRM never sends anything on its own.
 - If JustCall also sends a disposition for the same call, the outcome you logged wins.
+- A decision maker you named with **Not connected** is saved on the lead's **Contacts** as a **Decision maker**, and the timeline row says "Who decides:" and their name. Your next step is "Try again: reach the decision maker".
 - The questions you ticked on the call's **Script** are saved on the call, under **Calls** on the lead. See [Use the call script](call-script.md).
 
 ## If something went wrong

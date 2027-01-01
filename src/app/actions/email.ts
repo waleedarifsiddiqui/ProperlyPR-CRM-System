@@ -28,9 +28,11 @@ export async function emailComposeInfoAction(
   leadId: string,
   replyTo?: string | null,
   stepTaskId?: string | null,
+  /** Unit 3.10: the contact picked in To (default: the primary). */
+  contactId?: string | null,
 ): Promise<ActionResult<ComposeInfo>> {
   try {
-    return { ok: true, data: await getEmailComposeInfo(leadId, replyTo ?? null, stepTaskId ?? null) };
+    return { ok: true, data: await getEmailComposeInfo(leadId, replyTo ?? null, stepTaskId ?? null, contactId ?? null) };
   } catch (error) {
     unstable_rethrow(error);
     if (isExpectedError(error)) return { ok: false, error: error.message };
@@ -45,7 +47,8 @@ export async function emailComposeInfoAction(
  */
 export async function sendLeadEmailAction(
   leadId: string,
-  draft: { subject: string; body: string },
+  /** Unit 3.10: `contactId`, the contact picked in To (default: the primary). */
+  draft: { subject: string; body: string; contactId?: string | null },
   replyTo?: string | null,
   step?: { taskId: string; complete: boolean } | null,
 ): Promise<SendEmailResult> {

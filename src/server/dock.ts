@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, ilike, isNull, like, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
-import { leads, organizations, outreachLog, reviewItems, users } from "@/db/schema";
+import { leadContacts, leads, organizations, outreachLog, reviewItems, users } from "@/db/schema";
 import {
   ADDRESS_INPUT_ERROR,
   DIAL_INPUT_ERROR,
@@ -45,6 +45,7 @@ import { currentGoogleClient, GOOGLE_NOT_CONFIGURED_MESSAGE, type GoogleClient }
 import { canViewLead } from "./lead-access";
 import type { Tx } from "./leads";
 import { DNC_PHONE_REASON, unsubscribedAddresses } from "./outreach";
+import { contactIdForEmail, contactIdForPhone, leadHasEmail, leadHasPhone } from "./contact-store";
 
 /**
  * The always-on dock for calling and email (unit 2.14; docs/done/dock.md,
@@ -106,13 +107,19 @@ export async function searchDock(q: unknown, channel: unknown): Promise<DockSugg
   const pattern = `%${escapeLike(term)}%`;
   const prefix = `${escapeLike(term)}%`;
   const digits = dockPhoneDigits(term);
+  // Unit 3.10 (several-contacts.md 3): one suggestion per contact (a lead with no contact is one suggestion
+  // with its own fields), matched on the organization or any contact's name, email or phone.
+  const personName = sql<string | null>`case when ${leadContacts.id} is null then ${leads.personName} else ${leadContacts.name} end`;
+  const phone = sql<string | null>`case when ${leadContacts.id} is null then ${leads.phone} else ${leadContacts.phone} end`;
+  const workingEmail = sql<string | null>`case when ${leadContacts.id} is null then ${leads.workingEmail} else ${leadContacts.email} end`;
   const rows = await db
     .select({
       leadId: leads.id,
+      contactId: leadContacts.id,
       organizationName: organizations.name,
-      personName: leads.personName,
-      phone: leads.phone,
-      workingEmail: leads.workingEmail,
+      personName,
+      phone,
+      workingEmail,
       doNotCall: leads.doNotCall,
       doNotEmail: leads.doNotEmail,
       emailAllowed: leads.emailAllowed,
@@ -120,21 +127,24 @@ export async function searchDock(q: unknown, channel: unknown): Promise<DockSugg
     })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .leftJoin(leadContacts, eq(leadContacts.leadId, leads.id))
     .where(
       and(
         visibleTo(user),
         or(
           ilike(organizations.name, pattern),
-          ilike(leads.personName, pattern),
-          ilike(leads.workingEmail, pattern),
-          digits !== null ? like(leads.phone, `%${digits}%`) : undefined,
+          ilike(personName, pattern),
+          ilike(workingEmail, pattern),
+          digits !== null ? like(phone, `%${digits}%`) : undefined,
         ),
       ),
     )
     .orderBy(
-      sql`case when ${organizations.name} ilike ${prefix} or ${leads.personName} ilike ${prefix} then 0 else 1 end`,
+      sql`case when ${organizations.name} ilike ${prefix} or ${personName} ilike ${prefix} then 0 else 1 end`,
       asc(organizations.name),
       asc(leads.id),
+      desc(sql`coalesce(${leadContacts.isPrimary}, true)`),
+      asc(leadContacts.createdAt),
     )
     .limit(DOCK_SEARCH_LIMIT);
 
@@ -151,6 +161,7 @@ export async function searchDock(q: unknown, channel: unknown): Promise<DockSugg
     else if (unsubscribed.has(workingEmail.toLowerCase())) blocked = "Unsubscribed";
     return {
       leadId: r.leadId,
+      contactId: r.contactId ?? null,
       organizationName: r.organizationName,
       personName: r.personName?.trim() || null,
       phone: r.phone,
@@ -186,7 +197,8 @@ async function routeNumber(reader: Reader, user: CurrentUser, phone: string, hin
     })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-    .where(eq(leads.phone, phone))
+    // Unit 3.10 (several-contacts.md 6): any contact's number, so a do-not-call lead's second number is refused too.
+    .where(leadHasPhone(phone))
     .orderBy(asc(leads.createdAt), asc(leads.id));
   if (rows.some((r) => r.doNotCall)) throw new DoNotCallError(DOCK_REFUSALS.callDoNotCall);
   if (rows.some((r) => r.paused)) throw new OutreachPausedError(DOCK_REFUSALS.callPaused);
@@ -213,7 +225,9 @@ export async function startDockCall(input: { number?: unknown; leadId?: unknown 
 
   const route = await routeNumber(db, user, phone, hint);
   if (route.kind === "lead") {
-    const result = await startJustCallCall(route.leadId);
+    // Unit 3.10: the contact whose number was typed (the lead's own Call, to that contact).
+    const contactId = await contactIdForPhone(db, route.leadId, phone);
+    const result = await startJustCallCall(route.leadId, contactId ? { contactId } : { phone });
     return {
       number: result.number,
       phoneDisplay: result.phoneDisplay,
@@ -242,7 +256,8 @@ export async function startDockCall(input: { number?: unknown; leadId?: unknown 
  */
 async function routeAddress(reader: Reader, user: CurrentUser, email: string, hint: string | null): Promise<Route> {
   const working = sql`lower(btrim(${leads.workingEmail}))`;
-  const candidate = sql`lower(btrim(${leads.publishedEmailCandidate}))`;
+  // Unit 3.10: any contact's email is an address of the lead as its working email is (both are sent to).
+  const contactHas = sql`exists (select 1 from ${leadContacts} lc where lc.lead_id = ${leads.id} and lower(btrim(lc.email)) = ${email})`;
   const rows = await reader
     .select({
       id: leads.id,
@@ -254,11 +269,11 @@ async function routeAddress(reader: Reader, user: CurrentUser, email: string, hi
       deletedAt: leads.deletedAt,
       orgDeletedAt: organizations.deletedAt,
       paused: pausedSql.mapWith(Boolean),
-      isWorking: sql<boolean>`coalesce(${working} = ${email}, false)`.mapWith(Boolean),
+      isWorking: sql<boolean>`(coalesce(${working} = ${email}, false) or ${contactHas})`.mapWith(Boolean),
     })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-    .where(or(sql`${working} = ${email}`, sql`${candidate} = ${email}`))
+    .where(leadHasEmail([email]))
     .orderBy(asc(leads.createdAt), asc(leads.id));
   if (rows.some((r) => r.doNotCall)) throw new DoNotCallError(DOCK_REFUSALS.emailDoNotCall);
   if (rows.some((r) => r.paused)) throw new OutreachPausedError(DOCK_REFUSALS.emailPaused);
@@ -324,7 +339,9 @@ export async function sendDockEmail(
 
   const route = await routeAddress(db, user, email, hint);
   if (route.kind === "lead") {
-    const sent = await sendLeadEmail(route.leadId, { subject, body }, { client, now });
+    // Unit 3.10: to the contact whose address was typed.
+    const contactId = await contactIdForEmail(db, route.leadId, email);
+    const sent = await sendLeadEmail(route.leadId, { subject, body, ...(contactId ? { contactId } : {}) }, { client, now });
     return { ...sent, matched: { leadId: route.leadId, organizationName: route.organizationName } };
   }
 

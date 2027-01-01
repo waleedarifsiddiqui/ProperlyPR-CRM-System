@@ -104,6 +104,12 @@ function CallEntry({ call, outcomeLead, onLogged }: { call: LeadCall; outcomeLea
         <Fact label="Rep" field="rep">
           {call.agent ? (call.agentIsUser ? call.agent : `${call.agent} (not a CRM user)`) : "Not known"}
         </Fact>
+        {/* Unit 3.10 (several-contacts.md 3): which contact, when the lead has several. */}
+        {call.contactName ? (
+          <Fact label="Contact" field="contact">
+            {call.contactName}
+          </Fact>
+        ) : null}
         <Fact label="Duration" field="duration">
           {formatCallDuration(call.durationSeconds)}
         </Fact>

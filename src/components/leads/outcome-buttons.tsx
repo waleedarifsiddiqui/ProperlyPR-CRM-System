@@ -10,6 +10,8 @@ import { AgreedPreview } from "@/components/time/agreed-preview";
 import { useLeadZone } from "@/components/time/two-zone";
 import { StatusLamp } from "./status";
 import { useLeadActions } from "./use-lead-actions";
+import { CONTACT_ROLE_LABELS, contactLabel, parseContactInput, type ContactView, type DecisionMakerInput } from "@/lib/contacts";
+import { leadContactsAction } from "@/app/actions/contacts";
 
 /**
  * Run 4, R08 (done rules second-walkthrough-runs.md R08, follow-up.md 1a):
@@ -55,10 +57,16 @@ import { useLeadActions } from "./use-lead-actions";
 export type OutcomeLead = Pick<LeadSummary, "id" | "organizationName" | "status" | "version"> &
   Partial<Pick<LeadSummary, "doNotCall" | "workingEmail" | "publishedEmailCandidate" | "phone" | "mailingAddress">> & {
     canEdit: boolean;
+    /**
+     * Unit 3.10: the lead's contacts, when the screen has them (the record and the slide-over): Do not call
+     * asks who asked, and Not connected's "Who decides?" offers them. Without them only a new contact can
+     * be named.
+     */
+    contacts?: ContactView[];
   };
 
-/** Outcomes that open a small form before saving. */
-type Details = "callback_requested" | "meeting_booked" | "email_requested" | "do_not_call" | "more";
+/** Outcomes that open a small form before saving. Unit 3.10: Not connected asks "Who decides?" (optional). */
+type Details = "callback_requested" | "meeting_booked" | "email_requested" | "do_not_call" | "not_connected" | "more";
 
 /** How long a click's id is kept for the same outcome: a second click within it is the same click (R08-C). */
 export const SAME_CLICK_MS = 2500;
@@ -126,6 +134,30 @@ export function OutcomeButtons({
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
   const [email, setEmail] = useState(() => (startWith && !lead.workingEmail?.trim() ? lead.publishedEmailCandidate?.trim() || "" : ""));
+  // Unit 3.10: Do not call's "Who asked?" and Not connected's "Who decides?" (both optional).
+  const [askedBy, setAskedBy] = useState("");
+  const [decider, setDecider] = useState<string>("");
+  const [newDecider, setNewDecider] = useState({ name: "", phone: "", email: "" });
+  // Unit 3.10: the lead's contacts. Screens that don't carry them (Today, the dock's prompt, a call's "Log
+  // outcome", a call step, a pending meeting) read them when "Who decides?" or "Do not call" opens.
+  const [fetched, setFetched] = useState<{ leadId: string; contacts: ContactView[] | null; error: string | null } | null>(null);
+  const contacts: ContactView[] = lead.contacts ?? (fetched?.leadId === lead.id ? (fetched.contacts ?? []) : []);
+  const contactsLoading = !lead.contacts && (fetched?.leadId !== lead.id || (fetched.contacts === null && fetched.error === null));
+  function loadContacts() {
+    // Read once per lead (in flight, read, or failed: skip and "Someone new" still work).
+    if (lead.contacts || fetched?.leadId === lead.id) return;
+    const leadId = lead.id;
+    setFetched({ leadId, contacts: null, error: null });
+    startTransition(async () => {
+      let result: Awaited<ReturnType<typeof leadContactsAction>>;
+      try {
+        result = await leadContactsAction(leadId);
+      } catch {
+        result = { ok: false, error: "The lead's contacts couldn't be read. You can still skip, or type someone new." };
+      }
+      setFetched(result.ok ? { leadId, contacts: result.data, error: null } : { leadId, contacts: [], error: result.error });
+    });
+  }
   const zone = useLeadZone({ mailingAddress: lead.mailingAddress ?? null, phone: lead.phone ?? null });
   // R08-C: one id per click, reused by a second click on the same outcome while the lead hasn't changed or
   // within SAME_CLICK_MS (a double click); the server saves each id once.
@@ -137,7 +169,10 @@ export function OutcomeButtons({
 
   const hasEmail = Boolean(lead.workingEmail?.trim());
 
-  function save(to: LeadStatus, extra: { agreedTime?: string; email?: string } = {}) {
+  function save(
+    to: LeadStatus,
+    extra: { agreedTime?: string; email?: string; decisionMaker?: DecisionMakerInput | null; doNotCallContactId?: string | null } = {},
+  ) {
     if (busy) return;
     const requestKey = clickKey(keys.current, to, lead.version);
     setProblem(null);
@@ -151,6 +186,9 @@ export function OutcomeButtons({
       setDate("");
       setTime("");
       setEmail("");
+      setAskedBy("");
+      setDecider("");
+      setNewDecider({ name: "", phone: "", email: "" });
       if (noteField === "toggle") setNoteOpen(false);
       onLogged?.(to, saved);
     });
@@ -170,11 +208,35 @@ export function OutcomeButtons({
       setOpen(open === to ? null : to);
       return;
     }
-    if (to === "do_not_call") {
+    if (to === "do_not_call" || to === "not_connected") {
+      if (open !== to) loadContacts();
       setOpen(open === to ? null : to);
       return;
     }
     save(to);
+  }
+
+  /** Unit 3.10 (several-contacts.md 4): Not connected with the decision maker named, or without (skip). */
+  function saveNotConnected(skip: boolean) {
+    if (skip) {
+      save("not_connected");
+      return;
+    }
+    if (decider && decider !== "new") {
+      save("not_connected", { decisionMaker: { contactId: decider } });
+      return;
+    }
+    const typed = { name: newDecider.name.trim(), phone: newDecider.phone.trim(), email: newDecider.email.trim() };
+    if (!typed.name && !typed.phone && !typed.email) {
+      setProblem("Pick who decides, add their name, phone or email, or choose Skip.");
+      return;
+    }
+    const checked = parseContactInput({ ...typed, role: "decision_maker" });
+    if (!checked.ok) {
+      setProblem(checked.error);
+      return;
+    }
+    save("not_connected", { decisionMaker: typed });
   }
 
   function saveWithTime(to: "callback_requested" | "meeting_booked") {
@@ -222,7 +284,7 @@ export function OutcomeButtons({
             type="button"
             onClick={() => choose(s)}
             disabled={busy !== null}
-            aria-expanded={s === "callback_requested" || s === "meeting_booked" || s === "do_not_call" || (s === "email_requested" && !hasEmail) ? open === s : undefined}
+            aria-expanded={s === "callback_requested" || s === "meeting_booked" || s === "do_not_call" || s === "not_connected" || (s === "email_requested" && !hasEmail) ? open === s : undefined}
             data-outcome={s}
             className={`${BUTTON} ${s === "do_not_call" ? "border-stop text-stop hover:bg-stop-wash" : ""} ${open === s ? "border-carbon" : ""}`}
           >
@@ -263,7 +325,14 @@ export function OutcomeButtons({
           <p className="px-1 text-xs text-copy">Other statuses</p>
           <div className="mt-1 flex flex-wrap gap-2">
             {more.map((s) => (
-              <button key={s} type="button" onClick={() => save(s)} disabled={busy !== null} data-outcome={s} className={BUTTON}>
+              <button
+                key={s}
+                type="button"
+                onClick={() => (s === "not_connected" ? choose(s) : save(s))}
+                disabled={busy !== null}
+                data-outcome={s}
+                className={BUTTON}
+              >
                 <StatusLamp status={s} />
                 {busy === s ? "Saving…" : STATUS_META[s].label}
               </button>
@@ -363,18 +432,118 @@ export function OutcomeButtons({
         </div>
       ) : null}
 
+      {open === "not_connected" ? (
+        // Unit 3.10 (several-contacts.md 4): the gatekeeper's question, optional (Not connected is also busy,
+        // failed and wrong numbers). The contact named is saved as a decision maker and named on the timeline.
+        <div role="group" aria-label="Who decides?" className="mt-2 space-y-2 rounded-chip border border-ruling bg-sheet p-3" data-outcome-details="not_connected">
+          <p className="text-sm font-semibold">Who decides? (optional)</p>
+          <p className="text-xs text-copy">If a gatekeeper answered, name the decision maker. Busy, failed or a wrong number: skip.</p>
+          {contactsLoading ? <p className="text-xs text-copy">Loading the lead&apos;s contacts…</p> : null}
+          {fetched?.leadId === lead.id && fetched.error ? <p className="text-xs text-stop">{fetched.error}</p> : null}
+          <div className="flex flex-col gap-1" role="radiogroup" aria-label="Decision maker">
+            {contacts.map((c) => (
+              <label key={c.id} className="flex min-h-10 min-w-0 items-center gap-2 text-sm">
+                <input type="radio" name={`${id}-decider`} value={c.id} checked={decider === c.id} onChange={() => setDecider(c.id)} className="size-5 shrink-0" data-decider={c.id} />
+                <span className="min-w-0 wrap-break-word">
+                  {contactLabel(c)} <span className="text-copy">({CONTACT_ROLE_LABELS[c.role]})</span>
+                </span>
+              </label>
+            ))}
+            <label className="flex min-h-10 items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name={`${id}-decider`}
+                value="new"
+                checked={decider === "new" || (!contacts.length && decider === "")}
+                onChange={() => setDecider("new")}
+                className="size-5 shrink-0"
+                data-decider="new"
+              />
+              Someone new
+            </label>
+          </div>
+          {decider === "new" || !contacts.length ? (
+            <div className="grid gap-2 sm:grid-cols-3">
+              {(["name", "phone", "email"] as const).map((f) => (
+                <label key={f} className="block min-w-0 text-sm">
+                  <span className="block text-copy">{f === "name" ? "Name" : f === "phone" ? "Phone (optional)" : "Email (optional)"}</span>
+                  <input
+                    type={f === "email" ? "email" : f === "phone" ? "tel" : "text"}
+                    value={newDecider[f]}
+                    onChange={(e) => {
+                      setNewDecider((d) => ({ ...d, [f]: e.target.value }));
+                      if (decider !== "new") setDecider("new");
+                    }}
+                    autoComplete="off"
+                    data-decider-field={f}
+                    className="mt-1 block min-h-11 w-full min-w-0 rounded-chip border border-ruling bg-sheet px-3 text-base"
+                  />
+                </label>
+              ))}
+            </div>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => saveNotConnected(false)}
+              className="min-h-11 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet disabled:opacity-60"
+              data-outcome-save="not_connected"
+            >
+              {busy === "not_connected" ? "Saving…" : "Save Not connected"}
+            </button>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => saveNotConnected(true)}
+              className="min-h-11 rounded-chip border border-ruling bg-sheet px-4 text-sm font-semibold hover:border-copy disabled:opacity-60"
+              data-outcome-skip="not_connected"
+            >
+              Skip: save without
+            </button>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => setOpen(null)}
+              className="min-h-11 rounded-chip border border-ruling bg-sheet px-4 text-sm font-semibold hover:border-copy disabled:opacity-60"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {open === "do_not_call" ? (
         <div role="group" aria-label="Mark do not call" className="mt-2 rounded-chip border border-stop bg-sheet p-3" data-outcome-details="do_not_call">
           <p className="font-bold wrap-break-word text-stop">Mark {lead.organizationName} do not call?</p>
           <p className="mt-1 text-sm leading-relaxed">
             The CRM won&apos;t call, text, email or export it to JustCall again, even if its status changes later. Only an admin
-            can clear it.
+            can clear it.{contacts.length > 1 ? " It stops every contact of this lead." : ""}
           </p>
+          {contacts.length ? (
+            // Unit 3.10 (several-contacts.md 6): who asked, recorded with the mark (optional).
+            <label className="mt-2 block text-sm">
+              <span className="block text-copy">Who asked? (optional)</span>
+              <select
+                value={askedBy}
+                onChange={(e) => setAskedBy(e.target.value)}
+                data-dnc-asked-by
+                className="mt-1 block min-h-11 w-full min-w-0 rounded-chip border border-ruling bg-sheet px-2 text-base"
+              >
+                <option value="">Not recorded</option>
+                {contacts.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {contactLabel(c)} ({CONTACT_ROLE_LABELS[c.role]})
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <div className="mt-2 flex flex-wrap gap-2">
             <button
               type="button"
               disabled={busy !== null}
-              onClick={() => save("do_not_call")}
+              onClick={() => save("do_not_call", askedBy ? { doNotCallContactId: askedBy } : {})}
               className="min-h-11 rounded-chip bg-stop px-4 text-sm font-semibold text-sheet disabled:opacity-60"
             >
               {busy === "do_not_call" ? "Marking…" : "Mark do not call"}

@@ -1,7 +1,8 @@
 import { and, desc, eq, isNull, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "@/db/client";
-import { leadStatusHistory, leads, reviewItems, tasks, users } from "@/db/schema";
+import { leadContacts, leadStatusHistory, leads, reviewItems, tasks, users } from "@/db/schema";
+import { contactWithRole, isContactRole } from "@/lib/contacts";
 import type { LeadSummary } from "@/lib/lead-types";
 import { contactStopKind, type ContactStop } from "@/lib/outreach";
 import { displayName } from "./lead-summary";
@@ -107,12 +108,26 @@ export async function loadContactStop(
       .where(and(eq(leadStatusHistory.leadId, lead.id), eq(leadStatusHistory.marksDoNotCall, true)))
       .orderBy(desc(leadStatusHistory.createdAt), desc(leadStatusHistory.id))
       .limit(1);
+    // Unit 3.10 (several-contacts.md 6): the contact who asked, shown beside the stop (its own line, so the
+    // reason is what was typed, without the "Asked by" line the mark's row adds).
+    const [asked] = await reader
+      .select({ name: leadContacts.name, role: leadContacts.role })
+      .from(leads)
+      .innerJoin(leadContacts, eq(leads.doNotCallContactId, leadContacts.id))
+      .where(eq(leads.id, lead.id))
+      .limit(1);
+    const reason = (mark?.note ?? "")
+      .split("\n")
+      .filter((line) => !line.startsWith("Asked by: "))
+      .join("\n")
+      .trim();
     return {
       kind,
-      reason: mark?.note?.trim() || null,
+      reason: reason || null,
       byName: mark ? markedBy(mark) : null,
       at: mark ? mark.createdAt.toISOString() : null,
       alsoDoNotEmail,
+      askedBy: asked ? contactWithRole({ name: asked.name, role: isContactRole(asked.role) ? asked.role : "other" }) : null,
     };
   }
 

@@ -160,7 +160,7 @@ export function DockSearchField({
             <ul id={listId} role="listbox" aria-label={`Leads matching ${term}`} className="max-h-[min(22rem,45dvh)] overflow-y-auto py-1">
               {suggestions.map((s, i) => (
                 <li
-                  key={s.leadId}
+                  key={`${s.leadId}:${s.contactId ?? ""}`}
                   id={`${listId}-${i}`}
                   role="option"
                   aria-selected={i === active}

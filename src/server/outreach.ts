@@ -1,6 +1,6 @@
-import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
-import { leadStatusHistory, leads, organizations, reviewItems } from "@/db/schema";
+import { leadContacts, leadStatusHistory, leads, organizations, reviewItems } from "@/db/schema";
 import { DOCK_REFUSALS } from "@/lib/dock";
 import { isUuid } from "@/lib/lead-query";
 import { DNC_PROPAGATION_SOURCE, outreachBlock, type DncPropagationCause, type OutreachBlock } from "@/lib/outreach";
@@ -11,6 +11,7 @@ import type { Tx } from "./leads";
 import { insertReviewItemsInTx, labelActor, personActor } from "./notifications";
 import { queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import { sharedPhoneReview } from "./record-checks";
+import { leadHasEmail, leadHasPhone, leadHasPhoneIn } from "./contact-store";
 
 /**
  * The one server-side guard for outreach (unit 2.3c; done rules 2 and 5).
@@ -180,6 +181,12 @@ export async function unsubscribedAddresses(reader: Reader, emails: (string | nu
     .select({ email: published })
     .from(leads)
     .where(and(eq(leads.doNotEmail, true), inArray(published, keys)));
+  // Unit 3.10 (several-contacts.md 6): every contact's email of a do-not-email lead too.
+  const byContact = await reader
+    .select({ email: sql<string>`lower(btrim(${leadContacts.email}))` })
+    .from(leadContacts)
+    .innerJoin(leads, eq(leadContacts.leadId, leads.id))
+    .where(and(eq(leads.doNotEmail, true), inArray(sql`lower(btrim(${leadContacts.email}))`, keys)));
   const unmatched = await reader
     .select({ email: sql<string>`${reviewItems.details} ->> 'email'` })
     .from(reviewItems)
@@ -190,7 +197,7 @@ export async function unsubscribedAddresses(reader: Reader, emails: (string | nu
         inArray(sql`${reviewItems.details} ->> 'email'`, keys),
       ),
     );
-  for (const row of [...byWorking, ...byPublished, ...unmatched]) if (row.email) out.add(row.email);
+  for (const row of [...byWorking, ...byPublished, ...byContact, ...unmatched]) if (row.email) out.add(row.email);
   return out;
 }
 
@@ -221,11 +228,22 @@ export async function assertAddressNotUnsubscribed(reader: Reader, email: string
  * Those leads' rows are locked FOR SHARE (in id order),
  * so none of them can be marked between this check and the caller's commit.
  */
-export async function assertAddressEmailable(reader: Reader, email: string): Promise<void> {
+export async function assertAddressEmailable(
+  reader: Reader,
+  email: string,
+  {
+    ignoreTrash = false,
+  }: {
+    /**
+     * Unit 3.10: a new email to one of the lead's own contacts. A lead in Trash with the same address
+     * doesn't refuse it (a merge leaves the merged lead in Trash with the address its contact brought
+     * to the survivor); every other refusal stands.
+     */
+    ignoreTrash?: boolean;
+  } = {},
+): Promise<void> {
   const key = emailKey(email);
   if (!key) return;
-  const working = sql`lower(btrim(${leads.workingEmail}))`;
-  const published = sql`lower(btrim(${leads.publishedEmailCandidate}))`;
   const rows = await reader
     .select({
       doNotCall: leads.doNotCall,
@@ -237,14 +255,17 @@ export async function assertAddressEmailable(reader: Reader, email: string): Pro
     })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-    .where(or(sql`${working} = ${key}`, sql`${published} = ${key}`))
+    // Unit 3.10 (several-contacts.md 6): any lead one of whose contacts has the address, too.
+    .where(leadHasEmail([key]))
     .orderBy(asc(leads.id))
     .for("share", { of: leads });
   if (rows.some((r) => r.doNotCall)) throw new DoNotCallError(DOCK_REFUSALS.emailDoNotCall);
   if (rows.some((r) => r.paused)) throw new OutreachPausedError(DOCK_REFUSALS.emailPaused);
-  if (rows.some((r) => r.deletedAt || r.orgDeletedAt)) throw new ForbiddenError(DOCK_REFUSALS.emailTrash);
+  if (!ignoreTrash && rows.some((r) => r.deletedAt || r.orgDeletedAt)) throw new ForbiddenError(DOCK_REFUSALS.emailTrash);
   if (rows.some((r) => r.doNotEmail)) throw new DoNotEmailError(DOCK_REFUSALS.emailDoNotEmail);
-  if (rows.some((r) => r.emailAllowed === "no")) throw new DoNotEmailError(DOCK_REFUSALS.emailNotAllowed);
+  if (rows.some((r) => r.emailAllowed === "no" && !(ignoreTrash && (r.deletedAt || r.orgDeletedAt)))) {
+    throw new DoNotEmailError(DOCK_REFUSALS.emailNotAllowed);
+  }
   // Every lead with the address is emailable, so what's left is an unsubscribe Instantly reported while no lead
   // had it: the dock's wording, which names no lead.
   if ((await unsubscribedAddresses(reader, [key])).size) throw new AddressUnsubscribedError(DOCK_REFUSALS.emailUnsubscribed);
@@ -279,7 +300,8 @@ export async function doNotCallLeadsWithPhone(
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
     .where(
       and(
-        eq(leads.phone, phone),
+        // Unit 3.10 (several-contacts.md 6): a do-not-call lead blocks every contact's number.
+        leadHasPhone(phone),
         eq(leads.doNotCall, true),
         isNull(leads.deletedAt),
         isNull(organizations.deletedAt),
@@ -371,15 +393,32 @@ export interface DoNotCallMark {
  * (`source: "n8n"`, the workflow's label as the author; done rule n8n.md 7).
  */
 export async function pauseLeadsSharingPhone(tx: Tx, mark: DoNotCallMark): Promise<PausedLead[]> {
-  if (!mark.phone) return [];
   const cause: DncPropagationCause = mark.cause ?? "mark";
+  // Unit 3.10 (several-contacts.md 6): do not call blocks every contact of the lead, so a lead just marked
+  // pauses the leads sharing any of its contacts' numbers; a new number (`phone_change`) pauses its sharers.
+  const phones = new Set<string>(mark.phone ? [mark.phone] : []);
+  if (cause === "mark") {
+    const own = await tx
+      .select({ phone: leadContacts.phone })
+      .from(leadContacts)
+      .where(and(eq(leadContacts.leadId, mark.leadId), sql`${leadContacts.phone} is not null`));
+    for (const o of own) if (o.phone) phones.add(o.phone);
+  }
+  if (!phones.size) return [];
+  const phoneList = [...phones];
   const sharers = await tx
-    .select({ id: leads.id, organizationId: leads.organizationId, status: leads.status, assignedRepId: leads.assignedRepId })
+    .select({
+      id: leads.id,
+      organizationId: leads.organizationId,
+      status: leads.status,
+      assignedRepId: leads.assignedRepId,
+      phone: leads.phone,
+    })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
     .where(
       and(
-        eq(leads.phone, mark.phone),
+        leadHasPhoneIn(phoneList),
         ne(leads.id, mark.leadId),
         eq(leads.doNotCall, false),
         isNull(leads.deletedAt),
@@ -407,16 +446,36 @@ export async function pauseLeadsSharingPhone(tx: Tx, mark: DoNotCallMark): Promi
   const toPause = sharers.filter((s) => !alreadyPaused.has(s.id));
   if (!toPause.length) return [];
 
-  const plan = sharedPhoneReview(mark.phone, [{ name: mark.organizationName, doNotCall: true }], { selfDoNotCall: false })!;
+  // Which of the numbers each paused lead shares (its working phone first, else one of its contacts').
+  const sharedBy = new Map<string, string>();
+  for (const s of toPause) if (s.phone && phones.has(s.phone)) sharedBy.set(s.id, s.phone);
+  const viaContacts = toPause.filter((s) => !sharedBy.has(s.id));
+  if (viaContacts.length) {
+    const found = await tx
+      .select({ leadId: leadContacts.leadId, phone: leadContacts.phone })
+      .from(leadContacts)
+      .where(
+        and(
+          inArray(
+            leadContacts.leadId,
+            viaContacts.map((s) => s.id),
+          ),
+          inArray(leadContacts.phone, phoneList),
+        ),
+      );
+    for (const f of found) if (f.phone && !sharedBy.has(f.leadId)) sharedBy.set(f.leadId, f.phone);
+  }
+  const planFor = (leadId: string) =>
+    sharedPhoneReview(sharedBy.get(leadId) ?? phoneList[0], [{ name: mark.organizationName, doNotCall: true }], { selfDoNotCall: false })!;
   // Unit 3.2a (done rule notifications.md 1(b)): each paused lead's rep is told of its Review item.
   const { notified } = await insertReviewItemsInTx(
     tx,
     toPause.map((s) => ({
       organizationId: s.organizationId,
       leadId: s.id,
-      reason: plan.reason,
+      reason: planFor(s.id).reason,
       details: {
-        ...plan.details,
+        ...planFor(s.id).details,
         source: DNC_PROPAGATION_SOURCE,
         markedLeadId: mark.leadId,
         markedOrganizationId: mark.organizationId,

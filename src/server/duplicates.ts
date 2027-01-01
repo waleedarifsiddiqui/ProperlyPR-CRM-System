@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-or
 import { getDb, type Database } from "@/db/client";
 import {
   duplicateDismissals,
+  leadContacts,
   leads,
   organizationNameKeySql,
   organizations,
@@ -29,6 +30,7 @@ import { ForbiddenError, NotFoundError } from "./errors";
 import { canViewLead } from "./lead-access";
 import { displayName } from "./lead-summary";
 import { isSystemActor, notificationActorOf, systemActorLabel, type Actor, type Tx } from "./leads";
+import { leadHasEmail } from "./contact-store";
 import { insertReviewItemsInTx } from "./notifications";
 
 /**
@@ -124,6 +126,19 @@ async function loadKeys(reader: Reader, organizationId: string) {
       if (value) emails.add(value);
     }
   }
+  // Unit 3.10 (done rule several-contacts.md 5): every contact's email of its leads is a key too.
+  if (leadRows.length) {
+    const contactRows = await reader
+      .select({ email: sql<string | null>`lower(btrim(${leadContacts.email}))` })
+      .from(leadContacts)
+      .where(
+        inArray(
+          leadContacts.leadId,
+          leadRows.map((l) => l.id),
+        ),
+      );
+    for (const c of contactRows) if (c.email) emails.add(c.email);
+  }
   const domains = new Set<string>();
   for (const value of [org.domain, org.website]) {
     const key = matchableDomainKey(value);
@@ -152,10 +167,6 @@ async function findMatches(reader: Reader, keys: NonNullable<Awaited<ReturnType<
   const others = and(isNull(organizations.deletedAt), ne(organizations.id, keys.id))!;
 
   if (keys.emails.length) {
-    const list = sql.join(
-      keys.emails.map((e) => sql`${e}`),
-      sql`, `,
-    );
     const rows = await reader
       .selectDistinct({ id: leads.organizationId })
       .from(leads)
@@ -164,10 +175,8 @@ async function findMatches(reader: Reader, keys: NonNullable<Awaited<ReturnType<
         and(
           others,
           isNull(leads.deletedAt),
-          or(
-            sql`lower(btrim(${leads.workingEmail})) in (${list})`,
-            sql`lower(btrim(${leads.publishedEmailCandidate})) in (${list})`,
-          ),
+          // Unit 3.10 (several-contacts.md 5): any contact's email of the other organization's leads too.
+          leadHasEmail(keys.emails),
         ),
       )
       .limit(LOOKUP_LIMIT);
