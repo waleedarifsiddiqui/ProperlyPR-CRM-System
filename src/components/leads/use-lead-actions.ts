@@ -69,7 +69,9 @@ export function useLeadActions() {
         toast({ message: result.error, tone: "error" });
         return null;
       }
-      const { lead: saved, followUpChanged, duplicate, next } = result.data;
+      const { lead: saved, followUpChanged, duplicate, next, meeting } = result.data;
+      // Run 3 (company-calendar.md 2): what happened to the meeting's invite with Meeting booked and a time.
+      const meetingLine = meeting ? ` ${meeting.message}` : "";
       local.apply(saved);
       // R08-C: the same click reached the server twice; the first one is the one that counted (and toasted).
       if (duplicate) return saved;
@@ -116,7 +118,9 @@ export function useLeadActions() {
           }
         : undefined;
       toast({
-        message: `${what}${movedOn}${nextLine}${stillDnc}`,
+        // Run 3: a Meeting booked whose invite did not go out says why, as a warning.
+        message: `${what}${movedOn}${meetingLine}${nextLine}${stillDnc}`,
+        ...(meeting?.state === "pending" ? { tone: "error" as const } : {}),
         action: undo ?? openStep,
         secondAction: undo ? openStep : undefined,
       });

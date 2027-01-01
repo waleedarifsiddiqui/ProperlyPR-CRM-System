@@ -454,6 +454,50 @@ export async function promoteEmailCandidate(leadId: string, expected: string): P
 }
 
 /**
+ * "Add email" (Run 3: sales-small-fixes.md 2, R05): the address a rep typed
+ * for a lead with no working email, wherever the Email button would be
+ * (the record, the slide-over, Today, Tasks, the bell, Emails due). The same
+ * path and checks as Edit details and "Use as working email"
+ * (`editOrganizationInTx`: the edit permission, Trash, locks, Edit's email
+ * rules, one "edit" row "Working email added: …"); refused when the lead has
+ * a working email already (someone set one meanwhile) or the address
+ * unsubscribed. A published candidate is not used here: confirming it goes
+ * through `promoteEmailCandidate`, so it is used only once a rep confirms it.
+ */
+export async function addWorkingEmail(leadId: string, value: string): Promise<{ lead: LeadSummary; email: string }> {
+  const user = await requireUser();
+  const db = await getDb();
+  if (typeof leadId !== "string" || !isUuid(leadId)) throw new NotFoundError();
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) throw new InvalidInputError("Type the email address.");
+  const [row] = await db.select({ organizationId: leads.organizationId }).from(leads).where(eq(leads.id, leadId)).limit(1);
+  if (!row) throw new NotFoundError();
+  let email = "";
+  const outcome = await db.transaction((tx) =>
+    editOrganizationInTx(tx, user, row.organizationId, async (lead) => {
+      if (!lead || lead.id !== leadId) throw new NotFoundError();
+      if (lead.workingEmail?.trim()) {
+        throw new InvalidInputError(`This lead already has a working email (${lead.workingEmail.trim()}). Use Edit details to change it.`);
+      }
+      const parsed = parseOrganizationEdit({ workingEmail: text });
+      if (!parsed.ok || typeof parsed.lead.workingEmail !== "string") {
+        throw new InvalidInputError(`${text} isn't an email address. Check it and try again.`);
+      }
+      email = parsed.lead.workingEmail;
+      if ((await unsubscribedAddresses(tx, [email])).size) {
+        throw new AddressUnsubscribedError(
+          `${email} unsubscribed: a lead with this address is marked do not email, so the CRM won't send to it and won't make it the working email.`,
+        );
+      }
+      return { organization: {}, lead: { workingEmail: email }, note: `Working email added: ${email}.` };
+    }),
+  );
+  if (!outcome.leadId || !outcome.applied) throw new InvalidInputError("Nothing changed.");
+  const result = await publishAppliedChange(db, user, outcome.leadId, outcome.applied);
+  return { lead: result.lead, email };
+}
+
+/**
  * After someone sets a lead's phone on the record: if do-not-call leads (not
  * in Trash) have that number, a `dnc_phone` Review item on this lead, unless
  * one is open already. Its details say who changed the phone and when.

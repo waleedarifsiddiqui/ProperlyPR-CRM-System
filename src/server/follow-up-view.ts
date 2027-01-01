@@ -3,6 +3,8 @@ import { and, asc, desc, eq, isNotNull, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { leadTracks, leads, tasks, users } from "@/db/schema";
 import {
+  DEFAULT_FOLLOW_UP_TIMES,
+  meetingReminderPassed,
   stepWhenText,
   TRACK_LABELS,
   trackEndStatus,
@@ -17,6 +19,7 @@ import { loadAiDraftForStep } from "./ai-draft-follow-up";
 import type { CurrentUser } from "./auth";
 import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
+import { loadFollowUpTimes } from "./follow-up";
 import { canManageTask } from "./tasks";
 
 /**
@@ -95,6 +98,8 @@ export async function loadLeadFollowUp(reader: Reader, viewer: Pick<CurrentUser,
   for (const r of stepRows) if (r.task.trackStep !== null) byIndex.set(r.task.trackStep, r);
 
   const length = trackLength(track.kind);
+  const now = new Date();
+  const times = track.kind === "meeting" ? await loadFollowUpTimes(reader) : null;
   // Nurture goes on for ever: the open check-in and the one after it; the earlier ones are counted.
   const first = length === null ? track.stepIndex : 0;
   const last = length === null ? track.stepIndex + 1 : length - 1;
@@ -104,8 +109,12 @@ export async function loadLeadFollowUp(reader: Reader, viewer: Pick<CurrentUser,
     if (!def) break;
     const r = byIndex.get(index);
     const t = r?.task;
-    const state: FollowUpStepView["state"] =
+    let state: FollowUpStepView["state"] =
       index < track.stepIndex ? (t?.status === "done" ? "done" : "skipped") : index === track.stepIndex && t?.status === "open" ? "open" : "upcoming";
+    // Run 3 (R04): a meeting reminder with no task whose time has passed is skipped (the engine never creates it).
+    const skippedPassed =
+      track.kind === "meeting" && !t && (state === "skipped" || state === "upcoming") && meetingReminderPassed(def, { agreedTime: meetingAt, now, times: times ?? DEFAULT_FOLLOW_UP_TIMES });
+    if (skippedPassed) state = "skipped";
     steps.push({
       index,
       name: def.name,
@@ -113,6 +122,7 @@ export async function loadLeadFollowUp(reader: Reader, viewer: Pick<CurrentUser,
       // Unit 3.21: steps to come are counted from a step a person moved (reschedule-step.md 2).
       when: stepWhenText(def, track.dayOne, { meetingAt, shiftDays: track.shiftDays }),
       state,
+      ...(skippedPassed ? { skippedPassed: true } : {}),
       taskId: t && state !== "upcoming" ? t.id : null,
       dueAt: t && state !== "upcoming" ? t.dueAt.toISOString() : null,
       completedAt: state === "done" ? (t?.completedAt?.toISOString() ?? null) : null,

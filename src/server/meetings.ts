@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { leads, meetings, organizations } from "@/db/schema";
+import { leadTracks, leads, meetings, organizations } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
 import {
   bookingDays,
@@ -19,11 +19,14 @@ import {
   type BookingSlots,
   type MeetingOutcome,
   type MeetingView,
+  type PendingSlotView,
 } from "@/lib/meetings";
+import type { LeadSummary } from "@/lib/lead-types";
 import { formatPhone } from "@/lib/phone";
 import { isChoosableStatus, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
-import { dateIn, easternDate, easternInstant, addDays, zoneInstant } from "@/lib/time";
+import type { TaskInput } from "@/lib/tasks";
+import { dateIn, easternDate, easternInstant, addDays, formatEasternMoment, zoneInstant } from "@/lib/time";
 import { requireUser, type CurrentUser } from "./auth";
 import { companyCalendarEmail, withCalendar } from "./calendar-connect";
 import { loadCompanyPhone } from "./company-settings";
@@ -34,14 +37,25 @@ import {
   DoNotEmailError,
   ForbiddenError,
   InvalidInputError,
+  isExpectedError,
   NotFoundError,
 } from "./errors";
 import { GoogleApiError, type GoogleClient } from "./google-api";
 import type { CalendarClient, CalendarEvent, SendUpdates } from "./google-calendar";
 import { auditMeetingInTx } from "./audit-lead";
 import { canEditLead } from "./lead-access";
-import { changeLeadStatusForMeeting, visibleTo, writeLeadChange, type Tx } from "./leads";
-import { queryMeeting, queryMeetings, queryTodayMeetings, type MeetingsQuery } from "./meeting-views";
+import { followUpInviteSentInTx, publishFollowUp, type FollowUpResult } from "./follow-up";
+import {
+  changeLeadStatusForMeeting,
+  changeLeadStatusReporting,
+  visibleTo,
+  writeLeadChange,
+  type StatusChangeOptions,
+  type StatusChangeResult,
+  type Tx,
+} from "./leads";
+import { queryMeeting, queryMeetings, queryPendingSlots, queryTodayMeetings, type MeetingsQuery } from "./meeting-views";
+import { loadNextStep } from "./next-step";
 import { assertAddressEmailable, assertAddressNotUnsubscribed, assertEmailAllowed } from "./outreach";
 import { crmPublicUrl } from "./public-url";
 
@@ -371,6 +385,78 @@ export async function bookMeeting(
   await assertGuestsEmailable(db, guests);
   const pick = await checkPick(db, lead, input.start, durationMinutes, now, deps);
 
+  const { event, organizerEmail, title } = await insertCompanyEvent(db, lead, pick, guests, deps);
+
+  const meetingId = randomUUID();
+  const when = meetingWhenText(pick.start, lead);
+  const note = [
+    `Meeting booked for ${when} on the company calendar (${organizerEmail}), with a Google Meet link.`,
+    `Invite sent by Google Calendar to ${guestsText(lead.leadEmail, guests)}.`,
+  ].join("\n");
+  let inviteDone: FollowUpResult | null = null;
+  try {
+    await changeLeadStatusForMeeting(db, user, lead.id, "meeting_booked", note, {
+      agreedTime: pick.start,
+      inTx: async (tx) => {
+        // Again under the lead's lock: it may have become do not call or do not email meanwhile.
+        await inviteTarget(tx, user, lead.id);
+        await assertGuestsEmailable(tx, guests);
+        await assertNoUpcoming(tx, lead.id, now);
+        await tx.insert(meetings).values(
+          meetingRow({ id: meetingId, leadId: lead.id, creditId: user.id, userId: user.id, organizerEmail, event, title, pick, leadEmail: lead.leadEmail, guests, now }),
+        );
+        // Unit 6.3 (done rule platform.md 7).
+        await auditMeetingInTx(tx, user, "meeting.booked", { id: meetingId, leadId: lead.id, title }, {
+          after: { startsAt: pick.start, endsAt: pick.end, organizerEmail, guests },
+        });
+        // R04/R05 (Run 3): Google sent the invite, so the Meeting booked track's invite step is done (the one
+        // matching action), and the reminders whose time has passed are skipped.
+        inviteDone = await followUpInviteSentInTx(tx, { leadId: lead.id, by: user, why: inviteSentWhy(lead.leadEmail, guests) });
+      },
+    });
+  } catch (error) {
+    // Nothing was saved: take the event off the calendar again. A lead that may no longer be emailed gets no cancellation.
+    // (ForbiddenError: a guest's address is now a Trash lead's, or the lead is another rep's now; nobody is told then either.)
+    const blocked = isEmailRefusal(error) || error instanceof ForbiddenError;
+    await removeEventQuietly(db, { organizerEmail }, event.id, blocked ? "none" : "all", deps);
+    throw error;
+  }
+  await publishInviteStep(db, lead.id, inviteDone);
+  const view = await queryMeeting(db, user, visibleTo(user), meetingId, { now });
+  if (!view) throw new NotFoundError(NOT_FOUND);
+  return view;
+}
+
+/** "invite sent by Google Calendar to …": how the invite step was done, on the engine's row. */
+function inviteSentWhy(leadEmail: string, guests: string[]): string {
+  return `invite sent by Google Calendar to ${guestsText(leadEmail, guests)}`;
+}
+
+/** After the commit: the invite step the engine closed (owners' bells, open records). A failed publish costs only the live update. */
+async function publishInviteStep(db: Database, leadId: string, result: FollowUpResult | null): Promise<void> {
+  try {
+    await publishFollowUp(db, leadId, result);
+  } catch (error) {
+    console.error(`The invite step on lead ${leadId} was saved but couldn't be published live.`, error);
+  }
+}
+
+/**
+ * The event on the company calendar, for every way a meeting is made
+ * (company-calendar.md 2: "Book a meeting", Meeting booked chosen as a
+ * status with an agreed time, and Prepare invite all come here): the lead's
+ * working email and the extra guests as attendees, a Google Meet link, the
+ * organization in the title, the CRM link in the description; Google sends
+ * the invite (`sendUpdates=all`). The organizer is the company calendar's
+ * account (Hunza, 3.19a).
+ */
+async function insertCompanyEvent(
+  db: Database,
+  lead: InviteTarget,
+  pick: { start: Date; end: Date; zone: string },
+  guests: string[],
+  deps: Deps,
+): Promise<{ event: CalendarEvent; organizerEmail: string; title: string }> {
   const organizationId = await organizationOf(db, lead.id);
   const companyPhone = await loadCompanyPhone(db);
   const title = meetingTitle(lead.organizationName);
@@ -394,57 +480,43 @@ export async function bookMeeting(
     }),
     deps,
   );
+  return { event, organizerEmail, title };
+}
 
-  const meetingId = randomUUID();
-  const when = meetingWhenText(pick.start, lead);
-  const note = [
-    `Meeting booked for ${when} on the company calendar (${organizerEmail}), with a Google Meet link.`,
-    `Invite sent by Google Calendar to ${guestsText(lead.leadEmail, guests)}.`,
-  ].join("\n");
-  try {
-    await changeLeadStatusForMeeting(db, user, lead.id, "meeting_booked", note, {
-      agreedTime: pick.start,
-      inTx: async (tx) => {
-        // Again under the lead's lock: it may have become do not call or do not email meanwhile.
-        await inviteTarget(tx, user, lead.id);
-        await assertGuestsEmailable(tx, guests);
-        await assertNoUpcoming(tx, lead.id, now);
-        await tx.insert(meetings).values({
-          id: meetingId,
-          leadId: lead.id,
-          // Who booked it (the booking credit); the event's organizer is the company calendar's account.
-          organizerId: user.id,
-          organizerEmail,
-          calendar: "company",
-          calendarEventId: event.id,
-          meetLink: event.meetLink,
-          htmlLink: event.htmlLink,
-          title,
-          startsAt: pick.start,
-          endsAt: pick.end,
-          leadEmail: lead.leadEmail,
-          guests,
-          leadResponse: leadResponseOf(event, lead.leadEmail),
-          googleUpdated: event.updated,
-          lastCheckedAt: now,
-          createdById: user.id,
-        });
-        // Unit 6.3 (done rule platform.md 7).
-        await auditMeetingInTx(tx, user, "meeting.booked", { id: meetingId, leadId: lead.id, title }, {
-          after: { startsAt: pick.start, endsAt: pick.end, organizerEmail, guests },
-        });
-      },
-    });
-  } catch (error) {
-    // Nothing was saved: take the event off the calendar again. A lead that may no longer be emailed gets no cancellation.
-    // (ForbiddenError: a guest's address is now a Trash lead's, or the lead is another rep's now; nobody is told then either.)
-    const blocked = isEmailRefusal(error) || error instanceof ForbiddenError;
-    await removeEventQuietly(db, { organizerEmail }, event.id, blocked ? "none" : "all", deps);
-    throw error;
-  }
-  const view = await queryMeeting(db, user, visibleTo(user), meetingId, { now });
-  if (!view) throw new NotFoundError(NOT_FOUND);
-  return view;
+/** The `meetings` row for a new company-calendar meeting. `creditId`: who gets the booking credit (R04: the rep who booked it). */
+function meetingRow(input: {
+  id: string;
+  leadId: string;
+  creditId: string;
+  userId: string;
+  organizerEmail: string;
+  event: CalendarEvent;
+  title: string;
+  pick: { start: Date; end: Date };
+  leadEmail: string;
+  guests: string[];
+  now: Date;
+}): typeof meetings.$inferInsert {
+  return {
+    id: input.id,
+    leadId: input.leadId,
+    // Who booked it (the booking credit); the event's organizer is the company calendar's account.
+    organizerId: input.creditId,
+    organizerEmail: input.organizerEmail,
+    calendar: "company",
+    calendarEventId: input.event.id,
+    meetLink: input.event.meetLink,
+    htmlLink: input.event.htmlLink,
+    title: input.title,
+    startsAt: input.pick.start,
+    endsAt: input.pick.end,
+    leadEmail: input.leadEmail,
+    guests: input.guests,
+    leadResponse: leadResponseOf(input.event, input.leadEmail),
+    googleUpdated: input.event.updated,
+    lastCheckedAt: input.now,
+    createdById: input.userId,
+  };
 }
 
 function leadResponseOf(event: CalendarEvent, leadEmail: string): string | null {
@@ -549,6 +621,7 @@ export async function rescheduleMeeting(meetingId: string, input: { start?: unkn
     deps,
   );
   const note = `Meeting moved from ${meetingWhenText(old.start, lead)} to ${meetingWhenText(pick.start, lead)}. Google Calendar told the guests.`;
+  let inviteDone: FollowUpResult | null = null;
   try {
     await changeLeadStatusForMeeting(db, user, lead.id, "meeting_booked", note, {
       agreedTime: pick.start,
@@ -562,6 +635,13 @@ export async function rescheduleMeeting(meetingId: string, input: { start?: unkn
         await auditMeetingInTx(tx, user, "meeting.rescheduled", meeting, {
           before: { startsAt: old.start, endsAt: old.end },
           after: { startsAt: pick.start, endsAt: pick.end },
+        });
+        // R04 (Run 3): the track restarted for the new time; Google's update is the invitation for it, so its
+        // invite step is done and the previous slot's reminders are gone (cancelled with the old track).
+        inviteDone = await followUpInviteSentInTx(tx, {
+          leadId: lead.id,
+          by: user,
+          why: `invite for the new time sent by Google Calendar to ${guestsText(meeting.leadEmail, meeting.guests)}`,
         });
       },
     });
@@ -585,6 +665,7 @@ export async function rescheduleMeeting(meetingId: string, input: { start?: unkn
     }
     throw error;
   }
+  await publishInviteStep(db, lead.id, inviteDone);
   const view = await queryMeeting(db, user, visibleTo(user), meeting.id, { now });
   if (!view) throw new NotFoundError(NOT_FOUND);
   return view;
@@ -774,11 +855,368 @@ export async function logMeetingOutcome(
   });
 }
 
+// --- The invite for an agreed time (Run 3: company-calendar.md 2, R04, R05) -------------
+
+/** R04: the words when an invite is asked for at or after the meeting's start (the server refuses it). */
+export function meetingStartedMessage(start: Date): string {
+  return `The meeting on ${formatEasternMoment(start)} has started, so its invite can't be sent any more. Verify how it went (log the outcome), or reschedule it with a new time.`;
+}
+
+/**
+ * The lead's agreed meeting time (status Meeting booked with its agreed
+ * time), still ahead; R04's recheck at dispatch: at or after the start
+ * nothing is sent.
+ */
+async function agreedStart(reader: Reader, leadId: string, now: Date): Promise<Date> {
+  const [row] = await reader.select({ status: leads.status, agreedTime: leads.agreedTime }).from(leads).where(eq(leads.id, leadId)).limit(1);
+  if (!row || row.status !== "meeting_booked" || !row.agreedTime) {
+    throw new InvalidInputError("There is no agreed meeting time on this lead. Log Meeting booked with the time, or use Book a meeting.");
+  }
+  if (row.agreedTime.getTime() <= now.getTime()) throw new ConflictError(meetingStartedMessage(row.agreedTime));
+  return row.agreedTime;
+}
+
+/**
+ * R04: the booking credit. The rep who booked the meeting: the person whose
+ * Meeting booked started the first of the lead's latest run of Meeting booked
+ * follow-ups (a reschedule, or Meeting booked logged again by someone else,
+ * starts a new one but doesn't take the credit), else the person sending the
+ * invite. Hunza is the host either way (the company calendar's account is the
+ * organizer).
+ */
+async function bookingCredit(reader: Reader, leadId: string, fallback: string): Promise<string> {
+  const rows = await reader
+    .select({ kind: leadTracks.kind, startedById: leadTracks.startedById })
+    .from(leadTracks)
+    .where(eq(leadTracks.leadId, leadId))
+    .orderBy(desc(leadTracks.createdAt))
+    .limit(20);
+  let credit: string | null = null;
+  for (const row of rows) {
+    if (row.kind !== "meeting") break;
+    credit = row.startedById ?? credit;
+  }
+  return credit ?? fallback;
+}
+
+/** R04: the words when an invite is asked for at an agreed time whose meeting was cancelled. */
+export const CANCELLED_AT_AGREED_MESSAGE = "This meeting was cancelled. Log what happened, or book a new time.";
+
+/**
+ * R04: a meeting at the agreed time was cancelled (in Google Calendar, or in
+ * the CRM answered "keep"). Its invite went out and the lead was told it is
+ * off, so no invite is sent for that time again (the Meetings page doesn't
+ * show it as pending either: `pendingSlot` in src/server/meeting-views.ts).
+ * Booking a new time, or logging a new agreed time, starts again.
+ */
+async function assertNotCancelledAtAgreed(reader: Reader, leadId: string, start: Date): Promise<void> {
+  const [row] = await reader
+    .select({ id: meetings.id })
+    .from(meetings)
+    .where(and(eq(meetings.leadId, leadId), eq(meetings.status, "cancelled"), eq(meetings.startsAt, start)))
+    .limit(1);
+  if (row) throw new ConflictError(CANCELLED_AT_AGREED_MESSAGE);
+}
+
+/** The lead's scheduled meeting that hasn't ended, if any. */
+async function upcomingMeeting(reader: Reader, leadId: string, now: Date): Promise<MeetingRow | null> {
+  const rows = await reader
+    .select()
+    .from(meetings)
+    .where(and(eq(meetings.leadId, leadId), eq(meetings.status, "scheduled")))
+    .orderBy(desc(meetings.startsAt));
+  return rows.find((r) => r.endsAt.getTime() > now.getTime()) ?? null;
+}
+
+/** What sending the invite did. */
+export interface InviteSent {
+  meeting: MeetingView;
+  /** The meeting was on the company calendar at that time already (nothing new was sent). */
+  already: boolean;
+  /** The lead as it is now (its invite step done). */
+  lead: LeadSummary | null;
+}
+
+/**
+ * Prepare invite → Send invite (R05), and the status path (company-calendar.md
+ * 2): sends the calendar invite for the lead's agreed meeting time. The same
+ * checks and the same event as "Book a meeting" (`inviteTarget`'s refusals:
+ * visible, the person's to change, not do not call, paused, do not email,
+ * Email allowed No, a working email, not unsubscribed; each guest; the event
+ * from `insertCompanyEvent` on the company calendar with Hunza as host), at
+ * the agreed time rather than a free slot (the time was agreed with the lead).
+ * Rechecked under the lead's lock: the stop and the start time (R04: at or
+ * after the start nothing is sent). In that transaction the meeting's row is
+ * written and the Meeting booked track's invite step is done (the one
+ * matching action, R05). A lead whose upcoming meeting is at another time has
+ * it moved to the agreed time (Google tells the guests); one already at that
+ * time is left as it is. The booking credit is the rep who agreed it.
+ */
+export async function sendMeetingInvite(
+  leadId: string,
+  input: { durationMinutes?: unknown; guests?: unknown } = {},
+  deps: Deps = {},
+): Promise<InviteSent> {
+  const user = await requireUser();
+  return sendInviteAs(await getDb(), user, leadId, input, deps);
+}
+
+async function sendInviteAs(
+  db: Database,
+  user: CurrentUser,
+  leadId: string,
+  input: { durationMinutes?: unknown; guests?: unknown },
+  deps: Deps,
+): Promise<InviteSent> {
+  const now = new Date((deps.now ?? Date.now)());
+  const lead = await inviteTarget(db, user, leadId);
+  const start = await agreedStart(db, lead.id, now);
+  const durationMinutes = durationOf(input.durationMinutes);
+  const companyEmail = await companyCalendarEmail(db);
+  const parsed = parseGuests(input.guests ?? [], { leadEmail: lead.leadEmail, organizerEmail: companyEmail });
+  if (!parsed.ok) throw new InvalidInputError(parsed.error);
+  const guests = parsed.guests;
+  await assertGuestsEmailable(db, guests);
+  const { zone } = meetingZone(lead);
+  const when = meetingWhenText(start, lead);
+
+  const upcoming = await upcomingMeeting(db, lead.id, now);
+  if (upcoming && upcoming.startsAt.getTime() === start.getTime()) {
+    // On the calendar at that time already: nothing to send; the invite step closes if it is still open.
+    let inviteDone: FollowUpResult | null = null;
+    await db.transaction(async (tx) => {
+      await tx.select({ id: leads.id }).from(leads).where(eq(leads.id, lead.id)).for("update").limit(1);
+      inviteDone = await followUpInviteSentInTx(tx, {
+        leadId: lead.id,
+        by: user,
+        why: `the invite for ${formatEasternMoment(start)} was sent by Google Calendar already`,
+      });
+    });
+    await publishInviteStep(db, lead.id, inviteDone);
+    const view = await queryMeeting(db, user, visibleTo(user), upcoming.id, { now });
+    if (!view) throw new NotFoundError(NOT_FOUND);
+    return { meeting: view, already: true, lead: null };
+  }
+  // A meeting at this time was cancelled: don't invite the lead again, nor move another meeting onto it.
+  await assertNotCancelledAtAgreed(db, lead.id, start);
+  if (upcoming) return moveToAgreed(db, user, lead, upcoming, start, zone, now, deps);
+
+  const end = new Date(start.getTime() + durationMinutes * 60_000);
+  const creditId = await bookingCredit(db, lead.id, user.id);
+  const { event, organizerEmail, title } = await insertCompanyEvent(db, lead, { start, end, zone }, guests, deps);
+  const meetingId = randomUUID();
+  const note = [
+    `Meeting on ${when} put on the company calendar (${organizerEmail}), with a Google Meet link, at the time agreed with them.`,
+    `Invite sent by Google Calendar to ${guestsText(lead.leadEmail, guests)}.`,
+  ].join("\n");
+  let inviteDone: FollowUpResult | null = null;
+  let saved: LeadSummary | null = null;
+  try {
+    const result = await writeLeadChange(
+      db,
+      user,
+      lead.id,
+      (current) => ({ set: {}, history: { kind: "meeting", fromStatus: current.status, toStatus: current.status, note, source: "manual" } }),
+      {
+        inTx: async (tx) => {
+          // Under the lead's lock: the stop, the address and the start time again (R04, R05).
+          await inviteTarget(tx, user, lead.id);
+          await assertGuestsEmailable(tx, guests);
+          const again = await agreedStart(tx, lead.id, new Date());
+          if (again.getTime() !== start.getTime()) throw new ConflictError("The agreed meeting time changed meanwhile. Reload and try again.");
+          await assertNoUpcoming(tx, lead.id, now);
+          await assertNotCancelledAtAgreed(tx, lead.id, start);
+          await tx.insert(meetings).values(
+            meetingRow({ id: meetingId, leadId: lead.id, creditId, userId: user.id, organizerEmail, event, title, pick: { start, end }, leadEmail: lead.leadEmail, guests, now }),
+          );
+          await auditMeetingInTx(tx, user, "meeting.booked", { id: meetingId, leadId: lead.id, title }, {
+            after: { startsAt: start, endsAt: end, organizerEmail, guests, organizerId: creditId },
+          });
+          inviteDone = await followUpInviteSentInTx(tx, { leadId: lead.id, by: user, why: inviteSentWhy(lead.leadEmail, guests) });
+        },
+      },
+    );
+    saved = result.lead;
+  } catch (error) {
+    const blocked = isEmailRefusal(error) || error instanceof ForbiddenError;
+    await removeEventQuietly(db, { organizerEmail }, event.id, blocked ? "none" : "all", deps);
+    throw error;
+  }
+  await publishInviteStep(db, lead.id, inviteDone);
+  const view = await queryMeeting(db, user, visibleTo(user), meetingId, { now });
+  if (!view) throw new NotFoundError(NOT_FOUND);
+  return { meeting: view, already: false, lead: saved };
+}
+
+/** The lead's upcoming meeting is at another time than the one agreed: move it there (Google tells the guests). */
+async function moveToAgreed(
+  db: Database,
+  user: CurrentUser,
+  lead: InviteTarget,
+  meeting: MeetingRow,
+  start: Date,
+  zone: string,
+  now: Date,
+  deps: Deps,
+): Promise<InviteSent> {
+  if (!isSynced(meeting, await companyCalendarEmail(db))) {
+    throw new ConflictError(
+      `This lead already has a meeting on ${meetingWhenText(meeting.startsAt, lead)} on ${meeting.organizerEmail}'s Google Calendar, which the CRM no longer changes. Cancel that meeting first, then send the invite for the new time.`,
+    );
+  }
+  await assertBookedGuestsEmailable(db, invitedOf(meeting));
+  const end = new Date(start.getTime() + (meeting.endsAt.getTime() - meeting.startsAt.getTime()));
+  const old = { start: meeting.startsAt, end: meeting.endsAt };
+  const event = await withCalendar(
+    db,
+    (token, calendar, email) => {
+      assertOnCalendar(meeting, email);
+      return calendar.patchEvent(token, meeting.calendarEventId, { start: start.toISOString(), end: end.toISOString(), timeZone: zone }, { sendUpdates: "all" });
+    },
+    deps,
+  );
+  const note = `Meeting moved from ${meetingWhenText(old.start, lead)} to ${meetingWhenText(start, lead)}, the time agreed with them. Google Calendar told the guests.`;
+  let inviteDone: FollowUpResult | null = null;
+  let saved: LeadSummary | null = null;
+  try {
+    const result = await writeLeadChange(
+      db,
+      user,
+      lead.id,
+      (current) => ({ set: {}, history: { kind: "meeting", fromStatus: current.status, toStatus: current.status, note, source: "manual" } }),
+      {
+        inTx: async (tx) => {
+          await inviteTarget(tx, user, lead.id);
+          await assertBookedGuestsEmailable(tx, invitedOf(meeting));
+          const again = await agreedStart(tx, lead.id, new Date());
+          if (again.getTime() !== start.getTime()) throw new ConflictError("The agreed meeting time changed meanwhile. Reload and try again.");
+          const moved = await tx
+            .update(meetings)
+            .set({ startsAt: start, endsAt: end, googleUpdated: event.updated, lastCheckedAt: now, updatedAt: now })
+            .where(and(eq(meetings.id, meeting.id), eq(meetings.status, "scheduled")))
+            .returning({ id: meetings.id });
+          if (!moved.length) throw new ConflictError("This meeting changed meanwhile. Reload and try again.");
+          // Unit 6.3: moved to the time agreed with the lead.
+          await auditMeetingInTx(tx, user, "meeting.rescheduled", meeting, {
+            before: { startsAt: old.start, endsAt: old.end },
+            after: { startsAt: start, endsAt: end },
+            details: { why: "moved to the agreed time" },
+          });
+          inviteDone = await followUpInviteSentInTx(tx, {
+            leadId: lead.id,
+            by: user,
+            why: `invite for the new time sent by Google Calendar to ${guestsText(meeting.leadEmail, meeting.guests)}`,
+          });
+        },
+      },
+    );
+    saved = result.lead;
+  } catch (error) {
+    try {
+      await withCalendar(
+        db,
+        (token, calendar, email) => {
+          assertOnCalendar(meeting, email);
+          return calendar.patchEvent(token, meeting.calendarEventId, { start: old.start.toISOString(), end: old.end.toISOString(), timeZone: zone }, { sendUpdates: "none" });
+        },
+        deps,
+      );
+    } catch {
+      console.error("Meetings: a move to the agreed time that failed to save couldn't be put back on the calendar");
+    }
+    throw error;
+  }
+  await publishInviteStep(db, lead.id, inviteDone);
+  const view = await queryMeeting(db, user, visibleTo(user), meeting.id, { now });
+  if (!view) throw new NotFoundError(NOT_FOUND);
+  return { meeting: view, already: false, lead: saved };
+}
+
+/** What the status path did about the meeting (company-calendar.md 2): the invite went, or the slot is pending and why. */
+export type AgreedMeetingOutcome = { state: "confirmed"; message: string } | { state: "pending"; message: string };
+
+/**
+ * Company-calendar.md 2: Meeting booked chosen as a status with an agreed
+ * time makes the same meeting as "Book a meeting". The status change is the
+ * outcome buttons' (`changeLeadStatusReporting`, the one path a person's
+ * status change takes, so the Meeting booked follow-up starts as always);
+ * then the invite goes through `sendInviteAs`, the code Prepare invite uses,
+ * which shares `inviteTarget`, `insertCompanyEvent` and `meetingRow` with
+ * `bookMeeting`. When the invite can't go now (no working email, a contact
+ * stop, the company calendar not connected, Google failing, the time passed)
+ * the status change stands and the slot is pending: Meetings, Today and
+ * Emails due show it with what blocks it (R04, R05).
+ */
+export async function changeStatusWithMeeting(
+  leadId: string,
+  toStatus: LeadStatus,
+  note?: string | null,
+  task?: TaskInput | null,
+  agreedTime?: string | null,
+  options?: StatusChangeOptions | null,
+): Promise<StatusChangeResult & { meeting?: AgreedMeetingOutcome }> {
+  const result = await changeLeadStatusReporting(leadId, toStatus, note, task, agreedTime, options);
+  if (toStatus !== "meeting_booked" || options?.undo || result.duplicate || !agreedTime?.trim()) return result;
+  if (result.lead.status !== "meeting_booked" || !result.lead.agreedTime) return result;
+  // A time already past when it was logged: no invite can go, and it is no slot (`pendingSlot` leaves it out).
+  if (Date.parse(result.lead.agreedTime) <= Date.now()) {
+    return {
+      ...result,
+      meeting: { state: "pending", message: "No invite went out: that meeting time has already passed. Log how it went, or log Meeting booked with a new time." },
+    };
+  }
+  const user = await requireUser();
+  const db = await getDb();
+  try {
+    const sent = await sendInviteAs(db, user, leadId, {}, {});
+    const when = formatEasternMoment(sent.meeting.startsAt);
+    // Unit 3.26's "Next:" line: the invite step is done once the invite went, so read the next step again.
+    const next = await loadNextStep(db, leadId).catch((error: unknown) => {
+      console.error("loadNextStep failed after the Meeting booked invite", error);
+      return result.next;
+    });
+    return {
+      ...result,
+      next,
+      lead: sent.lead ?? result.lead,
+      meeting: {
+        state: "confirmed",
+        message: sent.already
+          ? `The meeting on ${when} is on the company calendar already.`
+          : `Invite sent from the company calendar (Hunza is the host) to ${sent.meeting.leadEmail} for ${when}.`,
+      },
+    };
+  } catch (error) {
+    // R04: a meeting at that time was cancelled: no invite for it again, and the slot isn't pending (no card).
+    if (error instanceof ConflictError && error.message === CANCELLED_AT_AGREED_MESSAGE) {
+      return {
+        ...result,
+        meeting: { state: "pending", message: "No invite went out: the meeting at that time was cancelled. To meet then after all, use Book a meeting, or log a different time." },
+      };
+    }
+    const reason = isExpectedError(error) || error instanceof GoogleApiError ? error.message : "The invite couldn't be sent just now.";
+    if (!isExpectedError(error) && !(error instanceof GoogleApiError)) console.error("Meetings: the invite after Meeting booked failed", error);
+    return { ...result, meeting: { state: "pending", message: `The meeting is pending: no invite went out. ${reason}` } };
+  }
+}
+
 /** The Meetings page (rule 4). */
 export async function listMeetings(query: MeetingsQuery): Promise<MeetingView[]> {
   const user = await requireUser();
   const db = await getDb();
   return queryMeetings(db, user, visibleTo(user), query);
+}
+
+/**
+ * Run 3 (R04-C; company-calendar.md 2): the Meetings page's agreed slots
+ * waiting for their invite (pending), and missed invitations to verify or
+ * reschedule. Reps: their leads' and the ones they agreed; admins: everyone's
+ * or one person's.
+ */
+export async function listPendingSlots(query: Pick<MeetingsQuery, "organizer">): Promise<PendingSlotView[]> {
+  const user = await requireUser();
+  const db = await getDb();
+  return queryPendingSlots(db, user, visibleTo(user), { organizer: query.organizer });
 }
 
 /** Today's "Your meetings" (rule 4): the meetings the person booked or whose lead is theirs, on today's US Eastern day, and cancellations awaiting an answer. */

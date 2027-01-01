@@ -33,20 +33,25 @@ function lowerFirst(text: string): string {
  * since show), "Open" for each, and "Not a duplicate". For a rep, another
  * rep's organization is a blank panel: the server sends nothing of it.
  *
- * Nothing here changes either record. 3.4b adds "Merge" (admins only) next to
- * "Not a duplicate", in the actions row below.
+ * Nothing here changes either record. Unit 3.4b: "Merge" (admins only, with
+ * both organizations in view) next to "Not a duplicate" opens the merge view
+ * (`onMerge`, on Review); on a record, where there is no merge view, admins
+ * get a link to Review instead. The server refuses anyone else.
  */
 export function DuplicatePairItem({
   item,
   pair,
   busy,
   onDismiss,
+  onMerge,
   onRecord = false,
 }: {
   item: ReviewItemView;
   pair: DuplicatePairView;
   busy: boolean;
   onDismiss: () => void;
+  /** Unit 3.4b: opens the merge view (Review only). */
+  onMerge?: () => void;
   /** On an organization's record: titled by the reason, as the record's other items are. */
   onRecord?: boolean;
 }) {
@@ -98,7 +103,16 @@ export function DuplicatePairItem({
         ) : (
           <span className="text-xs text-copy">An admin, or the assigned rep when they can see both, decides this</span>
         )}
-        {/* 3.4b: "Merge" (admins only; pick the survivor) goes here, beside "Not a duplicate". */}
+        {/* Unit 3.4b (rules 4 and 5): Merge, admins only; the admin picks the survivor in the merge view. */}
+        {pair.canMerge && onMerge ? (
+          <button type="button" onClick={onMerge} disabled={busy} aria-label={`Merge: ${title}`} className={button} data-merge-open>
+            Merge
+          </button>
+        ) : pair.canMerge ? (
+          <Link href="/review" className={`${button} inline-flex items-center`}>
+            Merge on Review
+          </Link>
+        ) : null}
       </div>
     </li>
   );

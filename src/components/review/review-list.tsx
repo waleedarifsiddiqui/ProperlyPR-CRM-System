@@ -19,6 +19,7 @@ import { useToast } from "@/components/workspace/toasts";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { CallReviewItem, type RunReviewAction } from "./call-review-item";
 import { DuplicatePairItem } from "./duplicate-pair-item";
+import { MergeDialog } from "./merge-dialog";
 import { EmailReviewItem } from "./email-review-item";
 
 /**
@@ -33,6 +34,10 @@ export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: nu
   const [busy, setBusy] = useState<string | null>(null);
   const toast = useToast();
   const local = useLocalChanges();
+  // Unit 3.4b: the pair item whose merge view is open. Held here, not in the item, so the result screen
+  // stays when the merged item leaves the list.
+  const [merging, setMerging] = useState<string | null>(null);
+  const mergeDialog = merging ? <MergeDialog itemId={merging} onClose={() => setMerging(null)} /> : null;
 
   // Every action on a row: the row leaves at once (the counts follow) and the
   // server's refresh confirms it; if the server refuses, it comes back with
@@ -78,14 +83,20 @@ export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: nu
   const left = total - resolved.size;
   if (left <= 0) {
     return (
-      <div className="mt-6 rounded-panel border border-dashed border-ruling bg-sheet px-5 py-10 text-center">
-        <p className="text-base font-semibold">Nothing to review</p>
-        <p className="mt-1 text-sm text-copy">Imports and calls add items here when a record needs a person to look at it.</p>
-      </div>
+      <>
+        <div className="mt-6 rounded-panel border border-dashed border-ruling bg-sheet px-5 py-10 text-center">
+          <p className="text-base font-semibold">Nothing to review</p>
+          <p className="mt-1 text-sm text-copy">Imports and calls add items here when a record needs a person to look at it.</p>
+        </div>
+        {mergeDialog}
+      </>
     );
   }
 
+  // The same shape as the empty state above (a fragment, then the merge view), so the merge view stays
+  // mounted when the merge empties the list.
   return (
+    <>
     <div className="mt-6 space-y-8">
       <p className="text-sm text-copy" aria-live="polite">
         {left.toLocaleString("en-US")} {left === 1 ? "item needs" : "items need"} attention.
@@ -109,6 +120,7 @@ export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: nu
                     pair={item.duplicate}
                     busy={busy === item.id}
                     onDismiss={() => dismissDuplicate(item)}
+                    onMerge={() => setMerging(item.id)}
                   />
                 ) : item.email ? (
                   <EmailReviewItem
@@ -148,6 +160,8 @@ export function ReviewList({ groups, total }: { groups: ReviewGroup[]; total: nu
         );
       })}
     </div>
+    {mergeDialog}
+    </>
   );
 }
 

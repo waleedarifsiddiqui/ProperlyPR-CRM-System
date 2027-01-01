@@ -19,6 +19,7 @@ import {
   type InstantlyEventRule,
   type InstantlyEventText,
 } from "@/lib/instantly-events";
+import { clearStaleAgreedTime } from "@/lib/meetings";
 import { statusLabel } from "@/lib/statuses";
 import { formatEasternMoment } from "@/lib/time";
 import { audit } from "./audit";
@@ -513,6 +514,9 @@ export async function processInstantlyEvent(
         if (target && current.status === target) lines.push(`The status is already ${statusLabel(target)}.`);
         if (rule.bounce) lines.push("On Review as a bounced address. Nothing was cleared or changed.");
         if (current.doNotCall) lines.push("This lead is do not call: the CRM won't call, text, email or export it.");
+        // Run 3 (R04): Instantly's "meeting booked" carries no meeting time, so an agreed time left from before isn't the meeting's.
+        const stale = moves && target ? clearStaleAgreedTime(target, current.agreedTime) : { set: {}, line: null };
+        if (stale.line) lines.push(stale.line);
         const note = clip(lines.join("\n"));
         const dne =
           marksDoNotEmail && !current.doNotEmail
@@ -528,7 +532,7 @@ export async function processInstantlyEvent(
         );
         return moves
           ? {
-              set: { ...dne, status: target! },
+              set: { ...dne, ...stale.set, status: target! },
               history: { kind: "status_change", fromStatus: current.status, toStatus: target!, source: "instantly", note },
             }
           : {

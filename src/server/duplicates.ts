@@ -65,8 +65,8 @@ import { insertReviewItemsInTx } from "./notifications";
  * present then.
  *
  * Rule 5: nothing here writes to `organizations` or `leads`: nothing is
- * merged, moved to Trash or changed. Merge (3.4b) goes next to
- * `dismissDuplicate`, below, as `mergeDuplicatePair`.
+ * merged, moved to Trash or changed. Merge (unit 3.4b, admins only) is
+ * src/server/merge.ts (`mergeDuplicatePair`), with the same pair lock.
  */
 
 /** At most this many pairs are raised or updated by one save (the strongest first); the rest wait for the next save. */
@@ -228,6 +228,9 @@ async function findMatches(reader: Reader, keys: NonNullable<Awaited<ReturnType<
 async function lockPair(tx: Tx, low: string, high: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`properlypr:duplicate-pair:${low}:${high}`}))`);
 }
+
+/** Unit 3.4b: the same pair lock for the merge (src/server/merge.ts), taken after its lead and organization locks. */
+export const lockDuplicatePair = lockPair;
 
 /**
  * Compares one organization (just saved, inside the caller's transaction,
@@ -433,6 +436,8 @@ export async function loadDuplicatePairViews(db: Reader, user: CurrentUser, rows
       dismissedSignals: readSignals(r.details?.dismissedSignals),
       organizations: [a, b],
       canDismiss: canDismiss(user, r.assignedRepId, a.visible && b.visible),
+      // Unit 3.4b (rules 4 and 5): Merge is admins' only; `mergeDuplicatePair` checks again.
+      canMerge: user.role === "admin" && a.visible && b.visible,
     });
   }
   return out;
@@ -462,8 +467,8 @@ function canDismiss(user: CurrentUser, assignedRepId: string | null, bothVisible
  * person who isn't an admin or the item's rep with both organizations in
  * view (`ForbiddenError`).
  *
- * 3.4b: `mergeDuplicatePair(itemId, survivorId)` belongs next to this, with
- * the same locks (pair, then item) and an admin-only check.
+ * Unit 3.4b: `mergeDuplicatePair` (src/server/merge.ts) takes the same pair
+ * and item locks, after the two organizations' leads and rows.
  */
 export async function dismissDuplicate(itemId: string): Promise<{ id: string }> {
   const user = await requireUser();

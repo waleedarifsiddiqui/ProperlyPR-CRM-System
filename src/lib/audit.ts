@@ -41,6 +41,7 @@ export const AUDIT_TARGET_TYPES = {
   session: "Sign-in",
   received_email: "Received email",
   outreach: "Dock (no lead)",
+  tag: "Tag",
 } as const;
 export type AuditTargetType = keyof typeof AUDIT_TARGET_TYPES;
 
@@ -100,6 +101,8 @@ export const AUDIT_ACTIONS = {
   "lead.meeting_changed": { group: "leads", label: "Changed a meeting" },
   "lead.follow_up": { group: "leads", label: "Follow-up track changed" },
   "lead.changed": { group: "leads", label: "Changed the lead" },
+  "lead.tag_added": { group: "leads", label: "Added a tag" },
+  "lead.tag_removed": { group: "leads", label: "Removed a tag" },
   "dock.call_started": { group: "leads", label: "Called a number no lead has (dock)" },
   "dock.email_sent": { group: "leads", label: "Emailed an address no lead has (dock)" },
   // Organizations.
@@ -132,6 +135,7 @@ export const AUDIT_ACTIONS = {
   "meeting.cancelled_in_calendar": { group: "meetings", label: "Meeting cancelled in Google Calendar" },
   "call.logged": { group: "meetings", label: "Logged a call" },
   "call.attached": { group: "meetings", label: "Attached a call to an organization" },
+  "call.inbound_lead_picked": { group: "meetings", label: "Picked the lead for an incoming call" },
   "call.wrong_number": { group: "meetings", label: "Marked a call wrong number" },
   // Review.
   "review_item.resolved": { group: "review", label: "Resolved a Review item" },
@@ -171,6 +175,9 @@ export const AUDIT_ACTIONS = {
   "settings.board_pins_changed": { group: "settings", label: "Changed their board columns" },
   "settings.removal_retried": { group: "settings", label: "Retried a removal from outreach" },
   "settings.job_run": { group: "settings", label: "Ran a scheduled job" },
+  "settings.tag_created": { group: "settings", label: "Created a tag" },
+  "settings.tag_changed": { group: "settings", label: "Changed a tag" },
+  "settings.tag_deleted": { group: "settings", label: "Deleted a tag" },
   "n8n_key.created": { group: "settings", label: "Created an N8N key" },
   "n8n_key.revoked": { group: "settings", label: "Revoked an N8N key" },
   // Imports, downloads and bulk actions.
