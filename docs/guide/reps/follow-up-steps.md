@@ -30,6 +30,7 @@ What each outcome starts. Day 1 is the day you logged it, in US Eastern. Every c
 - Only one step is open at a time. The next one is created when you log or complete the one before.
 - Step times come from the two times an admin sets, for example 11:00 AM and 3:00 PM US Eastern. "A new time of day" means the other of the two.
 - You get a bell notification when a step is due.
+- When the lead replies by email, the steps pause until you choose **Resume** or **End the track**. See [When a lead replies](when-a-lead-replies.md).
 - **Interested**, **Do not call** and **Closed for now** stop the steps. So does moving the lead to Trash. **Meeting booked** replaces whatever was running.
 - Surprising but true: **Interested** starts no steps at all. Add a task yourself so the lead isn't forgotten. See [Add and finish tasks](tasks.md).
 - At the end of a list the CRM moves the lead by itself, to **Closed for now** or **Nurture**, and says so on the timeline as **CRM (automatic)**.

@@ -151,6 +151,8 @@ export interface NurtureCheckIn {
   dueAt: string;
   /** Who the step is for (the lead's rep; on an unassigned lead, who logged the outcome). */
   stepOwnerName: string | null;
+  /** Unit 5.5a: the check-in is paused because the lead replied (who replied); it isn't due until resumed. */
+  pausedBy?: string | null;
 }
 
 export interface NurtureRow {

@@ -105,6 +105,8 @@ export const taskColumns = {
   trackVariant: leadTracks.variant,
   // Unit 3.26 (done rule sales-small-fixes.md 6): the step's AI draft is ready ("AI draft ready").
   aiDraftReady: aiDraftReadySql(),
+  // Unit 5.5a: who replied, for a step paused after a reply.
+  trackPausedBy: leadTracks.pausedBy,
 };
 
 export type TaskRow = {
@@ -118,6 +120,7 @@ export type TaskRow = {
   trackKind: TrackKind | null;
   trackVariant: string | null;
   aiDraftReady?: boolean | null;
+  trackPausedBy: string | null;
 };
 
 const nameOf = (name: string | null, email: string | null) => (email ? displayName({ name, email }) : null);
@@ -172,6 +175,7 @@ export function toView(row: TaskRow, viewer: Pick<CurrentUser, "id" | "role">): 
     followUp: t.trackId !== null,
     step: taskStepInfo(t, row.trackKind, row.trackVariant),
     aiDraftReady: Boolean(row.aiDraftReady),
+    paused: t.pausedAt && t.status === "open" ? { by: row.trackPausedBy ?? "Someone", since: t.pausedAt.toISOString() } : null,
     defaultStep: isDefaultStepKind(t.defaultStep) ? t.defaultStep : null,
   };
 }

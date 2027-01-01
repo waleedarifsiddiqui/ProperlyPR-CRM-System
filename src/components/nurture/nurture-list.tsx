@@ -18,10 +18,12 @@ import {
   type NurtureRow,
 } from "@/lib/nurture";
 import { overdueFor } from "@/lib/task-summary";
+import { formatEastern } from "@/lib/tasks";
 import { CallButton } from "@/components/leads/click-to-call";
 import { FilterMenu } from "@/components/leads/filter-bar";
 import { StateTag } from "@/components/leads/obligation-parts";
 import { OverdueChip } from "@/components/leads/lead-tasks";
+import { PausedStepChip } from "@/components/leads/follow-up-paused";
 import { DoNotCallMark } from "@/components/leads/status";
 import { EasternDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
@@ -52,7 +54,7 @@ export function NurtureLeads({ data, team }: { data: NurtureList; team: TeamMemb
   const clock = useNow();
   const now = useMemo(() => new Date(clock ?? data.now), [clock, data.now]);
   const everyone = data.scope === "everyone";
-  const overdue = data.rows.filter((r) => r.nextCheckIn && new Date(r.nextCheckIn.dueAt).getTime() < now.getTime()).length;
+  const overdue = data.rows.filter((r) => r.nextCheckIn && !r.nextCheckIn.pausedBy && new Date(r.nextCheckIn.dueAt).getTime() < now.getTime()).length;
   // Run 4, R10: the rows in the order shown, for the slide-over's Previous and Next.
   useRegisterLeadSequence(data.rows.map((r) => r.lead.id));
   const ownerOptions = [{ value: NURTURE_UNASSIGNED, label: "Unassigned" }, ...team.map((t) => ({ value: t.id, label: t.name }))];
@@ -155,7 +157,8 @@ function NurtureLeadRow({ row, now, hydrated }: { row: NurtureRow; now: Date; hy
   const { openLead } = useWorkspace();
   const { lead, nextCheckIn, lastContact } = row;
   const zone = useLeadZone(lead);
-  const overdue = nextCheckIn !== null && new Date(nextCheckIn.dueAt).getTime() < now.getTime();
+  // Unit 5.5a: a check-in paused after the lead replied isn't overdue.
+  const overdue = nextCheckIn !== null && !nextCheckIn.pausedBy && new Date(nextCheckIn.dueAt).getTime() < now.getTime();
   const cell = "border-b border-ruling px-2 py-2.5 align-top max-md:border-0 max-md:p-0";
 
   return (
@@ -223,8 +226,13 @@ function NurtureLeadRow({ row, now, hydrated }: { row: NurtureRow; now: Date; hy
                 {nextCheckIn.title}
               </span>
               {overdue ? <OverdueChip>{` · ${overdueFor(nextCheckIn.dueAt, now)}`}</OverdueChip> : null}
+              {nextCheckIn.pausedBy ? <PausedStepChip by={nextCheckIn.pausedBy} /> : null}
             </span>
-            <EasternDueTime instant={nextCheckIn.dueAt} zone={zone} className="mt-0.5" timeClassName={overdue ? "font-semibold text-stop" : ""} />
+            {nextCheckIn.pausedBy ? (
+              <span className="mt-0.5 block text-copy">Was due {formatEastern(nextCheckIn.dueAt)}. Resume or end it on the lead.</span>
+            ) : (
+              <EasternDueTime instant={nextCheckIn.dueAt} zone={zone} className="mt-0.5" timeClassName={overdue ? "font-semibold text-stop" : ""} />
+            )}
           </>
         ) : (
           <span className="block text-copy" data-nurture-step="none">
