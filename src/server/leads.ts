@@ -35,6 +35,7 @@ import { LEAD_STATE_LABELS, obligationTitle } from "@/lib/obligation";
 import { leadStatusHistory, leads, organizations, receivedEmails, reviewItems, users } from "@/db/schema";
 import { ORGANIZATION_CSV_COLUMNS, toCsv } from "@/lib/csv";
 import { EXPORT_LIMIT, isUuid, PAGE_SIZE, phoneSearchDigits, type LeadQuery } from "@/lib/lead-query";
+import type { ResolvedSelection } from "@/lib/bulk-selection";
 import type {
   ChangeEntry,
   LeadDetail,
@@ -242,6 +243,59 @@ export async function listBoardLeads(
   return {
     rows: rows.slice(0, BOARD_LIMIT).map((r) => toSummary(r)),
     truncated: rows.length > BOARD_LIMIT,
+  };
+}
+
+/**
+ * Unit 3.17 (done rule select-all.md 1): "Select all N matching" and "the top
+ * N" of the table, resolved to lead ids. The same query as the list and
+ * Download CSV (visibility, `filtersFor` with Run 2's state, due and `warm`
+ * filters, `orderFor`, and the obligation joins they read), so the selection
+ * is exactly the rows the person would page through, from the first. At most
+ * `limit`, capped at EXPORT_LIMIT. Read only; every bulk action checks each
+ * lead again when it runs.
+ */
+export async function selectLeadIds(
+  query: LeadQuery,
+  limit: number | null,
+  { now = new Date(), warm = false }: Clock & { warm?: boolean } = {},
+): Promise<ResolvedSelection> {
+  const user = await requireUser();
+  const db = await getDb();
+  const cap = limit === null ? EXPORT_LIMIT : Math.trunc(limit);
+  if (!Number.isFinite(cap) || cap < 1) throw new InvalidInputError("Type how many leads to select, from 1.");
+  const take = Math.min(cap, EXPORT_LIMIT);
+  const where = and(visibleTo(user), filtersFor(query, now, { warm }));
+  const { matching, rows } = await db.transaction(
+    async (tx) => {
+      const [counts] = await countLeads(tx, where);
+      const rows = await tx
+        .select({ id: leads.id, organizationId: leads.organizationId, organizationName: organizations.name })
+        .from(leads)
+        .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+        .leftJoin(users, eq(leads.assignedRepId, users.id))
+        .leftJoin(obligationTask, obligationTaskJoin)
+        .leftJoin(obligationOwners, obligationOwnerJoin)
+        .where(where)
+        .orderBy(...orderFor(query, now))
+        .limit(take);
+      return { matching: counts.total, rows };
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
+  const firstNames: string[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (seen.has(row.organizationId)) continue;
+    seen.add(row.organizationId);
+    if (firstNames.length < 3) firstNames.push(row.organizationName);
+  }
+  return {
+    leadIds: rows.map((r) => r.id),
+    organizationIds: rows.map((r) => r.organizationId),
+    organizationCount: seen.size,
+    firstNames,
+    matching,
   };
 }
 
@@ -1935,7 +1989,7 @@ const LEAD_STATE_CSV_COLUMNS = ["State", "Current next step", "Current due (ET)"
  */
 export async function exportLeadsCsv(
   query: LeadQuery,
-  options: Clock & { warm?: boolean } = {},
+  options: Clock & { warm?: boolean; ids?: string[] } = {},
 ): Promise<{
   csv: string;
   rowCount: number;
@@ -1944,11 +1998,31 @@ export async function exportLeadsCsv(
   /** True when `matchingRows` is over EXPORT_LIMIT, so only the first EXPORT_LIMIT are in the file. */
   truncated: boolean;
   leftOutDoNotCall: number;
+  /**
+   * Unit 3.17, with `ids`: selected leads that weren't found among those the
+   * person may see (moved to Trash since, another rep's, unknown). 0 without `ids`.
+   */
+  leftOutNotFound: number;
 }> {
   const user = await requireUser();
   const db = await getDb();
   const now = options.now ?? new Date();
-  const where = and(visibleTo(user), filtersFor(query, now, { warm: Boolean(options.warm) }));
+  // Unit 3.17 (done rule select-all.md 2): Download CSV of the bulk bar's selection. The ids
+  // were resolved from this same query (or ticked on its page), so they replace its filters;
+  // visibility, the sort and the do-not-call rule stay. At most EXPORT_LIMIT, like the filter's.
+  const ids = options.ids;
+  let selected: string[] | null = null;
+  if (ids !== undefined) {
+    if (!Array.isArray(ids)) throw new InvalidInputError("Select at least one lead to download.");
+    selected = [...new Set(ids.filter(isUuid).map((id) => id.toLowerCase()))];
+    if (selected.length === 0) throw new InvalidInputError("Select at least one lead to download.");
+    if (selected.length > EXPORT_LIMIT) {
+      throw new InvalidInputError(`One download holds ${EXPORT_LIMIT.toLocaleString("en-US")} rows. Select fewer leads.`);
+    }
+  }
+  const where = selected
+    ? and(visibleTo(user), inArray(leads.id, selected))
+    : and(visibleTo(user), filtersFor(query, now, { warm: Boolean(options.warm) }));
 
   // One snapshot for the counts and the rows, so the headers and the file agree
   // even while someone else is changing leads.
@@ -2042,5 +2116,6 @@ export async function exportLeadsCsv(
     matchingRows,
     truncated: matchingRows > EXPORT_LIMIT,
     leftOutDoNotCall: dnc,
+    leftOutNotFound: selected ? Math.max(0, selected.length - dnc - matchingRows) : 0,
   };
 }

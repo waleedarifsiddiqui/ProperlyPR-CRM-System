@@ -1,7 +1,8 @@
 import { connection, type NextRequest } from "next/server";
 import { EXPORT_LIMIT, parseLeadQuery } from "@/lib/lead-query";
 import { easternDate } from "@/lib/time";
-import { apiUser } from "@/server/api-auth";
+import { apiUser, jsonError, sameOrigin } from "@/server/api-auth";
+import { isExpectedError } from "@/server/errors";
 import { exportLeadsCsv } from "@/server/leads";
 
 /**
@@ -23,13 +24,59 @@ export async function GET(request: NextRequest) {
   const query = parseLeadQuery(request.nextUrl.searchParams);
   // Run 2 (R01): Interested's download is its list: a warm status or a warm open obligation (?list=interested).
   const warm = request.nextUrl.searchParams.get("list") === "interested";
-  const { csv, rowCount, matchingRows, truncated, leftOutDoNotCall } = await exportLeadsCsv(query, { warm });
+  return csvResponse(await exportLeadsCsv(query, { warm }));
+}
+
+/**
+ * POST /api/leads/export?<sort> with `{ "ids": [...] }`: Download CSV of the
+ * table's selection (unit 3.17, done rule select-all.md 2), which may be every
+ * lead the filter matches across pages (up to EXPORT_LIMIT). The same file and
+ * headers as GET, in the query string's sort; the selected ids replace its
+ * filters (they came from them). Do-not-call leads are left out as always;
+ * `X-Left-Out-Not-Found` counts selected leads no longer visible (Trash,
+ * reassigned, unknown). A JSON body only, so a plain cross-site form can't
+ * send one, and a request from another site is refused (the browser sends
+ * Origin on cross-site POSTs, as for imports).
+ */
+export async function POST(request: NextRequest) {
+  await connection();
+  if (!sameOrigin(request)) return jsonError("Downloads of a selection can only be started from the CRM itself.", 403);
+  const auth = await apiUser();
+  if ("response" in auth) return auth.response;
+  if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
+    return jsonError("Send the selection as JSON.", 415);
+  }
+  let ids: unknown;
+  try {
+    ids = ((await request.json()) as { ids?: unknown } | null)?.ids;
+  } catch {
+    return jsonError("Send the selection as JSON.", 400);
+  }
+  if (!Array.isArray(ids)) return jsonError("Select at least one lead to download.", 400);
+  const query = parseLeadQuery(request.nextUrl.searchParams);
+  try {
+    return csvResponse(await exportLeadsCsv(query, { ids: ids.filter((id): id is string => typeof id === "string") }));
+  } catch (error) {
+    if (isExpectedError(error)) return jsonError(error.message, 400);
+    throw error;
+  }
+}
+
+function csvResponse({
+  csv,
+  rowCount,
+  matchingRows,
+  truncated,
+  leftOutDoNotCall,
+  leftOutNotFound,
+}: Awaited<ReturnType<typeof exportLeadsCsv>>): Response {
   return new Response(csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="properlypr-organizations-${easternDate()}.csv"`,
       "Cache-Control": "no-store",
       "X-Left-Out-Do-Not-Call": String(leftOutDoNotCall),
+      "X-Left-Out-Not-Found": String(leftOutNotFound),
       "X-Total-Rows": String(matchingRows),
       "X-Row-Count": String(rowCount),
       "X-Row-Limit": String(EXPORT_LIMIT),

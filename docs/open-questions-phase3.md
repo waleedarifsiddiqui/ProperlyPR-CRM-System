@@ -243,6 +243,20 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 257. **Late webhook from the previous call (3.25 merge):** if the previous call's JustCall webhook with a disposition arrives only after the rep clicked Call again on the same lead, the new call's prompt can show that disposition as its own. Acceptable, or match only by JustCall's call id once confirmed against the real service?
 258. **Do-not-call after the rep's outcome (3.25 merge):** a later JustCall DNC disposition ("DNC Request", "DNC", "Remove") still marks the lead do not call, as an exception to 256 (all-features rules 2 and 5 read as legal protection). Keep the exception?
 259. **Calls attached from Review later (3.25 merge):** if someone logged an outcome on the lead in between and no later outgoing call exists, the attached call's disposition is now only noted. Acceptable, or should attaching always apply the disposition as before?
+240. **New campaign across batches (3.17):** `addLeadsToDialerCampaign` now also accepts a campaign the person created in the CRM (`dialer_campaigns_created.created_by_id`) when JustCall hasn't assigned it to them, so a rep can finish adding their own selection. Keep it, or limit it to a time window?
+241. **Batches through a route handler (3.17):** bulk actions run through `POST /api/leads/bulk` instead of Server Actions so paging and links keep working during a run; the five unused actions and hooks were removed. OK?
+242. **Unticking inside a selection across pages (3.17):** drops back to that page's ticked rows. Should it instead keep the big selection minus that lead?
+243. **Selection is a snapshot (3.17):** a selection across pages is the ids at the moment it's made; leads that match later aren't added; every action re-checks each lead. OK?
+244. **Download CSV in the bulk bar (3.17):** added for the selection since rule 2 names it; the button above the table still downloads the whole filter. Keep both?
+245. **Result panels (3.17):** list at most 100 skipped leads by name under counts by reason. Enough?
+246. **Confirmation on large selections (3.17):** should Change status or Assign on, say, over 500 leads ask for confirmation? Neither does today.
+247. **Leaving the list during a run (3.17):** the batches keep going with no Stop and no result, and a second run could start alongside it. Should a run block starting another across screens, or stop when the list is left?
+248. **Selection cleared when a run ends (3.17):** including rows ticked on another filter during the run. Keep those?
+249. **320 px sideways scroll (3.17, pre-existing):** at 320 px wide the Organizations page scrolls sideways by 20 px because of the header's Menu button (out of 3.17's scope, not touched). It breaks all-features rule 3 at 320 px and needs its own fix. Schedule it?
+390. **"Select the first n" over the cap (3.17 merge):** the browser refuses a number over the cap and explains the limit instead of quietly taking the cap (10,000 or the matching count). Rule 1 says "capped at the export limit". Which?
+391. **Selection remembered in the tab (3.17 merge):** coming back to the same filter through a saved view or Back brings the across-pages selection back (count in the bar; every action re-checks each lead). Should any URL change clear it?
+392. **"Batches on the server" (3.17 merge):** the open tab sends batches of 200 one after another, the server does the work, progress is shown; closing the tab stops after the batch in flight. Acceptable, or a server-side job that keeps running without the tab?
+393. **Bulk status change and do-not-call leads (3.17 merge):** like a single change today, a bulk status change also moves do-not-call leads (flag stays, nobody is contacted). Skip them and report them as skipped?
 
 ## C. Real-world checks (staging or production)
 

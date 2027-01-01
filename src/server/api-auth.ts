@@ -23,3 +23,19 @@ export async function apiUser(): Promise<{ user: CurrentUser } | { response: Res
 export function jsonError(message: string, status: number): Response {
   return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store" } });
 }
+
+/**
+ * Unit 3.17: a POST from the CRM's own pages (the browser sends Origin on
+ * cross-site POSTs; none means not a cross-site browser request). The same
+ * check as the import route's.
+ */
+export function sameOrigin(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) return true;
+  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}

@@ -169,6 +169,12 @@ export interface InstantlyAddResult {
   stopped: string | null;
   /** The added leads as they are now, for the screen to apply at once. */
   leads: LeadSummary[];
+  /**
+   * Unit 3.17: set in the browser only, when a selection was sent in batches and the run
+   * stopped before some of them: how many leads no batch reached (counted in `skipped`;
+   * `stopped` says why). Never set by the server.
+   */
+  notReached?: number;
 }
 
 /** "Added 3 to Spring outreach, 1 already there, skipped 2." */
