@@ -48,6 +48,8 @@ export const AUDIT_TARGET_TYPES = {
   api_key: "API key",
   webhook: "Webhook",
   workflow_rule: "Workflow rule",
+  // Batch 7 merge: unit 3.11 (call scripts).
+  call_script: "Call script",
 } as const;
 export type AuditTargetType = keyof typeof AUDIT_TARGET_TYPES;
 
@@ -148,6 +150,8 @@ export const AUDIT_ACTIONS = {
   "call.attached": { group: "meetings", label: "Attached a call to an organization" },
   "call.inbound_lead_picked": { group: "meetings", label: "Picked the lead for an incoming call" },
   "call.wrong_number": { group: "meetings", label: "Marked a call wrong number" },
+  // Unit 3.11 (logged since the batch 7 merge): the questions ticked on a call's script sheet, one row per save.
+  "call.script_ticks_saved": { group: "meetings", label: "Ticked the call script's questions" },
   // Review.
   "review_item.resolved": { group: "review", label: "Resolved a Review item" },
   "review_item.duplicate_dismissed": { group: "review", label: "Dismissed a possible duplicate" },
@@ -218,6 +222,11 @@ export const AUDIT_ACTIONS = {
   "workflow_rule.resumed": { group: "settings", label: "Turned a workflow rule back on" },
   "workflow_rule.deleted": { group: "settings", label: "Deleted a workflow rule" },
   "workflow_rule.moved": { group: "settings", label: "Moved a workflow rule in the order" },
+  // Unit 3.11 (logged since the batch 7 merge): call scripts on Settings.
+  "call_script.created": { group: "settings", label: "Created a call script" },
+  "call_script.edited": { group: "settings", label: "Edited a call script" },
+  "call_script.deleted": { group: "settings", label: "Deleted a call script" },
+  "call_script.moved": { group: "settings", label: "Moved a call script in the order" },
   // Imports, downloads and bulk actions.
   "import.csv": { group: "data", label: "Imported a CSV file" },
   "import.n8n": { group: "data", label: "N8N push added or filled organizations" },

@@ -1,5 +1,5 @@
 {
-  "id": "caf7ae04-fac9-4429-b70d-323eba32da9b",
+  "id": "9f60df02-d762-4626-9b2e-2813e74a4d30",
   "prevId": "923cd239-7557-4e41-8f06-f5a39e679cac",
   "version": "7",
   "dialect": "postgresql",
@@ -295,7 +295,7 @@
         },
         "ai_email_drafts_template_key_known": {
           "name": "ai_email_drafts_template_key_known",
-          "value": "\"ai_email_drafts\".\"template_key\" IN ('follow_up.email_requested.first', 'follow_up.email_requested.again', 'follow_up.nurture.30', 'follow_up.nurture.60', 'follow_up.nurture.90')"
+          "value": "\"ai_email_drafts\".\"template_key\" IN ('follow_up.email_requested.first', 'follow_up.email_requested.again', 'follow_up.nurture.30', 'follow_up.nurture.60', 'follow_up.nurture.90', 'follow_up.meeting.confirm', 'follow_up.meeting.link', 'follow_up.missed_meeting.new_times', 'follow_up.missed_meeting.day3')"
         },
         "ai_email_drafts_call_for_first": {
           "name": "ai_email_drafts_call_for_first",
@@ -1721,19 +1721,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "target": {
-          "name": "target",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'zip'"
-        },
-        "sheet_url": {
-          "name": "sheet_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -1801,10 +1788,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "data_exports_target_known": {
-          "name": "data_exports_target_known",
-          "value": "\"data_exports\".\"target\" IN ('zip', 'sheet')"
-        },
         "data_exports_status_known": {
           "name": "data_exports_status_known",
           "value": "\"data_exports\".\"status\" IN ('requested', 'running', 'done', 'failed')"
@@ -2636,132 +2619,6 @@
           "value": "\"goals\".\"target\" IS NULL OR \"goals\".\"target\" > 0"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.google_sheets_connections": {
-      "name": "google_sheets_connections",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "google_email": {
-          "name": "google_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "google_sub": {
-          "name": "google_sub",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "scope": {
-          "name": "scope",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "refresh_token_enc": {
-          "name": "refresh_token_enc",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "access_token_enc": {
-          "name": "access_token_enc",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "access_token_expires_at": {
-          "name": "access_token_expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "needs_reconnect": {
-          "name": "needs_reconnect",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "last_error": {
-          "name": "last_error",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "connected_at": {
-          "name": "connected_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "google_sheets_connections_user": {
-          "name": "google_sheets_connections_user",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "google_sheets_connections_user_id_users_id_fk": {
-          "name": "google_sheets_connections_user_id_users_id_fk",
-          "tableFrom": "google_sheets_connections",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.import_batches": {
@@ -5829,172 +5686,6 @@
         "leads_deal_value_range": {
           "name": "leads_deal_value_range",
           "value": "\"leads\".\"deal_value_cents\" IS NULL OR \"leads\".\"deal_value_cents\" BETWEEN 0 AND 10000000000"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.live_sheet": {
-      "name": "live_sheet",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "slot": {
-          "name": "slot",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'live'"
-        },
-        "google_email": {
-          "name": "google_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "google_sub": {
-          "name": "google_sub",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "scope": {
-          "name": "scope",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refresh_token_enc": {
-          "name": "refresh_token_enc",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "access_token_enc": {
-          "name": "access_token_enc",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "access_token_expires_at": {
-          "name": "access_token_expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "needs_reconnect": {
-          "name": "needs_reconnect",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "last_error": {
-          "name": "last_error",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "spreadsheet_id": {
-          "name": "spreadsheet_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "spreadsheet_url": {
-          "name": "spreadsheet_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "permission_ids": {
-          "name": "permission_ids",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
-        },
-        "last_refresh_at": {
-          "name": "last_refresh_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "connected_at": {
-          "name": "connected_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "connected_by_id": {
-          "name": "connected_by_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "live_sheet_one": {
-          "name": "live_sheet_one",
-          "columns": [
-            {
-              "expression": "slot",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "live_sheet_connected_by_id_users_id_fk": {
-          "name": "live_sheet_connected_by_id_users_id_fk",
-          "tableFrom": "live_sheet",
-          "tableTo": "users",
-          "columnsFrom": [
-            "connected_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "live_sheet_slot": {
-          "name": "live_sheet_slot",
-          "value": "\"live_sheet\".\"slot\" = 'live'"
-        },
-        "live_sheet_account": {
-          "name": "live_sheet_account",
-          "value": "\"live_sheet\".\"google_email\" = 'social@properlypr.com'"
         }
       },
       "isRLSEnabled": false

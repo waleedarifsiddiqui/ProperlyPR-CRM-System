@@ -62,10 +62,13 @@ const notNarrow = () => false;
 export function InboundCallCard({
   call,
   onPrompt,
+  onLead,
 }: {
   call: DockCall;
   /** Rule 5: offer the outcome prompt for this ended, answered call on this lead. */
   onPrompt: (input: { callSid: string; leadId: string; label: string; since: string }) => void;
+  /** Unit 3.11: the lead this call is about once known (the only one, or the one picked), for the dock's script. */
+  onLead?: (leadId: string | null) => void;
 }) {
   const titleId = useId();
   const detailsId = useId();
@@ -79,8 +82,10 @@ export function InboundCallCard({
   // so an outcome logged during the call still counts as this call's.
   const anchor = useRef<string | null>(null);
   const promptRef = useRef(onPrompt);
+  const leadRef = useRef(onLead);
   useEffect(() => {
     promptRef.current = onPrompt;
+    leadRef.current = onLead;
   });
 
   const number = call.number;
@@ -115,6 +120,11 @@ export function InboundCallCard({
   // The pick on screen: this card's own, else the one the server remembers for this same call (a reload, another tab).
   const pickedLeadId = picked?.leadId ?? lookup?.pickedLeadId ?? null;
   const promptLead = lookup ? promptLeadOf(lookup, pickedLeadId) : null;
+  // Unit 3.11: tell the dock which lead the call is about (its script shows beside the card).
+  const promptLeadId = promptLead?.leadId ?? null;
+  useEffect(() => {
+    leadRef.current?.(promptLeadId);
+  }, [promptLeadId]);
 
   // Rule 5: an answered call that ended asks for its outcome, once per lead (a new pick asks again).
   const endedAnswered = call.phase === "ended" && call.answeredAt !== null;

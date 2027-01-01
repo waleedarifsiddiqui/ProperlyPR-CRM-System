@@ -9,7 +9,7 @@ A call step is a follow-up call the CRM set for you, such as "No answer: Day 3 c
 ## Steps
 
 1. On [Today](/today), find the row under **Follow-up calls**. It says what is owed and when it is due, in US Eastern.
-2. Press **Call**.
+2. Press **Call**. The dock shows the script for this step beside it, if an admin wrote one. Tick the questions as you ask them. Calling in JustCall's own window or the JustCall app? Open **Script** under the outcome buttons on the lead instead. See [Use the call script](call-script.md).
 3. When the call ends, press the outcome on the row, or in the dock's **How did the call go?**. For example **No answer**, **Voicemail** or **Callback requested**.
 4. Where the step shows as a task (on the lead's **Tasks**, under **Later and other tasks** on Today, or in the bell), it has two buttons instead of Complete: **No answer** logs No answer in one click, and **They answered → log outcome** opens the outcome buttons so you can pick what they said.
 5. Can't call at that time? Press **Reschedule** on the step. See [Move a step or task to another time](reschedule.md).

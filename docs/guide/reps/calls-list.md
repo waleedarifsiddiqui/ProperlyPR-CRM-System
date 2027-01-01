@@ -8,10 +8,10 @@ Every call JustCall reports comes into the CRM. [Calls](/calls) lists them, and 
 
 ## Steps
 
-1. Open [Calls](/calls). Calls are newest first: who called whom, when (US Eastern), how long, and the disposition.
-2. Narrow the list with **Search calls**, **Rep**, **Date**, **Disposition**, **Match** or **Missed**.
+1. Open [Calls](/calls). Calls are newest first: who called whom, when (US Eastern), how long, and the disposition. **Asked 2 of 4** under the disposition means the rep ticked two of the call script's four questions.
+2. Narrow the list with **Search calls**, **Rep**, **Date**, **Disposition**, **Match** or **Missed**. **Outgoing** keeps only calls you made; **Connected** keeps only outgoing calls that connected. The call numbers on [Overview](/overview) open the list with these already on.
 3. Press the organization to open the lead.
-4. On the lead, scroll to **Calls**. Each call shows its **Outcome**, a **Recording** link, and the AI notes and transcript when JustCall has sent them.
+4. On the lead, scroll to **Calls**. Each call shows its **Outcome**, a **Recording** link, and the AI notes and transcript when JustCall has sent them. **Questions asked: 2 of 4** opens the script's questions, each marked asked or not.
 5. If a call says **No outcome** and has **Log outcome**, press it to log what happened on that call.
 6. Press **Download CSV** to get the list you see as a spreadsheet, or **Send to Google Sheet** to put the same list in a new Sheet in your Drive ([Send a list to a Google Sheet](send-to-google-sheet.md)).
 

@@ -8,6 +8,7 @@ import {
   CALL_MATCH_LABELS,
   CALL_MATCHES,
   callQueryToParams,
+  EMPTY_CALL_QUERY,
   hasCallFilters,
   NO_DISPOSITION,
   UNKNOWN_AGENT,
@@ -77,7 +78,7 @@ export function CallsList({ page, query, team, dispositions }: Props) {
       .map((d) => ({ value: d, label: d })),
     { value: NO_DISPOSITION, label: "No disposition" },
   ];
-  const clear = () => go({ q: "", reps: [], from: null, to: null, dispositions: [], matches: [], missed: false, page: 1 });
+  const clear = () => go({ ...EMPTY_CALL_QUERY });
   // Run 4, R10: the calls' leads in the order shown (each once), for the slide-over's Previous and Next.
   useRegisterLeadSequence([
     ...new Set(
@@ -135,6 +136,15 @@ export function CallsList({ page, query, team, dispositions }: Props) {
             >
               Missed
             </button>
+            {/* Unit 4.2: the Overview's call numbers open the list with these on (reporting.md 6). */}
+            {/* Connected calls are outgoing ones, so Outgoing shows as on with it, and turning Outgoing off turns both off. */}
+            <ToggleChip
+              label="Outgoing"
+              filter="outgoing"
+              pressed={Boolean(query.outgoing || query.connected)}
+              onClick={() => (query.outgoing || query.connected ? set({ outgoing: false, connected: false }) : set({ outgoing: true }))}
+            />
+            <ToggleChip label="Connected" filter="connected" pressed={Boolean(query.connected)} onClick={() => set({ connected: !query.connected })} />
             {hasCallFilters(query) ? (
               <button
                 type="button"
@@ -278,6 +288,12 @@ function CallRowView({ call }: { call: CallRow }) {
       </td>
       <td className={`${cell} max-md:text-right max-md:text-sm`} data-cell="disposition">
         {call.disposition ? <span className="break-words">{call.disposition}</span> : <span className="text-copy">No disposition</span>}
+        {/* Unit 3.11: how many of the call script's questions the rep ticked on this call. */}
+        {call.script ? (
+          <span className="block text-sm text-copy" data-call-script-count>
+            Asked {call.script.asked} of {call.script.total}
+          </span>
+        ) : null}
       </td>
       <td className={`${cell} max-md:col-span-2`} data-cell="has">
         {has.length ? (
@@ -371,6 +387,24 @@ function CallOrganizationCell({ call }: { call: CallRow }) {
         </p>
       ) : null}
     </div>
+  );
+}
+
+/** An on/off filter chip, as Missed is drawn. */
+function ToggleChip({ label, filter, pressed, onClick }: { label: string; filter: string; pressed: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      data-filter={filter}
+      onClick={onClick}
+      className={[
+        "inline-flex min-h-10 items-center gap-1.5 rounded-chip border px-3 text-sm",
+        pressed ? "border-carbon bg-carbon font-semibold text-sheet" : "border-ruling bg-sheet hover:border-copy",
+      ].join(" ")}
+    >
+      {label}
+    </button>
   );
 }
 

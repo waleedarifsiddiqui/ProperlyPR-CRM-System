@@ -20,8 +20,8 @@ After a meeting is booked you can move it, cancel it, and say how it went. You d
 ## What happens next, by itself
 
 - Moving or cancelling tells the guests: Google Calendar sends them the update.
-- A moved meeting moves the lead's agreed time too, and the Meeting booked steps start again from the new time.
-- **Missed meeting** starts its steps: a call after 5 minutes, new times by email after 15 minutes, a call the next day, a Day 3 email and a Day 7 final call. If nobody answers, the lead goes to **Nurture**.
+- A moved meeting moves the lead's agreed time too, and the Meeting booked steps start again from the new time. A meeting moved in Google Calendar keeps the open step, and the AI drafts its email again with the new time.
+- **Missed meeting** starts its steps: a call after 5 minutes, new times by email after 15 minutes, a call the next day, a Day 3 email and a Day 7 final call. If nobody answers, the lead goes to **Nurture**. When the lead has a call transcript, the two emails open with an AI draft that says the meeting was missed.
 - The CRM checks the company calendar about every 2 minutes. A meeting moved or cancelled there is updated in the CRM.
 
 ## If something went wrong

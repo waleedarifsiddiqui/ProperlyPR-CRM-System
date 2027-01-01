@@ -708,7 +708,7 @@ Three uses of Google Sheets (done rules `docs/done/google-sheets.md` 1–3): **S
 2. **Google Auth Platform → Data access (OAuth consent screen → Scopes) → Add or remove scopes**: add `https://www.googleapis.com/auth/drive.file` ("See, edit, create and delete only the specific Google Drive files you use with this app"), `https://www.googleapis.com/auth/spreadsheets.readonly` ("See all your Google Sheets spreadsheets", for the import) and `https://www.googleapis.com/auth/spreadsheets` ("See, edit, create and delete all your Google Sheets spreadsheets", asked only of social@properlypr.com). Save. The consent screen is Internal, so no Google verification is needed.
 3. Nothing else changes: no new redirect URI (the trip comes back to `/api/auth/callback/google`), no new environment variable.
 
-**2. Migration.** `drizzle/0064_google_sheets.sql` creates `google_sheets_connections` and `live_sheet` and adds `target` (default `zip`) and `sheet_url` to `data_exports`. Additive; no existing row changes.
+**2. Migration.** `drizzle/0066_google_sheets.sql` creates `google_sheets_connections` and `live_sheet` and adds `target` (default `zip`) and `sheet_url` to `data_exports`. Additive; no existing row changes.
 
 **3. One new scheduled job.** `sheets.live_report` ("Refresh the live reporting Sheet"), every 15 minutes on the in-app timer. It does nothing until social@properlypr.com connects (step 4).
 

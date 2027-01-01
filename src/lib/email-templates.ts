@@ -18,8 +18,9 @@ import { EASTERN, formatTimeIn } from "./time";
  * fallback when it isn't set up or a draft fails.
  *
  * Placeholders are `{first_name}`, `{organization}`, `{company_phone}`,
- * `{agreed_time}` and (unit 3.7c) `{meeting_link}`, which the CRM never
- * fills: the rep pastes the link. The compose panel fills them from the lead
+ * `{agreed_time}` and (unit 3.7c) `{meeting_link}`, which since unit 3.13 is
+ * the Google Meet link of the meeting on the calendar at the agreed time, when
+ * the CRM has one (else the rep pastes it). The compose panel fills them from the lead
  * and the company's settings; a value the CRM doesn't have is left in the
  * text as it is (`{agreed_time}`), named above the message, and the step's
  * Send waits until it is replaced. Nothing is guessed.
@@ -43,7 +44,8 @@ export const FOLLOW_UP_TEMPLATE_KEYS = [
   "follow_up.nurture.30",
   "follow_up.nurture.60",
   "follow_up.nurture.90",
-  // Unit 3.7c (done rule follow-up.md 10): track 2's emails. Templates only: no AI draft (rule 9a names five emails).
+  // Unit 3.7c (done rule follow-up.md 10): track 2's emails. Unit 3.13 (ai-meeting-drafts.md) gives the last
+  // four an AI draft (src/lib/ai-draft.ts `MEETING_DRAFT_KEYS`); these stay their fallback. The invite has none.
   "follow_up.meeting.invite",
   "follow_up.meeting.confirm",
   "follow_up.meeting.link",
@@ -281,13 +283,16 @@ export const PLACEHOLDERS: Record<PlaceholderName, { token: string; label: strin
     source: "The lead's agreed time (the call-back or meeting time), in the lead's own time zone (Eastern when it isn't known).",
     missing: "the lead has no agreed time",
   },
-  // Unit 3.7c: the CRM never has the meeting's link (the rep's calendar makes it), so this always
-  // stays in the text and the step's Send waits until the rep pastes the link in its place.
+  // Unit 3.7c left this always unfilled (the rep's calendar made the link). Unit 3.13: since the CRM books
+  // every meeting on the company calendar (3.19a/b), it fills the Google Meet link of the meeting on the
+  // calendar at the lead's agreed time; with none (no meeting there, or Google made no link) it stays in
+  // the text and the step's Send waits until the rep pastes the link in its place.
   meeting_link: {
     token: "{meeting_link}",
     label: "Meeting link",
-    source: "Never filled in by the CRM: the rep pastes the link from their calendar invite, and Send waits until they do.",
-    missing: "the CRM doesn't have the meeting's link: paste it from your calendar invite",
+    source:
+      "The Google Meet link of the meeting on the company calendar at the lead's agreed time. When the CRM has none, the rep pastes the link from the calendar invite, and Send waits until they do.",
+    missing: "the CRM has no Google Meet link for a meeting at the lead's agreed time: paste it from the calendar invite",
   },
 };
 
@@ -371,13 +376,15 @@ export function templateValues(input: {
   companyPhone: string | null;
   agreedTime: Date | string | null;
   zone: { zone: string; label: string } | null;
+  /** Unit 3.13: the Google Meet link of the meeting on the calendar at the agreed time, or null (the rep pastes it). */
+  meetingLink?: string | null;
 }): TemplateValues {
   return {
     first_name: firstName(input.personName),
     organization: input.organizationName?.trim() || null,
     company_phone: input.companyPhone ? formatPhone(input.companyPhone) : null,
     agreed_time: input.agreedTime ? formatAgreedForEmail(input.agreedTime, input.zone) : null,
-    meeting_link: null,
+    meeting_link: input.meetingLink?.trim() || null,
   };
 }
 
