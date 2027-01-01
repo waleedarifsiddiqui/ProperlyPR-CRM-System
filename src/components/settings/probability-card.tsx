@@ -25,7 +25,7 @@ export function ProbabilityCard({ initial }: { initial: ProbabilityCardView }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{ status: LeadStatus | null; message: string } | null>(null);
   const changes = Object.fromEntries(
-    PROBABILITY_STATUSES.filter((s) => isProbabilityEditable(s) && values[s].trim() !== String(saved.percents[s])).map((s) => [s, values[s]]),
+    PROBABILITY_STATUSES.filter((s) => isProbabilityEditable(s) && normalise(values[s]) !== String(saved.percents[s])).map((s) => [s, values[s]]),
   );
   const changed = Object.keys(changes).length > 0;
 
@@ -133,6 +133,12 @@ export function ProbabilityCard({ initial }: { initial: ProbabilityCardView }) {
       </form>
     </section>
   );
+}
+
+/** "050", " 50 %" and "50" are the same %; anything else is compared as typed (the save reports the problem). */
+function normalise(text: string): string {
+  const t = text.trim().replace(/%$/, "").trim();
+  return /^\d{1,3}$/.test(t) ? String(Number(t)) : text.trim();
 }
 
 function textValues(view: ProbabilityCardView): Record<string, string> {
