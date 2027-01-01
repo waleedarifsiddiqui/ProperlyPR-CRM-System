@@ -327,8 +327,15 @@
     {
       "idx": 46,
       "version": "7",
-      "when": 1798773435457,
-      "tag": "0046_inbound_call_picks",
+      "when": 1798773460992,
+      "tag": "0046_lead_rotation",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798777230424,
+      "tag": "0047_inbound_call_picks",
       "breakpoints": true
     }
   ]

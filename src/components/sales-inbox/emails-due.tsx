@@ -160,7 +160,7 @@ function DueRow({ item, now, everyone, hydrated }: { item: DueItem; now: Date; e
           {item.blocked}
         </p>
       ) : (
-        <div className="mt-2" inert={!hydrated}>
+        <div className="mt-2 flex flex-wrap items-center gap-2" inert={!hydrated}>
           <EmailButton
             lead={{
               id: lead.id,
@@ -173,6 +173,7 @@ function DueRow({ item, now, everyone, hydrated }: { item: DueItem; now: Date; e
               canEdit: lead.canEdit,
             }}
             step={{ taskId: item.taskId, title: item.title }}
+            aiDraftReady={item.aiDraftReady}
           />
         </div>
       )}
