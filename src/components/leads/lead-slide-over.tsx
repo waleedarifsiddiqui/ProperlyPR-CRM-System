@@ -36,6 +36,7 @@ import { DoNotEmailValue } from "./do-not-email";
 import { InstantlyCampaignValue } from "./instantly-campaign";
 import { JustCallValue } from "./justcall-export";
 import { LeadWork } from "./lead-work";
+import { DealFields } from "./deal-fields";
 import { StateTag } from "./obligation-parts";
 import { obligationOf } from "@/lib/obligation";
 import { OutreachBanner, StoppedAction } from "./outreach-banner";
@@ -435,6 +436,11 @@ function LeadRecord({
           onSaved={onChanged}
           onAddEmail={lead.canEdit ? () => setEditing("email") : undefined}
         />
+      </section>
+
+      {/* Unit 4.1: the deal's value, expected close date, probability (from the status) and weighted value. */}
+      <section aria-label="Deal" className="mt-5 px-4 sm:px-5">
+        <DealFields lead={lead} heading={<h3 className="text-sm font-semibold text-copy">Deal</h3>} onSaved={onChanged} />
       </section>
 
       {/* Unit 3.7a-2: the lead's follow-up track (done rule follow-up.md 5), above its tasks. */}
