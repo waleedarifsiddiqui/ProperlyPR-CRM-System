@@ -9,7 +9,7 @@ screens: /interested
 ## Steps
 
 1. Open [Interested leads](/interested). Each row shows the status, the rep, the state, the next step, when it is due (US Eastern) and the agreed time.
-2. Sort by a column by pressing its heading. Filter with **Status**, **State**, **Rep** and **Due**, or type in **Search organizations**.
+2. Sort by a column by pressing its heading. Filter with **Status**, **State**, **Rep**, **Due** and **Source** (where the lead came from), or type in **Search organizations**. **Saved views** keeps a set of filters for next time (see [Find leads on Organizations and save your views](find-leads.md)).
 3. Press a lead to open its panel. Call, email or log the outcome from there.
 4. When a lead says they are interested, press **More**, then **Interested**.
 
@@ -24,4 +24,4 @@ screens: /interested
 
 - A lead is missing? Check the filters at the top: clear them, or search by name or phone.
 - You see "No leads match these filters"? Clear the filters.
-- **Download CSV** leaves do-not-call leads out on purpose.
+- **Download CSV** and **Send to Google Sheet** leave do-not-call leads out on purpose. See [Send a list to a Google Sheet](send-to-google-sheet.md).

@@ -10,6 +10,7 @@ The menu on the left (on a phone, under **Menu**) takes you to every part of the
 
 1. Open the menu. The sections come in groups:
    - [Today](/today): what to do now. Start here every day.
+   - [Overview](/overview): your day and your pipeline on one page, next to the team average.
    - [Organizations](/organizations): every lead you can see, as a table or a board.
    - [Interested leads](/interested): your warm leads.
    - [Calls](/calls): every call JustCall reports, with recordings.
@@ -23,7 +24,7 @@ The menu on the left (on a phone, under **Menu**) takes you to every part of the
    - [Do Not Call](/do-not-call): leads that asked not to be contacted.
    - [Trash](/trash): organizations moved to Trash, which can be restored.
    - [Forecast](/forecast): the deals you expect to close, month by month.
-   - [Settings](/settings): your account and your phone number.
+   - [Settings](/settings): your account, your phone number and your Google Sheets connection.
    - [Help](/help): this guide.
 2. At the top of every page: **Search or jump to**, whether live updates are on, the time in US Eastern (ET), **Help** for the screen you're on (see [Get help for the screen you're on](help-for-this-screen.md)), and the bell.
 3. At the bottom right of every page: the dock, with **JustCall** and **Email**.
