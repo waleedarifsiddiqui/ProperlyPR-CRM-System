@@ -55,7 +55,7 @@ export function EmailsDueList({ data, team }: { data: EmailsDue; team: TeamMembe
   useRegisterLeadSequence([...new Set([...overdue, ...today].filter((i) => i.lead.canEdit).map((i) => i.lead.id))]);
 
   return (
-    <section aria-labelledby="emails-due-title" className="mt-4 rounded-panel bg-sheet p-4 sm:p-5" data-emails-due={data.scope}>
+    <section aria-labelledby="emails-due-title" className="mt-4 rounded-panel bg-sheet p-4 sm:p-5" data-emails-due={data.scope} data-tour="emails-due-list">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
           <h2 id="emails-due-title" className="text-lg font-bold wrap-break-word">
@@ -68,14 +68,16 @@ export function EmailsDueList({ data, team }: { data: EmailsDue; team: TeamMembe
           </p>
         </div>
         {everyone ? (
-          <FilterMenu
-            label="Rep"
-            summary={data.owner?.name ?? null}
-            options={team.map((t) => ({ value: t.id, label: t.name }))}
-            selected={data.owner ? [data.owner.id] : []}
-            onChange={(values) => startTransition(() => router.replace(inboxHref({ tab: "due", rep: values[0] ?? null }), { scroll: false }))}
-            single
-          />
+          <div data-tour="emails-due-rep">
+            <FilterMenu
+              label="Rep"
+              summary={data.owner?.name ?? null}
+              options={team.map((t) => ({ value: t.id, label: t.name }))}
+              selected={data.owner ? [data.owner.id] : []}
+              onChange={(values) => startTransition(() => router.replace(inboxHref({ tab: "due", rep: values[0] ?? null }), { scroll: false }))}
+              single
+            />
+          </div>
         ) : null}
       </div>
 
@@ -166,6 +168,7 @@ function DueRow({ item, now, hydrated }: { item: DueItem; now: Date; hydrated: b
             disabled={!hydrated}
             className="min-w-0 text-left font-semibold wrap-break-word underline-offset-2 hover:underline disabled:opacity-60"
             data-due-lead
+            data-tour="emails-due-lead"
           >
             {lead.organizationName}
           </button>
@@ -187,7 +190,9 @@ function DueRow({ item, now, hydrated }: { item: DueItem; now: Date; hydrated: b
         {overdue ? <OverdueChip>{` · ${describeDueAt(item.dueAt, now).late ?? ""}`}</OverdueChip> : null}
       </p>
       {/* The original deadline, in ET with the lead's time; it keeps running while the row is blocked (R05). */}
-      <EasternDueTime instant={item.dueAt} zone={zone} className="mt-1 text-[0.9375rem]" timeClassName={overdue ? "font-semibold text-stop" : ""} />
+      <div data-tour="emails-due-time">
+        <EasternDueTime instant={item.dueAt} zone={zone} className="mt-1 text-[0.9375rem]" timeClassName={overdue ? "font-semibold text-stop" : ""} />
+      </div>
       {item.appointmentAt ? (
         <p className="mt-0.5 text-sm text-copy" data-due-appointment>
           Meeting {formatEasternMoment(item.appointmentAt)} (an appointment, not the deadline)
@@ -208,7 +213,7 @@ function DueRow({ item, now, hydrated }: { item: DueItem; now: Date; hydrated: b
       {/* Run 3 (R05): the one valid next action; no generic Complete (only the matching send counts).
           Unit 3.26 (sales-small-fixes.md 6): the email button reads "Write email", with the AI draft chip. */}
       {action !== "none" ? (
-        <div className="mt-2 flex flex-wrap items-center gap-2" inert={!hydrated} data-due-next>
+        <div className="mt-2 flex flex-wrap items-center gap-2" inert={!hydrated} data-due-next data-tour="emails-due-action">
           {action === "compose" ? (
             <EmailButton lead={emailLead} step={{ taskId: item.taskId, title: item.title }} aiDraftReady={item.aiDraftReady} />
           ) : action === "prepare_invite" ? (
