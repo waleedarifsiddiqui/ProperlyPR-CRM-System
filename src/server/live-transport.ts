@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { Client } from "pg";
 import { getDb, type Database } from "@/db/client";
 import { loadCallChange } from "./call-audience";
+import { loadCommentChange } from "./comment-reads";
 import { setEventTransport, type WorkspaceEvent } from "./events";
 import { PostgresTransport, type Envelope, type ListenClient, type LiveLog } from "./events-postgres";
 import { loadChangeEntry, loadImportReassigned, loadSummary } from "./lead-summary";
@@ -97,6 +98,19 @@ export async function rehydrateEvent(db: Database, envelope: Envelope): Promise<
       const trashed = envelope.trashed === true;
       const lead = await loadSummary(db, envelope.leadId, { includeDeleted: trashed });
       if (!lead) return null;
+      if (envelope.comment) {
+        // Unit 3.5: a comment change, with who a mention lets see the lead now.
+        const comment = await loadCommentChange(db, envelope.changeId, lead.id, lead.organizationName, lead.status);
+        if (!comment) return null;
+        return {
+          type: "lead.changed",
+          id: envelope.id,
+          lead,
+          change: comment.change,
+          previousAssignedRepId: envelope.previousAssignedRepId,
+          alsoVisibleTo: comment.alsoVisibleTo,
+        };
+      }
       const change = await loadChangeEntry(db, envelope.changeId, envelope.leadId, lead.organizationName);
       if (!change) return null;
       return {
