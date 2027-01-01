@@ -14,6 +14,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { CallOutcomePrompt, CallOutcomeResult } from "@/components/dock/call-outcome-prompt";
+import { CallScriptPanel } from "@/components/dock/call-script-panel";
 import { DialEntry } from "@/components/dock/dial-entry";
 import { InboundCallCard } from "@/components/dock/inbound-call-card";
 import { isHandheld } from "@/lib/click-to-call";
@@ -84,6 +85,13 @@ import {
  * prompt; once an answered incoming call has ended, the card offers the same
  * outcome prompt for its lead (the `inbound-prompt` action). Phones: none
  * (the JustCall app's calls don't reach the page; docs/known-limits.md).
+ *
+ * Unit 3.11 (docs/done/call-scripts.md): while a call to a known lead rings
+ * or is answered (the CRM's Call set `DockCall.leadId`; for an incoming
+ * call, the lead the caller card settled on), the dock shows the call's
+ * script (src/components/dock/call-script-panel.tsx) after the caller card:
+ * beside the dock from `lg`, inside it below. Gone once the call ends (the
+ * outcome prompt takes its place); ticks still waiting are sent then.
  */
 
 const STORAGE_KEY = "ppcrm:dialer-dock";
@@ -253,6 +261,8 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
   const [attempt, setAttempt] = useState(0);
   const [now, setNow] = useState(0);
   const [focusKey, setFocusKey] = useState(0);
+  // Unit 3.11: the lead the caller card settled on for the incoming call on screen (keyed by that call).
+  const [inboundLead, setInboundLead] = useState<{ key: string; leadId: string } | null>(null);
   const [slot] = useState(() => new PillsSlot());
   const pills = useSyncExternalStore(slot.subscribe, slot.getSnapshot, noPills);
   const setPillsRow = useCallback((element: HTMLDivElement | null) => slot.set(element), [slot]);
@@ -478,16 +488,38 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
 
   // Unit 3.9: the caller card while an incoming call is on screen (ringing, answered, and for a while after it ended).
   const inboundCall = state.call?.direction === "inbound" ? state.call : null;
+  const inboundKey = inboundCall ? `${inboundCall.callSid}:${inboundCall.ringingAt}` : null;
   const inboundNode = inboundCall ? (
     <InboundCallCard
-      key={`${inboundCall.callSid}:${inboundCall.ringingAt}`}
+      key={inboundKey}
       call={inboundCall}
       onPrompt={(input) => {
         dispatch({ type: "inbound-prompt", ...input });
         setExpanded(true);
       }}
+      onLead={(leadId) => setInboundLead(leadId && inboundKey ? { key: inboundKey, leadId } : null)}
     />
   ) : null;
+
+  // Unit 3.11: the call's script while it rings or is answered, for a lead the dock knows.
+  const liveCall = state.call && state.call.phase !== "ended" ? state.call : null;
+  const scriptLeadId = liveCall
+    ? liveCall.direction === "inbound"
+      ? inboundLead && inboundLead.key === inboundKey
+        ? inboundLead.leadId
+        : null
+      : liveCall.leadId
+    : null;
+  const scriptNode =
+    liveCall && scriptLeadId ? (
+      <CallScriptPanel
+        key={`${liveCall.callSid}:${liveCall.ringingAt}:${scriptLeadId}`}
+        leadId={scriptLeadId}
+        callSid={liveCall.callSid}
+        inbound={liveCall.direction === "inbound"}
+        besideCard={liveCall.direction === "inbound"}
+      />
+    ) : null;
 
   return (
     <DockContext.Provider value={store}>
@@ -510,6 +542,7 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
             }}
             entry={<DialEntry mode="embedded" ready={usable} notReady={notReady} dial={dialFromField} focusKey={focusKey} />}
             inbound={inboundNode}
+            script={scriptNode}
             prompt={promptNode}
           />
         ) : null}
@@ -649,6 +682,7 @@ function Dock({
   onRetry,
   entry,
   inbound,
+  script,
   prompt,
 }: {
   state: DockState;
@@ -662,6 +696,8 @@ function Dock({
   entry: React.ReactNode;
   /** Unit 3.9: the caller card during an incoming call, or null. */
   inbound: React.ReactNode;
+  /** Unit 3.11: the call's script while it rings or is answered, or null. */
+  script: React.ReactNode;
   /** Unit 3.25: the outcome prompt after a call made from the CRM (or what JustCall logged instead), or null. */
   prompt: React.ReactNode;
 }) {
@@ -719,6 +755,7 @@ function Dock({
         {dockStatusLine(state, now)}
       </p>
       {inbound}
+      {script}
       {prompt}
       {entry}
       {state.availability === "unavailable" ? (

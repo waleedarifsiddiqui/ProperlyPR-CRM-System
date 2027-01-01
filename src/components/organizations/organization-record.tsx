@@ -19,6 +19,7 @@ import {
   titleCase,
 } from "@/components/leads/lead-record-parts";
 import { CallButton } from "@/components/leads/click-to-call";
+import { CallScriptDisclosure } from "@/components/leads/call-script-disclosure";
 import { EmailButton } from "@/components/email/email-button";
 import { replyToEmailAction } from "@/components/email/reply-button";
 import { LeadClocks } from "@/components/time/two-zone";
@@ -179,6 +180,8 @@ function ReadyRecord({
               <>
                 <div className="rounded-panel bg-pad p-4">
                   <LeadStatusControl lead={lead} />
+                  {/* Unit 3.11 (call-scripts.md 2): the call script with its tick boxes, for calls the dock can't see. */}
+                  {lead.canEdit && !lead.mentionAccess ? <CallScriptDisclosure leadId={lead.id} className="mt-3" /> : null}
                 </div>
                 <div className="mt-3">
                   <LeadWork

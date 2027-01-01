@@ -1,4 +1,5 @@
 import type { CallOutcome } from "./call-outcome";
+import type { ScriptSheetSummary } from "./call-scripts";
 import { isUuid } from "./lead-query";
 import type { OutreachBlock } from "./outreach";
 
@@ -286,6 +287,8 @@ export interface CallRow {
   hasRecording: boolean;
   hasTranscript: boolean;
   hasAiNotes: boolean;
+  /** Unit 3.11: the call's script tick sheet, as "asked of total" questions; null when none was ticked. */
+  script: { asked: number; total: number } | null;
 }
 
 export interface CallPage {
@@ -332,6 +335,8 @@ export interface LeadCall {
    * (an outcome logged now counts for it; see `assignCallOutcomes`).
    */
   outcomeLoggable: boolean;
+  /** Unit 3.11: the rep's call-script tick sheet attached to this call (the questions as shown, ticked or not), or null. */
+  script: ScriptSheetSummary | null;
 }
 
 export interface LeadCalls {

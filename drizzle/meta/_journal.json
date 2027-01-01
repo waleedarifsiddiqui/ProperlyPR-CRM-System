@@ -456,6 +456,13 @@
       "when": 1798800040019,
       "tag": "0064_ai_meeting_drafts",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1798800350648,
+      "tag": "0065_call_scripts",
+      "breakpoints": true
     }
   ]
 }

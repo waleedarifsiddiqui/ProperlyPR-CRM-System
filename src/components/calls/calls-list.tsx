@@ -285,6 +285,12 @@ function CallRowView({ call }: { call: CallRow }) {
       </td>
       <td className={`${cell} max-md:text-right max-md:text-sm`} data-cell="disposition">
         {call.disposition ? <span className="break-words">{call.disposition}</span> : <span className="text-copy">No disposition</span>}
+        {/* Unit 3.11: how many of the call script's questions the rep ticked on this call. */}
+        {call.script ? (
+          <span className="block text-sm text-copy" data-call-script-count>
+            Asked {call.script.asked} of {call.script.total}
+          </span>
+        ) : null}
       </td>
       <td className={`${cell} max-md:col-span-2`} data-cell="has">
         {has.length ? (
