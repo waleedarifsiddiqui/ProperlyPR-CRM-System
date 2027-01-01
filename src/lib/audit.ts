@@ -199,6 +199,7 @@ export const AUDIT_ACTIONS = {
   "n8n_key.revoked": { group: "settings", label: "Revoked an N8N key" },
   // Imports, downloads and bulk actions.
   "import.csv": { group: "data", label: "Imported a CSV file" },
+  "import.n8n": { group: "data", label: "N8N push added or filled organizations" },
   "import.dialer_campaign": { group: "data", label: "Imported Sales Dialer campaign contacts" },
   "export.leads_csv": { group: "data", label: "Downloaded organizations (CSV)" },
   "export.calls_csv": { group: "data", label: "Downloaded calls (CSV)" },
@@ -242,6 +243,7 @@ export const AUDIT_SYSTEM_SOURCES = {
   rules: "Lead assignment rules",
   crm: "CRM (automatic)",
   follow_up: "Follow-up tracks",
+  import: "CSV import",
   jobs: "Scheduled jobs",
   sign_in: "Sign-in page",
 } as const;

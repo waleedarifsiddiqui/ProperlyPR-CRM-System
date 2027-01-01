@@ -1646,7 +1646,7 @@ Action names and labels: `AUDIT_ACTIONS` in `src/lib/audit.ts` (groups: leads, o
 | `auth-config.ts` `signIn` | `sign_in` (+ `user.signed_up` on a first sign-in), `sign_in_refused` (domain: `system:sign_in` with the address tried; disabled: the person) |
 | Settings: `company-settings.ts`, `email-templates.ts` (subject only; body never), `notification-settings.ts`, `lead-rotation.ts`, `instantly-campaigns.ts` reps, `instantly-settings.ts`, `gmail-connect.ts` / `calendar-connect.ts` connect and disconnect (no tokens), `board-pins.ts`, `email-templates.ts` own phone, `job-admin.ts` Run now | `settings.*`, `user.details_changed` |
 | `n8n-keys.ts` | `n8n_key.created` (name and prefix), `n8n_key.revoked` (only the revoke that changed something) |
-| `imports.ts` `writePlan`, `campaign-import.ts` | `organization.created` + `lead.created` per new record, `organization.edited` for filled fields, one `import.csv` / `import.dialer_campaign` row; `request_id` = the batch |
+| `imports.ts` `writePlan`, `campaign-import.ts` | `organization.created` + `lead.created` per new record, `organization.edited` for filled fields, one `import.csv` (or `import.n8n` for an N8N push) / `import.dialer_campaign` row; `request_id` = the batch |
 | `dock.ts` call or email to no lead | `dock.call_started` / `dock.email_sent` |
 | `sales-dialer.ts` new campaign | `dialer_campaign.created` |
 
