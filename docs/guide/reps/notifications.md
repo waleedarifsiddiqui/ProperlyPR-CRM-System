@@ -10,15 +10,18 @@ The bell at the top right (on a phone, between Search and Menu) tells you what n
 
 1. Press the bell. The panel lists your tasks (**Assigned to you**, **Overdue**, **Due today**, and **Paused after a reply** for follow-up steps paused because the lead replied) and your **Notifications**, newest first.
 2. Press a row to open its lead. The notification is marked read.
-3. Press **Mark all read** to clear the unread ones.
-4. What each notification means:
-   - **Lead assigned to you**: someone gave you a lead.
+3. Act on a task without leaving the bell: **Call**, **Write email** on an email step, **No answer** or **They answered → log outcome** on a call step, **Complete** on other tasks, and **Reschedule**.
+4. Press **Mark all read** to clear the unread ones.
+5. What each notification means:
+   - **Lead assigned to you**: someone, or the assignment rules, gave you a lead.
+   - "Name **mentioned you on** an organization": a teammate mentioned you in a comment. It opens the lead at the comment. See [Comment on a lead and mention a teammate](comments.md).
    - **Follow-up due**: a follow-up step has reached its time, for example "Day 3 call, new time of day".
    - **Past its due date**: one of your leads went past its due date at midnight US Eastern.
    - "Name **replied**": a lead answered an email. It's in the [Sales inbox](/sales-inbox).
    - "Name **replied, follow-up paused**": the same, and the lead's follow-up steps are paused until you resume or end them. See [When a lead replies](when-a-lead-replies.md).
-   - **Review item**: something on one of your leads needs a look on [Review](/review), for example a wrong number.
+   - **Review item**: something on one of your leads needs a look on [Review](/review), for example a wrong number or a **Possible duplicate organization** (see [Handle a possible duplicate](duplicates.md)).
    - **Your call to** a number: a call you made matched no lead. It opens on Review.
+   - **Team celebration**: a teammate booked a meeting or won a deal. See [Contests, your scorecard and celebrations](contests-and-scorecard.md).
 
 ## What happens next, by itself
 

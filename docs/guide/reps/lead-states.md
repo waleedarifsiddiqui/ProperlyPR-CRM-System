@@ -15,7 +15,8 @@ Every lead shows two things. The **status** is the last outcome, for example Voi
    - **Callback**: a callback at an agreed time.
    - **Email due**: an email is owed.
    - **Meeting**: a meeting is booked.
-   - **Interested**: they said they are interested.
+   - **Interested**: they said they are interested. Its next step is a call to agree what comes next.
+   - **Won**: the deal is done. Nothing is owed, and the lead leaves Today.
    - **Nurture**: check-ins every few months.
    - **Closed for now**: the follow-up ended without an answer.
    - **Review**: something needs a person to look. The line under it says why.

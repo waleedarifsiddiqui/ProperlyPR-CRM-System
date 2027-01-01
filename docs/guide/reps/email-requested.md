@@ -10,8 +10,8 @@ Use **Email requested** when the person wants something in writing. The CRM draf
 
 1. On the call, confirm their email address.
 2. Press **Email requested**. If the lead has no working email, the CRM asks **Which email should we send it to?** Type it and press **Save Email requested**.
-3. Wait a few minutes. The step "Send the email within 15 min" shows on [Today](/today) under **Emails to send**.
-4. Press **Email from template** (or **Email from AI draft** on the lead), check the text and press **Send**. See [Handle an email step](email-step.md).
+3. The step "Send the email within 15 min" shows on [Today](/today) under **Emails to send**. When the AI has written it, **AI draft ready** shows beside the button.
+4. Press **Write email**, check the text and press **Send**. See [Handle an email step](email-step.md).
 
 ## What happens next, by itself
 
@@ -22,7 +22,8 @@ Use **Email requested** when the person wants something in writing. The CRM draf
 
 ## If something went wrong
 
-- You skipped the address? The email step waits. Open the lead, press **Edit details** and add the **Working email**.
+- The CRM won't save **Email requested** and says "Enter the email address they want it sent to"? The lead has no working email. Type the address they gave you.
+- The row says **No working email.** (for example when JustCall set the status)? Press **Add email** on the row, type the address and press **Save email**. The 15 minutes keep counting while you fix it.
 - The address came from the website (the published email)? The CRM fills it in for you, but check it with them before saving.
 - There is no AI draft after 15 minutes? The line above the subject says why, for example no transcript yet. Use the template and send it yourself.
 - The lead is marked do not email? The email can't be sent. You can still call.

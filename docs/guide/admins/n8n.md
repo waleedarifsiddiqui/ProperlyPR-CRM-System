@@ -17,9 +17,9 @@ N8N workflows can push research into the CRM: notes, new organizations, and empt
 ## What happens next, by itself
 
 - Notes and research signals show on the lead's timeline as "N8N" with the workflow's name.
-- New organizations go through the same checks as a CSV import: they start as New and unassigned, and problems become Review items.
+- New organizations go through the same checks as a CSV import: they start as New, problems become Review items, and the CRM gives each to the next rep in the lead rotation (see [Share out new leads automatically](lead-rotation.md)). A new organization stays unassigned only when nobody is in the rotation.
 - A fill only writes fields that are empty. It never overwrites what a rep typed.
-- N8N can never change a status, assign a rep, touch do not call, delete anything, or call or email anyone. The CRM refuses any push that tries.
+- N8N itself can never change a status, choose a rep, touch do not call, delete anything, or call or email anyone. The CRM refuses any push that tries.
 
 ## If something went wrong
 
