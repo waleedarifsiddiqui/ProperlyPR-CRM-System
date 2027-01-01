@@ -14,6 +14,8 @@
  * Pure and safe in the browser: the compose panel and Settings show it.
  */
 
+import { isOneOfTheirEmails, type PersonEmails } from "./user-emails";
+
 /** The only address the CRM sends email from. */
 export const SHARED_SENDER_EMAIL = "hunza.k@properlypr.com";
 
@@ -26,6 +28,15 @@ export const SHARED_SENDER_FROM = `${SHARED_SENDER_NAME} <${SHARED_SENDER_EMAIL}
 /** Whether `email` is the shared mailbox's own account (trimmed, any case). */
 export function isSharedSenderAccount(email: string | null | undefined): boolean {
   return typeof email === "string" && email.trim().toLowerCase() === SHARED_SENDER_EMAIL;
+}
+
+/**
+ * Unit 3.31: whether this person signs in with the shared mailbox's account,
+ * as their primary email or an extra one (docs/done/user-emails.md rule 2).
+ * Only they may connect or disconnect the mailbox.
+ */
+export function isSharedSenderPerson(person: PersonEmails): boolean {
+  return isOneOfTheirEmails(person, SHARED_SENDER_EMAIL);
 }
 
 /** Rule 3's words: what everyone is told while nobody can send. */

@@ -120,6 +120,44 @@ export const users = pgTable(
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 
+/**
+ * Unit 3.31 (migration 0045; done rules docs/done/user-emails.md): a person's
+ * extra sign-in emails. `users.email` stays the primary address (shown in the
+ * UI); each row here is one more @properlypr.com Google account that signs in
+ * as the same user. An admin adds and removes them on Settings → Users.
+ *
+ * An address belongs to one person across the whole CRM: `email` is unique
+ * here, and two triggers from migration 0045 refuse an extra email that is
+ * some user's primary address and a user whose primary address is someone's
+ * extra email (Postgres error 23505, like a unique index). Look a person up
+ * by any of their addresses with `findUserByAnyEmail` (src/server/users.ts).
+ * Deleting the person deletes their extra emails.
+ */
+export const userEmails = pgTable(
+  "user_emails",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    /** Stored lowercase; must be an @properlypr.com address, like `users.email`. */
+    email: text("email").notNull().unique(),
+    /** The admin who added it (null for the seed, or once that admin is removed). */
+    addedById: uuid("added_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    index("user_emails_user_idx").on(table.userId),
+    // Done rule 1 in the database as well, the same CHECK as `users_email_properlypr`.
+    check(
+      "user_emails_email_properlypr",
+      sql`${table.email} = lower(${table.email}) AND ${table.email} LIKE ${sql.raw(`'%@${ALLOWED_EMAIL_DOMAIN}'`)}`,
+    ),
+  ],
+);
+
+export type UserEmail = typeof userEmails.$inferSelect;
+
 /** What an admin did to a user account (the Users page history). */
 export const userEventAction = pgEnum("user_event_action", [
   "added",
@@ -130,6 +168,10 @@ export const userEventAction = pgEnum("user_event_action", [
   "disabled",
   "enabled",
   "removed",
+  // Unit 3.31: extra sign-in emails, and merging one account into another.
+  "email_added",
+  "email_removed",
+  "merged",
 ]);
 
 /**
@@ -259,7 +301,7 @@ export const historyKind = pgEnum("history_kind", [
   // outcome logged (held, no-show, rescheduled), or a cancellation answered. The note's first line says what.
   // Booking and rescheduling from the CRM are status changes to Meeting booked (with the meeting time).
   "meeting",
-  // Unit 3.6 (migration `0045`; done rules files.md 4 and 5): a person added a file to the lead or removed one.
+  // Unit 3.6 (migration `0046`; done rules files.md 4 and 5): a person added a file to the lead or removed one.
   // The note is the file's display name ("proposal.pdf"); `lead_files` has the rest.
   "file_added",
   "file_removed",
@@ -2057,7 +2099,7 @@ export const meetings = pgTable(
 );
 
 /**
- * Unit 3.6 (migration 0045; done rules `docs/done/files.md`): a file on a
+ * Unit 3.6 (migration 0046; done rules `docs/done/files.md`): a file on a
  * lead. The bytes are in the storage driver (src/server/file-storage.ts: the
  * private S3 bucket, or `.data/files/` without the S3 variables) under
  * `storageKey` (`leads/<leadId>/<fileId>`, never any user text); this row is
