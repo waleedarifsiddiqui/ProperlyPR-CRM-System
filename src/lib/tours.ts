@@ -106,6 +106,13 @@ export interface TourStep {
   body: string;
   /** Only admins see this step (rule 2). */
   admin?: boolean;
+  /**
+   * Unit 3.35b (rule 10): for a step everyone sees, the text admins see
+   * instead, when the part does more for admins (the bell's daily digest).
+   * Reps get `body`; admins get this, with the Admins tag. Used where a tour
+   * is at the step cap, so the admin part can't be a step of its own.
+   */
+  adminBody?: string;
 }
 
 /** A screen's tour. */
@@ -153,9 +160,17 @@ export interface TourSettings {
   total: number;
 }
 
-/** The steps a role sees: reps the rep steps, admins every step. */
+/**
+ * The steps a role sees: reps the rep steps, admins every step. A step with
+ * an `adminBody` shows it to admins, tagged Admins; reps get its `body`.
+ */
 export function stepsFor(tour: Tour, role: "admin" | "rep"): TourStepView[] {
-  return tour.steps.filter((s) => role === "admin" || !s.admin).map((s) => ({ anchor: s.anchor, title: s.title, body: s.body, admin: s.admin === true }));
+  return tour.steps
+    .filter((s) => role === "admin" || !s.admin)
+    .map((s) => {
+      const adminText = role === "admin" ? s.adminBody : undefined;
+      return { anchor: s.anchor, title: s.title, body: adminText ?? s.body, admin: s.admin === true || adminText !== undefined };
+    });
 }
 
 /** The screens a role can open, so the count on Settings is about tours they can see. */
@@ -219,6 +234,12 @@ export function checkTourCatalog(catalog: Partial<Record<string, Tour>>, input: 
       if (step.title.length > MAX_TITLE) problems.push(`${where}: the title is longer than ${MAX_TITLE} characters.`);
       if (!step.body.trim()) problems.push(`${where}: no text.`);
       if (step.body.length > MAX_BODY) problems.push(`${where}: the text is longer than ${MAX_BODY} characters; keep it to a sentence or two.`);
+      if (step.adminBody !== undefined) {
+        if (!step.adminBody.trim()) problems.push(`${where}: the admins' text is empty.`);
+        if (step.adminBody.length > MAX_BODY) problems.push(`${where}: the admins' text is longer than ${MAX_BODY} characters; keep it to a sentence or two.`);
+        if (step.admin) problems.push(`${where}: an "admin" step has no separate admins' text; put it in the body.`);
+        if (adminOnly) problems.push(`${where}: only admins open this screen; put the admins' text in the body.`);
+      }
       if (step.anchor !== null) {
         if (!ANCHOR_NAME.test(step.anchor)) problems.push(`${where}: "${step.anchor}" isn't an anchor name (lower case words joined by hyphens).`);
         else if (input.anchors && !input.anchors.has(step.anchor)) {

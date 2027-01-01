@@ -45,7 +45,10 @@ export const today: Tour = {
     {
       anchor: "bell",
       title: "The bell",
-      body: "New tasks someone gave you, overdue follow-ups, replies and mentions. The number shows what you haven't seen yet.",
+      body: "Your own overdue and due-today tasks, tasks someone gave you, and notifications such as replies and mentions. The number counts those tasks plus what you haven't read yet.",
+      // Unit 3.35b (rule 10): Today is at the 8-step cap, so the admin digest is told in this step, for admins only.
+      adminBody:
+        'Your own overdue and due-today tasks, tasks someone gave you, replies and mentions. As an admin you also get a daily digest: one line per person with overdue follow-ups, such as "Hunza Khan has 4 overdue follow-ups". Press it to open Today filtered to them. Reps see only their own work.',
     },
     {
       anchor: "help-button",
