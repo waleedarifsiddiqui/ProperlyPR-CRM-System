@@ -2139,6 +2139,56 @@ export const meetings = pgTable(
   ],
 );
 
+// --- Tags (unit 3.4b; done rule duplicates.md 6; docs/architecture.md, "Merge and tags (unit 3.4b)") ---
+
+/**
+ * A tag admins create on Settings: a name (unique whatever its case) and a
+ * colour from the fixed palette (`TAG_COLORS`, src/lib/tags.ts; the CHECK
+ * below lists the same keys). Deleting one removes it from every lead
+ * (`lead_tags` cascades).
+ */
+export const tags = pgTable(
+  "tags",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    color: text("color").notNull(),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("tags_name_unique").on(sql`lower(${table.name})`),
+    check("tags_name_length", sql`char_length(btrim(${table.name})) between 1 and 40`),
+    check(
+      "tags_color_known",
+      sql`${table.color} IN ('slate', 'red', 'orange', 'amber', 'green', 'teal', 'blue', 'indigo', 'purple', 'pink')`,
+    ),
+  ],
+);
+
+/**
+ * The tags on a lead (unit 3.4b): one row per lead and tag, who added it and
+ * when. Anyone who may edit the lead adds or removes them; a merge gives the
+ * survivor the union of both leads' tags (src/server/merge.ts).
+ */
+export const leadTags = pgTable(
+  "lead_tags",
+  {
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    tagId: uuid("tag_id")
+      .notNull()
+      .references((): AnyPgColumn => tags.id, { onDelete: "cascade" }),
+    addedById: uuid("added_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.leadId, table.tagId] }), index("lead_tags_tag_idx").on(table.tagId)],
+);
+
+export type Tag = typeof tags.$inferSelect;
+export type LeadTag = typeof leadTags.$inferSelect;
+
 export type CompanyCalendar = typeof companyCalendar.$inferSelect;
 export type Meeting = typeof meetings.$inferSelect;
 export type ReceivedEmailRead = typeof receivedEmailReads.$inferSelect;

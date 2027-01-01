@@ -1,5 +1,6 @@
 "use client";
 
+import { LeadTags } from "@/components/tags/lead-tags";
 import { useCallback, useEffect, useState } from "react";
 import type { ReviewItemView } from "@/lib/import-types";
 import type { LeadDetail } from "@/lib/lead-types";
@@ -395,6 +396,11 @@ function LeadRecord({
             <InstantlyCampaignValue lead={lead} onAdded={onChanged} />
           </Row>
         </dl>
+      </section>
+
+      {/* Unit 3.4b (duplicates.md 6): the lead's tags; anyone who may edit the lead adds or removes them. */}
+      <section aria-label="Tags" className="mt-5 px-4 sm:px-5">
+        <LeadTags lead={lead} canEdit={lead.canEdit} onChanged={onChanged} heading={<h3 className="text-sm font-semibold text-copy">Tags</h3>} />
       </section>
 
       <section aria-label="Work" className="mt-5 px-4 sm:px-5">

@@ -1,5 +1,6 @@
 "use client";
 
+import { MERGED_INTO_PREFIX } from "@/lib/merge";
 import { startTransition, useId, useRef, useState } from "react";
 import { parseEmailSentNote } from "@/lib/email";
 import { parseInstantlyReplyNote } from "@/lib/instantly-replies";
@@ -307,6 +308,10 @@ function TimelineItem({ entry, action }: { entry: TimelineEntry; action?: React.
     what = `Working email set from the published candidate by ${who}: ${parsePromotedEmailNote(entry.note)}`;
   } else if (entry.kind === "edit") {
     what = `${who}: ${entry.note ?? "edited the details"}`;
+  } else if (entry.kind === "trashed" && entry.note?.startsWith(MERGED_INTO_PREFIX)) {
+    // Unit 3.4b: moved to Trash by a merge ("Merged into <name>, by <admin>.").
+    what = `${who}: ${entry.note}`;
+    note = null;
   } else if (entry.kind === "trashed") {
     what = `${who} moved it to Trash`;
   } else if (entry.kind === "restored") {

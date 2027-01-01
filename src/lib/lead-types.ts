@@ -6,6 +6,7 @@ import type { OutreachRemovals } from "./outreach-removals";
 import type { DialerCampaignView } from "./sales-dialer";
 import type { LeadStatus } from "./status-values";
 import type { NotificationSummary } from "./task-summary";
+import type { TagChip } from "./tags";
 import type { TaskOwnerChoice, TaskView } from "./tasks";
 
 /**
@@ -70,6 +71,12 @@ export interface LeadSummary {
   version: number;
   /** ISO instant. */
   updatedAt: string;
+  /**
+   * Unit 3.4b: the lead's tags, in name order (chips on the Organizations list,
+   * the record and the slide-over). Absent on summaries built outside the
+   * server's lead queries.
+   */
+  tags?: TagChip[];
   /**
    * Run 2, the shared rule: what the lead owes next (type, task, due time,
    * owner) and its one state, derived by src/server/obligation.ts. Every

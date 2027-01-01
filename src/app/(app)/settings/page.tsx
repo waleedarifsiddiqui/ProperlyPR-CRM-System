@@ -11,6 +11,7 @@ import { NotificationDigestCard } from "@/components/settings/notification-diges
 import { PendingCount } from "@/components/settings/pending-count";
 import { ScheduledJobsCard } from "@/components/settings/scheduled-jobs";
 import { YourDetailsCard } from "@/components/settings/your-details";
+import { TagsCard } from "@/components/tags/tags-card";
 import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { ROLE_LABEL } from "@/lib/user-types";
@@ -24,6 +25,7 @@ import { listScheduledJobs } from "@/server/job-admin";
 import { canAssignReps } from "@/server/lead-access";
 import { getDigestMinutes } from "@/server/notification-settings";
 import { getPendingUserCount } from "@/server/user-admin";
+import { listTagsForAdmin } from "@/server/tags";
 
 const section = getSection("settings");
 
@@ -46,7 +48,7 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature] = await Promise.all([
+  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature, tagList] = await Promise.all([
     admin ? getPendingUserCount() : Promise.resolve(null),
     getSharedMailbox(),
     admin ? listScheduledJobs() : Promise.resolve(null),
@@ -57,6 +59,8 @@ async function SettingsIndex() {
     admin ? getCompanyPhone() : Promise.resolve(null),
     admin ? getCompanyCalendar() : Promise.resolve(null),
     admin ? getEmailSignature() : Promise.resolve(null),
+    // Unit 3.4b: the Tags card (admins).
+    admin ? listTagsForAdmin() : Promise.resolve(null),
   ]);
 
   return (
@@ -173,6 +177,9 @@ async function SettingsIndex() {
 
       {/* Unit 3.7a-2: the person's own phone (everyone, own row); since unit 5.2 no email uses it. */}
       <YourDetailsCard initial={details} />
+
+      {/* Unit 3.4b (duplicates.md 6): create, rename, recolour and delete tags (admins). */}
+      {tagList ? <TagsCard initial={tagList} /> : null}
 
       {/* Unit 3.7a-2: the follow-up email templates, subject and body per step (admins). */}
       {templates ? <FollowUpTemplatesCard initial={templates} /> : null}

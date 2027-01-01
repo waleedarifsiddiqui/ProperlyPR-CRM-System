@@ -19,6 +19,7 @@ import { listImportBatches } from "@/server/imports";
 import { canAssignReps } from "@/server/lead-access";
 import { listBoardLeads, listLeads } from "@/server/leads";
 import { listTeam } from "@/server/team";
+import { listTags } from "@/server/tags";
 
 const section = getSection("organizations");
 
@@ -60,10 +61,12 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
   const query = parseLeadQuery(params);
   const view = params.view === "board" ? "board" : "table";
   const today = easternDate();
-  const [team, batches] = await Promise.all([
+  const [team, batches, tags] = await Promise.all([
     listTeam(),
     // The import filter: every import for admins, a rep's own imports for a rep.
     listImportBatches(query.batch),
+    // Unit 3.4b: the Tag filter.
+    listTags(),
   ]);
   const header = (
     <PageHeader
@@ -100,7 +103,7 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
       <PageBody wide="full">
         {header}
         <BoardPinsProvider initialPins={pins}>
-          <BoardFilterBar query={query} team={team} batches={batches} trailing={<ColumnsMenu />} />
+          <BoardFilterBar query={query} team={team} batches={batches} tags={tags} trailing={<ColumnsMenu />} />
           <PipelineBoard
             leads={board.rows}
             query={query}
@@ -128,6 +131,7 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
         statusOptions={PIPELINE_ORDER}
         batches={batches}
         canBulkTrash={user.role === "admin"}
+        tags={tags}
       />
     </PageBody>
   );

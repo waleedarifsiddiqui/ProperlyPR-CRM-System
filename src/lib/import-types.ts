@@ -246,6 +246,8 @@ export interface DuplicatePairView {
    * when they may also see the other organization.
    */
   canDismiss: boolean;
+  /** Unit 3.4b: "Merge" (admins only, with both organizations in view); the server checks again. */
+  canMerge?: boolean;
 }
 
 /** One side of a possible-duplicate pair. For a rep, another rep's organization is `visible: false` with every other field null. */
