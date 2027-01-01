@@ -44,6 +44,7 @@ import { publishLeadChange, publishTaskChanged } from "./events";
 import { displayName, loadSummary } from "./lead-summary";
 import type { Tx } from "./leads";
 import { resumeForCompletedStepInTx } from "./track-pause";
+import { webhookLeadChangedInTx } from "./webhooks";
 
 /**
  * The follow-up engine (unit 3.7a-1; done rules `docs/done/follow-up.md` 1,
@@ -234,12 +235,15 @@ async function writeRow(
 /** Moves the lead (as the CRM) to a status; the caller writes the row that says so. */
 async function moveStatus(run: Run, lead: LeadRow, to: LeadStatus): Promise<void> {
   if (lead.status === to) return;
+  const from = lead.status;
   await run.tx
     .update(leads)
     .set({ status: to, version: sql`${leads.version} + 1`, updatedAt: new Date() })
     .where(eq(leads.id, lead.id));
   lead.status = to;
   lead.version += 1;
+  // Unit 6.2 (done rule platform.md 6): the CRM's own move is a status change for the webhooks too.
+  await webhookLeadChangedInTx(run.tx, "lead.status_changed", lead.id, { previous_status: from, logs_outcome: false });
 }
 
 /** Adds the track's step as a task for the lead's rep. */

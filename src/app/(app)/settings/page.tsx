@@ -121,6 +121,33 @@ async function SettingsIndex() {
         </Link>
       ) : null}
 
+      {/* Unit 6.2: keys for the read-only API, and webhooks (admins; reps see neither card). */}
+      {admin ? (
+        <Link
+          href="/settings/api-keys"
+          className="group flex min-w-0 flex-col gap-1 rounded-panel border border-ruling bg-sheet px-5 py-4 hover:border-copy"
+        >
+          <span className="text-lg font-bold group-hover:underline group-hover:underline-offset-2">API keys</span>
+          <span className="text-[0.9375rem] leading-relaxed text-copy">
+            Keys that let other tools read the CRM through its API: create one per tool, revoke it, see its latest
+            requests.
+          </span>
+        </Link>
+      ) : null}
+
+      {admin ? (
+        <Link
+          href="/settings/webhooks"
+          className="group flex min-w-0 flex-col gap-1 rounded-panel border border-ruling bg-sheet px-5 py-4 hover:border-copy"
+        >
+          <span className="text-lg font-bold group-hover:underline group-hover:underline-offset-2">Webhooks</span>
+          <span className="text-[0.9375rem] leading-relaxed text-copy">
+            URLs the CRM tells when a lead is created, changes status or gets a rep, a call is logged or a lead replies:
+            add one, send a test, see the latest deliveries.
+          </span>
+        </Link>
+      ) : null}
+
       {admin ? (
         <Link
           href="/settings/instantly"

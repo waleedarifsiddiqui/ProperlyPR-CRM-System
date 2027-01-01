@@ -27,6 +27,7 @@ import { addNotified, applyLeadChangeInTx, publishAppliedChange, type MailboxAct
 import { loadSync, updateSync } from "./mailbox-sync";
 import { insertReviewItemsInTx, labelActor, notifyEmailReplyInTx } from "./notifications";
 import { pauseFollowUpForReplyInTx } from "./track-pause";
+import { webhookReplyReceivedInTx } from "./webhooks";
 
 /**
  * Replies into the CRM (unit 5.4; done rules docs/done/email-replies.md;
@@ -774,6 +775,8 @@ export async function recordOnLeadInTx(
   if (!pause?.alreadyPaused) {
     addNotified(applied, await notifyEmailReplyInTx(tx, { leadId, sender: actor.label, followUpPaused: Boolean(pause?.paused) }));
   }
+  // Unit 6.2 (done rule platform.md 6): a reply from the lead, now on the lead (the poll, or attached from Review).
+  await webhookReplyReceivedInTx(tx, receivedId);
   return { ...applied, pausedStepOwners: pause?.ownerIds ?? [] };
 }
 

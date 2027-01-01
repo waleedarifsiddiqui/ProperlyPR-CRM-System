@@ -108,6 +108,7 @@ import { loadLeadComments, loadMentionChoices, mentionAccess } from "./comment-r
 import { leadHasAnyTag } from "./tag-query";
 import { loadStatusProbabilities } from "./deal";
 import { dealValueInput, NOT_COUNTED_STATUSES, WON_STATUSES } from "@/lib/deal";
+import { webhookLeadChangedInTx } from "./webhooks";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -1106,6 +1107,19 @@ export async function applyLeadChangeInTx(
       ...(options.requestKey ? { requestKey: options.requestKey } : {}),
     })
     .returning();
+  // Unit 6.2 (done rule platform.md 6): the webhooks' delivery rows, in this
+  // transaction, with the lead as it is now (before the follow-up engine
+  // below, whose own status moves announce themselves in `moveStatus`).
+  // Nothing is posted here; the `webhooks.deliver` job does that.
+  if (set.status !== undefined && set.status !== lead.status) {
+    await webhookLeadChangedInTx(tx, "lead.status_changed", leadId, {
+      previous_status: lead.status,
+      logs_outcome: row.logsOutcome,
+    });
+  }
+  if ("assignedRepId" in set && set.assignedRepId && set.assignedRepId !== lead.assignedRepId) {
+    await webhookLeadChangedInTx(tx, "lead.rep_assigned", leadId, { previous_assigned_rep_id: lead.assignedRepId });
+  }
   // Unit 3.2a (done rule notifications.md 1(a)): a lead given to someone by
   // another person tells them, in this transaction. Every change to an
   // existing lead's rep passes here (the record, the slide-over, bulk assign,

@@ -11,6 +11,7 @@ screens: /settings
 1. Open [Settings](/settings). The cards at the top open their own pages:
    - **Users**: approve and manage people. See [Approve people and manage the team](users.md).
    - **N8N**: keys for research workflows. See [Give an N8N workflow a key](n8n.md).
+   - **API keys** and **Webhooks**: let other tools read the CRM and hear about changes. See [Let other tools read the CRM: API keys and webhooks](api-and-webhooks.md).
    - **Instantly**: email campaign events and campaign reps. See [Connect Instantly and assign its campaigns](instantly.md).
    - **JustCall**: import a Sales Dialer campaign. See [Import a Sales Dialer campaign's contacts](campaign-import.md).
    - **Leaving outreach**: leads taken out of JustCall and Instantly. See [Check leads taken out of JustCall and Instantly](leaving-outreach.md).

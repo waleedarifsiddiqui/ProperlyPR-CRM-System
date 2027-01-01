@@ -46,6 +46,7 @@ import { publishTaskChange, type TaskChange } from "./tasks";
 import { kickOutreachRemovals, queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import { pauseLeadsSharingPhone } from "./outreach";
 import { missingPhoneReview, sharedPhoneReview, type PhoneSharer, type ReviewPlan } from "./record-checks";
+import { webhookLeadsCreatedInTx } from "./webhooks";
 
 /**
  * CSV import of organizations (unit 1.4). Every approved user may import
@@ -1209,6 +1210,11 @@ async function writePlan(
   // `leads.imported` refresh shows them with their rep; the reps given one are notified.
   const byRules = await assignNewLeadsByRulesInTx(tx, newUnassigned, actor, { after: now });
   notified.push(...byRules.notified);
+  // Unit 6.2 (done rule platform.md 6): one `lead.created` per new lead, after the rules gave it a rep.
+  await webhookLeadsCreatedInTx(
+    tx,
+    newLeads.map((l) => l.id!),
+  );
 
   // Kept on the batch so another server instance can rebuild the live event
   // from the batch id alone (NOTIFY payloads are capped at 8000 bytes; unit 1.10).

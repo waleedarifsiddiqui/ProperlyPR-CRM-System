@@ -31,6 +31,7 @@ import { kickOutreachRemovals, queueDialerRemovalRequestInTx } from "./outreach-
 import { sharedPhoneReview } from "./record-checks";
 import { findActiveDialerCampaign } from "./sales-dialer";
 import { findUserByAnyEmail } from "./users";
+import { webhookLeadsCreatedInTx } from "./webhooks";
 
 /**
  * Campaign contacts into the CRM (unit 2.17; done rules
@@ -574,5 +575,10 @@ async function writePage(tx: Tx, state: RunState, contacts: DialerCampaignContac
   const unassigned = newAssignments.filter((a) => a.repId === null).map((a) => a.leadId);
   const byRules = await assignNewLeadsByRulesInTx(tx, unassigned, admin);
   work.notified.push(...byRules.notified);
+  // Unit 6.2 (done rule platform.md 6): the page's new leads, with the rep they ended up with.
+  await webhookLeadsCreatedInTx(
+    tx,
+    newAssignments.map((a) => a.leadId),
+  );
   return work;
 }
