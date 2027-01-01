@@ -593,6 +593,9 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 916. 3.35: docs/guide/reps/your-settings.md now lists the steps in the order the cards appear for a rep (Files and Google Sheets before Your details), which moved the Help sweep's steps 3-6. Keep screen order, or the sweep's order with Tours inserted?
 917. 3.35: the Settings tour is at the 8-step limit, so Users and the connection pages share one admin step with the ring on the Users card only. Raise the limit for Settings, or move the admin steps to just after the first step to match the admin page's layout?
 918. 3.35: should Sales analytics get its own step (and anchor) for Conversion by source and call coaching, rather than the mention in step 1? It has room (4 of 8 steps).
+919. 3.35b: the admin bell step's example names a real colleague ("Hunza Khan has 4 overdue follow-ups"). If the team changes, the example names someone who has left. Use a neutral name instead (notifications.md 9(b) uses "Ali has 7 overdue follow-ups")?
+920. 3.35b: rule 10 says "per rep", but the digest lists every person with overdue steps, admins included (an admin's own line reads "You have N overdue follow-ups"), so the tour says "per person". Acceptable?
+921. 3.35 (seen in the 3.35b hand check, not changed): a tour finished with Done right before the browser closes can show again on the next sign-in; waiting ~2 seconds first keeps it seen. The save may not finish before the tab closes. Related to 913.
 
 ## C. Real-world checks (staging or production)
 
