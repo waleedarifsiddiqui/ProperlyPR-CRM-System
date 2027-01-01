@@ -54,6 +54,7 @@ import {
   type Tx,
 } from "./leads";
 import { queryMeeting, queryMeetings, queryPendingSlots, queryTodayMeetings, type MeetingsQuery } from "./meeting-views";
+import { loadNextStep } from "./next-step";
 import { assertAddressEmailable, assertAddressNotUnsubscribed, assertEmailAllowed } from "./outreach";
 import { crmPublicUrl } from "./public-url";
 
@@ -1136,8 +1137,14 @@ export async function changeStatusWithMeeting(
   try {
     const sent = await sendInviteAs(db, user, leadId, {}, {});
     const when = formatEasternMoment(sent.meeting.startsAt);
+    // Unit 3.26's "Next:" line: the invite step is done once the invite went, so read the next step again.
+    const next = await loadNextStep(db, leadId).catch((error: unknown) => {
+      console.error("loadNextStep failed after the Meeting booked invite", error);
+      return result.next;
+    });
     return {
       ...result,
+      next,
       lead: sent.lead ?? result.lead,
       meeting: {
         state: "confirmed",
