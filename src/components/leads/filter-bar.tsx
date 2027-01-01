@@ -36,6 +36,7 @@ export const NO_FILTERS: Omit<LeadQuery, "sort" | "dir" | "page" | "workTabs"> =
   closeFrom: null,
   closeTo: null,
   closeNone: false,
+  noNextStep: false,
 };
 
 /** Unit 4.4: the chips for the Forecast's filters that are on, each with the change that removes it. */
@@ -50,6 +51,8 @@ function forecastChips(query: LeadQuery): { key: string; label: string; clear: P
     const label = from && to ? `Expected close ${from} – ${to}` : from ? `Expected close from ${from}` : `Expected close by ${to}`;
     chips.push({ key: "close", label, clear: { closeFrom: null, closeTo: null } });
   }
+  // Unit 4.2: the Overview's "Leads without a next step" opens the list with this on.
+  if (query.noNextStep) chips.push({ key: "no-next-step", label: "No next step", clear: { noNextStep: false } });
   return chips;
 }
 

@@ -3,6 +3,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { calls, leads, organizations, users } from "@/db/schema";
 import { assignCallOutcomes, callAsksOutcome } from "@/lib/call-outcome";
+import { CONNECTED_CALL_TYPE, LEGACY_CONNECTED_MIN_SECONDS } from "@/lib/analytics";
 import { safeRecordingUrl } from "@/lib/call-review";
 import {
   CALLS_PAGE_SIZE,
@@ -151,8 +152,17 @@ function callFilters(user: CurrentUser, query: CallQuery): SQL | undefined {
   if (query.matches.length) conditions.push(or(...query.matches.map((m) => MATCH_CONDITIONS[m])));
   // Unit 2.3b: incoming calls nobody answered, to call back.
   if (query.missed) conditions.push(eq(calls.missed, true));
+  // Unit 4.2 (the Overview's links): outgoing calls ("calls made"), and those that connected, exactly as
+  // Sales Analytics counts them (src/server/analytics.ts, `connectedSql`; src/lib/analytics.ts, open question 431).
+  if (query.outgoing || query.connected) conditions.push(eq(calls.direction, "outgoing"));
+  if (query.connected) conditions.push(connectedCallWhere);
   return conditions.length ? and(...conditions) : undefined;
 }
+
+/** Connected (src/lib/analytics.ts `isConnectedCall`, open question 431) on the `calls` table. */
+const connectedCallWhere = sql`(case
+  when ${calls.callType} is null then coalesce(${calls.durationSeconds}, 0) >= ${sql.raw(String(LEGACY_CONNECTED_MIN_SECONDS))}
+  else regexp_replace(lower(${calls.callType}), '[^a-z]', '', 'g') = ${CONNECTED_CALL_TYPE} end)`;
 
 /** An open Review item for this call (unit 2.1 stores the call id in `details.callId`). */
 const openReviewItem = sql<boolean>`exists (

@@ -1,9 +1,9 @@
-import { and, asc, count, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull, notInArray, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
 import { leads, organizations, tasks, users } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
 import { salesDayBounds, type ObligationKind } from "@/lib/obligation";
-import { arrangeTodayWork, FIRST_CALLS_SHOWN, type TodayWork, type TodayWorkItem, type TodayWorkKind } from "@/lib/today-work";
+import { arrangeTodayWork, FIRST_CALLS_SHOWN, todayRowsInOrder, type TodayWork, type TodayWorkItem, type TodayWorkKind } from "@/lib/today-work";
 import { RESTING_STATUSES } from "@/lib/statuses";
 import { easternDate } from "@/lib/time";
 import { aiDraftReadySql } from "./ai-draft-ready";
@@ -117,12 +117,60 @@ export async function loadTodayWork(
   }
   /** Whose work: in Mine, the person; in Everyone, the chosen person or nobody in particular. */
   const whose = scope === "mine" ? user.id : (owner?.id ?? null);
+  const { items, firstCallTotal } = await collectWorkItems(db, {
+    visible: visibleTo(user),
+    whose,
+    canView: (assignedRepId) => canViewLead(user, assignedRepId),
+    now,
+    firstCalls,
+  });
+  const today = easternDate(now);
+
+  // Unit 3.26 (done rule sales-small-fixes.md 6): the "AI draft ready" chip beside each email step's Write email,
+  // read for the listed steps in one query (`aiDraftReadySql`, src/server/ai-draft-ready.ts).
+  const emailSteps = items.flatMap((item) => (item.emailStep ? [item.emailStep] : []));
+  if (emailSteps.length) {
+    const ready = await db
+      .select({ id: tasks.id, ready: aiDraftReadySql() })
+      .from(tasks)
+      .where(inArray(tasks.id, [...new Set(emailSteps.map((s) => s.taskId))]));
+    const readyIds = new Set(ready.filter((r) => r.ready).map((r) => r.id));
+    for (const step of emailSteps) step.aiDraftReady = readyIds.has(step.taskId);
+  }
+
+  const arranged = arrangeTodayWork(items, now, { firstCallsTotal: firstCallTotal });
+  return {
+    now: now.toISOString(),
+    today,
+    scope,
+    canSeeEveryone: user.role === "admin",
+    owner,
+    ...arranged,
+  };
+}
+
+interface CollectOptions {
+  /** The leads the viewer may see (`visibleTo`), or every lead outside Trash for a team count. */
+  visible: SQL;
+  /** Whose work: one person's, or null for everyone's. */
+  whose: string | null;
+  /** Whether the viewer may work a lead with this rep (`canViewLead`). */
+  canView: (assignedRepId: string | null) => boolean;
+  now: Date;
+  firstCalls: boolean;
+}
+
+/** Today's rows before they are arranged into sections (see the file comment), and the first calls' total. */
+async function collectWorkItems(
+  db: Database,
+  { visible, whose, canView, now, firstCalls }: CollectOptions,
+): Promise<{ items: TodayWorkItem[]; firstCallTotal: number }> {
   const today = easternDate(now);
   // The end of the US Eastern sales day (the next Eastern midnight, unit 3.15).
   const { end: dayEnd } = salesDayBounds(today);
   // R06 (unit 3.30): a stopped contact (do not call, or paused by a do-not-call phone match) is in no section.
   // Closed for now and (unit 4.1b) Won are in none either (`RESTING_STATUSES`).
-  const open = and(visibleTo(user), notContactStopped(), notInArray(leads.status, [...RESTING_STATUSES]));
+  const open = and(visible, notContactStopped(), notInArray(leads.status, [...RESTING_STATUSES]));
   const firstCallWhere = and(
     open,
     sql`${leadStateSql(today)} = 'never_called'`,
@@ -176,7 +224,7 @@ export async function loadTodayWork(
   const items: TodayWorkItem[] = [];
   for (const row of meetingRows) {
     const lead = toSummary(row);
-    if (!lead.agreedTime || !canViewLead(user, lead.assignedRepId)) continue;
+    if (!lead.agreedTime || !canView(lead.assignedRepId)) continue;
     items.push({
       kind: "meeting",
       taskId: null,
@@ -199,7 +247,7 @@ export async function loadTodayWork(
     const kind = todayKind(obligation.kind);
     if (!kind) continue;
     // Owed by the person on a lead they may no longer see (since given to another rep): not theirs to work.
-    if (!canViewLead(user, lead.assignedRepId)) continue;
+    if (!canView(lead.assignedRepId)) continue;
     const step = obligationStep(row);
     items.push({
       kind,
@@ -217,25 +265,33 @@ export async function loadTodayWork(
     });
   }
 
-  // Unit 3.26 (done rule sales-small-fixes.md 6): the "AI draft ready" chip beside each email step's Write email,
-  // read for the listed steps in one query (`aiDraftReadySql`, src/server/ai-draft-ready.ts).
-  const emailSteps = items.flatMap((item) => (item.emailStep ? [item.emailStep] : []));
-  if (emailSteps.length) {
-    const ready = await db
-      .select({ id: tasks.id, ready: aiDraftReadySql() })
-      .from(tasks)
-      .where(inArray(tasks.id, [...new Set(emailSteps.map((s) => s.taskId))]));
-    const readyIds = new Set(ready.filter((r) => r.ready).map((r) => r.id));
-    for (const step of emailSteps) step.aiDraftReady = readyIds.has(step.taskId);
-  }
+  return { items, firstCallTotal: firstCallTotal[0]?.n ?? 0 };
+}
 
-  const arranged = arrangeTodayWork(items, now, { firstCallsTotal: firstCallTotal[0]?.n ?? 0 });
-  return {
-    now: now.toISOString(),
-    today,
-    scope,
-    canSeeEveryone: user.role === "admin",
-    owner,
-    ...arranged,
-  };
+/**
+ * Unit 4.2 (the Overview's follow-up health, reporting.md 5 and 6): how much
+ * work is past its time for each person, as Today's header counts it for an
+ * admin's Everyone view narrowed to that person (`?tasks=everyone&owner=`),
+ * which is where the Overview's numbers link. `total` is the Everyone view's
+ * own count (work with no owner included). Read on the server only: the
+ * Overview shows a rep the team average of these, never another person's
+ * count. Each section query stops at ROW_LIMIT rows, overdue ones first.
+ */
+export async function overdueByOwner(db: Database, now: Date = new Date()): Promise<{ byOwner: Map<string, number>; total: number }> {
+  const { items } = await collectWorkItems(db, {
+    visible: and(isNull(leads.deletedAt), isNull(organizations.deletedAt))!,
+    whose: null,
+    canView: () => true,
+    now,
+    firstCalls: false,
+  });
+  const arranged = arrangeTodayWork(items, now);
+  const byOwner = new Map<string, number>();
+  let total = 0;
+  for (const row of todayRowsInOrder(arranged)) {
+    if (!row.overdue) continue;
+    total += 1;
+    if (row.ownerId) byOwner.set(row.ownerId, (byOwner.get(row.ownerId) ?? 0) + 1);
+  }
+  return { byOwner, total };
 }

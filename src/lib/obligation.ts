@@ -156,6 +156,25 @@ export function obligationOf(lead: { obligation?: LeadObligation | null }): Lead
   return lead.obligation ?? NO_OBLIGATION;
 }
 
+/**
+ * Unit 4.2 (the Overview's follow-up health, reporting.md 5 and 6): the
+ * states a lead with nothing owed may be in without counting as "without a
+ * next step". 3.27's rule is that every open lead has a dated next step; these
+ * leads aren't open work: in Trash, Closed for now (resting), Won (the deal is
+ * done) and Never called (the first call is its next step, with no date).
+ * A contact stop has its own obligation kind, so it is never "none".
+ */
+export const NO_NEXT_STEP_EXCLUDED_STATES: readonly LeadState[] = ["in_trash", "closed_for_now", "never_called", "won"];
+
+/**
+ * Whether a lead is "without a next step": its obligation owes nothing and it
+ * isn't in one of `NO_NEXT_STEP_EXCLUDED_STATES`. The server's SQL is
+ * `noNextStepWhere` in src/server/obligation.ts.
+ */
+export function hasNoNextStep(obligation: Pick<LeadObligation, "kind" | "state">): boolean {
+  return obligation.kind === "none" && !NO_NEXT_STEP_EXCLUDED_STATES.includes(obligation.state);
+}
+
 /** Kinds whose open work has a deadline (they are what Due today and Overdue list). */
 export function isOpenObligation(obligation: Pick<LeadObligation, "dueAt">): boolean {
   return obligation.dueAt !== null;

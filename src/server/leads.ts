@@ -22,6 +22,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import {
   dueWhere,
+  noNextStepWhere,
   obligationDueAt,
   obligationOwnerJoin,
   obligationOwners,
@@ -210,6 +211,8 @@ function filtersFor(query: LeadQuery, now: Date, { warm = false }: { warm?: bool
   }
   // Run 2 (R02): Overdue, Due today (late work included), the combined queue, this week, none: the obligation's due time.
   if (query.due) conditions.push(dueWhere(query.due, now));
+  // Unit 4.2 (the Overview's links): leads without a next step.
+  if (query.noNextStep) conditions.push(noNextStepWhere(now));
   // R06 (unit 3.30): the due filters are work queues, so a stopped contact (do not call, or paused by a
   // do-not-call phone match) is in none of them, whatever its status; search, status and state filters still
   // find it. (Run 2's obligation is already `contact_stop` with nothing due; the stop's own predicate stays.)

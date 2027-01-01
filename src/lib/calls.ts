@@ -120,10 +120,33 @@ export interface CallQuery {
   matches: CallMatch[];
   /** Only incoming calls nobody answered (unit 2.3b, `?missed=1`). */
   missed: boolean;
+  /**
+   * Unit 4.2 (the Overview's links, reporting.md 6): only outgoing calls
+   * (`?direction=outgoing`), the calls Sales Analytics and the Overview count
+   * as "calls made". Optional so older callers still type-check; missing means off.
+   */
+  outgoing?: boolean;
+  /**
+   * Unit 4.2: only outgoing calls that connected (`?connected=1`), as Sales
+   * Analytics defines connected (`isConnectedCall` in src/lib/analytics.ts).
+   * Optional; missing means off.
+   */
+  connected?: boolean;
   page: number;
 }
 
-export const EMPTY_CALL_QUERY: CallQuery = { q: "", reps: [], from: null, to: null, dispositions: [], matches: [], missed: false, page: 1 };
+export const EMPTY_CALL_QUERY: CallQuery = {
+  q: "",
+  reps: [],
+  from: null,
+  to: null,
+  dispositions: [],
+  matches: [],
+  missed: false,
+  outgoing: false,
+  connected: false,
+  page: 1,
+};
 
 type ParamSource = URLSearchParams | Record<string, string | string[] | undefined>;
 
@@ -173,9 +196,11 @@ export function parseCallQuery(source: ParamSource): CallQuery {
     ),
   ];
   const missed = ["1", "true", "yes"].includes((getAll(source, "missed")[0] ?? "").trim().toLowerCase());
+  const outgoing = (getAll(source, "direction")[0] ?? "").trim().toLowerCase() === "outgoing";
+  const connected = ["1", "true", "yes"].includes((getAll(source, "connected")[0] ?? "").trim().toLowerCase());
   const pageNumber = Number.parseInt(getAll(source, "page")[0] ?? "1", 10);
   const page = Number.isFinite(pageNumber) && pageNumber > 0 ? Math.min(pageNumber, 10_000) : 1;
-  return { q, reps, from, to, dispositions, matches, missed, page };
+  return { q, reps, from, to, dispositions, matches, missed, outgoing, connected, page };
 }
 
 /** The URL form of a query; empty filters are left out. */
@@ -188,12 +213,24 @@ export function callQueryToParams(query: Partial<CallQuery>): URLSearchParams {
   for (const disposition of query.dispositions ?? []) params.append("disposition", disposition);
   if (query.matches?.length) params.set("match", query.matches.join(","));
   if (query.missed) params.set("missed", "1");
+  if (query.outgoing) params.set("direction", "outgoing");
+  if (query.connected) params.set("connected", "1");
   if (query.page && query.page > 1) params.set("page", String(query.page));
   return params;
 }
 
 export function hasCallFilters(query: CallQuery): boolean {
-  return Boolean(query.q || query.reps.length || query.from || query.to || query.dispositions.length || query.matches.length || query.missed);
+  return Boolean(
+    query.q ||
+      query.reps.length ||
+      query.from ||
+      query.to ||
+      query.dispositions.length ||
+      query.matches.length ||
+      query.missed ||
+      query.outgoing ||
+      query.connected,
+  );
 }
 
 // --- What the server sends --------------------------------------------------------
