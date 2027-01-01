@@ -288,7 +288,9 @@ function OpenTask({
           ) : (
             <div className="mt-2 flex flex-wrap items-center gap-2" data-task-actions>
               {/* Unit 3.26 (sales-small-fixes.md 1): a call step asks whether they answered; other tasks keep Complete. */}
-              {isCallStep(task) && lead.status ? (
+              {/* Unit 3.5: not for someone who may not change the lead (a rep who sees it only through a mention and
+                  owns a step on it): "No answer" would change its status, which the server refuses; they keep Complete. */}
+              {isCallStep(task) && lead.status && lead.canEdit !== false ? (
                 <CallStepChoices
                   lead={{ ...lead, status: lead.status }}
                   answered="inline"
