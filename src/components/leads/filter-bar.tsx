@@ -42,6 +42,7 @@ export function FilterBar({
   showStatus = true,
   batches,
   tags,
+  dealFilter = false,
   trailing,
 }: {
   query: LeadQuery;
@@ -49,6 +50,8 @@ export function FilterBar({
   team: TeamMember[];
   statusOptions: readonly LeadStatus[];
   showStatus?: boolean;
+  /** Unit 4.1: the "Has deal value" chip (the Organizations table). */
+  dealFilter?: boolean;
   /** CSV imports to filter by (every import for admins, their own for a rep; leave out to hide the chip). */
   batches?: ImportBatchOption[];
   /** Unit 3.4b: every tag, for the Tag filter ("any of"; leave out to hide the chip). */
@@ -124,10 +127,25 @@ export function FilterBar({
             onChange={(values) => set({ tags: values })}
           />
         ) : null}
+        {/* Unit 4.1: on or off, so one chip that says when it is on. */}
+        {dealFilter || query.hasDeal ? (
+          <button
+            type="button"
+            aria-pressed={Boolean(query.hasDeal)}
+            onClick={() => set({ hasDeal: !query.hasDeal })}
+            data-filter-has-deal
+            className={[
+              "inline-flex min-h-10 items-center rounded-chip border px-3 text-sm",
+              query.hasDeal ? "border-carbon bg-carbon font-semibold text-sheet" : "border-ruling bg-sheet hover:border-copy",
+            ].join(" ")}
+          >
+            Has deal value
+          </button>
+        ) : null}
         {hasFilters(query) ? (
           <button
             type="button"
-            onClick={() => onChange({ ...query, q: "", statuses: [], states: [], reps: [], due: null, batch: null, tags: [], page: 1 })}
+            onClick={() => onChange({ ...query, q: "", statuses: [], states: [], reps: [], due: null, batch: null, tags: [], hasDeal: false, page: 1 })}
             className="min-h-10 rounded-chip px-2 text-sm font-semibold text-copy underline-offset-2 hover:text-carbon hover:underline"
           >
             Clear filters
