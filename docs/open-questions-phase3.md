@@ -257,6 +257,17 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 391. **Selection remembered in the tab (3.17 merge):** coming back to the same filter through a saved view or Back brings the across-pages selection back (count in the bar; every action re-checks each lead). Should any URL change clear it?
 392. **"Batches on the server" (3.17 merge):** the open tab sends batches of 200 one after another, the server does the work, progress is shown; closing the tab stops after the batch in flight. Acceptable, or a server-side job that keeps running without the tab?
 393. **Bulk status change and do-not-call leads (3.17 merge):** like a single change today, a bulk status change also moves do-not-call leads (flag stays, nobody is contacted). Skip them and report them as skipped?
+260. **Production merge direction (3.31):** suggested: open hunza.k@'s row, add hunza@properlypr.com and merge, so hunza.k@ (the shared sender, signs in daily) stays the main email. Another admin has to do it, because nobody can change their own account. Right?
+261. **Admins and their own emails (3.31):** rule 3 is read as: admins can't change their own sign-in emails either, the same rail as other self-changes. Confirm.
+262. **Removing an email and sessions (3.31):** should removing an extra email also end sessions that signed in with it? That needs the sign-in email stored in the session.
+263. **Name and picture (3.31):** now come only from the main account's Google profile. OK?
+264. **Calendar on merge (3.31):** moot since 3.19a — there are no per-person calendar connections, so a merge has no calendars to choose between.
+265. **Admin merged into a rep (3.31):** that admin's admin-only notifications (overdue digests, review notices) move to the rep's bell. Acceptable, or drop them when the kept account is a rep?
+266. **Sign-in/add race (3.31):** documented in known-limits. Accept it, or have first sign-in and Add user take the same advisory lock so one address can never be two people's?
+267. **History after a merge (3.31):** old history lines about the merged account show the kept account's name, and some read "A approved A". Fine, or show the original address (`subject_email`) for entries from before the merge?
+268. **Calendar connect suggestion (3.31):** should it suggest the Google account the person signed in with, instead of always the main email? (Company calendar since 3.19a: applies to the admin connecting it.)
+400. **Databases that ran the branch's 0044_user_emails (3.31 merge):** any local or preview database that applied unit/3.31's own `0044_user_emails` will fail on `0045_user_emails` ("user_emails" already exists). Wipe them, or mark 0045 applied by hand? Production and staging-only databases are unaffected.
+401. **Team-page history after a merge (3.31 merge):** entries written about the merged account ("approved hunza@…") are listed under the kept person with the kept person's name. Acceptable as "history moves", or keep the old account's name?
 
 ## C. Real-world checks (staging or production)
 
