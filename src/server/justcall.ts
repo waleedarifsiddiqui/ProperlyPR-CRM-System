@@ -1,9 +1,10 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { and, asc, count, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, gte, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
 import {
   calls,
   justcallWebhookEvents,
+  leadStatusHistory,
   leads,
   organizations,
   reviewItems,
@@ -12,10 +13,12 @@ import {
   type CallAiInsights,
   type CallTranscriptLine,
 } from "@/db/schema";
+import { callAsksOutcome } from "@/lib/call-outcome";
 import { isMissedIncomingCall, missedCallLabel } from "@/lib/calls";
 import { dispositionRule, normalizeDisposition } from "@/lib/justcall-dispositions";
 import { formatPhone, normalizePhone } from "@/lib/phone";
 import { statusLabel } from "@/lib/statuses";
+import type { LeadStatus } from "@/lib/status-values";
 import { formatEasternMoment } from "@/lib/time";
 import { loadCallChange } from "./call-audience";
 import { NotFoundError } from "./errors";
@@ -801,6 +804,9 @@ export type AppliedCallChange = Applied;
  * (`handledDisposition`, `timelineNotes`):
  * - a new disposition that maps to a status other than the lead's: a
  *   `status_change` with the call's notes (do not call sets the sticky flag);
+ *   unless a person already logged this call's outcome in the CRM (unit 3.25,
+ *   `personOutcomeForCall`; not for do not call): then a `note` saying so,
+ *   the status and the follow-up left alone;
  * - one that maps to the status the lead already has: a `note` saying it was
  *   set (with any new notes), so every logged call is on the timeline (unit
  *   3.7a-1, done rule follow-up.md 6);
@@ -999,9 +1005,20 @@ async function applyDisposition(
   let change: LeadChange | null = null;
   // Unit 2.3b: "Wrong / Bad Number" also puts the lead on Review, once per call.
   let wrongNumber: { organizationId: string | null; phone: string | null } | null = null;
+  // Unit 3.25 (call-outcome-prompt.md rule 2): the outcome a person already logged for this call, when the
+  // disposition maps to a different status than the lead has: then it is noted only, and logs no outcome.
+  let alreadyLogged: PersonOutcome | null = null;
   if (newDisposition && disposition) {
     const rule = dispositionRule(disposition);
     const status = rule?.status ?? null;
+    // Not for do not call: the contact asked not to be contacted, which marks the lead (the sticky flag,
+    // all-features.md rules 2 and 5) whatever outcome the rep logged first.
+    if (status && status !== "do_not_call") {
+      // The lead's lock first (the call's is held; the usual call-before-lead order), so a person's
+      // outcome being saved right now is either read here or waits until this change is done.
+      const [locked] = await tx.select({ status: leads.status }).from(leads).where(eq(leads.id, leadId)).for("update").limit(1);
+      if (locked && locked.status !== status) alreadyLogged = await personOutcomeForCall(tx, call);
+    }
     const flagsWrongNumber = Boolean(rule?.wrongNumber) && !(await hasOpenWrongNumberItem(tx, call.id));
     const onReview = flagsWrongNumber ? " The number is on Review as a wrong number." : "";
     const by = `${agent ? ` by ${agent}` : ""}${attached}`;
@@ -1055,6 +1072,25 @@ async function applyDisposition(
           },
         };
       }
+      if (alreadyLogged) {
+        // Unit 3.25 (call-outcome-prompt.md rule 2): the rep answered first; this call's outcome is theirs.
+        // The disposition is kept on the call (handledDisposition below) and noted; the status stays.
+        notes.push(`outcome already logged as ${alreadyLogged.status}; status kept`);
+        return {
+          set: {},
+          history: {
+            kind: "note",
+            fromStatus: lead.status,
+            toStatus: lead.status,
+            source: "justcall",
+            note: withNotes(
+              `JustCall disposition '${disposition}'${by} for this call; the outcome was already logged by ${
+                alreadyLogged.name ?? "someone"
+              } as ${statusLabel(alreadyLogged.status)}.${onReview}`,
+            ),
+          },
+        };
+      }
       notes.push(`status ${lead.status} -> ${status}`);
       return {
         // Sticky: a disposition can set do-not-call, never clear it
@@ -1094,10 +1130,12 @@ async function applyDisposition(
   // status is the rep's log of the call's outcome, so the follow-up engine sets
   // the lead's next step. When: the call's start (Day 1 of a track is the day
   // of the call, even if the disposition is set later). Who: the call's agent.
+  // Unit 3.25: not when a person already logged this call's outcome (noted only, above).
   const loggedRule = newDisposition && disposition ? dispositionRule(disposition) : null;
   const mapped = loggedRule?.status ?? null;
   // Unit 3.27: a wrong number ("Wrong / Bad Number", Not connected plus a Review item) sets no default next step.
-  const logged = mapped ? { outcome: { at: call.startedAt ?? new Date(), byUserId: call.agentUserId, wrongNumber: Boolean(loggedRule?.wrongNumber) } } : {};
+  const logged =
+    mapped && !alreadyLogged ? { outcome: { at: call.startedAt ?? new Date(), byUserId: call.agentUserId, wrongNumber: Boolean(loggedRule?.wrongNumber) } } : {};
   let outcome: AppliedLeadChange | null = null;
   if (change) {
     outcome = await applyLeadChangeInTx(tx, actor, leadId, change, logged);
@@ -1123,6 +1161,61 @@ async function applyDisposition(
     notes.push("wrong number; review item added");
   }
   return { set, applied, notes };
+}
+
+/** An outcome a person logged on the lead, and who (`personOutcomeForCall`). */
+interface PersonOutcome {
+  status: LeadStatus;
+  name: string | null;
+}
+
+/**
+ * Unit 3.25 (docs/done/call-outcome-prompt.md rule 2: "if the rep answers
+ * first, a later disposition for the same call does not log a second
+ * outcome"): the first outcome a person logged for this call, or null. As on
+ * the lead's Calls panel (`assignCallOutcomes`, src/lib/call-outcome.ts): a
+ * call that asks for an outcome (`callAsksOutcome`: not incoming, not missed)
+ * owns the outcomes people logged on its lead from its start
+ * (`coalesce(started_at, created_at)`) up to the start of the lead's next such
+ * call. A person's outcome is a `status_change` row that logged one
+ * (`logsOutcome`), made in the CRM (`source` manual) by a person
+ * (`changed_by_id`); JustCall's own rows have none.
+ */
+async function personOutcomeForCall(tx: Tx, call: Call): Promise<PersonOutcome | null> {
+  if (!call.leadId || !callAsksOutcome(call)) return null;
+  const from = call.startedAt ?? call.createdAt;
+  const callStart = sql`coalesce(${calls.startedAt}, ${calls.createdAt})`;
+  const nextCall = tx
+    .select({ at: sql`min(${callStart})` })
+    .from(calls)
+    .where(
+      and(
+        eq(calls.leadId, call.leadId),
+        ne(calls.id, call.id),
+        or(isNull(calls.direction), ne(calls.direction, "incoming")),
+        eq(calls.missed, false),
+        gt(callStart, from),
+      ),
+    );
+  const [row] = await tx
+    .select({ status: leadStatusHistory.toStatus, name: users.name, email: users.email })
+    .from(leadStatusHistory)
+    .leftJoin(users, eq(leadStatusHistory.changedById, users.id))
+    .where(
+      and(
+        eq(leadStatusHistory.leadId, call.leadId),
+        eq(leadStatusHistory.kind, "status_change"),
+        eq(leadStatusHistory.logsOutcome, true),
+        eq(leadStatusHistory.source, "manual"),
+        isNotNull(leadStatusHistory.changedById),
+        gte(leadStatusHistory.createdAt, from),
+        lt(leadStatusHistory.createdAt, sql`coalesce((${nextCall}), 'infinity'::timestamptz)`),
+      ),
+    )
+    .orderBy(asc(leadStatusHistory.createdAt))
+    .limit(1);
+  if (!row) return null;
+  return { status: row.status, name: row.email ? displayName({ name: row.name, email: row.email }) : null };
 }
 
 /** The Review reason a "Wrong / Bad Number" disposition adds (unit 2.3b; in the enum since 1.4). */

@@ -127,6 +127,24 @@ export interface DockCall {
   duration: number | null;
 }
 
+/**
+ * Unit 3.25 (docs/done/call-outcome-prompt.md): after a call made from the CRM
+ * ends, the dock asks for its outcome (src/components/dock/call-outcome-prompt.tsx).
+ * `result` is null while the outcome buttons show; once JustCall's
+ * disposition for the call has logged the outcome first (rule 2), the buttons
+ * close and `result` is the line the dock shows instead.
+ */
+export interface CallPrompt {
+  leadId: string;
+  /** The organization's name, as the Call that started it gave it. */
+  label: string;
+  /** JustCall's call id from the dialer ("" when it gave none). */
+  callSid: string;
+  /** When the dialer reported the call ringing (this browser's clock). */
+  ringingAt: number;
+  result: string | null;
+}
+
 export interface DockState {
   availability: DockAvailability;
   reason: UnavailableReason | null;
@@ -134,6 +152,8 @@ export interface DockState {
   /** The last number Call handed to the dock. */
   dialed: DialedNumber | null;
   call: DockCall | null;
+  /** Unit 3.25: the outcome prompt of the last call made from the CRM, until it is answered, skipped or the next call starts. */
+  prompt: CallPrompt | null;
 }
 
 export const initialDockState: DockState = {
@@ -142,6 +162,7 @@ export const initialDockState: DockState = {
   account: null,
   dialed: null,
   call: null,
+  prompt: null,
 };
 
 export type DockAction =
@@ -154,7 +175,11 @@ export type DockAction =
   | { type: "ringing"; data: CallRinging; at: number }
   | { type: "answered"; data: CallAnswered; at: number }
   | { type: "ended"; data: CallEnded; at: number }
-  | { type: "expire-call"; callSid: string };
+  | { type: "expire-call"; callSid: string }
+  // Unit 3.25: the outcome prompt. `prompt-resolved`: JustCall's disposition (or another screen) logged
+  // the outcome first, so the buttons close and `result` shows; `prompt-closed`: answered, skipped or dismissed.
+  | { type: "prompt-resolved"; callSid: string; leadId: string; result: string }
+  | { type: "prompt-closed"; callSid: string; leadId: string };
 
 /** The last ten digits of a number, however it is written ("+1 (609) 520-0900" → "6095200900"). */
 export function tenDigits(value: string): string {
@@ -197,7 +222,8 @@ export function dockReducer(state: DockState, action: DockAction): DockState {
       if (state.availability === "ready" || state.availability === "signed-out") return state;
       return { ...state, availability: "unavailable", reason: action.reason };
     case "dialed":
-      return { ...state, dialed: action.dialed };
+      // Unit 3.25: the next call dismisses the last call's outcome prompt.
+      return { ...state, dialed: action.dialed, prompt: null };
     case "ringing": {
       const { data, at } = action;
       const other = data.direction === "outbound" ? data.to : data.from;
@@ -225,6 +251,8 @@ export function dockReducer(state: DockState, action: DockAction): DockState {
         },
         // Used once: a later call to the same number dialled by hand isn't this lead's Call.
         dialed: mine ? null : state.dialed,
+        // Unit 3.25: the next call (any call) dismisses the last call's outcome prompt.
+        prompt: null,
       };
     }
     case "answered": {
@@ -236,11 +264,36 @@ export function dockReducer(state: DockState, action: DockAction): DockState {
       const call = state.call;
       if (!call || call.phase === "ended" || !sameCall(call, action.data.call_sid)) return state;
       const duration = Number.isFinite(action.data.duration) && action.data.duration >= 0 ? Math.round(action.data.duration) : null;
-      return { ...state, call: { ...call, phase: "ended", endedAt: action.at, duration } };
+      // Unit 3.25: a call made from the CRM (tied to the lead whose Call put the number here) asks for its outcome.
+      const prompt: CallPrompt | null =
+        call.leadId !== null
+          ? { leadId: call.leadId, label: call.label ?? call.number, callSid: call.callSid, ringingAt: call.ringingAt, result: null }
+          : state.prompt;
+      return { ...state, call: { ...call, phase: "ended", endedAt: action.at, duration }, prompt };
     }
     case "expire-call":
       return state.call && state.call.phase === "ended" && state.call.callSid === action.callSid ? { ...state, call: null } : state;
+    case "prompt-resolved":
+      return isPrompt(state.prompt, action) && state.prompt.result === null
+        ? { ...state, prompt: { ...state.prompt, result: action.result } }
+        : state;
+    case "prompt-closed":
+      return isPrompt(state.prompt, action) ? { ...state, prompt: null } : state;
   }
+}
+
+/**
+ * Unit 3.25: whether JustCall's `call-ended` ends the call on screen and it
+ * was made from the CRM, so the dock opens with the outcome prompt.
+ */
+export function endOpensPrompt(state: DockState, data: CallEnded): boolean {
+  const call = state.call;
+  return call !== null && call.phase !== "ended" && call.leadId !== null && sameCall(call, data.call_sid);
+}
+
+/** Whether an action about the outcome prompt is about the one on screen (not an older call's). */
+function isPrompt(prompt: CallPrompt | null, action: { callSid: string; leadId: string }): prompt is CallPrompt {
+  return prompt !== null && prompt.callSid === action.callSid && prompt.leadId === action.leadId;
 }
 
 /** The state to show: "off" when the person turned the dock off. */

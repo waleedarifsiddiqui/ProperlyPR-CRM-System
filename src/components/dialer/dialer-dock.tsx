@@ -13,6 +13,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
+import { CallOutcomePrompt, CallOutcomeResult } from "@/components/dock/call-outcome-prompt";
 import { DialEntry } from "@/components/dock/dial-entry";
 import { isHandheld } from "@/lib/click-to-call";
 import {
@@ -26,6 +27,7 @@ import {
   dockPillLabel,
   dockReducer,
   dockStatusLine,
+  endOpensPrompt,
   initialDockState,
   isDialableNumber,
   isDockUsable,
@@ -69,6 +71,12 @@ import {
  * tablet there is no JustCall frame: the pill opens the same number field in
  * a panel (the whole screen on a phone), and Call opens the JustCall app, as
  * the record's Call does there. "c" (when not typing) opens the number field.
+ *
+ * Unit 3.25 (docs/done/call-outcome-prompt.md): when JustCall's dialer
+ * reports that a call made from the CRM has ended, the dock opens with the
+ * outcome prompt above the number field (src/components/dock/call-outcome-prompt.tsx;
+ * `DockState.prompt`). It is part of the dock, never a modal: the page stays
+ * usable. Phones have no JustCall frame and so no call events: no prompt there.
  */
 
 const STORAGE_KEY = "ppcrm:dialer-dock";
@@ -307,7 +315,11 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
         if (!cancelled) dispatch({ type: "answered", data, at: Date.now() });
       },
       onEnded: (data) => {
-        if (!cancelled) dispatch({ type: "ended", data, at: Date.now() });
+        if (cancelled) return;
+        // Unit 3.25: a call made from the CRM ended: the dock opens with the outcome prompt.
+        const opens = endOpensPrompt(stateRef.current, data);
+        dispatch({ type: "ended", data, at: Date.now() });
+        if (opens) setExpanded(true);
       },
     };
 
@@ -436,6 +448,24 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
   const dialFromField = (input: DialInput) => store.dial(input);
   const notReady = dockNotReadyReason(state) ?? "";
 
+  // Unit 3.25: the last CRM call's outcome prompt, or what JustCall's disposition logged in its place.
+  const prompt = state.prompt;
+  const promptNode = prompt ? (
+    prompt.result === null ? (
+      <CallOutcomePrompt
+        key={`${prompt.leadId}:${prompt.callSid}:${prompt.ringingAt}`}
+        prompt={prompt}
+        onClose={() => dispatch({ type: "prompt-closed", callSid: prompt.callSid, leadId: prompt.leadId })}
+        onResolved={(result) => dispatch({ type: "prompt-resolved", callSid: prompt.callSid, leadId: prompt.leadId, result })}
+      />
+    ) : (
+      <CallOutcomeResult
+        result={prompt.result}
+        onDismiss={() => dispatch({ type: "prompt-closed", callSid: prompt.callSid, leadId: prompt.leadId })}
+      />
+    )
+  ) : null;
+
   return (
     <DockContext.Provider value={store}>
       <PillsContext.Provider value={slot}>
@@ -456,6 +486,7 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
               setAttempt((n) => n + 1);
             }}
             entry={<DialEntry mode="embedded" ready={usable} notReady={notReady} dial={dialFromField} focusKey={focusKey} />}
+            prompt={promptNode}
           />
         ) : null}
         {mode === "app" && expanded ? (
@@ -593,6 +624,7 @@ function Dock({
   onTurnOff,
   onRetry,
   entry,
+  prompt,
 }: {
   state: DockState;
   now: number;
@@ -603,6 +635,8 @@ function Dock({
   onRetry: () => void;
   /** Unit 2.14: the number field (src/components/dock/dial-entry.tsx). */
   entry: React.ReactNode;
+  /** Unit 3.25: the outcome prompt after a call made from the CRM (or what JustCall logged instead), or null. */
+  prompt: React.ReactNode;
 }) {
   const off = state.availability === "off";
   const live = state.call !== null && state.call.phase !== "ended";
@@ -657,6 +691,7 @@ function Dock({
       <p role="status" data-dialer-status className="border-b border-ruling px-3 py-2 text-sm leading-snug break-words">
         {dockStatusLine(state, now)}
       </p>
+      {prompt}
       {entry}
       {state.availability === "unavailable" ? (
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm text-copy">
