@@ -19,6 +19,7 @@ import {
 import { downloadLabel, EXPORT_LIMIT } from "@/lib/lead-query";
 import type { TeamMember } from "@/lib/lead-types";
 import { formatEasternMoment, formatShortDate } from "@/lib/time";
+import { CallButton } from "@/components/leads/click-to-call";
 import { FilterMenu, SearchBox } from "@/components/leads/filter-bar";
 import { DoNotCallMark } from "@/components/leads/status";
 import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
@@ -238,7 +239,22 @@ function CallRowView({ call }: { call: CallRow }) {
       </td>
       <td className={`${cell} max-md:text-sm`} data-cell="call">
         <span className="block">{call.direction ? callDirectionLabel(call.direction) : "Call"}</span>
-        <span className="block text-copy tabular-nums">{call.phone ? callNumberLabel(call.phone) : "Number not known"}</span>
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-copy tabular-nums">{call.phone ? callNumberLabel(call.phone) : "Number not known"}</span>
+          {/* Unit 3.26 (sales-small-fixes.md 5): call the lead back from the row (its own number, through the
+              server's checks); none for another rep's or a trashed lead, a do-not-call or paused one, or no phone. */}
+          {call.organization.state === "visible" && !call.organization.inTrash ? (
+            <CallButton
+              lead={{
+                id: call.organization.leadId,
+                organizationName: call.organization.organizationName,
+                phone: call.organization.phone ?? null,
+                outreachBlock: call.organization.outreachBlock ?? (call.organization.doNotCall ? "do_not_call" : null),
+              }}
+              variant="icon"
+            />
+          ) : null}
+        </span>
       </td>
       <td className={`${cell} max-md:text-right max-md:text-sm`} data-cell="rep">
         {call.agent ? (
