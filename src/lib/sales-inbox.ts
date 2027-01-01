@@ -271,6 +271,8 @@ export interface DueItem {
   action: DueAction;
   /** Run 3 (R04): an invitation's meeting time (ISO), shown apart from the deadline. */
   appointmentAt: string | null;
+  /** Unit 3.26 (done rule sales-small-fixes.md 6): the step's AI draft is ready (the "AI draft ready" chip). */
+  aiDraftReady?: boolean;
 }
 
 export interface EmailsDue {

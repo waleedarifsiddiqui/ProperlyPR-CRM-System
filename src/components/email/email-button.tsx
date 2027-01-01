@@ -34,14 +34,17 @@ type EmailLead = Pick<LeadSummary, "id" | "organizationName" | "personName" | "w
 export function EmailButton({
   lead,
   step,
+  aiDraftReady = false,
   label,
   className = "",
 }: {
   lead: EmailLead;
   /**
    * Unit 3.7a-2 (done rule follow-up.md 7): a follow-up step that sends an
-   * email. The button reads "Email from template" and opens the compose
-   * panel filled in from the step's template; sending marks the step done.
+   * email. The button opens the compose panel filled in from the step's AI
+   * draft or its template; sending marks the step done. Unit 3.26 (done rule
+   * sales-small-fixes.md 6): it reads "Write email" wherever it is (Today,
+   * the bell, Emails due, the record), whichever text it opens with.
    */
   step?: {
     taskId: string;
@@ -55,7 +58,11 @@ export function EmailButton({
     meetingAt?: string | null;
     now?: Date;
   } | null;
-  /** Unit 3.7b: "Email from AI draft" when the step's email has been drafted from the call (the Follow-up panel knows). */
+  /**
+   * Unit 3.26: the step's AI draft is ready; an "AI draft ready" chip shows
+   * beside the button.
+   */
+  aiDraftReady?: boolean;
   label?: string;
   className?: string;
 }) {
@@ -69,7 +76,7 @@ export function EmailButton({
   // Run 3 (sales-small-fixes.md 2): "Add email" wherever the Email button is hidden for lack of an address.
   if (!email) return <AddEmailButton lead={lead} className={className} />;
 
-  return (
+  const button = (
     <button
       ref={ref}
       type="button"
@@ -89,8 +96,27 @@ export function EmailButton({
       className={`inline-flex min-h-10 items-center gap-2 rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash ${className}`}
     >
       <EnvelopeIcon />
-      {label ?? (step ? "Email from template" : "Email")}
+      {label ?? (step ? "Write email" : "Email")}
     </button>
+  );
+  if (!step || !aiDraftReady) return button;
+  return (
+    <>
+      {button}
+      <AiDraftReadyChip />
+    </>
+  );
+}
+
+/** Unit 3.26 (done rule sales-small-fixes.md 6): beside a step's "Write email" when its AI draft is ready. */
+export function AiDraftReadyChip() {
+  return (
+    <span
+      className="inline-flex min-h-6 items-center rounded-chip border border-ruling bg-pad px-2 text-xs font-semibold whitespace-nowrap text-carbon"
+      data-ai-draft-ready
+    >
+      AI draft ready
+    </span>
   );
 }
 

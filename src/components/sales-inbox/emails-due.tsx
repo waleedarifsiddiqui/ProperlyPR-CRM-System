@@ -204,11 +204,12 @@ function DueRow({ item, now, hydrated }: { item: DueItem; now: Date; hydrated: b
           {item.blocked}
         </p>
       ) : null}
-      {/* Run 3 (R05): the one valid next action; no generic Complete (only the matching send counts). */}
+      {/* Run 3 (R05): the one valid next action; no generic Complete (only the matching send counts).
+          Unit 3.26 (sales-small-fixes.md 6): the email button reads "Write email", with the AI draft chip. */}
       {action !== "none" ? (
         <div className="mt-2 flex flex-wrap items-center gap-2" inert={!hydrated} data-due-next>
           {action === "compose" ? (
-            <EmailButton lead={emailLead} step={{ taskId: item.taskId, title: item.title }} label={item.promise === "request" ? "Compose email" : undefined} />
+            <EmailButton lead={emailLead} step={{ taskId: item.taskId, title: item.title }} aiDraftReady={item.aiDraftReady} />
           ) : action === "prepare_invite" ? (
             <PrepareInviteButton lead={emailLead} meetingAt={item.appointmentAt} now={now} />
           ) : action === "add_email" || action === "confirm_address" ? (

@@ -16,10 +16,14 @@ import { badgeCount, badgeText, bucketNotifications, overdueFor, type Notificati
 import { formatEastern } from "@/lib/tasks";
 import { EmailButton } from "@/components/email/email-button";
 import { FollowUpChip } from "@/components/leads/follow-up-chip";
+import { CallStepChoices } from "@/components/leads/call-step-choices";
+import { CallButton } from "@/components/leads/click-to-call";
+import { TASK_SECONDARY_BUTTON, useTaskActions } from "@/components/leads/lead-tasks";
 import { RescheduleTask } from "@/components/leads/reschedule-task";
 import { useNow } from "@/components/time/use-now";
 import { useSetTaskSummary, useTaskSummary } from "@/components/workspace/live";
-import { useToast } from "@/components/workspace/toasts";
+import { useOnLeadFocusRequest } from "@/components/workspace/lead-focus";
+import { ToastOutlet, useToast } from "@/components/workspace/toasts";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 
 /**
@@ -61,6 +65,8 @@ export function NotificationBell({ className = "" }: { className?: string }) {
 
   const count = badgeCount(summary);
   const close = useCallback(() => dialogRef.current?.close(), []);
+  // Unit 3.26: a toast's "Open step" (after "No answer" here) opens the lead's slide-over: the panel closes first.
+  useOnLeadFocusRequest(close);
   const [readError, setReadError] = useState<string | null>(null);
 
   const toast = useToast();
@@ -214,9 +220,9 @@ export function NotificationBell({ className = "" }: { className?: string }) {
               onMarkRead={(id) => markRead(id)}
               onMarkAllRead={() => markRead(null)}
             />
-            <BellList title="Assigned to you" kind="assigned" items={buckets.assigned} now={now} onOpen={(id) => { close(); openLead(id); }} />
-            <BellList title="Overdue" kind="overdue" items={buckets.overdue} now={now} onOpen={(id) => { close(); openLead(id); }} />
-            <BellList title="Due today" kind="today" items={buckets.dueToday} now={now} onOpen={(id) => { close(); openLead(id); }} />
+            <BellList title="Assigned to you" kind="assigned" items={buckets.assigned} now={now} onOpen={(id) => { close(); openLead(id); }} onClose={close} />
+            <BellList title="Overdue" kind="overdue" items={buckets.overdue} now={now} onOpen={(id) => { close(); openLead(id); }} onClose={close} />
+            <BellList title="Due today" kind="today" items={buckets.dueToday} now={now} onOpen={(id) => { close(); openLead(id); }} onClose={close} />
             {summary && summary.items.length < summary.counts.total ? (
               <p className="mt-3 text-sm text-copy">
                 Showing {summary.items.length} of {summary.counts.total}. Today lists them all.
@@ -231,6 +237,8 @@ export function NotificationBell({ className = "" }: { className?: string }) {
             </Link>
           </div>
         ) : null}
+        {/* Unit 3.26: the rows act now, so their toasts (with "Open step") show over the open panel, not behind it. */}
+        {open ? <ToastOutlet /> : null}
       </dialog>
     </>
   );
@@ -359,12 +367,15 @@ function BellList({
   items,
   now,
   onOpen,
+  onClose,
 }: {
   title: string;
   kind: "assigned" | "overdue" | "today";
   items: NotificationItem[];
   now: Date;
   onOpen: (leadId: string) => void;
+  /** Closes the bell's panel (before "They answered" opens the lead's slide-over). */
+  onClose: () => void;
 }) {
   const id = useId();
   if (!items.length) return null;
@@ -411,31 +422,48 @@ function BellList({
                   <span className="block text-xs text-copy">This lead is in Trash or now another rep&apos;s; see Today.</span>
                 </div>
               )}
-              {/* Unit 3.7a-2 (done rule follow-up.md 7): an email step opens the compose panel with its template (the bell closes). */}
-              {item.emailStep ? (
-                <div className="px-1 pb-2.5">
-                  <EmailButton
-                    lead={{
-                      id: item.leadId,
-                      organizationName: item.leadName,
-                      personName: item.emailStep.toName,
-                      workingEmail: item.emailStep.toEmail,
-                      publishedEmailCandidate: item.emailStep.publishedEmailCandidate ?? null,
-                      outreachBlock: null,
-                      emailAllowed: "yes",
-                      doNotEmail: false,
-                    }}
-                    step={{
-                      taskId: item.id,
-                      title: item.title,
-                      ...(item.emailStep.invite ? { invite: true, meetingAt: item.emailStep.meetingAt ?? null, now } : {}),
-                    }}
-                  />
-                </div>
-              ) : null}
-              {/* Unit 3.21 (done rule reschedule-step.md 1): the person's own task, on a lead they can open. */}
+              {/* Unit 3.26 (done rule sales-small-fixes.md 4, "the bell can act"): like Today's rows, on a lead the
+                  person can open: Call (click-to-call; none without a phone, or for a do-not-call or paused lead),
+                  Write email for an email step (the bell closes for the compose panel), "No answer" and "They
+                  answered" on a call step (rule 1) or Complete on any other task, and Reschedule (unit 3.21).
+                  Run 3: the meeting's invite step offers Prepare invite, a lead with no working email Add email,
+                  and a step done only by sending has no Complete (R05). */}
               {item.canOpen ? (
-                <div className="flex flex-wrap px-1 pb-2.5" data-bell-reschedule>
+                <div className="flex flex-wrap items-center gap-2 px-1 pb-2.5" data-bell-actions>
+                  {item.canEdit ? (
+                    <CallButton
+                      lead={{ id: item.leadId, organizationName: item.leadName, phone: item.phone ?? null, outreachBlock: item.outreachBlock ?? null }}
+                    />
+                  ) : null}
+                  {item.emailStep ? (
+                    <EmailButton
+                      lead={{
+                        id: item.leadId,
+                        organizationName: item.leadName,
+                        personName: item.emailStep.toName,
+                        workingEmail: item.emailStep.toEmail,
+                        publishedEmailCandidate: item.emailStep.publishedEmailCandidate ?? null,
+                        outreachBlock: null,
+                        emailAllowed: "yes",
+                        doNotEmail: false,
+                      }}
+                      step={{
+                        taskId: item.id,
+                        title: item.title,
+                        ...(item.emailStep.invite ? { invite: true, meetingAt: item.emailStep.meetingAt ?? null, now } : {}),
+                      }}
+                      aiDraftReady={item.emailStep.aiDraftReady}
+                    />
+                  ) : null}
+                  {item.sendStep ? null : item.callStep && item.canEdit && item.leadStatus ? (
+                    <CallStepChoices
+                      lead={{ id: item.leadId, organizationName: item.leadName, status: item.leadStatus }}
+                      answered="panel"
+                      onOpenPanel={onClose}
+                    />
+                  ) : (
+                    <BellComplete item={item} />
+                  )}
                   <RescheduleTask task={{ id: item.id, title: item.title, dueAt: item.at }} />
                 </div>
               ) : null}
@@ -464,5 +492,28 @@ function BellIcon() {
       <path d="M5 8.5a5 5 0 0 1 10 0v3.2l1.5 2.3h-13L5 11.7z" />
       <path d="M8.2 16.5a2 2 0 0 0 3.6 0" strokeLinecap="round" />
     </svg>
+  );
+}
+
+/** Unit 3.26: a bell row's Complete (a hand-made task, or a step that isn't only a call); the bell recounts over the stream. */
+function BellComplete({ item }: { item: NotificationItem }) {
+  const actions = useTaskActions();
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        startTransition(async () => {
+          await actions.complete({ id: item.id, title: item.title });
+          setBusy(false);
+        });
+      }}
+      className={TASK_SECONDARY_BUTTON}
+      data-bell-complete
+    >
+      {busy ? "Completing" : "Complete"}
+    </button>
   );
 }

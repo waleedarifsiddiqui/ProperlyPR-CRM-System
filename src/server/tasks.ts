@@ -33,6 +33,7 @@ import {
   publishFollowUp,
   type FollowUpResult,
 } from "./follow-up";
+import { aiDraftReadySql } from "./ai-draft-ready";
 import { canEditLead, canViewLead } from "./lead-access";
 import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
@@ -99,6 +100,8 @@ export const taskColumns = {
   completerEmail: completers.email,
   trackKind: leadTracks.kind,
   trackVariant: leadTracks.variant,
+  // Unit 3.26 (done rule sales-small-fixes.md 6): the step's AI draft is ready ("AI draft ready").
+  aiDraftReady: aiDraftReadySql(),
 };
 
 export type TaskRow = {
@@ -111,6 +114,7 @@ export type TaskRow = {
   completerEmail: string | null;
   trackKind: TrackKind | null;
   trackVariant: string | null;
+  aiDraftReady?: boolean | null;
 };
 
 const nameOf = (name: string | null, email: string | null) => (email ? displayName({ name, email }) : null);
@@ -135,7 +139,7 @@ export function canDeleteTask(viewer: Pick<CurrentUser, "id" | "role">, task: { 
 export function taskStepInfo(task: { trackId: string | null; trackStep: number | null }, kind: TrackKind | null, variant: string | null): TaskStepInfo | null {
   if (!task.trackId || !kind || task.trackStep === null) return null;
   const step = trackStep(kind, variant as TrackVariant, task.trackStep);
-  return step ? { trackLabel: TRACK_LABELS[kind], name: step.name, templateKey: step.templateKey } : null;
+  return step ? { trackLabel: TRACK_LABELS[kind], name: step.name, templateKey: step.templateKey, action: step.action } : null;
 }
 
 export function toView(row: TaskRow, viewer: Pick<CurrentUser, "id" | "role">): TaskView {
@@ -160,6 +164,7 @@ export function toView(row: TaskRow, viewer: Pick<CurrentUser, "id" | "role">): 
     canDelete: canDeleteTask(viewer, t),
     followUp: t.trackId !== null,
     step: taskStepInfo(t, row.trackKind, row.trackVariant),
+    aiDraftReady: Boolean(row.aiDraftReady),
   };
 }
 

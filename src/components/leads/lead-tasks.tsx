@@ -10,10 +10,12 @@ import {
 } from "@/app/actions/tasks";
 import type { LeadSummary, TimelineEntry } from "@/lib/lead-types";
 import type { LeadZone } from "@/lib/lead-zone";
+import { stepNoteText } from "@/lib/step-note";
 import {
   cancelledTaskLine,
   DO_NOT_CALL_TASK_MESSAGE,
   formatEastern,
+  isCallStep,
   isOutreachTaskType,
   isTaskOverdue,
   newTaskValues,
@@ -41,6 +43,7 @@ import { EmailButton } from "@/components/email/email-button";
 import { EasternDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
 import { useToast } from "@/components/workspace/toasts";
+import { CallStepChoices } from "./call-step-choices";
 import { CallButton } from "./click-to-call";
 import { FollowUpChip } from "./follow-up-chip";
 import { RescheduleTask } from "./reschedule-task";
@@ -85,7 +88,8 @@ export type TaskLead = Pick<
   | "outreachBlock"
   | "mailingAddress"
 > &
-  Partial<Pick<LeadSummary, "obligation">> & {
+  // Unit 3.26: a call step's "They answered" opens the outcome buttons under it (the record has these).
+  Partial<Pick<LeadSummary, "obligation" | "status" | "version" | "publishedEmailCandidate">> & {
   canEdit?: boolean;
   canAddTask?: boolean;
   tasks?: TaskView[];
@@ -189,10 +193,11 @@ export function useTaskActions(onChanged?: () => void) {
     onChanged?.();
     return true;
   }
+  type TaskRef = Pick<TaskView, "id" | "title">;
   return {
-    complete: (task: TaskView) => run(() => completeTaskAction(task.id), `Completed: ${task.title}.`),
-    reopen: (task: TaskView) => run(() => reopenTaskAction(task.id), `Reopened: ${task.title}.`),
-    remove: (task: TaskView) => run(() => deleteTaskAction(task.id), `Deleted the task ${task.title}.`),
+    complete: (task: TaskRef) => run(() => completeTaskAction(task.id), `Completed: ${task.title}.`),
+    reopen: (task: TaskRef) => run(() => reopenTaskAction(task.id), `Reopened: ${task.title}.`),
+    remove: (task: TaskRef) => run(() => deleteTaskAction(task.id), `Deleted the task ${task.title}.`),
   };
 }
 
@@ -250,8 +255,9 @@ function OpenTask({
         {task.type === "custom" ? null : ` · ${TASK_TYPE_LABELS[task.type]}`}
       </p>
       {task.note ? (
-        <p className="mt-1 rounded-chip bg-pad px-3 py-2 text-[0.9375rem] leading-relaxed break-words whitespace-pre-line">
-          {task.note}
+        <p className="mt-1 rounded-chip bg-pad px-3 py-2 text-[0.9375rem] leading-relaxed break-words whitespace-pre-line" data-task-note>
+          {/* Unit 3.26 (sales-small-fixes.md 6): a step's note stops saying "template" once its AI draft is ready. */}
+          {task.followUp ? stepNoteText(task.note, { aiDraftReady: task.aiDraftReady }) : task.note}
         </p>
       ) : null}
       {task.canManage ? (
@@ -283,8 +289,16 @@ function OpenTask({
             </div>
           ) : (
             <div className="mt-2 flex flex-wrap items-center gap-2" data-task-actions>
-              {/* R05 (Run 3): a step done only by sending (an email, the invite) has no Complete. */}
-              {completesBySending(task) ? null : (
+              {/* R05 (Run 3): a step done only by sending (an email, the invite) has no Complete. Unit 3.26
+                  (sales-small-fixes.md 1): a call step asks whether they answered; other tasks keep Complete. */}
+              {completesBySending(task) ? null : isCallStep(task) && lead.status ? (
+                <CallStepChoices
+                  lead={{ ...lead, status: lead.status }}
+                  answered="inline"
+                  onLogged={onChanged}
+                  disabled={busy}
+                />
+              ) : (
                 <button
                   type="button"
                   disabled={busy}
@@ -356,8 +370,8 @@ export function TaskOutreach({
     Partial<Pick<LeadSummary, "publishedEmailCandidate" | "agreedTime">> & { canEdit?: boolean };
   blocked: string | null;
   onCalled?: () => void;
-  /** Unit 3.7a-2: the task; a follow-up step that sends an email gets "Email from template" (done rule follow-up.md 7). */
-  task?: Pick<TaskView, "id" | "title" | "step">;
+  /** Unit 3.7a-2: the task; a follow-up step that sends an email gets "Write email" (done rule follow-up.md 7; unit 3.26's label). */
+  task?: Pick<TaskView, "id" | "title" | "step" | "aiDraftReady">;
 }) {
   if (blocked) {
     return (
@@ -369,7 +383,7 @@ export function TaskOutreach({
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden" data-task-outreach>
       <CallButton lead={lead} onCalled={onCalled} />
-      <EmailButton lead={lead} step={withMeeting(stepEmail(task), lead)} />
+      <EmailButton lead={lead} step={withMeeting(stepEmail(task), lead)} aiDraftReady={task?.aiDraftReady} />
     </div>
   );
 }
@@ -381,7 +395,7 @@ function withMeeting<T extends { invite?: boolean } | null>(step: T, lead: Parti
   return { ...step, meetingAt: lead.obligation?.appointmentAt ?? lead.agreedTime ?? null, now: new Date() };
 }
 
-/** Unit 3.7a-2: the step an "Email from template" button opens, for a follow-up step that sends an email; else null. */
+/** Unit 3.7a-2: the step a "Write email" button opens, for a follow-up step that sends an email; else null. */
 export function stepEmail(task: Pick<TaskView, "id" | "title" | "step"> | undefined): { taskId: string; title: string; invite?: boolean } | null {
   // R04/R05 (Run 3): the meeting's invite step opens Prepare invite instead of an email.
   return task?.step?.templateKey ? { taskId: task.id, title: task.title, ...(isInviteTask(task) ? { invite: true } : {}) } : null;

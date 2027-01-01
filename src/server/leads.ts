@@ -56,6 +56,7 @@ import {
 import { REPEATABLE_OUTCOMES } from "@/lib/follow-up";
 import { CLOSED_STATUSES, EMAIL_REQUESTED_NEEDS_ADDRESS, INTERESTED_STATUSES, isChoosableStatus, isLeadStatus, PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
 import { parseOrganizationEdit } from "@/lib/organization-record";
+import type { NextStepView } from "@/lib/next-step";
 import type { LeadStatus } from "@/lib/status-values";
 import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
 import { clearStaleAgreedTime } from "@/lib/meetings";
@@ -79,6 +80,7 @@ import {
 } from "./tasks";
 import { followUpAfterChangeInTx, publishFollowUp, type FollowUpResult, type OutcomeLog } from "./follow-up";
 import { loadLeadFollowUp } from "./follow-up-view";
+import { loadNextStep } from "./next-step";
 import { loadLeadMeetings } from "./meeting-views";
 import { loadContactStop, notContactStopped } from "./contact-stop";
 
@@ -587,6 +589,13 @@ export interface StatusChangeResult {
   lead: LeadSummary;
   followUpChanged: boolean;
   duplicate?: boolean;
+  /**
+   * Unit 3.26 (done rule sales-small-fixes.md 3): the lead's next follow-up
+   * step after the change, read once it is saved (`loadNextStep`), for the
+   * toast's "Next: Day 3 call, Fri 3 PM ET"; null when none is running.
+   * Only `changeLeadStatusReporting` (the person's own outcome) sets it.
+   */
+  next?: NextStepView | null;
 }
 
 /** A transaction handle (what `db.transaction` passes to its callback). */
@@ -1599,7 +1608,7 @@ export async function changeLeadStatusReporting(
   const requestKey = options?.requestKey ?? undefined;
   if (requestKey !== undefined && !isUuid(requestKey)) throw new InvalidInputError("That click couldn't be read. Try again.");
   const email = parseOutcomeEmail(toStatus, options?.email);
-  return changeStatusAs(db, user, leadId, toStatus, cleaned, {
+  const result = await changeStatusAs(db, user, leadId, toStatus, cleaned, {
     how: options?.undo === true ? "undo" : "log",
     requestNeedsAddress: true,
     alsoTask,
@@ -1607,6 +1616,14 @@ export async function changeLeadStatusReporting(
     ...(requestKey ? { requestKey } : {}),
     ...(email ? { email } : {}),
   });
+  // Unit 3.26: what is next, for the toast (a read after the commit; an Undo or a repeated click says nothing).
+  if (options?.undo === true || result.duplicate) return result;
+  // The outcome is already saved: a failed read only drops the "Next: …" line, never reports the save as failed.
+  const next = await loadNextStep(db, leadId).catch((error: unknown) => {
+    console.error("loadNextStep failed after a saved outcome", error);
+    return null;
+  });
+  return { ...result, next };
 }
 
 /**

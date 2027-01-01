@@ -402,6 +402,7 @@ function TodayRow({
                 <EmailButton
                   lead={lead}
                   step={row.emailStep ? { ...row.emailStep, ...(row.invite ? { invite: true, meetingAt: row.appointmentAt, now } : {}) } : null}
+                  aiDraftReady={row.emailStep?.aiDraftReady}
                 />
               ) : null}
             </>
