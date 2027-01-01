@@ -20,6 +20,7 @@ import { assertCallCanBeSortedOut, attachCallToNewLeadInTx, publishAttachedCall 
 import { promotedEmailNote } from "@/lib/promote-email";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { canAssignReps, canEditOrganization, canViewLead } from "./lead-access";
+import { mentionAccess } from "./comment-reads";
 import {
   addNotified,
   applyLeadChangeInTx,
@@ -164,7 +165,7 @@ export async function getOrganizationRecord(organizationId: string): Promise<Org
     .leftJoin(users, eq(organizations.assignedRepId, users.id))
     .where(eq(organizations.id, organizationId))
     .limit(1);
-  if (!row || !canViewLead(user, row.organization.assignedRepId)) throw new NotFoundError(NOT_FOUND);
+  if (!row) throw new NotFoundError(NOT_FOUND);
   const org = row.organization;
 
   const [first] = await db
@@ -174,7 +175,15 @@ export async function getOrganizationRecord(organizationId: string): Promise<Org
     .orderBy(asc(leads.createdAt), asc(leads.id))
     .limit(1);
   // The lead's rep is the one that counts for a rep (they are kept in step).
-  if (first && !canViewLead(user, first.assignedRepId)) throw new NotFoundError(NOT_FOUND);
+  const sees = canViewLead(user, org.assignedRepId) && (!first || canViewLead(user, first.assignedRepId));
+  // Unit 3.5 (comments.md rule 4): or a live comment on its lead mentions them
+  // (`mentionAccess` is null for a lead or organization in Trash): the record
+  // opens read-only, through `loadLeadDetail`'s same check.
+  // Only when the lead itself is hidden from them, so `loadLeadDetail` takes the same read-only path (all
+  // `can…` false); an organization and lead whose reps differ keeps the old answer, not found.
+  const viaMention =
+    !sees && first && !org.deletedAt && !canViewLead(user, first.assignedRepId) ? await mentionAccess(db, user, first.id) : null;
+  if (!sees && !viaMention) throw new NotFoundError(NOT_FOUND);
 
   if (org.deletedAt) {
     const [deleter] = org.deletedById
@@ -237,7 +246,7 @@ export async function getOrganizationRecord(organizationId: string): Promise<Org
     lead,
     reviewItems,
     importBatch,
-    canEdit: canEditOrganization(user, first ? first.assignedRepId : org.assignedRepId),
+    canEdit: !viaMention && canEditOrganization(user, first ? first.assignedRepId : org.assignedRepId),
   };
 }
 

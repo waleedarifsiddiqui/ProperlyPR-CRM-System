@@ -67,6 +67,7 @@ import { followUpAfterChangeInTx, publishFollowUp, type FollowUpResult, type Out
 import { loadLeadFollowUp } from "./follow-up-view";
 import { loadLeadMeetings } from "./meeting-views";
 import { loadContactStop, notContactStopped } from "./contact-stop";
+import { loadLeadComments, loadMentionChoices, mentionAccess } from "./comment-reads";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -305,25 +306,33 @@ export async function getLead(leadId: string): Promise<LeadDetail> {
  */
 export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: string): Promise<LeadDetail> {
   if (!isUuid(leadId)) throw new NotFoundError();
-  const [row] = await db
-    .select({
-      ...summaryColumns,
-      ein: organizations.ein,
-      domain: organizations.domain,
-      focusArea: organizations.focusArea,
-      mission: organizations.mission,
-      reportedRevenueUsd: organizations.reportedRevenueUsd,
-      taxPeriod: organizations.taxPeriod,
-      researchNotes: organizations.researchNotes,
-      researchSource: organizations.researchSource,
-      permissionEvidence: leads.permissionEvidence,
-      importedStatus: leads.importedStatus,
-    })
-    .from(leads)
-    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-    .leftJoin(users, eq(leads.assignedRepId, users.id))
-    .where(and(eq(leads.id, leadId), visibleTo(user)))
-    .limit(1);
+  const readRow = (visibility: SQL) =>
+    db
+      .select({
+        ...summaryColumns,
+        ein: organizations.ein,
+        domain: organizations.domain,
+        focusArea: organizations.focusArea,
+        mission: organizations.mission,
+        reportedRevenueUsd: organizations.reportedRevenueUsd,
+        taxPeriod: organizations.taxPeriod,
+        researchNotes: organizations.researchNotes,
+        researchSource: organizations.researchSource,
+        permissionEvidence: leads.permissionEvidence,
+        importedStatus: leads.importedStatus,
+      })
+      .from(leads)
+      .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+      .leftJoin(users, eq(leads.assignedRepId, users.id))
+      .where(and(eq(leads.id, leadId), visibility))
+      .limit(1);
+  let [row] = await readRow(visibleTo(user));
+  // Unit 3.5 (comments.md rule 4): the lead record (slide-over and organization
+  // page) is widened past `visibleTo` here: a rep a live comment mentions may
+  // read it, read-only (every `can…` below is false for them, and every writer
+  // still refuses them). Lists never come through here.
+  const viaMention = row ? null : await mentionAccess(db, user, leadId);
+  if (viaMention) [row] = await readRow(and(isNull(leads.deletedAt), isNull(organizations.deletedAt))!);
   if (!row) throw new NotFoundError();
 
   const history = await db
@@ -382,7 +391,7 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     canEdit: canEditLead(user, row.assignedRepId),
     canEditWork: canEditLeadWork(user, row.assignedRepId),
     canClaim: canClaimLead(user, row.assignedRepId),
-    canAssign: canAssignReps(user),
+    canAssign: !viaMention && canAssignReps(user),
     canUnassign: canUnassignLead(user),
     canClearDoNotEmail: user.role === "admin",
     instantlyCampaigns,
@@ -396,6 +405,10 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     meetings: meetingsView,
     contactStop,
     canClearDoNotCall: user.role === "admin",
+    // Unit 3.5: comments on the timeline, the "@" picker, and why a mentioned rep can see it.
+    comments: await loadLeadComments(db, user, leadId),
+    mentionChoices: await loadMentionChoices(db),
+    mentionAccess: viaMention ? { authorName: viaMention.authorName } : null,
   };
 }
 

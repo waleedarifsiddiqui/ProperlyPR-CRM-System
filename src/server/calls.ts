@@ -22,6 +22,7 @@ import { addDays, easternInstant, formatEasternCsv } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { NotFoundError } from "./errors";
 import { canViewLead } from "./lead-access";
+import { canReadLead } from "./comment-reads";
 import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
 
@@ -436,7 +437,8 @@ export async function loadLeadCalls(db: Database, user: CurrentUser, leadId: str
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
     .where(and(eq(leads.id, leadId), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
     .limit(1);
-  if (!lead || !canViewLead(user, lead.assignedRepId)) throw new NotFoundError();
+  // Unit 3.5 (comments.md rule 4): a rep a live comment mentions reads the record's calls too (read-only).
+  if (!lead || !(await canReadLead(db, user, lead))) throw new NotFoundError();
 
   const rows = await db
     .select({

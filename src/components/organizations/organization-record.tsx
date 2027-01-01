@@ -34,6 +34,7 @@ import { LeadCallsPanel } from "@/components/calls/lead-calls-panel";
 import { LeadConversationLoader } from "@/components/leads/lead-conversation";
 import { OrganizationReviewItems } from "@/components/review/review-list";
 import { MoveToTrash } from "@/components/trash/move-to-trash";
+import { CommentScroller, commentTimelineItems, LeadCommentComposer, MentionAccessBanner } from "@/components/leads/lead-comments";
 import { useTrashActions } from "@/components/trash/use-trash-actions";
 import {
   useFlashKey,
@@ -161,6 +162,9 @@ function ReadyRecord({
         </div>
       </header>
 
+      {/* Unit 3.5 (comments.md rule 4): a rep who sees this lead only through a mention reads it, read-only. */}
+      <MentionAccessBanner access={lead?.mentionAccess ?? null} className="mt-4" />
+
       {/* R06: the one "Contact stopped" state: why, by whom and when, and who can clear it. */}
       {lead ? <OutreachBanner lead={lead} className="mt-4" /> : null}
 
@@ -260,6 +264,7 @@ function ReadyRecord({
               leadId={lead.id}
               organizationName={lead.organizationName}
               toName={lead.personName?.trim() || null}
+              readOnly={Boolean(lead.mentionAccess)}
             />
           ) : null}
 
@@ -270,15 +275,24 @@ function ReadyRecord({
 
           {lead ? (
             <>
-              <section aria-label="Notes" className="rounded-panel bg-sheet p-4">
-                <LeadNoteForm lead={lead} />
+              {/* Unit 3.5: no notes for a rep who sees the lead only through a mention (the server refuses them too). */}
+              {lead.mentionAccess ? null : (
+                <section aria-label="Notes" className="rounded-panel bg-sheet p-4">
+                  <LeadNoteForm lead={lead} />
+                </section>
+              )}
+              {/* Unit 3.5 (comments.md rules 1 and 2): comments with @mentions, for anyone who can see the lead. */}
+              <section aria-label="Comments" className="rounded-panel bg-sheet p-4">
+                <LeadCommentComposer leadId={lead.id} choices={lead.mentionChoices} />
               </section>
               <section aria-labelledby="record-timeline-title">
                 <LeadTimeline
                   entries={lead.timeline}
                   headingId="record-timeline-title"
                   entryAction={(entry) => callBackAction(lead, entry) ?? replyToEmailAction(lead, entry)}
+                  extraItems={commentTimelineItems(lead.comments, { choices: lead.mentionChoices })}
                 />
+                <CommentScroller commentIds={lead.comments.map((c) => c.id)} />
               </section>
             </>
           ) : null}
@@ -311,7 +325,8 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
                     {formatPhone(lead.phone)}
                   </span>
                   {/* Unit 2.6: Call through JustCall; none for do-not-call or paused leads (the server refuses them too). */}
-                  <CallButton lead={lead} />
+                  {/* Unit 3.5: none for a rep who sees the lead only through a mention (the server refuses them too). */}
+                  {lead.mentionAccess ? null : <CallButton lead={lead} />}
                   <StoppedAction lead={lead} channel="call" />
                 </span>
               ) : (
