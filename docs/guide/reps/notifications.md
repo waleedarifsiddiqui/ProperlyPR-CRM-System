@@ -18,6 +18,7 @@ The bell at the top right (on a phone, between Search and Menu) tells you what n
    - "Name **replied**": a lead answered an email. It's in the [Sales inbox](/sales-inbox).
    - **Review item**: something on one of your leads needs a look on [Review](/review), for example a wrong number.
    - **Your call to** a number: a call you made matched no lead. It opens on Review.
+   - "**Rule** name: message", marked **Workflow rule**: a rule an admin set up ran on one of your leads, for example "Rule Hot leads: Call within the hour". It opens the lead. A rule can also give you a task, which shows under **Assigned to you**.
 
 ## What happens next, by itself
 

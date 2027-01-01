@@ -37,4 +37,4 @@ ALTER TABLE "workflow_rules" ADD CONSTRAINT "workflow_rules_updated_by_id_users_
 CREATE UNIQUE INDEX "workflow_rule_runs_once" ON "workflow_rule_runs" USING btree ("rule_id","history_id");--> statement-breakpoint
 CREATE INDEX "workflow_rule_runs_rule_idx" ON "workflow_rule_runs" USING btree ("rule_id","created_at");--> statement-breakpoint
 CREATE INDEX "workflow_rules_position_idx" ON "workflow_rules" USING btree ("position");--> statement-breakpoint
-ALTER TABLE "notifications" ADD CONSTRAINT "notifications_kind_known" CHECK ("notifications"."kind" IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply', 'step_due', 'overdue_digest', 'mention', 'workflow_rule'));
+ALTER TABLE "notifications" ADD CONSTRAINT "notifications_kind_known" CHECK ("notifications"."kind" IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply', 'step_due', 'overdue_digest', 'mention', 'celebration', 'workflow_rule'));

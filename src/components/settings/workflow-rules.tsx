@@ -589,6 +589,7 @@ function RuleEditor({
                     {p.role === "admin" ? " (admin)" : ""}
                   </option>
                 ))}
+                {draft.triggerValue && !names.person(draft.triggerValue) ? <option value={draft.triggerValue}>A removed person</option> : null}
               </select>
             </div>
           ) : (

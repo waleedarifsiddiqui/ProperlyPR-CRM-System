@@ -1,5 +1,5 @@
 {
-  "id": "a99ae57c-45a0-4dc5-89ba-4d9e2eb03468",
+  "id": "5771f754-999a-4801-bd2b-8310aa9c1a6e",
   "prevId": "444c7764-4db8-4d84-9eff-c80e1fcfd14a",
   "version": "7",
   "dialect": "postgresql",
@@ -1364,6 +1364,216 @@
         "follow_up_settings_slots_differ": {
           "name": "follow_up_settings_slots_differ",
           "value": "\"follow_up_settings\".\"first_slot_minutes\" <> \"follow_up_settings\".\"second_slot_minutes\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.goal_settings": {
+      "name": "goal_settings",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "leaderboard_metric": {
+          "name": "leaderboard_metric",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'calls_per_day'"
+        },
+        "updated_by_id": {
+          "name": "updated_by_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "goal_settings_updated_by_id_users_id_fk": {
+          "name": "goal_settings_updated_by_id_users_id_fk",
+          "tableFrom": "goal_settings",
+          "tableTo": "users",
+          "columnsFrom": [
+            "updated_by_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "goal_settings_one": {
+          "name": "goal_settings_one",
+          "value": "\"goal_settings\".\"id\" = 'default'"
+        },
+        "goal_settings_metric_known": {
+          "name": "goal_settings_metric_known",
+          "value": "\"goal_settings\".\"leaderboard_metric\" IN ('calls_per_day', 'meetings_per_week', 'deals_won_per_month', 'revenue_per_month')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.goals": {
+      "name": "goals",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "metric": {
+          "name": "metric",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target": {
+          "name": "target",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "effective_from": {
+          "name": "effective_from",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "set_by_id": {
+          "name": "set_by_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "goals_lookup_idx": {
+          "name": "goals_lookup_idx",
+          "columns": [
+            {
+              "expression": "metric",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "scope",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "effective_from",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "goals_user_id_users_id_fk": {
+          "name": "goals_user_id_users_id_fk",
+          "tableFrom": "goals",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "goals_set_by_id_users_id_fk": {
+          "name": "goals_set_by_id_users_id_fk",
+          "tableFrom": "goals",
+          "tableTo": "users",
+          "columnsFrom": [
+            "set_by_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "goals_scope_known": {
+          "name": "goals_scope_known",
+          "value": "\"goals\".\"scope\" IN ('team', 'rep')"
+        },
+        "goals_metric_known": {
+          "name": "goals_metric_known",
+          "value": "\"goals\".\"metric\" IN ('calls_per_day', 'meetings_per_week', 'deals_won_per_month', 'revenue_per_month')"
+        },
+        "goals_scope_user": {
+          "name": "goals_scope_user",
+          "value": "(\"goals\".\"scope\" = 'team') = (\"goals\".\"user_id\" IS NULL)"
+        },
+        "goals_target_positive": {
+          "name": "goals_target_positive",
+          "value": "\"goals\".\"target\" IS NULL OR \"goals\".\"target\" > 0"
         }
       },
       "isRLSEnabled": false
@@ -5642,7 +5852,7 @@
       "checkConstraints": {
         "notifications_kind_known": {
           "name": "notifications_kind_known",
-          "value": "\"notifications\".\"kind\" IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply', 'step_due', 'overdue_digest', 'mention', 'workflow_rule')"
+          "value": "\"notifications\".\"kind\" IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply', 'step_due', 'overdue_digest', 'mention')"
         },
         "notifications_digest_fields": {
           "name": "notifications_digest_fields",
@@ -8150,298 +8360,6 @@
         }
       },
       "isRLSEnabled": false
-    },
-    "public.workflow_rule_runs": {
-      "name": "workflow_rule_runs",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "rule_id": {
-          "name": "rule_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "lead_id": {
-          "name": "lead_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "history_id": {
-          "name": "history_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "actions_done": {
-          "name": "actions_done",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "workflow_rule_runs_once": {
-          "name": "workflow_rule_runs_once",
-          "columns": [
-            {
-              "expression": "rule_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "history_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "workflow_rule_runs_rule_idx": {
-          "name": "workflow_rule_runs_rule_idx",
-          "columns": [
-            {
-              "expression": "rule_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "workflow_rule_runs_rule_id_workflow_rules_id_fk": {
-          "name": "workflow_rule_runs_rule_id_workflow_rules_id_fk",
-          "tableFrom": "workflow_rule_runs",
-          "tableTo": "workflow_rules",
-          "columnsFrom": [
-            "rule_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "workflow_rule_runs_lead_id_leads_id_fk": {
-          "name": "workflow_rule_runs_lead_id_leads_id_fk",
-          "tableFrom": "workflow_rule_runs",
-          "tableTo": "leads",
-          "columnsFrom": [
-            "lead_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "workflow_rule_runs_history_id_lead_status_history_id_fk": {
-          "name": "workflow_rule_runs_history_id_lead_status_history_id_fk",
-          "tableFrom": "workflow_rule_runs",
-          "tableTo": "lead_status_history",
-          "columnsFrom": [
-            "history_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.workflow_rules": {
-      "name": "workflow_rules",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "enabled": {
-          "name": "enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
-        "trigger_kind": {
-          "name": "trigger_kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "trigger_value": {
-          "name": "trigger_value",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "conditions": {
-          "name": "conditions",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
-        },
-        "actions": {
-          "name": "actions",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_by_id": {
-          "name": "created_by_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "updated_by_id": {
-          "name": "updated_by_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "workflow_rules_position_idx": {
-          "name": "workflow_rules_position_idx",
-          "columns": [
-            {
-              "expression": "position",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "workflow_rules_created_by_id_users_id_fk": {
-          "name": "workflow_rules_created_by_id_users_id_fk",
-          "tableFrom": "workflow_rules",
-          "tableTo": "users",
-          "columnsFrom": [
-            "created_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "workflow_rules_updated_by_id_users_id_fk": {
-          "name": "workflow_rules_updated_by_id_users_id_fk",
-          "tableFrom": "workflow_rules",
-          "tableTo": "users",
-          "columnsFrom": [
-            "updated_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "workflow_rules_name_length": {
-          "name": "workflow_rules_name_length",
-          "value": "char_length(btrim(\"workflow_rules\".\"name\")) between 1 and 80"
-        },
-        "workflow_rules_trigger_known": {
-          "name": "workflow_rules_trigger_known",
-          "value": "\"workflow_rules\".\"trigger_kind\" IN ('status_changed', 'rep_assigned', 'lead_reopened')"
-        },
-        "workflow_rules_reopened_no_value": {
-          "name": "workflow_rules_reopened_no_value",
-          "value": "\"workflow_rules\".\"trigger_kind\" <> 'lead_reopened' OR \"workflow_rules\".\"trigger_value\" IS NULL"
-        },
-        "workflow_rules_actions_list": {
-          "name": "workflow_rules_actions_list",
-          "value": "jsonb_typeof(\"workflow_rules\".\"actions\") = 'array' AND jsonb_array_length(\"workflow_rules\".\"actions\") BETWEEN 1 AND 10"
-        }
-      },
-      "isRLSEnabled": false
     }
   },
   "enums": {
@@ -8486,8 +8404,7 @@
         "track_ended",
         "meeting",
         "file_added",
-        "file_removed",
-        "workflow_rule"
+        "file_removed"
       ]
     },
     "public.history_source": {

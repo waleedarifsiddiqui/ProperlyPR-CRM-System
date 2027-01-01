@@ -38,6 +38,7 @@ A workflow rule is a "when … then …" instruction the CRM follows by itself. 
 ## If something went wrong
 
 - A rule didn't run? Check it is **On**, that the lead matched every box under **Only if**, and that the change really happened (the status moved, a new rep, a reopen). Then open **Runs**.
+- A rule never runs at all? If its **Has tag** names a tag that was deleted, no lead can match: press **Edit** and choose another tag. The same goes for **Assigned to** naming a person who was removed (it shows as "A removed person").
 - A run says an action was skipped? Its note says why: the lead had no rep, the person was removed or can't see the lead, the tag was deleted, or the lead already had the tag.
 - A rule did something you didn't want? Pause it or delete it. What it already did stays: remove the tag or complete the task by hand on the lead.
 - Rules don't look back. A new rule, or one turned back on, only acts on changes made from then on. There are no rules that run at a time of day.

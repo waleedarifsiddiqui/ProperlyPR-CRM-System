@@ -51,6 +51,8 @@ const APP_ROOTS = new Set([
   "interested",
   "calls",
   "sales-analytics",
+  // Unit 4.5a: the leaderboard (named by the goals pages).
+  "leaderboard",
   "sales-dialer",
   "sales-inbox",
   "meetings",

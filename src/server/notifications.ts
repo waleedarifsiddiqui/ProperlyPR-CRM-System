@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
-import { leadComments, leadOverdueNotices, leads, notifications, organizations, reviewItems, tasks, users } from "@/db/schema";
+import { goalSettings, leadComments, leadOverdueNotices, leads, notifications, organizations, reviewItems, tasks, users } from "@/db/schema";
 import { commentHref } from "@/lib/comments";
 import type { ReviewReason } from "@/lib/import-types";
 import { isUuid } from "@/lib/lead-query";
@@ -44,6 +44,8 @@ import type { Tx } from "./leads";
  *   `lead_overdue_notices`), `notifyStepsDueInTx` (rule 9(a), once per step
  *   via `tasks.due_notified_at`), `notifyOverdueDigestInTx` (rule 9(b), once
  *   per admin, rep and day) and `deleteOldReadNotifications` (rule 5).
+ * - Unit 4.5b (done rule reporting.md 16): `notifyCelebrationInTx`, from
+ *   `applyLeadChangeInTx`, when a person moves a lead to Meeting booked or Won.
  * All return the ids of the people they notified; the caller publishes
  * `notification.changed` for them after its commit
  * (`publishNotificationsChanged`, or `publishAppliedChange` for
@@ -219,6 +221,50 @@ export async function notifyEmailReplyInTx(tx: Tx, input: { leadId: string; send
     actorLabel: input.sender.slice(0, 200),
   });
   return [lead.repId];
+}
+
+/**
+ * Unit 4.5b (done rule reporting.md 16): "a bell notification to the whole
+ * team when a lead is moved to Meeting booked or Won, naming the rep (admins
+ * can turn it off on Settings)". Called by `applyLeadChangeInTx` in the same
+ * transaction as the status change, after its timeline row, only for a
+ * person's logged move to a new celebrated status (`isCelebratedMove`; never
+ * an import, an integration, the follow-up engine or Undo). Every approved
+ * user except the person who made the change gets one `celebration` row
+ * (`actorId` the rep, `actorLabel` their name then, `details.celebrated` the
+ * status), opening the lead. Nobody is told when celebrations are off
+ * (`goal_settings.celebrations_enabled`), or when the lead or its
+ * organization is in Trash. Returns who was notified.
+ */
+export async function notifyCelebrationInTx(tx: Tx, input: { leadId: string; actorId: string; celebrated: string }): Promise<string[]> {
+  const [settings] = await tx
+    .select({ on: goalSettings.celebrationsEnabled })
+    .from(goalSettings)
+    .where(eq(goalSettings.id, "default"))
+    .limit(1);
+  if (settings && !settings.on) return [];
+  const [lead] = await tx
+    .select({ id: leads.id })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .where(and(eq(leads.id, input.leadId), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
+    .limit(1);
+  if (!lead) return [];
+  const [actor] = await tx.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, input.actorId)).limit(1);
+  const team = await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.status, "approved"), sql`${users.id} <> ${input.actorId}`));
+  const values = team.map((u) => ({
+    userId: u.id,
+    kind: "celebration" as const,
+    leadId: input.leadId,
+    actorId: input.actorId,
+    actorLabel: actor ? (displayName(actor) ?? null) : null,
+    details: { celebrated: input.celebrated },
+  }));
+  for (const part of chunks(values)) await tx.insert(notifications).values(part);
+  return values.map((v) => v.userId);
 }
 
 // --- Unit 3.2b: the time-based notifications (written by src/server/notification-jobs.ts) ---
@@ -442,7 +488,7 @@ export async function loadLeadNotifications(reader: Reader, viewer: Viewer): Pro
     .where(
       and(
         eq(notifications.userId, viewer.id),
-        // 5.4 added email_reply; 3.2b lead_overdue, step_due and overdue_digest; 3.5 mention; 6.1 workflow_rule.
+        // 5.4 added email_reply; 3.2b lead_overdue, step_due and overdue_digest; 3.5 mention; 4.5b celebration; 6.1 workflow_rule.
         inArray(notifications.kind, [
           "lead_assigned",
           "review_item",
@@ -451,6 +497,7 @@ export async function loadLeadNotifications(reader: Reader, viewer: Viewer): Pro
           "step_due",
           "overdue_digest",
           "mention",
+          "celebration",
           "workflow_rule",
         ]),
         or(
@@ -477,6 +524,7 @@ export async function loadLeadNotifications(reader: Reader, viewer: Viewer): Pro
       dueDate: r.details?.dueDate ?? null,
       stepName: r.details?.stepName ?? null,
       digest: null,
+      celebrated: r.details?.celebrated ?? null,
       ...(r.kind === "workflow_rule" ? { ruleName: r.details?.ruleName ?? null, ruleMessage: r.details?.message ?? null } : {}),
     };
     if (r.kind === "overdue_digest" && r.subjectId && r.subjectEmail) {
@@ -528,13 +576,15 @@ export async function loadLeadNotifications(reader: Reader, viewer: Viewer): Pro
         href: open && r.organizationId && r.commentId ? commentHref(r.organizationId, r.commentId) : null,
       };
     }
+    // Unit 4.5b: a celebration about a teammate's lead says so, rather than "now another rep's".
+    const notMine = r.kind === "celebration" ? "teammate" : "another_rep";
     return {
       ...base,
       leadId: r.leadId,
       leadName: r.leadName,
       call: null,
       canOpen: !inTrash && sees,
-      blocked: inTrash ? "trash" : sees ? null : "another_rep",
+      blocked: inTrash ? "trash" : sees ? null : notMine,
     };
   });
   return { unread: rows[0]?.unread ?? 0, items };
