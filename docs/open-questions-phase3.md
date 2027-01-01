@@ -493,6 +493,9 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 780. 6.3 merge: a full export has audit rows for started and downloaded, none for finished. Add one?
 781. 6.3 merge: the webhook audit label hides the path and query string (tokens live there); an edit of only those parts shows "fullAddressChanged", not the old and new values. Confirm the trade-off.
 782. 6.3 merge: when the meetings job closes a paused step because the meeting was already booked, the resume is attributed to system:follow_up. OK?
+763. 6.2 re-sync merge: the API request log's redaction rewrites anything containing "ppr_" (e.g. `?q=happr_old` -> `happr_[redacted]`) and lower-cases the prefix. Acceptable over-redaction?
+783. 6.3 re-sync merge: resuming a paused follow-up by completing the step or sending the invitation is attributed to the person (staging's choice); the branch used system:follow_up. Confirm.
+784. 6.3 re-sync merge: a staging database that ran 6286ad1 may hold `export.full_started` audit rows (renamed to full_requested/full_made at the re-sync merge) that show the raw action name. Production has no audit_log yet. Label them, or expect a database reset?
 
 ## C. Real-world checks (staging or production)
 
