@@ -79,7 +79,8 @@ export function PersonDetail({ data }: { data: PersonAnalytics }) {
                       <Link
                         href={href}
                         className="text-xl font-bold tabular-nums underline underline-offset-2"
-                        aria-label={`${METRICS[key].label}: ${formatMetric(key, value)}. Open these calls on Calls`}
+                        title="All calls in the period on Calls, made and taken"
+                        aria-label={`${METRICS[key].label}: ${formatMetric(key, value)}. Open all ${own ? "your" : `${person.name}'s`} calls in the period on Calls, made and taken`}
                       >
                         {formatMetric(key, value)}
                       </Link>

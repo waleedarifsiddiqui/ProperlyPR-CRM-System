@@ -10,10 +10,10 @@ As an admin, [Sales Analytics](/sales-analytics) shows every person's calls, con
 
 1. Open [Sales Analytics](/sales-analytics). It starts on **This week**.
 2. Pick **Today**, **This week** or **This month**, or fill in **From (ET)** and **To (ET)** and press **Show custom range**. Every day, week and month is US Eastern.
-3. Read one row per rep. Admins are listed too, marked **Admin**, when they have something to count in the period. **Team total** adds up everyone listed.
+3. Read one row per rep. Admins are listed too, marked **Admin**, when they have something to count in the period. **Team total** counts the team's activity together: a lead that two people moved to Interested counts once, so the total can be less than the column added up, and its weekly bars include admins who were active in those weeks.
 4. Open **How each number is counted** under the table to see what each column counts. For example, **Connected** means an outgoing call JustCall marks answered. A move to **Interested** or **Meeting booked** counts for the person who made it, or for the lead's rep when JustCall or Instantly made it.
 5. On a computer, the small bars under the **Team total** numbers (and your own row, if you are listed) show the last eight weeks.
-6. Press a person's name for their detail: every number with the team average, the eight-week bars, and the dispositions on their calls. **Calls made** opens their calls for the period on [Calls](/calls).
+6. Press a person's name for their detail: every number with the team average, the eight-week bars, and the dispositions on their calls. **Calls made**, **Connected** and **Talk time** open all their calls for the period on [Calls](/calls), made and taken, so that list can hold more calls than the number.
 7. Press **Download CSV** to get the table as shown, with the period in the file name.
 
 ## What happens next, by itself

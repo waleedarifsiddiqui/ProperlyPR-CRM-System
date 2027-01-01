@@ -71,7 +71,9 @@ async function AnalyticsContent({ searchParams }: Pick<PageProps<"/sales-analyti
       ) : null}
       <p className="mt-4 text-sm text-copy" data-period-label>
         <span className="font-semibold text-carbon">{period.label}</span>, US Eastern days.
-        {admin ? " Team total adds up everyone listed." : " Team average is the whole team's total divided by the number of people on it; no one else's name or numbers are shown."}
+        {admin
+          ? " Team total counts the team's activity together: a lead two people moved counts once, and its weekly bars include admins who were active in those weeks."
+          :" Team average is the whole team's total divided by the number of people on it; no one else's name or numbers are shown."}
       </p>
       <AnalyticsTable data={data} />
       <p className="mt-2 text-sm text-copy md:hidden">Slide the table sideways for every column. Open a row for its 8-week trend.</p>

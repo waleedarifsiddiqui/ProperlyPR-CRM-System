@@ -13,7 +13,7 @@ screens: /sales-analytics
 3. Read your row, and the **Team average** row under it. The team average is the whole team's total divided by the number of people on it. No one else's name or numbers are shown to you.
 4. The columns come in four groups: **Calls**, **Conversion**, **Follow-up discipline** and **Emails and texts**. Each group says in one line what it counts. Open **How each number is counted** under the table for every column.
 5. On a computer, the small bars under each number show the last eight weeks, the darkest being this week so far.
-6. Press your name to open **Your numbers**: every number with the team average, the eight-week bars (also on a phone), and the dispositions you set in JustCall. Press the **Calls made** number to see those calls on [Calls](/calls).
+6. Press your name to open **Your numbers**: every number with the team average, the eight-week bars (also on a phone), and the dispositions you set in JustCall. Press the **Calls made** number to see all your calls in the period on [Calls](/calls), made and taken.
 7. Press **Download CSV** to get your row and the team average as a spreadsheet, with the period in the file name.
 
 ## What happens next, by itself
