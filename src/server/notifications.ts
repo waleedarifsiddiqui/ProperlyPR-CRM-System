@@ -297,6 +297,8 @@ export async function notifyStepsDueInTx(tx: Tx, steps: DueStep[], now: Date): P
           isNull(tasks.dueNotifiedAt),
           eq(tasks.status, "open"),
           lte(tasks.dueAt, now),
+          // Unit 5.5a: not paused by a reply since the job read it.
+          isNull(tasks.pausedAt),
         ),
       )
       .returning({ id: tasks.id, ownerId: tasks.ownerId, leadId: tasks.leadId });

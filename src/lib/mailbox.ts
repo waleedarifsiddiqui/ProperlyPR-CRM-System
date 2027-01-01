@@ -194,7 +194,7 @@ export function automatedReason(headers: Record<string, string>, labelIds: reado
  * "Fwd:"), except the bounce markers, matched anywhere.
  */
 const AUTO_SUBJECT_START =
-  /^\s*(?:(?:re|fwd?|aw|sv|wg)\s*:\s*)*(?:automatic reply|auto(?:matic)?[- ]?(?:reply|response)|autoreply|out of (?:the )?office|ooo\b|away from (?:the )?office|i am out of the office|i'm out of the office|on vacation|vacation reply)/i;
+  /^\s*(?:(?:re|fwd?|aw|sv|wg)\s*:\s*)*(?:automatic reply|auto(?:matic)?[- ]?(?:reply|response)|autoreply|out of (?:the )?office|away from (?:the )?office|i am out of the office|i'm out of the office|vacation reply)/i;
 const BOUNCE_SUBJECT =
   /(undeliverable|undelivered mail|delivery status notification|delivery (?:has )?failed|delivery failure|mail delivery (?:failed|subsystem)|returned mail|failure notice|could not be delivered|message not delivered)/i;
 
