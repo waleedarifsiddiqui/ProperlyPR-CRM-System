@@ -17,7 +17,8 @@ You can act on many leads in one go: change their status, send them to JustCall 
 4. Pick what to do:
    - **Change status to**, pick the status, then **Change status**.
    - **Export to JustCall**, **Add to Sales Dialer** or **Add to Instantly campaign**. See [Send leads to JustCall, a Sales Dialer campaign or Instantly](justcall-and-campaigns.md).
-   - **Download CSV** for a spreadsheet of the selection.
+   - If an admin lets you assign reps: under **Assign to**, pick the rep, or **Nobody (unassign)**, then press **Assign rep**.
+   - **Download CSV** for a spreadsheet of the selection, or **Send to Google Sheet** for the same rows in a new Sheet in your Drive. See [Send a list to a Google Sheet](send-to-google-sheet.md).
 5. Watch the progress line, for example "Sending to JustCall: 40 of 120 done". Keep the tab open until it finishes. Press **Stop** to stop after the current batch.
 6. Read the result. It says how many were done and lists any that were skipped, with why.
 

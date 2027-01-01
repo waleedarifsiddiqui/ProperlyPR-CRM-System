@@ -8,7 +8,7 @@ Some actions are for admins only because they are hard to undo or carry legal we
 
 ## Steps
 
-1. To trash many: on [Organizations](/organizations), tick the leads. In the bar, press **Move to Trash**.
+1. To trash many: on [Organizations](/organizations) or [Interested leads](/interested), tick the leads. In the bar, press **Move to Trash**.
 2. For more than one lead, a box names how many and which organizations. Type **DELETE** in capitals, then confirm.
 3. To restore: open [Trash](/trash) and press **Restore** on any organization.
 4. To clear do not call: open [Do Not Call](/do-not-call), press **Clear do not call** on the lead, write why in the box, and confirm.

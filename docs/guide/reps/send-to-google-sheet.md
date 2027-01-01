@@ -2,7 +2,7 @@
 title: Send a list to a Google Sheet
 section: reps
 order: 172
-screens: /settings, /organizations, /calls
+screens: /settings, /organizations, /interested, /calls
 ---
 Any list you can download as a CSV can also go straight to a new Google Sheet in your own Google Drive: leads, calls, your numbers and the forecast. You connect your Google account once on [Settings](/settings).
 
@@ -10,7 +10,7 @@ Any list you can download as a CSV can also go straight to a new Google Sheet in
 
 1. Open [Settings](/settings), find **Google Sheets** and press **Connect Google Sheets**. On Google's page, choose your own properlypr.com account and leave every box ticked. You do this once.
 2. Open the list you want, for example [Organizations](/organizations) or [Calls](/calls), and filter it the way you want.
-3. Press **Send to Google Sheet** next to **Download CSV**. On Organizations you can also select leads and press **Send to Google Sheet** in the bar at the bottom.
+3. Press **Send to Google Sheet** next to **Download CSV**. On Organizations and Interested leads you can also select leads and press **Send to Google Sheet** in the bar at the bottom.
 4. When it's done, the line under the buttons says how many rows were sent. Press **Open** and the Sheet's name to see it.
 
 ## What happens next, by itself

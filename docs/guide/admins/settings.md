@@ -16,6 +16,7 @@ screens: /settings
    - **JustCall**: import a Sales Dialer campaign. See [Import a Sales Dialer campaign's contacts](campaign-import.md).
    - **Leaving outreach**: leads taken out of JustCall and Instantly. See [Check leads taken out of JustCall and Instantly](leaving-outreach.md).
 2. Below them, in order:
+   - **Your access**: the account you signed in with, your role, and whether you may assign reps.
    - **Goals and quotas**: see [Set goals and quotas](set-goals.md).
    - **Files**: says where files added to leads are kept.
    - **Contests**: see [Contests, ramp goals, scorecards and celebrations](contests-ramps-celebrations.md).

@@ -13,7 +13,7 @@ Keep the lead's phone, email and contact right, so the CRM can call and email th
 3. Found the email on their website? It shows as **Published email**. If they confirm it, press **Use as working email**.
 4. Under **Work**, **Edit work details** lets you write a **Next step**, a **Due date** and an **Agreed time (ET)** by hand. Normally the follow-up sets these for you.
 5. The lead has no rep? The **Rep** row says **Unassigned**. Press **Assign to me** to make it yours.
-6. **Source**, under **Work**, says where the lead came from, for example **CSV: organizations.csv** or **Referral:** and a name. The CRM sets it. In **Edit details** only admins can change it: they pick the **Source** and fill in **Source detail (optional)** (**Referred by** for a referral), then press **Save changes**. Everyone else sees it there read-only.
+6. **Source**, under **Work** on the full record (under the name in the lead panel), says where the lead came from, for example **CSV: organizations.csv** or **Referral:** and a name. The CRM sets it. In **Edit details** only admins can change it: they pick the **Source** and fill in **Source detail (optional)** (**Referred by** for a referral), then press **Save changes**. Everyone else sees it there read-only.
 
 ## What happens next, by itself
 
