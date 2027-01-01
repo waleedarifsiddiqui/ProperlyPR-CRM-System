@@ -1,3 +1,4 @@
+import { AI_MODEL_CALL_SCORING, AI_MODEL_DRAFTS, aiModelName } from "@/lib/ai-models";
 import { SHARED_SENDER_EMAIL } from "@/lib/shared-sender";
 import { nextEasternMidnight } from "@/lib/time";
 import { AI_DRAFT_INTERVAL_MS, AI_DRAFT_JOB, AI_DRAFT_LEASE_MS } from "./ai-draft";
@@ -63,8 +64,9 @@ export const SCHEDULED_JOBS: readonly JobDefinition[] = [
     // the JustCall webhook or when the compose panel opens (src/server/ai-draft.ts says why).
     name: AI_DRAFT_JOB,
     label: "Draft follow-up emails from call transcripts",
+    // Unit 3.37 (ai-models.md rule 3): names the drafts' model in use (AI_MODEL_DRAFTS, src/lib/ai-models.ts).
     description:
-      "About every 30 seconds, drafts follow-up emails with the Claude API: the email asked for on a call once that call's JustCall transcript has arrived, and the other follow-up emails (the second Email requested email, the nurture check-ins and, since unit 3.13, the meeting emails: the day-before confirmation, the morning-of link email, and 'new times' and Day 3 after a missed meeting, with the meeting's time and Meet link) from the lead's calls, emails and replies, the day before they're due. The meeting invite isn't drafted: the calendar invite does that step. The rep checks and sends each one; nothing is sent automatically.",
+      `About every 30 seconds, drafts follow-up emails with ${aiModelName(AI_MODEL_DRAFTS)} (the Claude API): the email asked for on a call once that call's JustCall transcript has arrived, and the other follow-up emails (the second Email requested email, the nurture check-ins and, since unit 3.13, the meeting emails: the day-before confirmation, the morning-of link email, and 'new times' and Day 3 after a missed meeting, with the meeting's time and Meet link) from the lead's calls, emails and replies, the day before they're due. The meeting invite isn't drafted: the calendar invite does that step. The rep checks and sends each one; nothing is sent automatically.`,
     next: every(AI_DRAFT_INTERVAL_MS),
     leaseMs: AI_DRAFT_LEASE_MS,
     run: async ({ db }) => runAllAiDrafts({ db }),
@@ -74,8 +76,9 @@ export const SCHEDULED_JOBS: readonly JobDefinition[] = [
     // the JustCall webhook (src/server/call-scoring.ts says why). Writes only call_scores; never touches the lead.
     name: CALL_SCORE_JOB,
     label: "Score calls for coaching from their transcripts",
+    // Unit 3.37 (ai-models.md rule 3): names the scoring model in use (AI_MODEL_CALL_SCORING, src/lib/ai-models.ts).
     description:
-      "About every 30 seconds, sends each new JustCall call transcript (with written phone numbers, email addresses, the organization's name and every contact's name, phone and email taken out) and the call script's questions to the Claude API, and stores a short summary, the objections heard, which qualifying questions were asked and the rep's talk share on the call. At most three calls a run; nothing on the lead changes.",
+      `About every 30 seconds, sends each new JustCall call transcript (with written phone numbers, email addresses, the organization's name and every contact's name, phone and email taken out) and the call script's questions to ${aiModelName(AI_MODEL_CALL_SCORING)} (the Claude API), and stores a short summary, the objections heard, which qualifying questions were asked and the rep's talk share on the call. At most three calls a run; nothing on the lead changes.`,
     next: every(CALL_SCORE_INTERVAL_MS),
     leaseMs: CALL_SCORE_LEASE_MS,
     run: async ({ db }) => runCallScoring({ db }),

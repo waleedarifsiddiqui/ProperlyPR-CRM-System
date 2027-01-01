@@ -11,7 +11,8 @@ The CRM does some work by itself on a timer: reading replies, drafting emails, t
 1. Open [Settings](/settings) and find **Daily digest**. Set **Time (ET)** in US Eastern and press **Save time**.
 2. Find **Scheduled jobs**. Each job says what it does and when it last ran:
    - **Read replies from hunza.k@properlypr.com**: about once a minute.
-   - **Draft follow-up emails from call transcripts**: about every 30 seconds.
+   - **Draft follow-up emails from call transcripts**: about every 30 seconds. Its description names the AI model that writes the drafts (Claude Opus 5.5 unless the server is set to another).
+   - **Score calls for coaching from their transcripts**: about every 30 seconds. Its description names the AI model that reads the calls (Claude Haiku 5.5 unless the server is set to another).
    - **Tell reps about leads past their due date**: at midnight US Eastern.
    - **Tell reps when a follow-up step is due**: about every 30 seconds.
    - **Send admins the daily digest of overdue follow-ups**: once a day, at the digest time.

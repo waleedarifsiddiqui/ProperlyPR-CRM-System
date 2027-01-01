@@ -5,7 +5,6 @@ import type { Database } from "@/db/client";
 import { aiEmailDrafts, calls, leads, leadTracks, organizations, tasks } from "@/db/schema";
 import {
   AI_DRAFT_MAX_TOKENS,
-  AI_DRAFT_MODEL,
   BLOCKED_NOTE,
   DRAFT_SCHEMA,
   DRAFT_SYSTEM_PROMPT,
@@ -25,6 +24,7 @@ import {
   type DraftFailure,
   type StepAiDraft,
 } from "@/lib/ai-draft";
+import { AI_MODEL_DRAFTS } from "@/lib/ai-models";
 import { firstName } from "@/lib/email-templates";
 import { formatPhone } from "@/lib/phone";
 import { loadCompanyPhone } from "./company-settings";
@@ -180,7 +180,7 @@ export type DraftRequest = Anthropic.MessageCreateParamsNonStreaming;
 /** The request the CRM sends for one draft (exported so a test can read it whole). */
 export function draftRequest(input: Parameters<typeof draftUserMessage>[0]): Anthropic.MessageCreateParamsNonStreaming {
   return {
-    model: AI_DRAFT_MODEL,
+    model: AI_MODEL_DRAFTS,
     max_tokens: AI_DRAFT_MAX_TOKENS,
     // No `thinking`: the model thinks adaptively. No temperature/top_p/top_k (refused by this model).
     output_config: { effort: "medium", format: { type: "json_schema", schema: DRAFT_SCHEMA } },
@@ -333,7 +333,8 @@ function readyView(draft: DraftRow & { subject: string; body: string }, callStar
     body: draft.body,
     callStartedAt: callAt,
     draftedAt: (draft.draftedAt ?? draft.updatedAt).toISOString(),
-    note: readyNote(callAt),
+    // Unit 3.37 (ai-models.md rule 3): the note names the model that wrote it.
+    note: readyNote(callAt, draft.model ?? AI_MODEL_DRAFTS),
   };
 }
 
@@ -453,7 +454,7 @@ async function claim(db: Database, call: CallRow, step: { taskId: string; leadId
       transcriptAt: call.aiReportAt,
       transcriptLines,
       status: "drafting",
-      model: AI_DRAFT_MODEL,
+      model: AI_MODEL_DRAFTS,
       attempts: 1,
       claimToken: token,
       claimedAt: now,
@@ -603,7 +604,7 @@ export async function askClaudeAndStore(
     const answer = await client.createMessage(request);
     const parsed = parseDraftAnswer(answer);
     outcome = parsed.ok
-      ? { ok: true, ...parsed.draft, stopReason: answer.stop_reason, model: answer.model ?? AI_DRAFT_MODEL }
+      ? { ok: true, ...parsed.draft, stopReason: answer.stop_reason, model: answer.model ?? AI_MODEL_DRAFTS }
       : { ok: false, failure: parsed.failure, stopReason: answer.stop_reason };
   } catch (error) {
     outcome = { ok: false, failure: classifyApiError(error), stopReason: null };

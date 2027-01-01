@@ -4,7 +4,6 @@ import { getDb, type Database } from "@/db/client";
 import { leads, leadStatusHistory, organizations, receivedEmails } from "@/db/schema";
 import {
   AI_DRAFT_MAX_TOKENS,
-  AI_DRAFT_MODEL,
   ANY_EMAIL_DRAFT_SYSTEM_PROMPT,
   ANY_EMAIL_MAX_OUTCOMES,
   ANY_EMAIL_NOT_CONFIGURED,
@@ -18,6 +17,7 @@ import {
   type AnyEmailSources,
   type DraftFailure,
 } from "@/lib/ai-draft";
+import { AI_MODEL_DRAFTS } from "@/lib/ai-models";
 import { firstName } from "@/lib/email-templates";
 import { isUuid } from "@/lib/lead-query";
 import { formatPhone } from "@/lib/phone";
@@ -154,7 +154,7 @@ export async function loadOutcomeLog(reader: Reader, leadId: string): Promise<{ 
 /** The request the CRM sends: unit 3.7b's model and settings, this prompt (exported so a test can read it whole). */
 export function anyEmailDraftRequest(input: AnyEmailDraftInput): DraftRequest {
   return {
-    model: AI_DRAFT_MODEL,
+    model: AI_MODEL_DRAFTS,
     max_tokens: AI_DRAFT_MAX_TOKENS,
     output_config: { effort: "medium", format: { type: "json_schema", schema: DRAFT_SCHEMA } },
     system: ANY_EMAIL_DRAFT_SYSTEM_PROMPT,
@@ -245,7 +245,9 @@ export async function draftLeadEmail(leadId: unknown, input: unknown, deps: Deps
         // Unit 3.23 (done rule sender-identity.md 2): Send appends Hunza Khan's signature; a sign-off the
         // model wrote anyway is taken off, so there is never a second one.
         const body = withoutSignOff(read.draft.body, signature);
-        return { ok: true, ...read.draft, body, note: anyEmailReadyNote(sources, parsed.instruction !== null), sources };
+        // Unit 3.37 (ai-models.md rule 3): the note names the model that wrote it.
+        const note = anyEmailReadyNote(sources, parsed.instruction !== null, answer.model ?? AI_MODEL_DRAFTS);
+        return { ok: true, ...read.draft, body, note, sources };
       }
       failure = read.failure;
       log.warn(`AI draft (asked for): no usable draft for lead ${leadId} (${failure}, stop reason ${answer.stop_reason ?? "none"}).`);
