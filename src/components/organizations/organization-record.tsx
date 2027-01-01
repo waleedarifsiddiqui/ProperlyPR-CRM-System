@@ -277,7 +277,7 @@ function ReadyRecord({
 
           {lead && calls ? (
             // Unit 2.3: JustCall's calls with this lead, refreshed with the page on live events.
-            <LeadCallsPanel data={{ ...calls, doNotCall: lead.doNotCall }} />
+            <LeadCallsPanel data={{ ...calls, doNotCall: lead.doNotCall }} outcomeLead={lead} />
           ) : null}
 
           {/* Unit 3.6: the lead's files (done rules files.md 2–4); live. */}
