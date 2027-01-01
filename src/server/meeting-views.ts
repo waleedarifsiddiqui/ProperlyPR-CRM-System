@@ -3,12 +3,13 @@ import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "@/db/client";
 import { leads, meetings, organizations, users } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
-import { meetingWhenText, type LeadMeetingsView, type MeetingOutcome, type MeetingView } from "@/lib/meetings";
+import { meetingWhenText, type LeadMeetingsView, type MeetingOutcome, type MeetingView, type PendingSlotView } from "@/lib/meetings";
+import { outreachBlock } from "@/lib/outreach";
 import type { LeadStatus } from "@/lib/status-values";
 import type { CurrentUser } from "./auth";
 import { companyCalendarEmail, companyCalendarState } from "./calendar-connect";
 import { canEditLead } from "./lead-access";
-import { displayName } from "./lead-summary";
+import { displayName, summaryColumns } from "./lead-summary";
 
 /**
  * Reading meetings for the screens (unit 5.6; done rule meetings.md 4): the
@@ -164,6 +165,133 @@ export function bookBlockFor(
   return null;
 }
 
+// --- Pending slots (Run 3: R04, company-calendar.md 2) ---------------------------------------
+
+const pendingRep = alias(users, "pending_rep");
+const pendingAgreedBy = alias(users, "pending_agreed_by");
+/** Who agreed the meeting: the person whose Meeting booked started the lead's latest Meeting booked follow-up. */
+const agreedById = sql<string | null>`(select lt.started_by_id from lead_tracks lt where lt.lead_id = ${leads.id} and lt.kind = 'meeting' order by lt.created_at desc limit 1)`;
+/** The open invite step's deadline (the Meeting booked track's first step), if any. */
+const inviteDueAt = sql<Date | null>`(select t.due_at from tasks t join lead_tracks lt on lt.id = t.track_id
+  where t.lead_id = ${leads.id} and t.status = 'open' and t.track_step = 0 and lt.kind = 'meeting' and lt.status = 'active' limit 1)`;
+/**
+ * An agreed meeting time with no meeting at that time: pending until its invite is sent. A meeting at the
+ * agreed time that was cancelled (in Google, or in the CRM answered "keep") is not pending either: its
+ * invite went out and the lead was told it is off, so the CRM must not offer to invite them again
+ * (`assertNotCancelledAtAgreed` in src/server/meetings.ts refuses the send too). An agreed time already past
+ * when the lead's latest Meeting booked follow-up started was left from before (a callback's), so it is no
+ * meeting's time and no slot (`agreedTimeIsTracks` in src/server/follow-up.ts; a lead with no such follow-up,
+ * imported in Meeting booked, say, keeps its slot).
+ */
+const pendingSlot = sql`(${leads.status} = 'meeting_booked' and ${leads.agreedTime} is not null
+  and ${leads.agreedTime} > coalesce((select max(pt.created_at) from lead_tracks pt where pt.lead_id = ${leads.id} and pt.kind = 'meeting'), '-infinity'::timestamptz)
+  and not exists (select 1 from meetings pm where pm.lead_id = ${leads.id} and pm.status in ('scheduled', 'cancelled') and pm.starts_at = ${leads.agreedTime}))`;
+/** Missed invitations stay on Upcoming this long after the start, to verify or reschedule. */
+const MISSED_SHOWN_MS = 14 * 24 * 60 * 60_000;
+
+function pendingQuery(db: Database) {
+  return db
+    .select({
+      leadId: leads.id,
+      organizationName: organizations.name,
+      personName: leads.personName,
+      mailingAddress: organizations.mailingAddress,
+      phone: leads.phone,
+      agreedTime: leads.agreedTime,
+      status: leads.status,
+      version: leads.version,
+      workingEmail: leads.workingEmail,
+      publishedEmailCandidate: leads.publishedEmailCandidate,
+      doNotCall: leads.doNotCall,
+      doNotEmail: leads.doNotEmail,
+      emailAllowed: leads.emailAllowed,
+      dncPhoneReviewOpen: summaryColumns.dncPhoneReviewOpen,
+      assignedRepId: leads.assignedRepId,
+      repName: pendingRep.name,
+      repEmail: pendingRep.email,
+      agreedByName: pendingAgreedBy.name,
+      agreedByEmail: pendingAgreedBy.email,
+      inviteDueAt: inviteDueAt.mapWith((v: unknown) => (v == null ? null : new Date(v as string))),
+    })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .leftJoin(pendingRep, eq(pendingRep.id, leads.assignedRepId))
+    .leftJoin(pendingAgreedBy, sql`${pendingAgreedBy.id} = ${agreedById}`);
+}
+
+type PendingRow = Awaited<ReturnType<ReturnType<typeof pendingQuery>["limit"]>>[number];
+
+function toPending(row: PendingRow, viewer: Pick<CurrentUser, "id" | "role">, now: Date): PendingSlotView {
+  const canEdit = canEditLead(viewer, row.assignedRepId);
+  return {
+    started: row.agreedTime!.getTime() <= now.getTime(),
+    leadId: row.leadId,
+    organizationName: row.organizationName,
+    personName: canEdit ? row.personName : null,
+    // Another rep's lead: only its name (as Emails due); the lead's own time then reads "unknown".
+    mailingAddress: canEdit ? row.mailingAddress : null,
+    phone: canEdit ? row.phone : null,
+    startsAt: row.agreedTime!.toISOString(),
+    inviteDueAt: row.inviteDueAt?.toISOString() ?? null,
+    agreedByName: row.agreedByEmail ? displayName({ name: row.agreedByName, email: row.agreedByEmail }) : null,
+    ownerName: row.repEmail ? displayName({ name: row.repName, email: row.repEmail }) : null,
+    lead: {
+      id: row.leadId,
+      organizationName: row.organizationName,
+      status: row.status as LeadStatus,
+      version: row.version,
+      // Another rep's lead: only its name (as Emails due).
+      workingEmail: canEdit ? row.workingEmail : null,
+      publishedEmailCandidate: canEdit ? row.publishedEmailCandidate : null,
+      phone: canEdit ? row.phone : null,
+      mailingAddress: canEdit ? row.mailingAddress : null,
+      doNotCall: Boolean(row.doNotCall),
+      doNotEmail: Boolean(row.doNotEmail),
+      emailAllowed: (row.emailAllowed ?? "unknown") as "yes" | "no" | "unknown",
+      outreachBlock: outreachBlock({ doNotCall: Boolean(row.doNotCall), dncPhoneReviewOpen: Boolean(row.dncPhoneReviewOpen) }),
+      canEdit,
+    },
+  };
+}
+
+/** The lead's pending slot (the record's Meetings section), any age, or null. */
+async function leadPendingSlot(db: Database, viewer: Pick<CurrentUser, "id" | "role">, leadId: string, now: Date): Promise<PendingSlotView | null> {
+  // A lead in Trash has no pending slot (nothing can be sent to it), as on the Meetings page.
+  const [row] = await pendingQuery(db)
+    .where(and(eq(leads.id, leadId), pendingSlot, isNull(leads.deletedAt), isNull(organizations.deletedAt)))
+    .limit(1);
+  return row ? toPending(row, viewer, now) : null;
+}
+
+/**
+ * The Meetings page's pending slots (R04-C: the rep's view and Everyone):
+ * agreed times still waiting for their invite, soonest first, and those whose
+ * start passed without one in the last two weeks (missed invitations, first).
+ * Reps: their leads' and the ones they agreed; admins: everyone's, or the
+ * ones one person agreed (`organizer`).
+ */
+export async function queryPendingSlots(
+  db: Database,
+  viewer: Pick<CurrentUser, "id" | "role">,
+  visible: SQL,
+  { organizer = null, now = new Date() }: { organizer?: string | null; now?: Date } = {},
+): Promise<PendingSlotView[]> {
+  const conditions: (SQL | undefined)[] = [
+    visible,
+    pendingSlot,
+    isNull(leads.deletedAt),
+    isNull(organizations.deletedAt),
+    gte(leads.agreedTime, new Date(now.getTime() - MISSED_SHOWN_MS)),
+  ];
+  if (viewer.role !== "admin") conditions.push(or(eq(leads.assignedRepId, viewer.id), sql`${agreedById} = ${viewer.id}`));
+  else if (organizer && isUuid(organizer)) conditions.push(sql`${agreedById} = ${organizer}`);
+  const rows = await pendingQuery(db)
+    .where(and(...conditions))
+    .orderBy(asc(leads.agreedTime))
+    .limit(MEETINGS_LIMIT);
+  return rows.map((r) => toPending(r, viewer, now));
+}
+
 /** The record's Meetings section (newest first, at most 20). */
 export async function loadLeadMeetings(
   db: Database,
@@ -179,6 +307,7 @@ export async function loadLeadMeetings(
   const upcoming = views.find((m) => m.status === "scheduled" && Date.parse(m.endsAt) > now.getTime()) ?? null;
   return {
     meetings: views,
+    pending: await leadPendingSlot(db, viewer, lead.id, now),
     bookBlock: bookBlockFor(lead, viewer, upcoming),
     // Company-calendar.md 1: booking needs the company calendar, not the viewer's own.
     calendar: await companyCalendarState(db),

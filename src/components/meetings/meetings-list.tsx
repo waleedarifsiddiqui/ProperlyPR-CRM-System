@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTransition } from "react";
 import type { TeamMember } from "@/lib/lead-types";
-import type { MeetingView } from "@/lib/meetings";
+import type { MeetingView, PendingSlotView } from "@/lib/meetings";
 import { easternDate, formatEasternDay } from "@/lib/time";
 import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
 import { MeetingCard } from "./lead-meetings";
+import { PendingSlotCard } from "./pending-slot";
 
 /**
  * The Meetings page's list (unit 5.6; docs/done/meetings.md 4): two tabs,
@@ -74,11 +75,50 @@ export function OrganizerFilter({ tab, organizer, team }: { tab: MeetingsTab; or
   );
 }
 
-export function MeetingsList({ meetings, tab, admin }: { meetings: MeetingView[]; tab: MeetingsTab; admin: boolean }) {
+export function MeetingsList({
+  meetings,
+  pending = [],
+  tab,
+  admin,
+}: {
+  meetings: MeetingView[];
+  /** Run 3 (R04): agreed slots waiting for their invite, and missed invitations (Upcoming only). */
+  pending?: PendingSlotView[];
+  tab: MeetingsTab;
+  admin: boolean;
+}) {
   // Run 4, R10: the meetings' leads in the order shown (questions first), each once, for the slide-over's Previous and Next.
   const shown = tab === "upcoming" ? [...meetings.filter((m) => m.cancelQuestionOpen), ...meetings.filter((m) => !m.cancelQuestionOpen)] : meetings;
-  useRegisterLeadSequence([...new Set(shown.map((m) => m.leadId))]);
+  useRegisterLeadSequence([...new Set([...pending.map((p) => p.leadId), ...shown.map((m) => m.leadId)])]);
+  const pendingSection = pending.length ? (
+    <section aria-labelledby="meetings-pending" className="rounded-panel bg-sheet px-4 py-2 sm:px-5" data-meetings-pending>
+      <h2 id="meetings-pending" className="pt-2 text-base font-bold">
+        Agreed, waiting for the invite ({pending.length})
+      </h2>
+      <p className="text-sm text-copy">
+        Meeting times agreed with a lead that aren&apos;t on the company calendar yet. Each is pending until its invite is sent; a time
+        that passed without one is a missed invitation to verify or reschedule.
+      </p>
+      <ol className="divide-y divide-ruling">
+        {pending.map((p) => (
+          <li key={p.leadId}>
+            <PendingSlotCard slot={p} showLead />
+          </li>
+        ))}
+      </ol>
+    </section>
+  ) : null;
   if (meetings.length === 0) {
+    if (pendingSection) {
+      return (
+        <div className="mt-5 space-y-5" data-meetings-list={tab}>
+          {pendingSection}
+          <p className="max-w-[65ch] text-[0.9375rem] text-copy" data-meetings-empty>
+            No confirmed meetings coming up.
+          </p>
+        </div>
+      );
+    }
     return (
       <div className="mt-5 max-w-[65ch] rounded-panel border border-dashed border-ruling bg-sheet px-5 py-6" data-meetings-empty>
         <p className="text-base font-semibold">{tab === "upcoming" ? "No meetings coming up" : "No past meetings yet"}</p>
@@ -101,6 +141,7 @@ export function MeetingsList({ meetings, tab, admin }: { meetings: MeetingView[]
   }
   return (
     <div className="mt-5 space-y-5" data-meetings-list={tab}>
+      {pendingSection}
       {questions.length ? (
         <section aria-labelledby="meetings-questions" className="rounded-panel bg-sheet px-4 py-2 sm:px-5">
           <h2 id="meetings-questions" className="pt-2 text-base font-bold">

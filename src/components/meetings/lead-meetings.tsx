@@ -19,6 +19,7 @@ import {
 import { SHARED_SENDER_EMAIL } from "@/lib/shared-sender";
 import { EASTERN, formatDayIn, formatTimeIn, formatWeekdayIn, zoneInstant } from "@/lib/time";
 import { CancelledQuestion, CancelMeetingForm, MeetingState, MeetingWhen, OutcomeForm } from "./meeting-parts";
+import { PendingSlotCard } from "./pending-slot";
 
 /**
  * The record's Meetings section (unit 5.6; docs/done/meetings.md 2–4; since
@@ -79,8 +80,16 @@ export function LeadMeetings({ lead, heading }: { lead: MeetingsLead; heading: R
         </p>
       ) : null}
       {booking ? <BookingPanel leadId={lead.id} leadEmail={lead.workingEmail} onClose={() => setBooking(false)} /> : null}
+      {/* Run 3 (R04): the agreed time still waiting for its invite (pending), or whose invite was missed. */}
+      {view.pending ? (
+        <div className="mt-2 border-t border-ruling" data-lead-pending-slot>
+          <PendingSlotCard slot={view.pending} />
+        </div>
+      ) : null}
       {view.meetings.length === 0 ? (
+        view.pending ? null : (
         <p className="mt-2 text-sm text-copy">No meetings yet.</p>
+        )
       ) : (
         <ol aria-label="Meetings" className="mt-2 divide-y divide-ruling border-y border-ruling">
           {view.meetings.map((meeting) => (

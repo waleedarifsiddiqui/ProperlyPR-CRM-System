@@ -1,0 +1,28 @@
+---
+title: Edit a lead's details and take a lead
+section: reps
+order: 110
+screens: /organizations
+---
+Keep the lead's phone, email and contact right, so the CRM can call and email the right person. You can edit your own leads and unassigned ones.
+
+## Steps
+
+1. Open the lead. Under **Contact**, press **Edit details**.
+2. Change what you need: the organization's name and address, the person's name and role, **Phone**, **Working email** and the rest. Press **Save changes**.
+3. Found the email on their website? It shows as **Published email**. If they confirm it, press **Use as working email**.
+4. Under **Work**, **Edit work details** lets you write a **Next step**, a **Due date** and an **Agreed time (ET)** by hand. Normally the follow-up sets these for you.
+5. The lead has no rep? The **Rep** row says **Unassigned**. Press **Assign to me** to make it yours.
+
+## What happens next, by itself
+
+- Every change is saved on the lead's timeline with your name.
+- A new phone number is checked against the rest of the CRM. If it matches another organization or a do-not-call lead, a Review item is created. A match with a do-not-call lead pauses outreach to this lead until someone sorts it out.
+- A lead you take shows on your Today and in your lists at once.
+
+## If something went wrong
+
+- "Phone must be a 10-digit US number." The CRM only takes US numbers, like (609) 555-0100. Check the digits.
+- You can't press **Edit details**? The lead belongs to another rep. Only they or an admin can change it.
+- You want to give the lead to someone else? Only admins and reps with permission to assign can. Ask an admin.
+- Outreach got paused after you changed the phone? See [Sort out a Review item](sort-out-review.md).

@@ -67,7 +67,11 @@ export function MeetingState({ meeting }: { meeting: MeetingView }) {
   const response = meeting.leadResponse ? LEAD_RESPONSE_LABELS[meeting.leadResponse] : null;
   return (
     <span className="text-sm text-copy" data-meeting-state="scheduled">
-      {response ? `The lead ${response}.` : "Invite sent."}
+      {/* Run 3 (R04): a meeting on the company calendar is confirmed (its invite went); an agreed time without one is pending. */}
+      <span className="font-semibold text-carbon" data-meeting-confirmed>
+        Confirmed:
+      </span>{" "}
+      {response ? `invite sent; the lead ${response}.` : "invite sent."}
     </span>
   );
 }
