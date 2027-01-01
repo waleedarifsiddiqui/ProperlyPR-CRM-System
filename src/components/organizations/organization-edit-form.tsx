@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useId, useState, useTransition } from "react";
-import { updateOrganizationAction } from "@/app/actions/organizations";
+import { updateLeadSourceAction, updateOrganizationAction } from "@/app/actions/organizations";
 import type { LeadDetail } from "@/lib/lead-types";
+import { LEAD_SOURCE_LABELS, LEAD_SOURCES, parseSourceCorrection, sourceText, SOURCE_DETAIL_MAX } from "@/lib/lead-source";
 import {
   changedFields,
   ORGANIZATION_FIELDS,
@@ -66,8 +67,13 @@ export function OrganizationEditForm({
 }) {
   const [initial] = useState(() => organizationFormValues(organization, lead));
   const [values, setValues] = useState<OrganizationFormValues>(initial);
-  const [error, setError] = useState<{ message: string; field: OrganizationField | null } | null>(null);
+  const [error, setError] = useState<{ message: string; field: OrganizationField | "source" | null } | null>(null);
   const [saving, startSaving] = useTransition();
+  // Unit 4.3b (lead-source.md 4): where the lead came from; only an admin may change it (the server checks).
+  // The starting values, fixed when the form opens (like `initial` above), so a live update can't move them.
+  const [initialSource] = useState<{ source: string; detail: string }>(() => ({ source: lead?.source ?? "unknown", detail: lead?.sourceDetail ?? "" }));
+  const [source, setSource] = useState(initialSource);
+  const canEditSource = Boolean(lead?.canEditSource);
   const toast = useToast();
   const local = useLocalChanges();
   const formId = useId();
@@ -84,7 +90,9 @@ export function OrganizationEditForm({
   function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const changes = changedFields(initial, values);
-    if (Object.keys(changes).length === 0) {
+    const sourceChanged =
+      canEditSource && lead !== null && (source.source !== initialSource.source || source.detail.trim() !== initialSource.detail.trim());
+    if (Object.keys(changes).length === 0 && !sourceChanged) {
       onDone();
       return;
     }
@@ -95,20 +103,42 @@ export function OrganizationEditForm({
       setError({ message: checked.error, field: checked.field });
       return;
     }
+    if (sourceChanged) {
+      const sourceChecked = parseSourceCorrection(source);
+      if (!sourceChecked.ok) {
+        setError({ message: sourceChecked.error, field: "source" });
+        return;
+      }
+    }
     setError(null);
     startSaving(async () => {
       if (lead) local.begin(lead.id);
-      const result = await updateOrganizationAction(organization.id, changes);
-      if (!result.ok) {
-        setError({ message: result.error, field: null });
-        return;
+      let changedAny = false;
+      if (Object.keys(changes).length) {
+        const result = await updateOrganizationAction(organization.id, changes);
+        if (!result.ok) {
+          setError({ message: result.error, field: null });
+          return;
+        }
+        if (result.data.lead) local.apply(result.data.lead);
+        changedAny = result.data.changed.length > 0;
       }
-      if (result.data.lead) local.apply(result.data.lead);
+      // Unit 4.3b: an admin's correction of the source, saved after the details (its own timeline row).
+      if (sourceChanged && lead) {
+        const result = await updateLeadSourceAction(lead.id, { source: source.source, detail: source.detail });
+        if (!result.ok) {
+          setError({
+            message: changedAny ? `The details were saved, but the source wasn't: ${result.error}` : result.error,
+            field: "source",
+          });
+          return;
+        }
+        if (result.data.lead) local.apply(result.data.lead);
+        changedAny = changedAny || result.data.changed;
+      }
       const savedName = values.name.trim() || organization.name;
       toast({
-        message: result.data.changed.length
-          ? `Saved changes to ${savedName}.`
-          : `Nothing to save: ${savedName} already had those details.`,
+        message: changedAny ? `Saved changes to ${savedName}.` : `Nothing to save: ${savedName} already had those details.`,
       });
       onDone();
     });
@@ -139,6 +169,16 @@ export function OrganizationEditForm({
           </div>
         </fieldset>
       ))}
+      {lead ? (
+        <SourceFieldset
+          id={`${formId}-source`}
+          canEdit={canEditSource}
+          value={source}
+          current={sourceText(lead.source, lead.sourceDetail)}
+          invalid={error?.field === "source"}
+          onChange={setSource}
+        />
+      ) : null}
       <div className="flex flex-wrap gap-2">
         <button
           type="submit"
@@ -214,5 +254,82 @@ export function OrganizationFormField({
         />
       )}
     </div>
+  );
+}
+
+/**
+ * Unit 4.3b (done rule lead-source.md 4, "set by the system; only admins can
+ * correct it"): admins pick the source and its detail; everyone else reads it.
+ */
+function SourceFieldset({
+  id,
+  canEdit,
+  value,
+  current,
+  invalid,
+  onChange,
+}: {
+  id: string;
+  canEdit: boolean;
+  value: { source: string; detail: string };
+  /** The source as the record shows it now ("CSV: organizations.csv"). */
+  current: string;
+  invalid: boolean;
+  onChange: (value: { source: string; detail: string }) => void;
+}) {
+  const control =
+    "mt-1 block min-h-11 w-full min-w-0 rounded-chip border bg-sheet px-3 text-base placeholder:text-copy " +
+    (invalid ? "border-stop" : "border-ruling");
+  return (
+    <fieldset className="min-w-0" data-source-fieldset>
+      <legend className="text-base font-bold">Source</legend>
+      {canEdit ? (
+        <>
+          <p className="mt-0.5 text-sm text-copy">
+            Where the lead came from. The CRM sets it when the lead is added; correct it here if it is wrong. The change is
+            recorded on the timeline.
+          </p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor={`${id}-kind`} className="text-sm font-semibold">
+                Source
+              </label>
+              <select
+                id={`${id}-kind`}
+                value={value.source}
+                onChange={(e) => onChange({ ...value, source: e.target.value })}
+                className={control}
+              >
+                {LEAD_SOURCES.map((s) => (
+                  <option key={s} value={s}>
+                    {LEAD_SOURCE_LABELS[s]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor={`${id}-detail`} className="text-sm font-semibold">
+                {value.source === "referral" ? "Referred by" : "Source detail (optional)"}
+              </label>
+              <input
+                id={`${id}-detail`}
+                value={value.detail}
+                maxLength={SOURCE_DETAIL_MAX}
+                autoComplete="off"
+                aria-invalid={invalid || undefined}
+                placeholder={value.source === "referral" ? "Who referred them" : "File, campaign or workflow name"}
+                onChange={(e) => onChange({ ...value, detail: e.target.value })}
+                className={control}
+              />
+            </div>
+          </div>
+        </>
+      ) : (
+        <p className="mt-1 text-[0.9375rem]">
+          <span className="break-words">{current}</span>
+          <span className="block text-sm text-copy">Set by the CRM when the lead was added. Only an admin can change it.</span>
+        </p>
+      )}
+    </fieldset>
   );
 }

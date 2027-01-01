@@ -1,8 +1,10 @@
 import { and, asc, count, eq, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
+import { insertLeads, leadSourceColumns } from "@/db/lead-insert";
 import { importBatches, leadStatusHistory, leads, organizations, users } from "@/db/schema";
 import { isUuid, PAGE_SIZE } from "@/lib/lead-query";
 import type { LeadSummary } from "@/lib/lead-types";
+import { FROM_CALL_DETAIL, parseHandAddSource, type HandAddSourceInput } from "@/lib/lead-source";
 import { domainKey, nameKey } from "@/lib/org-import";
 import {
   describeFields,
@@ -663,6 +665,12 @@ export interface NewOrganizationInput {
    * in `calls`) to attach to the new lead, which resolves its Review item.
    */
   fromCallId?: string | null;
+  /**
+   * Unit 4.3b (done rule lead-source.md 2): "How did this lead come to us?":
+   * added by hand (the default, also when left out) or a referral with who
+   * referred it (required).
+   */
+  source?: HandAddSourceInput | null;
 }
 
 /**
@@ -713,6 +721,8 @@ export async function createOrganization(
   if (!input || typeof input !== "object") throw new InvalidInputError("Fill in the organization's name first.");
   const parsed = parseNewOrganization(input.values);
   if (!parsed.ok) throw new InvalidInputError(parsed.error);
+  const howCame = parseHandAddSource(input.source);
+  if (!howCame.ok) throw new InvalidInputError(howCame.error);
   const fromCallId = input.fromCallId ?? null;
   if (fromCallId !== null) {
     if (typeof fromCallId !== "string") throw new InvalidInputError("That call isn't one on Review.");
@@ -764,15 +774,19 @@ export async function createOrganization(
       .insert(organizations)
       .values({ ...(org as Partial<typeof organizations.$inferInsert>), name, assignedRepId: repId })
       .returning({ id: organizations.id });
-    const [newLead] = await tx
-      .insert(leads)
-      .values({
-        ...(lead as Partial<typeof leads.$inferInsert>),
-        organizationId: row.id,
-        status: "new",
-        assignedRepId: repId,
-      })
-      .returning({ id: leads.id });
+    const [newLead] = await insertLeads(tx, {
+      ...(lead as Partial<typeof leads.$inferInsert>),
+      organizationId: row.id,
+      status: "new",
+      assignedRepId: repId,
+      // Unit 4.3b (done rules lead-source.md 1 and 2): added by hand ("from call" when made from a call on
+      // Review, either way), or a referral with who referred it; set by the person adding it.
+      ...leadSourceColumns(
+        howCame.source,
+        howCame.source === "referral" ? howCame.detail : fromCallId ? FROM_CALL_DETAIL : null,
+        user.id,
+      ),
+    }).returning({ id: leads.id });
     const [history] = await tx
       .insert(leadStatusHistory)
       .values({

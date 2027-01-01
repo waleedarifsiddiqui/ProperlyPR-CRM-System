@@ -48,6 +48,7 @@ import {
   useRememberOrganizationLost,
 } from "@/components/workspace/live";
 import { OrganizationEditForm } from "./organization-edit-form";
+import { LeadSourceValue } from "@/components/leads/lead-source-value";
 
 /**
  * The organization record (/organizations/[id], unit 1.5): every field from
@@ -192,6 +193,10 @@ function ReadyRecord({
                     }
                     after={
                       <>
+                        {/* Unit 4.3b (lead-source.md 3): where the lead came from; an admin corrects it in Edit details. */}
+                        <Row term="Source">
+                          <LeadSourceValue lead={lead} />
+                        </Row>
                         <Row term="Status in CSV">
                           {lead.importedStatus ?? <span className="text-copy">Not imported from a file</span>}
                         </Row>

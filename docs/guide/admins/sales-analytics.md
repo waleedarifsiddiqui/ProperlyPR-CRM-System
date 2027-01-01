@@ -15,11 +15,12 @@ As an admin, [Sales Analytics](/sales-analytics) shows every person's calls, con
 5. On a computer, the small bars under the **Team total** numbers (and your own row, if you are listed) show the last eight weeks.
 6. Press a person's name for their detail: every number with the team average, the eight-week bars, and the dispositions on their calls. **Calls made**, **Connected** and **Talk time** open all their calls for the period on [Calls](/calls), made and taken, so that list can hold more calls than the number.
 7. Press **Download CSV** to get the table as shown, with the period in the file name.
+8. Under it, **Conversion by source** shows every lead by where it came from (**CSV import**, **N8N**, **Campaign import**, **Added by hand**, **Referral**, **Unknown**): **Leads added** in the period, and how many moved to **Interested**, **Meeting booked** and **Won**, each lead once, counted as in the table above. **All leads** adds them up. Its own **Download CSV** gets this table.
 
 ## What happens next, by itself
 
 - The numbers are worked out from the CRM's own records each time the page opens: the calls JustCall sends, status changes, steps and tasks, and emails. Nothing is fetched from JustCall or Instantly, and nothing on the page changes a lead.
-- A rep who opens the page sees only their own row and the team average, never another person's name or numbers. A rep who opens someone else's detail link gets "not found".
+- A rep who opens the page sees only their own row and the team average, never another person's name or numbers. A rep who opens someone else's detail link gets "not found". Their **Conversion by source** counts only the leads they are the rep of now.
 
 ## If something went wrong
 
@@ -27,3 +28,5 @@ As an admin, [Sales Analytics](/sales-analytics) shows every person's calls, con
 - **No next step** is counted only as things stand now, so it shows — for a period that ended before today, and for earlier weeks in the bars.
 - A rep's calls are missing? Their JustCall agent email must be their CRM sign-in email, or one of the extra sign-in emails on their account ([Users](/settings/users)).
 - People who are pending or disabled aren't listed, and their activity isn't in the team total.
+- Many leads under **Unknown** in **Conversion by source**? They were added before the CRM recorded sources and didn't come from an import. Correct a lead's **Source** in **Edit details** on its page if you know where it came from.
+- **API** isn't listed: nothing adds leads through an API yet.

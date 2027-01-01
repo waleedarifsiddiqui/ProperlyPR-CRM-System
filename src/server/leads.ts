@@ -36,6 +36,7 @@ import {
 import { LEAD_STATE_LABELS, obligationTitle } from "@/lib/obligation";
 import { leadStatusHistory, leads, organizations, receivedEmails, reviewItems, users } from "@/db/schema";
 import { ORGANIZATION_CSV_COLUMNS, toCsv } from "@/lib/csv";
+import { isLeadSource, LEAD_SOURCE_LABELS, visibleSourceDetail } from "@/lib/lead-source";
 import { EXPORT_LIMIT, isUuid, PAGE_SIZE, phoneSearchDigits, type LeadQuery } from "@/lib/lead-query";
 import type { ResolvedSelection } from "@/lib/bulk-selection";
 import type {
@@ -184,6 +185,9 @@ function filtersFor(query: LeadQuery, now: Date, { warm = false }: { warm?: bool
   // Unit 3.4b (done rule duplicates.md 6): any of the chosen tags.
   const tagIds = (query.tags ?? []).filter(isUuid);
   if (tagIds.length) conditions.push(leadHasAnyTag(tagIds));
+  // Unit 4.3b (done rule lead-source.md 3): any of the chosen sources.
+  const sources = (query.sources ?? []).filter(isLeadSource);
+  if (sources.length) conditions.push(inArray(leads.source, sources));
   // Unit 4.1: "Has deal value".
   if (query.hasDeal) conditions.push(isNotNull(leads.dealValueCents));
   // Unit 4.4: the Forecast's links (no deal value, open in the forecast, the expected close date).
@@ -442,6 +446,9 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
         researchSource: organizations.researchSource,
         permissionEvidence: leads.permissionEvidence,
         importedStatus: leads.importedStatus,
+        // Unit 4.3b: the source's detail and who set it (the detail is shaped for the viewer below).
+        sourceDetail: leads.sourceDetail,
+        sourceSetById: leads.sourceSetById,
       })
       .from(leads)
       .innerJoin(organizations, eq(leads.organizationId, organizations.id))
@@ -508,6 +515,11 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     researchSource: row.researchSource,
     permissionEvidence: row.permissionEvidence,
     importedStatus: row.importedStatus,
+    // Unit 4.3b (done rules lead-source.md 3 and 4): where it came from, the detail as this viewer may see it
+    // (a file, campaign or workflow name only for admins and the person who imported it), and who may correct it.
+    source: row.source,
+    sourceDetail: visibleSourceDetail(user, { source: row.source, sourceDetail: row.sourceDetail, sourceSetById: row.sourceSetById }),
+    canEditSource: !viaMention && user.role === "admin",
     timeline: history.map((h) => {
       const entry = toTimeline(h);
       return h.kind === "email_received" ? { ...entry, email: emails.get(h.id) ?? null } : entry;
@@ -987,6 +999,11 @@ export async function applyLeadChangeInTx(
   }
 
   const { set, history, organizationRep } = change(lead);
+  // Unit 4.3b (done rule lead-source.md 4): where a lead came from is set when it is created; afterwards only
+  // an admin corrects it (src/server/lead-source.ts, and a merge filling an Unknown survivor). No integration does.
+  if (("source" in set || "sourceDetail" in set || "sourceSetById" in set) && (system || user.role !== "admin")) {
+    throw new ForbiddenError("Only admins can change where a lead came from.");
+  }
   if (options.doNotCallOnly && (organizationRep !== undefined || Object.keys(set).some((k) => k !== "doNotCall"))) {
     throw new Error("A do-not-call-only change may only set doNotCall.");
   }
@@ -2101,8 +2118,14 @@ const EMAIL_ALLOWED_CSV = { yes: "Yes", no: "No", unknown: "Unknown" } as const;
 /** Run 2 (lead-states.md 2): the columns after the 24 import columns; the import ignores them. */
 const LEAD_STATE_CSV_COLUMNS = ["State", "Current next step", "Current due (ET)", "Current owner"] as const;
 
-/** Unit 4.1: the deal's value (plain dollars, "12500.50") and expected close date (YYYY-MM-DD), last; the import ignores them. */
+/** Unit 4.1: the deal's value (plain dollars, "12500.50") and expected close date (YYYY-MM-DD); the import ignores them. */
 const DEAL_CSV_COLUMNS = ["Deal value (USD)", "Expected close date"] as const;
+
+/**
+ * Unit 4.3b (done rule lead-source.md 3): where the lead came from ("CSV import", "Referral", ...) and its
+ * detail as the downloader may see it on the record (`visibleSourceDetail`), last; the import ignores them.
+ */
+const SOURCE_CSV_COLUMNS = ["Source", "Source detail"] as const;
 
 /**
  * The current filter as a CSV in the 24-column organizations format
@@ -2188,6 +2211,9 @@ export async function exportLeadsCsv(
           agreedTime: leads.agreedTime,
           dealValueCents: leads.dealValueCents,
           expectedCloseDate: leads.expectedCloseDate,
+          source: leads.source,
+          sourceDetail: leads.sourceDetail,
+          sourceSetById: leads.sourceSetById,
         })
         .from(leads)
         .innerJoin(organizations, eq(leads.organizationId, organizations.id))
@@ -2238,10 +2264,13 @@ export async function exportLeadsCsv(
       // Unit 4.1: the deal.
       dealValueInput(r.dealValueCents),
       r.expectedCloseDate ?? "",
+      // Unit 4.3b: the source.
+      LEAD_SOURCE_LABELS[r.source] ?? LEAD_SOURCE_LABELS.unknown,
+      visibleSourceDetail(user, r) ?? "",
     ];
   });
   return {
-    csv: toCsv([...ORGANIZATION_CSV_COLUMNS, ...LEAD_STATE_CSV_COLUMNS, ...DEAL_CSV_COLUMNS], body),
+    csv: toCsv([...ORGANIZATION_CSV_COLUMNS, ...LEAD_STATE_CSV_COLUMNS, ...DEAL_CSV_COLUMNS, ...SOURCE_CSV_COLUMNS], body),
     rowCount: rows.length,
     matchingRows,
     truncated: matchingRows > EXPORT_LIMIT,

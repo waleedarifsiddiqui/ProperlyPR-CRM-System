@@ -11,6 +11,7 @@ import type { LeadStatus } from "@/lib/status-values";
 import { formatLongDate } from "@/lib/time";
 import { StatusLamp } from "./status";
 import type { TagChip } from "@/lib/tags";
+import { LEAD_SOURCE_LABELS, SOURCE_FILTER_OPTIONS, type LeadSource } from "@/lib/lead-source";
 
 /**
  * Search and filter chips for the lead lists. Filters live in the URL, so a
@@ -30,6 +31,7 @@ export const NO_FILTERS: Omit<LeadQuery, "sort" | "dir" | "page" | "workTabs"> =
   due: null,
   batch: null,
   tags: [],
+  sources: [],
   hasDeal: false,
   noDeal: false,
   openInForecast: false,
@@ -160,6 +162,14 @@ export function FilterBar({
             onChange={(values) => set({ tags: values })}
           />
         ) : null}
+        {/* Unit 4.3b (lead-source.md 3): where the lead came from ("any of"), like Tag. */}
+        <FilterMenu
+          label="Source"
+          summary={summarise((query.sources ?? []).map((s) => LEAD_SOURCE_LABELS[s]))}
+          options={SOURCE_FILTER_OPTIONS.map((s) => ({ value: s, label: LEAD_SOURCE_LABELS[s] }))}
+          selected={query.sources ?? []}
+          onChange={(values) => set({ sources: values as LeadSource[] })}
+        />
         {/* Unit 4.1: on or off, so one chip that says when it is on. */}
         {dealFilter || query.hasDeal ? (
           <button

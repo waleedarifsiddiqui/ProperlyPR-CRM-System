@@ -42,6 +42,7 @@ import { obligationOf } from "@/lib/obligation";
 import { OutreachBanner, StoppedAction } from "./outreach-banner";
 import { PublishedEmailValue } from "./promote-email";
 import { commentTimelineItems, LeadCommentComposer, MentionAccessBanner } from "./lead-comments";
+import { LeadSourceValue } from "./lead-source-value";
 
 /**
  * The lead record as a sheet over the current page: everything the full
@@ -309,6 +310,10 @@ function LeadRecord({
             </p>
             {/* Run 2 (lead-states.md 2): the lead's one state, from the shared rule. */}
             <StateTag state={obligationOf(lead).state} className="mt-1" />
+            {/* Unit 4.3b (lead-source.md 3): where the lead came from, read-only here. */}
+            <p className="mt-1 text-sm text-copy">
+              <span className="font-semibold">Source:</span> <LeadSourceValue lead={lead} className="text-copy" />
+            </p>
           </div>
           <NewTaskButton lead={lead} onClick={() => setTaskFormOpen(true)} />
         </div>

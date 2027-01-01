@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
+import { insertLeads, leadSourceColumns, type SourcedLeadInsert } from "@/db/lead-insert";
 import {
   importBatches,
   leadStatusHistory,
@@ -942,7 +943,11 @@ async function writePlan(
   const now = new Date();
 
   const newOrgs: (typeof organizations.$inferInsert)[] = [];
-  const newLeads: (typeof leads.$inferInsert)[] = [];
+  const newLeads: SourcedLeadInsert[] = [];
+  // Unit 4.3b (done rule lead-source.md 1): every lead this import creates came from the file (csv, with its
+  // name, set by the person who uploaded it) or from the N8N workflow (n8n, with the workflow's name).
+  const sourceOfNew =
+    origin.kind === "n8n" ? leadSourceColumns("n8n", origin.workflowName, null) : leadSourceColumns("csv", origin.fileName, origin.user.id);
   const history: (typeof leadStatusHistory.$inferInsert)[] = [];
   const items: (typeof reviewItems.$inferInsert)[] = [];
 
@@ -965,6 +970,7 @@ async function writePlan(
       status: "new",
       doNotCall: t.lead.doNotCall,
       assignedRepId: repId,
+      ...sourceOfNew,
     });
     history.push({
       leadId,
@@ -1165,7 +1171,7 @@ async function writePlan(
   const toInsert = items.filter((i) => !(i.reason === "dnc_phone" && i.leadId && alreadyPaused.has(i.leadId)));
 
   for (const part of chunks(newOrgs, CHUNK)) await tx.insert(organizations).values(part);
-  for (const part of chunks(newLeads, CHUNK)) await tx.insert(leads).values(part);
+  for (const part of chunks(newLeads, CHUNK)) await insertLeads(tx, part);
   for (const part of chunks(history, CHUNK)) await tx.insert(leadStatusHistory).values(part);
   // Unit 3.2a (done rule notifications.md 1(a)): a rep the file gives a new lead is told, unless they imported it themselves.
   notified.push(...(await notifyLeadsAssignedInTx(tx, newAssignments, personId)));

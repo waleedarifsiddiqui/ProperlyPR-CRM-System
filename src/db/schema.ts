@@ -3,6 +3,7 @@ import { SHARED_SENDER_EMAIL } from "../lib/shared-sender";
 import { LEAD_STATUSES, type LeadStatus } from "../lib/status-values";
 import type { GoalMetric, GoalScope } from "../lib/goal-values";
 import type { ContestResult } from "../lib/contest-values";
+import type { LeadSource } from "../lib/lead-source";
 import {
   bigint,
   boolean,
@@ -589,10 +590,31 @@ export const leads = pgTable(
      */
     dealValueCents: bigint("deal_value_cents", { mode: "number" }),
     expectedCloseDate: date("expected_close_date", { mode: "string" }),
+    /**
+     * Lead source (unit 4.3b, migration `0060`; done rules lead-source.md 1-4):
+     * where the lead came from, one of `LEAD_SOURCES` (src/lib/lead-source.ts;
+     * text with a CHECK, not an enum). Every insert path sets it explicitly
+     * through `insertLeads` (src/db/lead-insert.ts); the default only
+     * placed the rows that existed when the column was added, before the
+     * backfill sorted them out. Only an admin corrects it afterwards.
+     * - `sourceDetail`: the file, campaign or workflow name, "referred by",
+     *   or "from call"; null when there is nothing to add.
+     * - `sourceSetById`: the person who set it (the importer, the person who
+     *   added it, the admin who corrected it); null for N8N and the backfill.
+     */
+    source: text("source").$type<LeadSource>().notNull().default("unknown"),
+    sourceDetail: text("source_detail"),
+    sourceSetById: uuid("source_set_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     ...timestamps,
     ...softDelete,
   },
   (table) => [
+    // Unit 4.3b: the Source filter and Sales Analytics' conversion by source.
+    index("leads_source_idx").on(table.source),
+    check(
+      "leads_source_known",
+      sql`${table.source} IN ('csv', 'n8n', 'campaign_import', 'hand_add', 'referral', 'api', 'unknown')`,
+    ),
     index("leads_organization_idx").on(table.organizationId),
     index("leads_assigned_rep_idx").on(table.assignedRepId),
     index("leads_status_idx").on(table.status),

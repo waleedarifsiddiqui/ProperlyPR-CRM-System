@@ -6,6 +6,7 @@ import type { ActionResult, LeadSummary } from "@/lib/lead-types";
 import type { OrganizationField } from "@/lib/organization-record";
 import type { CreateOrganizationBrowserResult } from "@/lib/record-sections";
 import { isExpectedError } from "@/server/errors";
+import { updateLeadSource } from "@/server/lead-source";
 import {
   createOrganization,
   addWorkingEmail,
@@ -96,5 +97,27 @@ export async function updateOrganizationAction(
     if (isExpectedError(error)) return { ok: false, error: error.message };
     console.error("Saving an organization failed", error);
     return { ok: false, error: "That change wasn't saved. Check your connection and try again." };
+  }
+}
+
+/**
+ * Unit 4.3b (done rule lead-source.md 4): an admin corrects where a lead came
+ * from, in Edit details on the record. A thin wrapper: `updateLeadSource`
+ * runs `requireUser()` and refuses anyone but an admin, so calling this
+ * directly can't get round the rule.
+ */
+export async function updateLeadSourceAction(
+  leadId: string,
+  input: { source: string; detail: string },
+): Promise<ActionResult<{ changed: boolean; lead: LeadSummary | null }>> {
+  try {
+    const data = await updateLeadSource(leadId, input);
+    refresh();
+    return { ok: true, data };
+  } catch (error) {
+    unstable_rethrow(error);
+    if (isExpectedError(error)) return { ok: false, error: error.message };
+    console.error("Changing a lead's source failed", error instanceof Error ? error.name : "error");
+    return { ok: false, error: "The source wasn't changed. Check your connection and try again." };
   }
 }

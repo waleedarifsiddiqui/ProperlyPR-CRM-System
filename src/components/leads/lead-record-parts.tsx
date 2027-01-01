@@ -16,6 +16,7 @@ import { AlsoAddTask, checkTaskValues } from "./lead-tasks";
 import { OutcomeButtons } from "./outcome-buttons";
 import { StatusTag } from "./status";
 import { useLeadActions } from "./use-lead-actions";
+import { isSourceChangedNote } from "@/lib/lead-source";
 
 /**
  * Pieces of the lead record shared by the slide-over (lead-slide-over.tsx)
@@ -322,6 +323,9 @@ function TimelineItem({ entry, action }: { entry: TimelineEntry; action?: React.
   } else if (entry.kind === "edit" && parsePromotedEmailNote(entry.note)) {
     // Unit 2.13: "Use as working email".
     what = `Working email set from the published candidate by ${who}: ${parsePromotedEmailNote(entry.note)}`;
+  } else if (entry.kind === "edit" && isSourceChangedNote(entry.note)) {
+    // Unit 4.3b (lead-source.md 4): an admin's correction, "Source changed from CSV import to Referral by Waleed".
+    what = `${entry.note} by ${who}`;
   } else if (entry.kind === "edit") {
     what = `${who}: ${entry.note ?? "edited the details"}`;
   } else if (entry.kind === "trashed" && entry.note?.startsWith(MERGED_INTO_PREFIX)) {

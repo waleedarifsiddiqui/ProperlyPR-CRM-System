@@ -1,4 +1,5 @@
 import { parseDateParam } from "./calls";
+import { LEAD_SOURCES, type LeadSource } from "./lead-source";
 import type { LeadStatus } from "./status-values";
 import { addDays, daysBetween, easternDate, easternInstant, formatLongDate, formatShortDate } from "./time";
 
@@ -501,6 +502,69 @@ export interface SalesAnalytics {
   /** Admins: every person's row, then Team total. Reps: their own row, then Team average. */
   rows: AnalyticsRow[];
   weeks: TrendWeek[];
+  /** Unit 4.3b: conversion by source for the period (admins: every lead; reps: their own leads). */
+  bySource: SourceConversion;
+}
+
+// --- Conversion by source (unit 4.3b; done rule lead-source.md 3) ---------------------
+
+/**
+ * Conversion by source (open question 873 for the judgement calls): for the
+ * period, per lead source, how many leads were added, and how many were moved
+ * to Interested, Meeting booked and Won, each lead once per status, counted
+ * exactly as the table above counts its Conversion group (a change to the
+ * status the lead already had isn't a move). Leads in Trash still count, as
+ * they do above. Admins see every lead; a rep only the leads that are theirs
+ * now (the lead's current rep; rule 4), so no one else's numbers show.
+ */
+export interface SourceConversionCounts {
+  /** Leads added in the period (the lead's creation time). */
+  added: number;
+  interested: number;
+  meetingsBooked: number;
+  /** Null while the CRM has no Won status (`WON_STATUS`). */
+  won: number | null;
+}
+
+export interface SourceConversionRow extends SourceConversionCounts {
+  source: LeadSource;
+}
+
+export interface SourceConversion {
+  /** `all`: every lead (admins); `own`: the viewer's own leads (reps). */
+  scope: "all" | "own";
+  /** One row per source, in `LEAD_SOURCES` order; API only when it has anything (nothing sets it yet). */
+  rows: SourceConversionRow[];
+  /** The rows added up (each lead has one source, so nothing is counted twice). */
+  total: SourceConversionCounts;
+}
+
+export const SOURCE_CONVERSION_COLUMNS = ["added", "interested", "meetingsBooked", "won"] as const;
+export type SourceConversionColumn = (typeof SOURCE_CONVERSION_COLUMNS)[number];
+
+export const SOURCE_CONVERSION_LABELS: Record<SourceConversionColumn, string> = {
+  added: "Leads added",
+  interested: "Interested",
+  meetingsBooked: "Meeting booked",
+  won: "Won",
+};
+
+/** What each column counts (the definitions under the table). */
+export const SOURCE_CONVERSION_NOTES: Record<SourceConversionColumn, string> = {
+  added: "Leads the CRM added in the period, by where they came from (a CSV file, N8N, a Sales Dialer campaign, by hand, a referral).",
+  interested: "Of all leads from that source, however old, the ones moved to Interested in the period, each lead once.",
+  meetingsBooked: "The ones moved to Meeting booked in the period, each lead once (a rescheduled meeting isn't a new move).",
+  won: "The ones moved to Won in the period, each lead once.",
+};
+
+/** The empty counts for one source. */
+export function emptySourceCounts(): SourceConversionCounts {
+  return { added: 0, interested: 0, meetingsBooked: 0, won: WON_STATUS === null ? null : 0 };
+}
+
+/** The sources the table lists: every one but API, which shows only when something has it. */
+export function sourcesToList(rows: readonly SourceConversionRow[]): LeadSource[] {
+  return LEAD_SOURCES.filter((s) => s !== "api" || rows.some((r) => r.source === "api" && (r.added || r.interested || r.meetingsBooked || r.won)));
 }
 
 export interface DispositionCount {

@@ -15,6 +15,7 @@ screens: /sales-analytics
 5. On a computer, the small bars under each number show the last eight weeks, the darkest being this week so far.
 6. Press your name to open **Your numbers**: every number with the team average, the eight-week bars (also on a phone), and the dispositions you set in JustCall. Press the **Calls made** number to see all your calls in the period on [Calls](/calls), made and taken.
 7. Press **Download CSV** to get your row and the team average as a spreadsheet, with the period in the file name.
+8. Under the table, **Conversion by source** shows your own leads by where they came from: **Leads added** in the period, and how many moved to **Interested**, **Meeting booked** and **Won**, each lead once. **All your leads** adds them up. Open **How conversion by source is counted** for the details, and press the **Download CSV** beside it for this table.
 
 ## What happens next, by itself
 
@@ -27,3 +28,4 @@ screens: /sales-analytics
 - **No next step** shows — for a period that ended before today: the CRM can only count it as things stand now.
 - A call is missing from your numbers? The CRM counts a call once JustCall sends it, a minute or so after it ends. Calls JustCall couldn't tie to your sign-in email don't count for you; tell an admin.
 - On a phone, slide the table sideways to see every column. Your name stays in view.
+- **Conversion by source** counts only the leads you are the rep of now. A lead given to someone else leaves your numbers there.

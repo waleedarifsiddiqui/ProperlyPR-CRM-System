@@ -3,10 +3,11 @@ import { isOpenInForecast } from "./forecast";
 import { DUE_FILTERS, dueMatches, isLeadState, obligationOf, type DueFilter, type LeadState } from "./obligation";
 import { isChoosableStatus, RESTING_STATUSES } from "./statuses";
 import { TAG_FILTER_MAX } from "./tags";
+import { isLeadSource, type LeadSource } from "./lead-source";
 import type { LeadStatus } from "./status-values";
 
 /**
- * The list filters, as they live in the URL (?q=&status=&state=&rep=&due=&batch=&tag=&sort=&dir=&page=).
+ * The list filters, as they live in the URL (?q=&status=&state=&rep=&due=&batch=&tag=&source=&sort=&dir=&page=).
  * Pure: parsed on the server for the query and in the browser for the filter
  * chips, so a link or a saved view reproduces the same list.
  */
@@ -62,6 +63,11 @@ export interface LeadQuery {
    */
   tags?: string[];
   /**
+   * Unit 4.3b (done rule lead-source.md 3): lead sources (`?source=csv,referral`);
+   * a lead with any one of them matches. Optional so older callers still type-check.
+   */
+  sources?: LeadSource[];
+  /**
    * Unit 4.1: "Has deal value" (`?deal=1`): only leads with a deal value.
    * Optional so older callers still type-check; missing means off.
    */
@@ -91,6 +97,7 @@ export const EMPTY_QUERY: LeadQuery = {
   due: null,
   batch: null,
   tags: [],
+  sources: [],
   hasDeal: false,
   noDeal: false,
   openInForecast: false,
@@ -144,6 +151,7 @@ export function parseLeadQuery(source: ParamSource): LeadQuery {
   const batchRaw = getAll(source, "batch")[0];
   const batch = isUuid(batchRaw) ? batchRaw.toLowerCase() : null;
   const tags = [...new Set(splitValues(getAll(source, "tag")).filter(isUuid).map((t) => t.toLowerCase()))].slice(0, TAG_FILTER_MAX);
+  const sources = [...new Set(splitValues(getAll(source, "source")).filter(isLeadSource))];
   const dealRaw = getAll(source, "deal")[0];
   const hasDeal = dealRaw === "1";
   const noDeal = dealRaw === "none";
@@ -158,7 +166,7 @@ export function parseLeadQuery(source: ParamSource): LeadQuery {
   const dir = getAll(source, "dir")[0] === "desc" ? "desc" : "asc";
   const pageNumber = Number.parseInt(getAll(source, "page")[0] ?? "1", 10);
   const page = Number.isFinite(pageNumber) && pageNumber > 0 ? Math.min(pageNumber, 10_000) : 1;
-  return { q, statuses, states, reps, due, batch, tags, hasDeal, noDeal, openInForecast, closeFrom, closeTo, closeNone, sort, dir, page };
+  return { q, statuses, states, reps, due, batch, tags, sources, hasDeal, noDeal, openInForecast, closeFrom, closeTo, closeNone, sort, dir, page };
 }
 
 /** The URL form of a query; defaults are left out so URLs stay short. */
@@ -171,6 +179,7 @@ export function leadQueryToParams(query: Partial<LeadQuery>): URLSearchParams {
   if (query.due) params.set("due", query.due);
   if (query.batch) params.set("batch", query.batch);
   if (query.tags?.length) params.set("tag", query.tags.join(","));
+  if (query.sources?.length) params.set("source", query.sources.join(","));
   if (query.hasDeal) params.set("deal", "1");
   else if (query.noDeal) params.set("deal", "none");
   if (query.openInForecast) params.set("forecast", "open");
@@ -223,7 +232,7 @@ export function matchesQuery(
     // Not read since Run 2 (the obligation's due time is): accepted so callers passing a whole summary still fit.
     | "dueDate"
   > &
-    Partial<Pick<LeadSummary, "outreachBlock" | "tags" | "dealValueCents" | "expectedCloseDate">>,
+    Partial<Pick<LeadSummary, "outreachBlock" | "tags" | "dealValueCents" | "expectedCloseDate" | "source">>,
   query: LeadQuery,
   today: string,
   /** R02: Overdue compares the obligation's deadline with this instant (the device's date never matters). */
@@ -243,6 +252,8 @@ export function matchesQuery(
   if (query.batch && lead.importBatchId !== query.batch) return false;
   // Unit 3.4b: any of the chosen tags (a summary without its tags can't be judged, so it stays).
   if (query.tags?.length && lead.tags && !lead.tags.some((t) => query.tags!.includes(t.id))) return false;
+  // Unit 4.3b: any of the chosen sources (a summary without its source can't be judged, so it stays).
+  if (query.sources?.length && lead.source && !query.sources.includes(lead.source)) return false;
   // Unit 4.1: "Has deal value".
   if (query.hasDeal && typeof lead.dealValueCents !== "number") return false;
   // Unit 4.4: the Forecast's filters (as `filtersFor` in src/server/leads.ts).
@@ -279,6 +290,7 @@ export function hasFilters(query: LeadQuery): boolean {
       query.due ||
       query.batch ||
       query.tags?.length ||
+      query.sources?.length ||
       query.hasDeal ||
       query.noDeal ||
       query.openInForecast ||

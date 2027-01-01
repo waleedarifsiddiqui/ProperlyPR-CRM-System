@@ -2,6 +2,7 @@ import type { CommentView, MentionChoice } from "./comments";
 import type { StatusProbabilities } from "./deal";
 import type { FollowUpView } from "./follow-up-view";
 import type { LeadMeetingsView } from "./meetings";
+import type { LeadSource } from "./lead-source";
 import type { LeadObligation } from "./obligation";
 import type { ContactStop, OutreachBlock } from "./outreach";
 import type { OutreachRemovals } from "./outreach-removals";
@@ -96,6 +97,13 @@ export interface LeadSummary {
    */
   dealValueCents?: number | null;
   expectedCloseDate?: string | null;
+  /**
+   * Unit 4.3b (done rule lead-source.md 3): where the lead came from (the
+   * Source filter reads it for live changes). Optional only so summaries
+   * built outside the server's lead queries still fit; every server query
+   * fills it. The detail is on `LeadDetail`, shaped for the viewer.
+   */
+  source?: LeadSource;
 }
 
 /**
@@ -200,6 +208,17 @@ export interface TimelineEntry {
 }
 
 export interface LeadDetail extends LeadSummary {
+  /** Unit 4.3b: where the lead came from (always filled on the record and the slide-over). */
+  source: LeadSource;
+  /**
+   * Unit 4.3b: the file, campaign or workflow name, "referred by" or "from
+   * call", as this viewer may see it: a file, campaign or workflow name only
+   * for admins and the person who imported it (the Came-from rule,
+   * `visibleSourceDetail`); null otherwise or when there is none.
+   */
+  sourceDetail: string | null;
+  /** Unit 4.3b (rule 4): whether the viewer may correct the source (admins only). */
+  canEditSource: boolean;
   ein: string | null;
   domain: string | null;
   focusArea: string | null;

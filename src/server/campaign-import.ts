@@ -1,6 +1,7 @@
 import { eq, inArray, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
 import { importBatches, leadDialerCampaigns, leadStatusHistory, leads, organizations, reviewItems } from "@/db/schema";
+import { insertLeads, leadSourceColumns } from "@/db/lead-insert";
 import {
   CAMPAIGN_IMPORT_ITEMS_SHOWN,
   CAMPAIGN_IMPORT_PAGES_PER_RUN,
@@ -489,17 +490,16 @@ async function writePage(tx: Tx, state: RunState, contacts: DialerCampaignContac
       .insert(organizations)
       .values({ name, assignedRepId: repId, importBatchId: state.batchId })
       .returning({ id: organizations.id });
-    const [lead] = await tx
-      .insert(leads)
-      .values({
-        organizationId: org.id,
-        personName: person || null,
-        phone,
-        workingEmail: email && email.length <= 200 && EMAIL.test(email) ? email : null,
-        status: "new",
-        assignedRepId: repId,
-      })
-      .returning({ id: leads.id });
+    const [lead] = await insertLeads(tx, {
+      organizationId: org.id,
+      personName: person || null,
+      phone,
+      workingEmail: email && email.length <= 200 && EMAIL.test(email) ? email : null,
+      status: "new",
+      assignedRepId: repId,
+      // Unit 4.3b (done rule lead-source.md 1): from this campaign, imported by this admin.
+      ...leadSourceColumns("campaign_import", campaign.name, admin.id),
+    }).returning({ id: leads.id });
     await tx.insert(leadStatusHistory).values({
       leadId: lead.id,
       kind: "status_change",

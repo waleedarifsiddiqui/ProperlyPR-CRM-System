@@ -1,11 +1,13 @@
 import { eq } from "drizzle-orm";
 import { connection } from "next/server";
 import { getDb } from "@/db/client";
-import { calls, leadCampaigns, leadDialerCampaigns, leadStatusHistory, leads, leadTracks, organizations, reviewItems, tasks, users } from "@/db/schema";
+import { insertLeads, leadSourceColumns } from "@/db/lead-insert";
+import { calls, leadCampaigns, leadDialerCampaigns, leadStatusHistory, leadTracks, organizations, reviewItems, tasks, users } from "@/db/schema";
 import { trackStep } from "@/lib/follow-up";
 import { isTaskType, TASK_TYPE_LABELS } from "@/lib/tasks";
 import { REVIEW_REASON_LABELS, type ReviewReason } from "@/lib/import-types";
 import { isLeadStatus } from "@/lib/statuses";
+import { isLeadSource } from "@/lib/lead-source";
 import { addDays, easternDate, easternInstant } from "@/lib/time";
 import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
 
@@ -23,7 +25,8 @@ import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
  *         followUp?: { kind: "nurture" | "email", step, dueAt?, done? } (a running track and its open step; unit 3.7b-2;
  *                     `done`: that many of the steps before it marked done, unit 3.7d),
  *         dialerCampaigns?: { id, name, addedByEmail?, minutesAgo?, removedReason?, removedMinutesAgo? }[] (rows as 2.16/2.17 write them; unit 2.18),
- *         calls?: { disposition?, minutesAgo?, missed?, callType? }[] (calls JustCall reported on the lead; unit 2.18) }
+ *         calls?: { disposition?, minutesAgo?, missed?, callType? }[] (calls JustCall reported on the lead; unit 2.18),
+ *         source?, sourceDetail? (where the lead came from, src/lib/lead-source.ts; default csv "fixtures.csv"; unit 4.3b) }
  */
 export async function POST(request: Request) {
   await connection();
@@ -62,39 +65,42 @@ export async function POST(request: Request) {
     .returning();
   // A deleted fixture's lead went to Trash with it (as "Move to Trash" does).
   const leadDeletedAt = org.deletedAt;
-  const [lead] = await db
-    .insert(leads)
-    .values({
-      organizationId: org.id,
-      personName: "Test Contact",
-      contactRole: "Executive Director",
-      // `phone: null` for a lead with no phone (unit 2.6: no Call button).
-      phone: typeof body.phone === "string" ? body.phone : body.phone === null ? null : "6095550100",
-      // `email: null` for a lead with no working email (unit 2.8).
-      workingEmail: typeof body.email === "string" ? body.email : body.email === null ? null : "contact@example.org",
-      // Unit 2.13: a published email candidate ("Use as working email").
-      publishedEmailCandidate: typeof body.publishedEmail === "string" ? body.publishedEmail : null,
-      emailAllowed: body.emailAllowed === "no" || body.emailAllowed === "unknown" ? body.emailAllowed : "yes",
-      // Unit 2.8: a lead Instantly marked do not email (an unsubscribe).
-      ...(body.doNotEmail === true
-        ? { doNotEmail: true, doNotEmailReason: "unsubscribed", doNotEmailAt: new Date() }
-        : {}),
-      workTab: "Cold Call Sequence",
-      status,
-      doNotCall: status === "do_not_call" || body.doNotCall === true,
-      nextStep: "First call",
-      // Unit 3.2b: `dueDate` (YYYY-MM-DD) for a lead past its due date.
-      dueDate:
-        typeof body.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.dueDate) ? body.dueDate : body.dueToday === false ? null : today,
-      agreedTime,
-      assignedRepId: repId,
-      deletedAt: leadDeletedAt,
-      // Unit 2.12: already in JustCall as this contact (made in the fake with `test/contacts`).
-      ...(typeof body.justcallContactId === "string"
-        ? { justcallContactId: body.justcallContactId, justcallExportedAt: new Date() }
-        : {}),
-    })
-    .returning();
+  const [lead] = await insertLeads(db, {
+    organizationId: org.id,
+    personName: "Test Contact",
+    contactRole: "Executive Director",
+    // `phone: null` for a lead with no phone (unit 2.6: no Call button).
+    phone: typeof body.phone === "string" ? body.phone : body.phone === null ? null : "6095550100",
+    // `email: null` for a lead with no working email (unit 2.8).
+    workingEmail: typeof body.email === "string" ? body.email : body.email === null ? null : "contact@example.org",
+    // Unit 2.13: a published email candidate ("Use as working email").
+    publishedEmailCandidate: typeof body.publishedEmail === "string" ? body.publishedEmail : null,
+    emailAllowed: body.emailAllowed === "no" || body.emailAllowed === "unknown" ? body.emailAllowed : "yes",
+    // Unit 2.8: a lead Instantly marked do not email (an unsubscribe).
+    ...(body.doNotEmail === true
+      ? { doNotEmail: true, doNotEmailReason: "unsubscribed", doNotEmailAt: new Date() }
+      : {}),
+    workTab: "Cold Call Sequence",
+    status,
+    doNotCall: status === "do_not_call" || body.doNotCall === true,
+    nextStep: "First call",
+    // Unit 3.2b: `dueDate` (YYYY-MM-DD) for a lead past its due date.
+    dueDate:
+      typeof body.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.dueDate) ? body.dueDate : body.dueToday === false ? null : today,
+    agreedTime,
+    assignedRepId: repId,
+    deletedAt: leadDeletedAt,
+    // Unit 2.12: already in JustCall as this contact (made in the fake with `test/contacts`).
+    ...(typeof body.justcallContactId === "string"
+      ? { justcallContactId: body.justcallContactId, justcallExportedAt: new Date() }
+      : {}),
+    // Unit 4.3b: where it came from (`source`, `sourceDetail`); a fixture is a CSV import by default.
+    ...leadSourceColumns(
+      isLeadSource(body.source) ? body.source : "csv",
+      typeof body.sourceDetail === "string" ? body.sourceDetail : isLeadSource(body.source) ? null : "fixtures.csv",
+      null,
+    ),
+  }).returning();
   // Unit 2.12: already in this Instantly campaign, as "Add to Instantly campaign" leaves it.
   const campaign = body.instantlyCampaign as { id?: unknown; name?: unknown } | undefined;
   if (campaign && typeof campaign.id === "string" && typeof campaign.name === "string" && lead.workingEmail) {

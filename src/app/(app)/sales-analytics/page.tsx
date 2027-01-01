@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { AnalyticsTable } from "@/components/analytics/analytics-table";
 import { AnalyticsDefinitions, AnalyticsSource } from "@/components/analytics/definitions";
 import { PeriodPicker } from "@/components/analytics/period-picker";
+import { SourceConversionTable } from "@/components/analytics/source-conversion-table";
 import { PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { parsePeriod, periodSearch } from "@/lib/analytics";
@@ -18,8 +19,8 @@ export const metadata: Metadata = {
 
 function description(admin: boolean): string {
   return admin
-    ? "Each person's calls, conversions, follow-up discipline and emails for the period, with the team total and the last eight weeks. Open a person for their detail."
-    : "Your own calls, conversions, follow-up discipline and emails for the period, next to the team average, with the last eight weeks. Open your row for the detail.";
+    ? "Each person's calls, conversions, follow-up discipline and emails for the period, with the team total and the last eight weeks, then conversion by lead source. Open a person for their detail."
+    : "Your own calls, conversions, follow-up discipline and emails for the period, next to the team average, with the last eight weeks, then your leads' conversion by source. Open your row for the detail.";
 }
 
 /**
@@ -77,6 +78,8 @@ async function AnalyticsContent({ searchParams }: Pick<PageProps<"/sales-analyti
       </p>
       <AnalyticsTable data={data} />
       <p className="mt-2 text-sm text-copy md:hidden">Slide the table sideways for every column. Open a row for its 8-week trend.</p>
+      {/* Unit 4.3b (lead-source.md 3): conversion by source, under the per-person table. */}
+      <SourceConversionTable data={data} />
       <AnalyticsSource />
       <AnalyticsDefinitions />
     </>
