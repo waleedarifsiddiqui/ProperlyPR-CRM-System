@@ -121,6 +121,14 @@ export async function runLeadOverdueJob({ db, now }: NotificationJobContext): Pr
 
 // --- Rule 9(a): a follow-up step is due -------------------------------------------------
 
+/**
+ * A follow-up step, or (unit 3.27, next-step-always.md 4: "like steps") a lead's default next step after
+ * Interested or Not connected: announced when due, counted in the admin digest and in the held-back count.
+ */
+function stepOrDefaultStep() {
+  return or(isNotNull(tasks.trackId), isNotNull(tasks.defaultStep))!;
+}
+
 export async function runStepDueJob({ db, now }: NotificationJobContext): Promise<Record<string, unknown>> {
   let announced = 0;
   const told = new Set<string>();
@@ -140,7 +148,7 @@ export async function runStepDueJob({ db, now }: NotificationJobContext): Promis
       .where(
         and(
           eq(tasks.status, "open"),
-          isNotNull(tasks.trackId),
+          stepOrDefaultStep(),
           isNull(tasks.dueNotifiedAt),
           lte(tasks.dueAt, now),
           // Like the bell and Today: not on a lead in Trash or Closed for now (a step there waits, unannounced).
@@ -191,7 +199,7 @@ async function suppressedSteps(db: Database, now: Date): Promise<number> {
     .where(
       and(
         eq(tasks.status, "open"),
-        isNotNull(tasks.trackId),
+        stepOrDefaultStep(),
         isNull(tasks.dueNotifiedAt),
         lte(tasks.dueAt, now),
         isNull(leads.deletedAt),
@@ -221,7 +229,7 @@ export async function loadOverdueStepCounts(reader: Database | Tx, now: Date): P
     .where(
       and(
         eq(tasks.status, "open"),
-        isNotNull(tasks.trackId),
+        stepOrDefaultStep(),
         isNotNull(tasks.ownerId),
         lt(tasks.dueAt, now),
         isNull(leads.deletedAt),

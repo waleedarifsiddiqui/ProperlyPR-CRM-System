@@ -62,9 +62,25 @@ export interface FollowUpTrackSummary {
   meetingAt: string | null;
 }
 
+/**
+ * Unit 3.27 (done rules next-step-always.md 1, 2 and 4): the lead's default
+ * next step after Interested or Not connected, shown where a running track's
+ * open step would be, when no track is running.
+ */
+export interface FollowUpNextStepView {
+  taskId: string;
+  /** "Interested: next step". */
+  title: string;
+  /** ISO instant it is due. */
+  dueAt: string;
+  ownerName: string | null;
+  /** The viewer may act on it (its owner or an admin). */
+  canManage: boolean;
+}
+
 export type FollowUpView =
   /** The lead has never had a track. */
-  | { state: "none" }
+  | { state: "none"; nextStep?: FollowUpNextStepView | null }
   | {
       state: "active";
       track: FollowUpTrackSummary;
@@ -88,6 +104,8 @@ export type FollowUpView =
       endReason: string | null;
       /** Where a finished track moved the lead (Closed for now, Nurture). */
       endStatus: LeadStatus | null;
+      /** Unit 3.27: the lead's open default next step, if any. */
+      nextStep?: FollowUpNextStepView | null;
     };
 
 /** The line for a lead with no running track (done rule 5's "plainly"). */

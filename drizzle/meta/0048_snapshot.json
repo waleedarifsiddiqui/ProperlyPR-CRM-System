@@ -1,5 +1,5 @@
 {
-  "id": "3993a097-e733-499c-a304-caae444e4307",
+  "id": "33330961-3238-4604-b655-956af5e39215",
   "prevId": "82290d68-30e1-4e86-9e1d-453c406dec73",
   "version": "7",
   "dialect": "postgresql",
@@ -1310,140 +1310,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.inbound_call_picks": {
-      "name": "inbound_call_picks",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "phone": {
-          "name": "phone",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "lead_id": {
-          "name": "lead_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "picked_at": {
-          "name": "picked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "call_sid": {
-          "name": "call_sid",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "inbound_call_picks_user_phone_unique": {
-          "name": "inbound_call_picks_user_phone_unique",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "phone",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "inbound_call_picks_lead_idx": {
-          "name": "inbound_call_picks_lead_idx",
-          "columns": [
-            {
-              "expression": "lead_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "inbound_call_picks_lead_id_leads_id_fk": {
-          "name": "inbound_call_picks_lead_id_leads_id_fk",
-          "tableFrom": "inbound_call_picks",
-          "tableTo": "leads",
-          "columnsFrom": [
-            "lead_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "inbound_call_picks_user_id_users_id_fk": {
-          "name": "inbound_call_picks_user_id_users_id_fk",
-          "tableFrom": "inbound_call_picks",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "inbound_call_picks_phone_ten_digits": {
-          "name": "inbound_call_picks_phone_ten_digits",
-          "value": "\"inbound_call_picks\".\"phone\" ~ '^[0-9]{10}$'"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.instantly_campaign_reps": {
@@ -6795,6 +6661,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "default_step": {
+          "name": "default_step",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -6866,7 +6738,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"tasks\".\"status\" = 'open' AND \"tasks\".\"track_id\" IS NOT NULL AND \"tasks\".\"due_notified_at\" IS NULL",
+          "where": "\"tasks\".\"status\" = 'open' AND (\"tasks\".\"track_id\" IS NOT NULL OR \"tasks\".\"default_step\" IS NOT NULL) AND \"tasks\".\"due_notified_at\" IS NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -6980,6 +6852,10 @@
         "tasks_title_present": {
           "name": "tasks_title_present",
           "value": "length(btrim(\"tasks\".\"title\")) > 0"
+        },
+        "tasks_default_step_known": {
+          "name": "tasks_default_step_known",
+          "value": "\"tasks\".\"default_step\" IS NULL OR \"tasks\".\"default_step\" IN ('interested', 'not_connected')"
         }
       },
       "isRLSEnabled": false

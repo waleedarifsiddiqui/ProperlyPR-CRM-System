@@ -19,6 +19,7 @@ import { requireUser, type CurrentUser } from "@/server/auth";
 import { assertCallCanBeSortedOut, attachCallToNewLeadInTx, publishAttachedCall } from "./call-review";
 import { promotedEmailNote } from "@/lib/promote-email";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
+import { checkForDuplicates } from "./duplicates";
 import { canAssignReps, canEditOrganization, canViewLead } from "./lead-access";
 import { mentionAccess } from "./comment-reads";
 import {
@@ -34,12 +35,7 @@ import { insertReviewItemsInTx, notifyLeadsAssignedInTx, personActor } from "./n
 import { assignNewLeadsByRulesInTx, rulesActorFor } from "./lead-rotation";
 import { doNotCallLeadsWithPhone, emailKey, hasOpenDncPhoneItem, unsubscribedAddresses } from "./outreach";
 import { queueOutreachRemovalsInTx } from "./outreach-removal-queue";
-import {
-  missingPhoneReview,
-  possibleDuplicateReview,
-  sharedPhoneReview,
-  type ReviewPlan,
-} from "./record-checks";
+import { missingPhoneReview, sharedPhoneReview, type ReviewPlan } from "./record-checks";
 import { reviewItemsForOrganization } from "./review";
 import { canRestoreOrganization } from "./trash";
 
@@ -323,7 +319,10 @@ async function editOrganizationInTx(
     .orderBy(asc(leads.createdAt), asc(leads.id))
     .for("update")
     .limit(1);
-  const [org] = await tx.select().from(organizations).where(eq(organizations.id, organizationId)).for("update").limit(1);
+  // FOR NO KEY UPDATE (unit 3.4a): still one edit at a time, but it doesn't block the key-share lock a
+  // Review item's foreign key takes on this row when another organization's save pairs with it, so two
+  // saves that match each other can't deadlock (src/server/duplicates.ts).
+  const [org] = await tx.select().from(organizations).where(eq(organizations.id, organizationId)).for("no key update").limit(1);
   if (!org || !canViewLead(user, org.assignedRepId)) throw new NotFoundError(NOT_FOUND);
   if (lead && !canViewLead(user, lead.assignedRepId)) throw new NotFoundError(NOT_FOUND);
   if (org.deletedAt) throw new InvalidInputError("This organization is in Trash, so it can't be edited.");
@@ -354,7 +353,11 @@ async function editOrganizationInTx(
       .set({ ...(orgSet as Partial<typeof organizations.$inferInsert>), updatedAt: new Date() })
       .where(eq(organizations.id, organizationId));
   }
-  if (!lead) return { changed, leadId: null, applied: null };
+  if (!lead) {
+    // Unit 3.4a (duplicates.md 1): every hand save is compared with the other organizations.
+    await checkForDuplicates(tx, organizationId, user);
+    return { changed, leadId: null, applied: null };
+  }
   const applied = await applyLeadChangeInTx(tx, user, lead.id, (current) => ({
     set: leadSet as Partial<typeof leads.$inferInsert>,
     history: {
@@ -374,6 +377,8 @@ async function editOrganizationInTx(
     // Unit 3.2a: the lead's rep is told of its Review item (published with the change).
     addNotified(applied, notified);
   }
+  // Unit 3.4a (duplicates.md 1): every hand save is compared with the other organizations.
+  addNotified(applied, (await checkForDuplicates(tx, organizationId, user)).notified);
   return { changed, leadId: lead.id, applied };
 }
 
@@ -580,11 +585,12 @@ function toDuplicateMatches(user: CurrentUser, matches: OrganizationMatch[]): Du
  * The Review items a new organization's lead gets from the import's checks
  * (src/server/record-checks.ts, unit 2.3c): no phone (`missing_phone`); the
  * same phone as other organizations (`duplicate_phone`, or `dnc_phone` when
- * one of them is a do-not-call lead, which pauses outreach); the same EIN, or
- * the same name and domain (`possible_duplicate`: never merged, unlike an
- * import, user decision 2026-12-19). The form refuses values it can't read,
- * so the import's "not a US number" and skipped-row items don't arise here,
- * and the rep comes from a list, so there is no "rep not matched".
+ * one of them is a do-not-call lead, which pauses outreach). The form refuses
+ * values it can't read, so the import's "not a US number" and skipped-row
+ * items don't arise here, and the rep comes from a list, so there is no "rep
+ * not matched". Possible duplicates (the same EIN, email, domain, or name and
+ * state; never merged, user decision 2026-12-19) are raised by duplicate
+ * detection since unit 3.4a (`checkForDuplicates`, one item per pair).
  */
 function handAddReviews(phone: string | null, matches: OrganizationMatch[]): ReviewPlan[] {
   const plans: ReviewPlan[] = [];
@@ -594,16 +600,6 @@ function handAddReviews(phone: string | null, matches: OrganizationMatch[]): Rev
     const shared = sharedPhoneReview(phone, sharers, { selfDoNotCall: false });
     if (shared) plans.push(shared);
   }
-  const same = possibleDuplicateReview(
-    matches
-      .filter((m) => m.reasons.has("ein") || m.reasons.has("name_domain"))
-      .map((m) => ({
-        organizationId: m.id,
-        name: m.name,
-        reasons: (["ein", "name_domain"] as const).filter((r) => m.reasons.has(r)),
-      })),
-  );
-  if (same) plans.push(same);
   return plans;
 }
 
@@ -775,6 +771,9 @@ export async function createOrganization(
       );
       notified.push(...items.notified);
     }
+    // Unit 3.4a (duplicates.md 1): compared with every organization outside Trash.
+    const duplicates = await checkForDuplicates(tx, row.id, user);
+    notified.push(...duplicates.notified);
     const callChanges = fromCallId ? await attachCallToNewLeadInTx(tx, user, fromCallId, newLead.id) : [];
     // Unit 3.3 (done rule lead-assignment.md 1): added with nobody picked, the lead gets the next rep
     // in the rotation, last (after the Review items, so a paused lead stays unassigned, and after the
@@ -787,7 +786,7 @@ export async function createOrganization(
       leadId: newLead.id,
       history,
       callChanges,
-      reviewReasons: reviews.map((r) => r.reason),
+      reviewReasons: [...reviews.map((r) => r.reason), ...duplicates.reasons],
       notified,
       ruleRepId: ruleRep?.repId ?? null,
       ruleOutcome: ruleRep?.outcome ?? null,
