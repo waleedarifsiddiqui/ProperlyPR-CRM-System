@@ -31,7 +31,7 @@ JustCall (unit 2.1, see "JustCall webhook"): `JUSTCALL_WEBHOOK_SECRET` (the Just
 
 Instantly (unit 2.7, see "Instantly webhook"): `INSTANTLY_API_KEY` (an Instantly API v2 key with the scopes `webhooks:all`, `leads:all`, from unit 2.8 `campaigns:read` and from unit 2.9 `emails:read` and `emails:create`, or `all:all`; without it Settings → Instantly says it isn't set up). The key on staging was checked on 2026-12-20 with a read-only `GET /api/v2/campaigns`: it returns 200, so `campaigns:read` is included (the key was created with campaigns:read, leads:all, emails:read, emails:create, webhooks:all, webhook_events:read, accounts:read, account_campaign_mappings:read and lead-labels:read). Production needs the same variable set by hand; until then Settings → Instantly says it isn't set up. `INSTANTLY_API_BASE_URL` is for the end-to-end tests only and is ignored by a production build; never set it on Railway. `AUTH_URL` must be set: it is where Instantly is told to post.
 
-Claude API (unit 3.7b, see "AI email draft from the call (unit 3.7b)"): `ANTHROPIC_API_KEY` (an Anthropic API key; set by the user on Railway, per environment; without it no draft is made and Email requested's first email starts from its template, saying AI drafting isn't set up). `ANTHROPIC_API_BASE_URL` is for the end-to-end tests only and is ignored by a production build; never set it on Railway. `ANTHROPIC_BASE_URL` is ignored: the CRM always talks to `https://api.anthropic.com`.
+Claude API (unit 3.7b, see "AI email draft from the call (unit 3.7b)"): `ANTHROPIC_API_KEY` (an Anthropic API key; set by the user on Railway, per environment; without it no draft is made and Email requested's first email starts from its template, saying AI drafting isn't set up). `ANTHROPIC_API_BASE_URL` is for the end-to-end tests only and is ignored by a production build; never set it on Railway. `ANTHROPIC_BASE_URL` is ignored: the CRM always talks to `https://api.anthropic.com`. Which model each feature uses (unit 3.37, see "AI models per feature (unit 3.37)"): `AI_MODEL_CALL_SCORING` (default `claude-haiku-5-5`) and `AI_MODEL_DRAFTS` (default `claude-opus-5-5`), both optional; leave them unset to use the defaults. Both features share the one `ANTHROPIC_API_KEY`.
 
 Files on leads (unit 3.6, see "Files on leads (unit 3.6)"): `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` and, if the provider needs one, `S3_REGION` (default `auto`). Without all four the CRM keeps files on the container's disk under `.data/files/`, which a redeploy wipes, and Settings says "Files are stored on this machine under .data/files (development only)".
 
@@ -527,7 +527,7 @@ The lead record and the slide-over get a **Follow-up** section showing the runni
 
 When a call ends with **Email requested** and JustCall's transcript of that call has arrived, the CRM asks the Claude API for the email, from the transcript and the lead's details, and the step's compose panel opens with that draft instead of the template. The rep edits it, or switches back to the template, and presses Send; nothing is sent automatically. The transcript, the call's date, the organization's name, the contact's first name and the rep's name and phone go to Anthropic only, for the draft. How it works: `docs/architecture.md`, "AI email draft (unit 3.7b)".
 
-**1. Variable (the user sets it).** `ANTHROPIC_API_KEY` on `crm-app`, per environment (Anthropic Console → API keys), with `railway variables --set` or the Railway dashboard, never in the repo or `.env` committed anywhere. Until it is set, the job's summary on Settings → **Scheduled jobs** says "Off: AI drafting isn't set up on this server (ANTHROPIC_API_KEY isn't set)." and the step says the email starts from the template. Nothing else to configure; the model is `claude-opus-5-5` (today one model for every AI feature; see unit 3.37, `docs/done/ai-models.md`).
+**1. Variable (the user sets it).** `ANTHROPIC_API_KEY` on `crm-app`, per environment (Anthropic Console → API keys), with `railway variables --set` or the Railway dashboard, never in the repo or `.env` committed anywhere. Until it is set, the job's summary on Settings → **Scheduled jobs** says "Off: AI drafting isn't set up on this server (ANTHROPIC_API_KEY isn't set)." and the step says the email starts from the template. Nothing else to configure; the model is `claude-opus-5-5` unless `AI_MODEL_DRAFTS` says otherwise (unit 3.37).
 
 **2. Migration.** `drizzle/0031_ai_email_drafts.sql`: one new table, `ai_email_drafts` (foreign keys to `leads` and `calls` `ON DELETE CASCADE`, to `tasks` and `users` `ON DELETE SET NULL`; a unique index on `call_id`; check constraints on status, a ready draft's text and attempts). Nothing existing is changed: safe in Railway's pre-deploy step. Rolling back the app leaves the table unused.
 
@@ -537,7 +537,7 @@ When a call ends with **Email requested** and JustCall's transcript of that call
 
 1. As an admin, Settings → **Scheduled jobs**: "Draft follow-up emails from call transcripts" is listed. Without the key its summary says it's off.
 2. As a rep, call a test lead you own through JustCall, talk for a minute (ask for "the case studies by Friday"), and set the disposition "ProperlyPR Sales: Email Requested". On the lead, the Follow-up section's step "Send the email within 15 min" says JustCall hasn't sent the transcript yet.
-3. When JustCall's AI report arrives (the call's transcript shows on the lead's Calls panel), within a minute the step shows the **AI draft** chip, "Drafted from the call on … ET: check every word before sending.", and its button reads **Email from AI draft** (no reload needed).
+3. When JustCall's AI report arrives (the call's transcript shows on the lead's Calls panel), within a minute the step shows the **AI draft** chip, "Drafted from the call on … ET: check every word before sending." (since unit 3.37 "Drafted by Claude Opus 5.5 from the call on …"), and its button reads **Email from AI draft** (no reload needed).
 4. Press it: the subject and message are Claude's draft, mentioning what was said, signed with your name (and phone, if saved under Settings → Your details); since unit 5.2, signed "ProperlyPR" with the company phone instead. **Use the template instead** puts the template back; **Use the AI draft again** returns. After editing, switching asks first.
 5. Edit a word and **Send**: the toast ends "Step done: Email requested: Send the email within 15 min."; the email arrives from ProperlyPR <hunza.k@properlypr.com> as edited.
 6. Log **Email requested** in the CRM on a lead with no JustCall call: the step says no call was found and the email starts from the template.
@@ -623,7 +623,7 @@ Every compose panel for an email to a lead (the record, the slide-over, a step, 
 **3. Check it on staging** (needs the real `ANTHROPIC_API_KEY` set on staging):
 
 1. As an admin, Settings → **Company phone**: save a number. The preview reads "Best, ProperlyPR" and the number. As a rep, Settings has no Company phone card, and Your details says the rep's own phone isn't used to sign emails.
-2. As a rep, open a test lead of yours that has a call, an email or a reply on record, press **Email**, then **Draft with AI**. Type "send our pricing and two examples" and press **Draft**: "Drafting…" shows for a few seconds, then the subject and message are filled in, with the **AI draft** note "Drafted from what you asked for and …: check every word before sending." Read it: it should use only what is on the lead, say "we", and end "ProperlyPR" and the company phone, with no rep name.
+2. As a rep, open a test lead of yours that has a call, an email or a reply on record, press **Email**, then **Draft with AI**. Type "send our pricing and two examples" and press **Draft**: "Drafting…" shows for a few seconds, then the subject and message are filled in, with the **AI draft** note "Drafted from what you asked for and …: check every word before sending." (since unit 3.37 "Drafted by Claude Opus 5.5 from what you asked for and …") Read it: it should use only what is on the lead, say "we", and end "ProperlyPR" and the company phone, with no rep name.
 3. Press **Undo**: your earlier text is back. Press **Draft with AI** again with the line empty: the natural next email. Edit a word and **Send**: it arrives from ProperlyPR <hunza.k@properlypr.com> as edited.
 4. In the Sales inbox, open a reply on a test lead and press **Reply**, then **Draft with AI**: the draft answers that email and the subject stays "Re: …".
 5. Open the dock's Email pill, pick a test lead in To, **Draft with AI**: a draft for that lead.
@@ -748,7 +748,7 @@ Three uses of Google Sheets (done rules `docs/done/google-sheets.md` 1–3): **S
 
 When JustCall's transcript of a call arrives, the CRM asks the Claude API for a short summary, the objections heard and which of the call script's qualifying questions were asked, works out how much of the call the rep spoke, and shows it on that call to the call's rep and admins (a **Coaching** block on the lead's Calls panel), with per-rep averages in a **Coaching** group on Sales Analytics. It never changes the lead.
 
-**1. Variable.** None new: it uses the same `ANTHROPIC_API_KEY` as the AI email drafts (unit 3.7b, step 1). Without it the job's summary on Settings → **Scheduled jobs** says "Off: call scoring isn't set up on this server (ANTHROPIC_API_KEY isn't set)." and calls with a transcript say coaching notes aren't set up. Same model as the AI drafts today (`claude-opus-5-5`; see unit 3.37, `docs/done/ai-models.md`).
+**1. Variable.** None new: it uses the same `ANTHROPIC_API_KEY` as the AI email drafts (unit 3.7b, step 1). Without it the job's summary on Settings → **Scheduled jobs** says "Off: call scoring isn't set up on this server (ANTHROPIC_API_KEY isn't set)." and calls with a transcript say coaching notes aren't set up. Since unit 3.37 it uses its own model, Claude Haiku 5.5 (`claude-haiku-5-5`), not the drafts' (see "AI models per feature (unit 3.37)").
 
 **2. Migration.** `drizzle/0069_call_scores.sql` (numbered 0061 on the unit branch; renumbered 0069 at the batch-9 merge): one new empty table, `call_scores` (foreign key to `calls` `ON DELETE CASCADE`, to `leads` and `users` `ON DELETE SET NULL`; a unique index on `call_id`). No enum change, nothing else touched: safe in the pre-deploy step.
 
@@ -766,6 +766,28 @@ When JustCall's transcript of a call arrives, the CRM asks the Claude API for a 
 8. On your phone: the open Coaching block and the analytics table fit with no sideways page scrolling.
 
 **What the lines mean.** "Not scored: the transcript is too short to score.": under 20 words; nothing was sent. "The last try to make coaching notes failed (…). The CRM tries again in a few minutes.": Anthropic was busy, slow or refused; up to three tries. "Coaching notes couldn't be made for this call: …": three tries failed; it isn't tried again (re-scoring isn't built).
+
+### AI models per feature (unit 3.37)
+
+Call scoring (unit 4.6) now asks Claude Haiku 5.5 (`claude-haiku-5-5`), a much cheaper model, instead of Claude Opus 5.5; the AI email drafts (the Email requested emails and nurture check-ins of 3.7b, the four meeting emails of 3.13, and "Draft with AI" of 5.2) stay on Claude Opus 5.5 (`claude-opus-5-5`). Nothing else changes: the prompts, what is taken out of a transcript, where the results are kept and what reps see are as before (apart from the AI draft's note, which now names the model that wrote it: "Drafted by Claude Opus 5.5 from …"), and there is no new screen or button. How it works: `docs/architecture.md`, "AI models (unit 3.37)".
+
+**1. Variables (optional).** None is needed: without them the defaults above are used. To change a model without a code change, set on `crm-app`, per environment (`railway variables --set` or the Railway dashboard):
+
+| Variable | Used by | Default |
+| --- | --- | --- |
+| `AI_MODEL_CALL_SCORING` | Call scoring (the `call_score.make` job) | `claude-haiku-5-5` |
+| `AI_MODEL_DRAFTS` | Every AI email draft (the `ai_draft.make` job and Draft with AI) | `claude-opus-5-5` |
+
+The value is an Anthropic model id exactly as in Anthropic's models list (for example `claude-sonnet-5-5`); an empty value means the default. Both features use the same `ANTHROPIC_API_KEY` (unit 3.7b, step 1); there is no second key. The app reads the variables when it starts, so the change takes effect with the redeploy Railway does when a variable changes. The CRM doesn't check the id: a misspelt one makes every request of that feature fail (Anthropic refuses it), shown as the usual failure notes ("Anthropic refused the request"); drafts asked for meanwhile start from the template and calls scored meanwhile fail for good after their three tries (re-scoring isn't built). So check Settings → **Scheduled jobs** and the first result after a change.
+
+**2. Migration.** None.
+
+**3. Check it on staging** (needs the real key and a real call with JustCall's AI report):
+
+1. As an admin, Settings → **Scheduled jobs**: "Score calls for coaching from their transcripts" says it sends the transcript "to Claude Haiku 5.5 (the Claude API)", and "Draft follow-up emails from call transcripts" says it drafts "with Claude Opus 5.5 (the Claude API)". With a variable set, the description names that model instead (for example "Claude Sonnet 5.5").
+2. Make a test call with a transcript (unit 4.6, step 4): its Coaching block appears as before. In the database, `call_scores.model` for that call is `claude-haiku-5-5` (Anthropic's answer names the model that scored it; `SELECT model FROM call_scores ORDER BY updated_at DESC LIMIT 1`).
+3. An AI draft made after the release (unit 3.7b, step 4): its note on the step and in the compose panel reads "Drafted by Claude Opus 5.5 from the call on … ET: check every word before sending.", and `ai_email_drafts.model` is `claude-opus-5-5`, as before. **Draft with AI** (unit 5.2) says "Drafted by Claude Opus 5.5 from …" too.
+
 
 ## Known limits
 

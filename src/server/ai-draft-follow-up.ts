@@ -17,7 +17,6 @@ import {
 } from "@/db/schema";
 import {
   AI_DRAFT_MAX_TOKENS,
-  AI_DRAFT_MODEL,
   DRAFT_SCHEMA,
   failedNote,
   FOLLOW_UP_BLOCKED_NOTE,
@@ -50,6 +49,7 @@ import {
   type FollowUpDraftKey,
   type StepAiDraft,
 } from "@/lib/ai-draft";
+import { AI_MODEL_DRAFTS } from "@/lib/ai-models";
 import { firstName, type FollowUpTemplateKey } from "@/lib/email-templates";
 import { trackStep, type TrackVariant } from "@/lib/follow-up";
 import { formatPhone } from "@/lib/phone";
@@ -163,7 +163,7 @@ function transcriptHasText(lines: CallTranscriptLine[] | null): lines is CallTra
 /** The request the CRM sends for one of the four emails: unit 3.7b's model and settings, this prompt. */
 export function followUpDraftRequest(input: FollowUpDraftInput): DraftRequest {
   return {
-    model: AI_DRAFT_MODEL,
+    model: AI_MODEL_DRAFTS,
     max_tokens: AI_DRAFT_MAX_TOKENS,
     output_config: { effort: "medium", format: { type: "json_schema", schema: DRAFT_SCHEMA } },
     // Unit 3.13: the meeting emails' prompt adds <meeting> (the time, whether it was missed, the Meet link).
@@ -295,12 +295,16 @@ export async function loadFollowUpStepAiDraft(
     // Unit 3.13: a meeting email's note also names the meeting it was written for (ET) and, for the
     // morning-of email, whether the draft carries the Meet link.
     const meetingKey = isMeetingDraftKey(step.key) ? step.key : null;
-    const sourcesNote = followUpReadyNote({
-      calls: sources?.calls.length ?? 0,
-      sent: sources?.sent.length ?? 0,
-      replies: sources?.replies.length ?? 0,
-      newestAt: newestSourceAt(sources),
-    });
+    // Unit 3.37 (ai-models.md rule 3): the note names the model that wrote it.
+    const sourcesNote = followUpReadyNote(
+      {
+        calls: sources?.calls.length ?? 0,
+        sent: sources?.sent.length ?? 0,
+        replies: sources?.replies.length ?? 0,
+        newestAt: newestSourceAt(sources),
+      },
+      ready.model ?? AI_MODEL_DRAFTS,
+    );
     const base = meetingKey ? `${sourcesNote} ${meetingDraftNote(meetingKey, sources?.meeting, ready.body)}` : sourcesNote;
     return {
       state: "ready",
@@ -609,7 +613,7 @@ async function claimNew(
       sources,
       sourcesCheckedAt: at,
       status: "drafting",
-      model: AI_DRAFT_MODEL,
+      model: AI_MODEL_DRAFTS,
       attempts: 1,
       claimToken: token,
       claimedAt: at,

@@ -1,3 +1,4 @@
+import { AI_MODEL_DRAFTS, aiModelName } from "./ai-models";
 import { checkDraft, type EmailDraft } from "./email";
 import type { FollowUpTemplateKey } from "./email-templates";
 import { SHARED_SENDER_FROM, SHARED_SENDER_NAME } from "./shared-sender";
@@ -41,8 +42,13 @@ import { addDays, easternDate, easternInstant, formatEasternDay, formatEasternMo
  * signature when the email is sent (`SIGN_OFF_RULE`, `signatureBlock`).
  */
 
-/** The model, exactly (done rule 9's provider is the Claude API). */
-export const AI_DRAFT_MODEL = "claude-opus-5-5";
+/**
+ * The drafts' model (done rule 9's provider is the Claude API). Since unit
+ * 3.37 it is set in src/lib/ai-models.ts (`AI_MODEL_DRAFTS`, Claude Opus 5.5
+ * unless the `AI_MODEL_DRAFTS` variable overrides it); the CRM's own code
+ * uses that. This name is kept for the unit tests that import it from here.
+ */
+export const AI_DRAFT_MODEL = AI_MODEL_DRAFTS;
 /**
  * Room for the answer. Adaptive thinking counts against it too, so it is
  * more than a short email needs; an answer cut off here is never used.
@@ -298,9 +304,17 @@ export function isSignedByRep(draft: { signedAsId: string | null }): boolean {
 export const OUTDATED_DRAFT_NOTE =
   "This step's AI draft was signed with a rep's name (made before emails stopped naming the rep), so the email starts from the template. Draft with AI writes a new one.";
 
-/** "Drafted from the call on Dec 31, 2026, 2:05 PM ET: check it before sending." */
-export function readyNote(callStartedAt: string | null): string {
-  return `Drafted from the call${callStartedAt ? ` on ${formatEasternMoment(callStartedAt)}` : ""}: check every word before sending.`;
+/**
+ * "Drafted by Claude Opus 5.5" (unit 3.37, done rule ai-models.md 3: the drafts' notes name the model):
+ * `model` is the id that wrote the draft (the stored row's, else the drafts' setting); without one, just "Drafted".
+ */
+export function draftedBy(model?: string | null): string {
+  return model?.trim() ? `Drafted by ${aiModelName(model.trim())}` : "Drafted";
+}
+
+/** "Drafted by Claude Opus 5.5 from the call on Dec 31, 2026, 2:05 PM ET: check every word before sending." */
+export function readyNote(callStartedAt: string | null, model?: string | null): string {
+  return `${draftedBy(model)} from the call${callStartedAt ? ` on ${formatEasternMoment(callStartedAt)}` : ""}: check every word before sending.`;
 }
 
 export const NOT_CONFIGURED_NOTE =
@@ -688,14 +702,17 @@ function listed(parts: string[]): string {
   return parts.length <= 1 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 }
 
-/** "Drafted from 2 call transcripts, 1 email sent and 1 reply, the newest from Dec 30, 2026, 9:00 AM ET: check every word before sending." */
-export function followUpReadyNote(sources: { calls: number; sent: number; replies: number; newestAt: string | null }): string {
+/** "Drafted by Claude Opus 5.5 from 2 call transcripts, 1 email sent and 1 reply, the newest from Dec 30, 2026, 9:00 AM ET: check every word before sending." */
+export function followUpReadyNote(
+  sources: { calls: number; sent: number; replies: number; newestAt: string | null },
+  model?: string | null,
+): string {
   const parts = [
     counted(sources.calls, "call transcript", "call transcripts"),
     sources.sent ? counted(sources.sent, "email sent", "emails sent") : null,
     sources.replies ? counted(sources.replies, "reply", "replies") : null,
   ].filter((part): part is string => part !== null);
-  return `Drafted from ${listed(parts)}${sources.newestAt ? `, the newest from ${formatEasternMoment(sources.newestAt)}` : ""}: check every word before sending.`;
+  return `${draftedBy(model)} from ${listed(parts)}${sources.newestAt ? `, the newest from ${formatEasternMoment(sources.newestAt)}` : ""}: check every word before sending.`;
 }
 
 export const FOLLOW_UP_REDRAFTING_NOTE =
@@ -881,8 +898,8 @@ export interface AnyEmailSources {
   newestAt: string | null;
 }
 
-/** "Drafted from 1 call transcript, 2 emails sent and 3 call outcomes, the newest from …: check every word before sending." */
-export function anyEmailReadyNote(sources: AnyEmailSources, withInstruction: boolean): string {
+/** "Drafted by Claude Opus 5.5 from 1 call transcript, 2 emails sent and 3 call outcomes, the newest from …: check every word before sending." */
+export function anyEmailReadyNote(sources: AnyEmailSources, withInstruction: boolean, model?: string | null): string {
   const parts = [
     sources.calls ? counted(sources.calls, "call transcript", "call transcripts") : null,
     sources.sent ? counted(sources.sent, "email sent", "emails sent") : null,
@@ -890,10 +907,11 @@ export function anyEmailReadyNote(sources: AnyEmailSources, withInstruction: boo
     sources.outcomes ? counted(sources.outcomes, "call outcome", "call outcomes") : null,
   ].filter((part): part is string => part !== null);
   if (!parts.length) {
-    return `This lead has no calls, emails, replies or call outcomes on record, so the draft is from ${withInstruction ? "what you asked for and " : ""}the lead's name only: check every word before sending.`;
+    const by = model?.trim() ? ` (by ${aiModelName(model.trim())})` : "";
+    return `This lead has no calls, emails, replies or call outcomes on record, so the draft${by} is from ${withInstruction ? "what you asked for and " : ""}the lead's name only: check every word before sending.`;
   }
   const from = withInstruction ? `what you asked for and ${listed(parts)}` : listed(parts);
-  return `Drafted from ${from}${sources.newestAt ? `, the newest from ${formatEasternMoment(sources.newestAt)}` : ""}: check every word before sending.`;
+  return `${draftedBy(model)} from ${from}${sources.newestAt ? `, the newest from ${formatEasternMoment(sources.newestAt)}` : ""}: check every word before sending.`;
 }
 
 /** Why "Draft with AI" gave nothing, in words: the panel keeps the rep's text. */

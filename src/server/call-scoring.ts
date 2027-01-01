@@ -4,7 +4,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { callScores, callScriptSheets, callScripts, calls, leadContacts, leads, organizations, type CallScoreSent } from "@/db/schema";
-import { AI_DRAFT_MODEL } from "@/lib/ai-draft";
+import { AI_MODEL_CALL_SCORING } from "@/lib/ai-models";
 import { readSnapshot, readTicked } from "@/lib/call-scripts";
 import {
   COACHING_NOT_CONFIGURED_NOTE,
@@ -308,9 +308,12 @@ async function leadDetailsFor(db: Database, call: Pick<Candidate, "leadId" | "co
 /** The one Messages request for a call (exported so what leaves the CRM can be read whole). */
 export function scoringRequest(userMessage: string): Anthropic.MessageCreateParamsNonStreaming {
   return {
-    model: AI_DRAFT_MODEL,
+    // Unit 3.37: the scoring model (Claude Haiku 5.5 unless overridden), not the drafts'. The shape is unchanged:
+    // Haiku 5.5 also thinks adaptively by default, takes `effort` and JSON-schema output, and wants no
+    // temperature/top_p/top_k (Anthropic's model and structured-outputs pages, checked 2027-01-01).
+    model: AI_MODEL_CALL_SCORING,
     max_tokens: SCORING_MAX_TOKENS,
-    // No `thinking`: the model thinks adaptively. No temperature/top_p/top_k (refused by this model).
+    // No `thinking`: the model thinks adaptively. No temperature/top_p/top_k.
     output_config: { effort: "medium", format: { type: "json_schema", schema: SCORING_SCHEMA } },
     system: SCORING_SYSTEM_PROMPT,
     messages: [{ role: "user", content: userMessage }],
@@ -381,13 +384,13 @@ export async function runCallScoring(deps: Deps): Promise<CallScoreRunResult> {
       questionIds: script.questions.map((q) => q.id),
       objections: script.objectionNames.length,
     };
-    await db.update(callScores).set({ sent, sentAt: now(), model: AI_DRAFT_MODEL, updatedAt: now() }).where(mine);
+    await db.update(callScores).set({ sent, sentAt: now(), model: AI_MODEL_CALL_SCORING, updatedAt: now() }).where(mine);
 
     let outcome: { ok: true; score: ScoredCall; model: string } | { ok: false; failure: ScoringFailure };
     try {
       const answer = await client.createMessage(scoringRequest(message.text));
       const parsed = parseScoringAnswer(answer, script.questions);
-      outcome = parsed.ok ? { ok: true, score: parsed.score, model: answer.model ?? AI_DRAFT_MODEL } : { ok: false, failure: parsed.failure };
+      outcome = parsed.ok ? { ok: true, score: parsed.score, model: answer.model ?? AI_MODEL_CALL_SCORING } : { ok: false, failure: parsed.failure };
       if (!parsed.ok) log.warn(`Call scoring: no usable answer for score ${claimed.id} (${parsed.failure}, stop reason ${answer.stop_reason ?? "none"}).`);
     } catch (error) {
       outcome = { ok: false, failure: classifyApiError(error) };
