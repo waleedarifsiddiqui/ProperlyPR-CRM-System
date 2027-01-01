@@ -14,12 +14,21 @@ export type UserEventAction =
   | "permission_changed"
   | "disabled"
   | "enabled"
-  | "removed";
+  | "removed"
+  // Unit 3.31: extra sign-in emails, and merging one account into another.
+  | "email_added"
+  | "email_removed"
+  | "merged";
 
 /** One person on the Users page. */
 export interface AdminUserRow {
   id: string;
   email: string;
+  /**
+   * Unit 3.31: their extra sign-in emails, A–Z (`email` is the primary one).
+   * Any of them signs in as this person.
+   */
+  extraEmails: string[];
   /** The name to show: their Google name, or the part of the email before @. */
   name: string;
   image: string | null;
@@ -46,6 +55,33 @@ export interface UserEventEntry {
   at: string;
 }
 
+/**
+ * Unit 3.31: the account an email being added already belongs to, for the
+ * "Merge that account into this one" confirmation.
+ */
+export interface MergeCandidate {
+  id: string;
+  name: string;
+  email: string;
+  extraEmails: string[];
+  role: UserRole;
+  status: UserStatus;
+  /** What it owns, so the confirmation can say what moves. */
+  owns: { leads: number; organizations: number; tasks: number; meetings: number; timeline: number };
+}
+
+/** What adding an extra email did: added it, or found it on another account (offer the merge). */
+export type AddEmailResult =
+  | { kind: "added"; user: AdminUserRow; email: string }
+  | { kind: "taken"; email: string; other: MergeCandidate };
+
+/** What a merge did, for the toast. */
+export interface MergeOutcome {
+  user: AdminUserRow;
+  mergedEmail: string;
+  addedEmails: string[];
+}
+
 export interface UsersOverview {
   pending: AdminUserRow[];
   team: AdminUserRow[];
@@ -58,6 +94,10 @@ const ROLE_WORD: Record<UserRole, string> = { admin: "an admin", rep: "a rep" };
 
 function roleWord(value: unknown): string {
   return value === "admin" || value === "rep" ? ROLE_WORD[value] : "a team member";
+}
+
+function textOf(value: unknown): string {
+  return typeof value === "string" && value ? value : "another address";
 }
 
 /** "Waleed approved Sehar as a rep." Plain sentences for the history list. */
@@ -85,5 +125,11 @@ export function describeUserEvent(event: Pick<UserEventEntry, "action" | "actorN
       return `${actor} re-enabled ${who}.`;
     case "removed":
       return `${actor} removed ${who}.`;
+    case "email_added":
+      return `${actor} let ${who} also sign in as ${textOf(details.email)}.`;
+    case "email_removed":
+      return `${actor} removed the sign-in email ${textOf(details.email)} from ${who}.`;
+    case "merged":
+      return `${actor} merged the account ${textOf(details.mergedEmail)} into ${who}.`;
   }
 }

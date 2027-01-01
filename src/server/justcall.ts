@@ -37,6 +37,7 @@ import {
   type Tx,
 } from "./leads";
 import { insertReviewItemsInTx, labelActor, notifyUnmatchedCallInTx } from "./notifications";
+import { findUserByAnyEmail } from "./users";
 
 /**
  * JustCall webhook (unit 2.1; docs/architecture.md, "JustCall").
@@ -639,7 +640,8 @@ async function applyCallEvent(
       facts.startedAt && facts.durationSeconds != null ? new Date(facts.startedAt.getTime() + facts.durationSeconds * 1000) : null;
     set.agentUserId = null;
     if (facts.agentEmail) {
-      const [agent] = await tx.select({ id: users.id }).from(users).where(eq(users.email, facts.agentEmail)).limit(1);
+      // Any of the person's sign-in emails is their JustCall login (unit 3.31, user-emails.md rule 2).
+      const agent = await findUserByAnyEmail(tx, facts.agentEmail);
       set.agentUserId = agent?.id ?? null;
     }
   }
@@ -1131,8 +1133,11 @@ async function applyDisposition(
   // the lead's next step. When: the call's start (Day 1 of a track is the day
   // of the call, even if the disposition is set later). Who: the call's agent.
   // Unit 3.25: not when a person already logged this call's outcome (noted only, above).
-  const mapped = newDisposition && disposition ? (dispositionRule(disposition)?.status ?? null) : null;
-  const logged = mapped && !alreadyLogged ? { outcome: { at: call.startedAt ?? new Date(), byUserId: call.agentUserId } } : {};
+  const loggedRule = newDisposition && disposition ? dispositionRule(disposition) : null;
+  const mapped = loggedRule?.status ?? null;
+  // Unit 3.27: a wrong number ("Wrong / Bad Number", Not connected plus a Review item) sets no default next step.
+  const logged =
+    mapped && !alreadyLogged ? { outcome: { at: call.startedAt ?? new Date(), byUserId: call.agentUserId, wrongNumber: Boolean(loggedRule?.wrongNumber) } } : {};
   let outcome: AppliedLeadChange | null = null;
   if (change) {
     outcome = await applyLeadChangeInTx(tx, actor, leadId, change, logged);

@@ -1,6 +1,6 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { importBatches, leadDialerCampaigns, leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
+import { importBatches, leadDialerCampaigns, leadStatusHistory, leads, organizations, reviewItems } from "@/db/schema";
 import {
   CAMPAIGN_IMPORT_ITEMS_SHOWN,
   CAMPAIGN_IMPORT_PAGES_PER_RUN,
@@ -10,7 +10,7 @@ import {
   type CampaignImportResult,
 } from "@/lib/campaign-import";
 import { formatPhone, normalizePhone } from "@/lib/phone";
-import { dialerCampaignAddLine, emailMatchKey } from "@/lib/sales-dialer";
+import { dialerCampaignAddLine } from "@/lib/sales-dialer";
 import { requireAdmin, type CurrentUser } from "@/server/auth";
 import { attachCallsMatchingLeads } from "./call-review";
 import { InvalidInputError, NotConfiguredError, NotFoundError } from "./errors";
@@ -26,9 +26,11 @@ import {
 } from "./justcall-api";
 import { applyLeadChangeInTx, displayName, publishAppliedChange, type AppliedLeadChange, type Tx } from "./leads";
 import { insertReviewItemsInTx, notifyLeadsAssignedInTx, personActor } from "./notifications";
+import { assignNewLeadsByRulesInTx } from "./lead-rotation";
 import { kickOutreachRemovals, queueDialerRemovalRequestInTx } from "./outreach-removal-queue";
 import { sharedPhoneReview } from "./record-checks";
 import { findActiveDialerCampaign } from "./sales-dialer";
+import { findUserByAnyEmail } from "./users";
 
 /**
  * Campaign contacts into the CRM (unit 2.17; done rules
@@ -61,7 +63,7 @@ import { findActiveDialerCampaign } from "./sales-dialer";
  *   - else a new organization and lead: organization = the contact's company,
  *     else its name, else its number; person name, phone, email; status New;
  *     assigned to the campaign's one JustCall agent when that agent's email is
- *     an approved CRM user's, else nobody; the timeline row "Imported from
+ *     an approved CRM user's, else (unit 3.3) the next reps in the lead rotation (`assignNewLeadsByRulesInTx`); the timeline row "Imported from
  *     Sales Dialer campaign “X” by <admin>"; a `lead_dialer_campaigns` row, so
  *     2.12's removal applies; an import batch, so "View imported" lists them.
  *     A second contact with the same number makes no second lead: it is
@@ -110,7 +112,8 @@ interface Assignee {
 
 /**
  * The campaign's JustCall agent when there is exactly one and their email is
- * an approved CRM user's (ignoring case and spaces, as 2.16 matches them);
+ * one of an approved CRM user's sign-in emails (ignoring case and spaces, as
+ * 2.16 matches them; any of the person's emails since unit 3.31);
  * otherwise nobody, with why.
  */
 async function campaignAssignee(db: Database, campaign: DialerCampaign): Promise<Assignee> {
@@ -119,24 +122,19 @@ async function campaignAssignee(db: Database, campaign: DialerCampaign): Promise
       repId: null,
       repName: null,
       note: campaign.agents.length
-        ? `New leads are unassigned: JustCall assigns this campaign to ${campaign.agents.length} agents.`
-        : "New leads are unassigned: JustCall assigns this campaign to no agent.",
+        ? `New leads go to the reps in the lead rotation, in turn: JustCall assigns this campaign to ${campaign.agents.length} agents.`
+        : "New leads go to the reps in the lead rotation, in turn: JustCall assigns this campaign to no agent.",
     };
   }
   const [agent] = campaign.agents;
-  const key = emailMatchKey(agent.email);
-  const [user] = key
-    ? await db
-        .select({ id: users.id, name: users.name, email: users.email })
-        .from(users)
-        .where(and(sql`lower(btrim(${users.email})) = ${key}`, eq(users.status, "approved")))
-        .limit(1)
-    : [];
+  // Any of the person's sign-in emails (unit 3.31, user-emails.md rule 2); trimmed, any case.
+  const found = await findUserByAnyEmail(db, agent.email);
+  const user = found && found.status === "approved" ? found : null;
   if (!user) {
     return {
       repId: null,
       repName: null,
-      note: `New leads are unassigned: the campaign's JustCall agent, ${agent.email}, isn't an approved CRM user.`,
+      note: `New leads go to the reps in the lead rotation, in turn: the campaign's JustCall agent, ${agent.email}, isn't an approved CRM user.`,
     };
   }
   const name = displayName(user) ?? user.email;
@@ -570,5 +568,11 @@ async function writePage(tx: Tx, state: RunState, contacts: DialerCampaignContac
   }
   // Unit 3.2a (notifications.md 1(a)): the campaign's agent is told of each lead given to them by the admin.
   work.notified.push(...(await notifyLeadsAssignedInTx(tx, newAssignments, admin.id)));
+  // Unit 3.3 (done rule lead-assignment.md 1): with no agent to give them to, the page's new leads get
+  // the next reps in the rotation, last, so the page's Review items are in place. The
+  // `leads.imported` refresh shows them with their rep; the reps given one are notified.
+  const unassigned = newAssignments.filter((a) => a.repId === null).map((a) => a.leadId);
+  const byRules = await assignNewLeadsByRulesInTx(tx, unassigned, admin);
+  work.notified.push(...byRules.notified);
   return work;
 }

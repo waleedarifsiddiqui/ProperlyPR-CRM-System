@@ -243,6 +243,86 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 257. **Late webhook from the previous call (3.25 merge):** if the previous call's JustCall webhook with a disposition arrives only after the rep clicked Call again on the same lead, the new call's prompt can show that disposition as its own. Acceptable, or match only by JustCall's call id once confirmed against the real service?
 258. **Do-not-call after the rep's outcome (3.25 merge):** a later JustCall DNC disposition ("DNC Request", "DNC", "Remove") still marks the lead do not call, as an exception to 256 (all-features rules 2 and 5 read as legal protection). Keep the exception?
 259. **Calls attached from Review later (3.25 merge):** if someone logged an outcome on the lead in between and no later outgoing call exists, the attached call's disposition is now only noted. Acceptable, or should attaching always apply the disposition as before?
+240. **New campaign across batches (3.17):** `addLeadsToDialerCampaign` now also accepts a campaign the person created in the CRM (`dialer_campaigns_created.created_by_id`) when JustCall hasn't assigned it to them, so a rep can finish adding their own selection. Keep it, or limit it to a time window?
+241. **Batches through a route handler (3.17):** bulk actions run through `POST /api/leads/bulk` instead of Server Actions so paging and links keep working during a run; the five unused actions and hooks were removed. OK?
+242. **Unticking inside a selection across pages (3.17):** drops back to that page's ticked rows. Should it instead keep the big selection minus that lead?
+243. **Selection is a snapshot (3.17):** a selection across pages is the ids at the moment it's made; leads that match later aren't added; every action re-checks each lead. OK?
+244. **Download CSV in the bulk bar (3.17):** added for the selection since rule 2 names it; the button above the table still downloads the whole filter. Keep both?
+245. **Result panels (3.17):** list at most 100 skipped leads by name under counts by reason. Enough?
+246. **Confirmation on large selections (3.17):** should Change status or Assign on, say, over 500 leads ask for confirmation? Neither does today.
+247. **Leaving the list during a run (3.17):** the batches keep going with no Stop and no result, and a second run could start alongside it. Should a run block starting another across screens, or stop when the list is left?
+248. **Selection cleared when a run ends (3.17):** including rows ticked on another filter during the run. Keep those?
+249. **320 px sideways scroll (3.17, pre-existing):** at 320 px wide the Organizations page scrolls sideways by 20 px because of the header's Menu button (out of 3.17's scope, not touched). It breaks all-features rule 3 at 320 px and needs its own fix. Schedule it?
+390. **"Select the first n" over the cap (3.17 merge):** the browser refuses a number over the cap and explains the limit instead of quietly taking the cap (10,000 or the matching count). Rule 1 says "capped at the export limit". Which?
+391. **Selection remembered in the tab (3.17 merge):** coming back to the same filter through a saved view or Back brings the across-pages selection back (count in the bar; every action re-checks each lead). Should any URL change clear it?
+392. **"Batches on the server" (3.17 merge):** the open tab sends batches of 200 one after another, the server does the work, progress is shown; closing the tab stops after the batch in flight. Acceptable, or a server-side job that keeps running without the tab?
+393. **Bulk status change and do-not-call leads (3.17 merge):** like a single change today, a bulk status change also moves do-not-call leads (flag stays, nobody is contacted). Skip them and report them as skipped?
+260. **Production merge direction (3.31):** suggested: open hunza.k@'s row, add hunza@properlypr.com and merge, so hunza.k@ (the shared sender, signs in daily) stays the main email. Another admin has to do it, because nobody can change their own account. Right?
+261. **Admins and their own emails (3.31):** rule 3 is read as: admins can't change their own sign-in emails either, the same rail as other self-changes. Confirm.
+262. **Removing an email and sessions (3.31):** should removing an extra email also end sessions that signed in with it? That needs the sign-in email stored in the session.
+263. **Name and picture (3.31):** now come only from the main account's Google profile. OK?
+264. **Calendar on merge (3.31):** moot since 3.19a — there are no per-person calendar connections, so a merge has no calendars to choose between.
+265. **Admin merged into a rep (3.31):** that admin's admin-only notifications (overdue digests, review notices) move to the rep's bell. Acceptable, or drop them when the kept account is a rep?
+266. **Sign-in/add race (3.31):** documented in known-limits. Accept it, or have first sign-in and Add user take the same advisory lock so one address can never be two people's?
+267. **History after a merge (3.31):** old history lines about the merged account show the kept account's name, and some read "A approved A". Fine, or show the original address (`subject_email`) for entries from before the merge?
+268. **Calendar connect suggestion (3.31):** should it suggest the Google account the person signed in with, instead of always the main email? (Company calendar since 3.19a: applies to the admin connecting it.)
+400. **Databases that ran the branch's 0044_user_emails (3.31 merge):** any local or preview database that applied unit/3.31's own `0044_user_emails` will fail on `0045_user_emails` ("user_emails" already exists). Wipe them, or mark 0045 applied by hand? Production and staging-only databases are unaffected.
+401. **Team-page history after a merge (3.31 merge):** entries written about the merged account ("approved hunza@…") are listed under the kept person with the kept person's name. Acceptable as "history moves", or keep the old account's name?
+280. **Complete on email steps (3.26):** rule 1 names call steps, so email and call-and-email follow-up steps keep Complete; "plain Complete only for hand-made tasks" could be read as removing it from those too. Keep Complete on email steps?
+281. **Complete on a follow-up call step (3.26):** should the server refuse it? Today it still counts as a try with no answer (engine territory, Run 2).
+282. **Call button shapes (3.26):** Today's main rows keep the full "Call" button rather than the round icon, and the leads list shows the number only from `xl` (icon only below). OK?
+283. **Toast names the organization (3.26):** "No answer logged for Acme. Next: …" — the rule's example has no name. Keep the name (toasts show from lists with many leads)?
+284. **Nurture rows show the phone (3.26):** next to the Call icon; they showed no number before. Keep?
+285. **Toast wording by status (3.26):** statuses outside the outcome buttons (Interested, Nurture, New, …) keep "Moved X to S."; only outcome-button statuses read "… logged". OK?
+440. Small fixes (3.26) rule 2 is assigned to Run 3 (R05) and is still open. Two gaps for Run 3 to confirm it covers: the bell's email-step row on a lead with no address shows no "Add email" (Write email is simply hidden); and the Email requested address field is optional while rule 2 says it is required to save. R05 governs rule 2: which applies?
+441. Small fixes (3.26): after "No answer" on a call step in Today's "Later and other tasks", should the row hide or lock until the live refresh? A second press more than 2.5 s later logs another No answer (documented as a new try).
+442. Small fixes (3.26): should rule 1 also cover the server, so that a direct completeTask on a call step is refused or asks for an outcome? Only the screens changed; a direct POST is still a silent No answer (known limit).
+443. Small fixes (3.26): should Today's inline "They answered" outcome buttons pre-fill the published email for Email requested, as the record does? Today's data would need publishedEmailCandidate.
+444. Layout already on staging before 3.26 (merge review 2): every page is 340 px wide at a 320 px window (shell header row); /organizations scrolls sideways at 768 and 1024 px; /interested is 1361 px wide at 1280–1340 px windows (Due and Agreed time columns). Fix in a small layout unit?
+445. Small fixes (3.26): "Open step" from the dock prompt leaves one extra Back entry after closing the slide-over (known limit). Acceptable?
+290. **Pending or disabled people in the rotation (3.3):** they can be put in (rule 2: "unless an admin adds them") but receive nothing until approved. Right?
+291. **CSV "Assigned rep" naming nobody known (3.3):** the row stays unassigned with its "rep not matched" Review item; the rules take only rows where "Assigned rep" is empty. Should unmatched rows go to the rules too?
+292. **What counts for the rotation order and the card's 30-day count (3.3):** only leads the rules gave; hand assignments, named CSV reps and call claims don't count. Should they?
+293. **Superseded rules (3.3):** `n8n.md` rule 3 ("New, unassigned") and `campaign-import.md` rule 1 ("else nobody") are read as superseded by lead-assignment rule 1 for new leads. Confirm.
+294. **Existing unassigned organizations filled by an import (3.3):** not assigned at import time; only new leads are; the button covers the existing ones. OK?
+295. **No bell for your own trigger (3.3):** the importer, the person adding, or the admin pressing the button gets no notification for a lead the rules give to them. OK?
+296. **A rep's own hand-add (3.3):** may go to another rep by default and leave the adder's sight. Should a rep's hand-add default to themselves?
+450. Lead assignment (3.3): "Assign unassigned leads" also gives out leads that are unassigned only because their CSV "Assigned rep" named someone the CRM doesn't know (open "rep not matched" Review item). Rule 1's wording covers them, but the file meant a specific rep. Should the button leave those until the Review item is resolved?
+451. Lead assignment (3.3) / user emails (3.31): the CSV "Assigned rep" matcher (loadTeam in imports.ts, from before 3.3) matches a rep by name or primary email only, not by the extra sign-in emails 3.31 added, so a file naming a rep by an extra address stays unassigned with "rep not matched". Use findUserByAnyEmail there like sign-in, JustCall and the campaign import do?
+452. Lead assignment (3.3): when a rep adds an organization with "Next rep in the rotation" and the rules give it to another rep, the rep can no longer open it (the form returns to Organizations and the toast names who got it; known limit). Should a rep's hand-add default to themselves instead of the rotation?
+300. **Comment times (3.5):** comments.md rule 1 says "in PKT" but `eastern-times.md` is binding, so they show in Eastern. Confirm Eastern.
+301. **Mention-only access can mention others (3.5):** which opens the lead to them too. Keep?
+302. **Mention notification opens the full record (3.5):** not the slide-over. Keep?
+303. **Admins in the picker (3.5):** admins can be mentioned and get mention notifications. Keep?
+304. **Track steps and mention-only owners (3.5):** should completing a follow-up track step be refused to a task owner who can't see the lead?
+500. **Databases that ran unit/3.5 before its renumbering (3.5 merge):** any shared or preview database that migrated `unit/3.5` while its migration was still `0046_lead_comments` would skip `0046_lead_rotation` and then fail on `0047_lead_comments`; such a database needs a reset or its `__drizzle_migrations` rows fixed by hand before it deploys staging. Fresh, staging, production and local `.data/dev` databases are unaffected. Did any exist?
+501. **Caret after picking a mention (3.5 merge):** typing straight after picking a mention can put the first character at the end of the text (seen with automated typing). Fix the caret placement, or leave it?
+330. **Not connected during a running track (3.27):** built as the rule reads: "Try again" is created beside the track's open step, so the rep has two open calls and the one due first is the obligation. Should it instead wait or replace?
+331. **Meeting booked completes the Interested task (3.27):** rule 1 and the brief say "completed by: meeting booked"; rule 4 lists Interested → Meeting booked among the things that cancel. Which?
+332. **3.26's next-step toast and default tasks (3.27):** whoever merges second makes 3.26's toast read the open default task. Should default tasks also get 3.26's "No answer / They answered" choices?
+333. **Interested without a logged outcome (3.27):** Instantly's interested event, a CSV import or Undo creates no default task. Should it?
+334. **"Day 2" reading (3.27):** two business days after the day of the outcome (Thu → Mon, Fri → Tue); the other reading is the next business day. Which is meant?
+335. **Business days and US holidays (3.27):** only Saturday and Sunday are skipped (Interested on Dec 31 is due Jan 1). Acceptable?
+336. **Deleting or reopening a default task (3.27):** as for track steps, a rep can't; an admin can delete. Confirm.
+337. **Admin logs Interested on a rep's lead (3.27):** the task goes to the lead's rep, not the admin. Confirm.
+338. **Migration rather than title matching (3.27):** `tasks.default_step` was added so edits and renames can't detach default tasks. OK? (Renumbered at merge.)
+510. **Default step on a holiday (3.27 merge):** seen live: Interested logged late on Dec 31 (ET) became due Jan 1 (New Year's Day) at 11 AM ET, because business days skip weekends only (the branch's question 335). Skip the company calendar's holidays too?
+310. **Reused `possible_duplicate` reason (3.4a):** it already existed (2.3c), so no enum change; older 2.3c items without a pair render as before. OK?
+311. **EIN kept as a signal (3.4a):** moved from 2.3c's hand-add check so Add organization gives one item per pair; it now also applies on edits and N8N fills. OK?
+312. **Re-raised items (3.4a):** after "Not a duplicate", a new signal re-raises the pair listing every current signal, marking the new one "(new)" and naming the dismissed ones. OK?
+313. **Shared hosts (3.4a):** facebook.com, linktr.ee, sites.google.com, wixsite.com and similar (`SHARED_HOSTS`) never count as "same website domain". OK? Anything to add?
+314. **Who sees a pair item (3.4a):** it sits on the organization whose save raised it, so a rep whose organization is the other one doesn't see it. Should reps of both see it?
+315. **Closing a pair item (3.4a):** no "Mark resolved"; only "Not a duplicate" (and 3.4b's merge) close it, so an assigned rep who can't see the other organization needs an admin. OK?
+316. **City after a state dismissal (3.4a):** a later city match isn't a new signal after "Same name and state" was dismissed. OK?
+317. **Accents in names (3.4a):** only ASCII letters and digits are kept, so "Café" and "Cafe" don't match. Fold accents?
+318. **Outcome-button email (3.4a):** the working email typed with Email requested / Meeting booked (R08) also runs the check though rule 1 doesn't name it. OK?
+319. **Lock strength (3.4a):** `editOrganizationInTx` and the import row path now lock `FOR NO KEY UPDATE` instead of `FOR UPDATE` to prevent deadlocks. Flagged because it touches shared code.
+350. **Stale "R2" wording (3.6):** `files.md` rules 2 and 4 still say "R2" in two places although rule 1 names a Railway bucket; read as "the bucket". Only the user edits the file.
+351. **Purge on permanent delete (3.6):** nothing calls `purgeLeadFiles` yet: Trash has restore but no permanent delete; rule 4's "a lead purged from Trash purges its files" takes effect once one exists. OK to leave until then?
+352. **Path-style addressing (3.6):** hard-coded as the brief asked; Railway's docs say newer buckets use virtual-hosted URLs. If the staging check fails, add an optional `S3_FORCE_PATH_STYLE` variable?
+353. **Text and CSV encoding (3.6):** accepted only as UTF-8; Excel's default Windows "CSV" (Windows-1252) with accented characters is refused. Accept Windows-1252 too?
+540. **Files for a mention-only viewer (3.6 merge):** a rep who sees a lead only through an @mention (3.5) now sees its files and can download them, read-only (no Add files, no Remove), reading files.md rule 3 "anyone who can see the lead" together with comments.md rule 4; the cloud's own re-sync of the branch hid them instead (its question 354). Confirm read-only access is wanted.
+541. **Removing a file after losing the lead (3.6 merge):** someone who added a file while the lead was theirs and now sees it only through a mention cannot remove it; removal requires being able to see the lead as its rep or an admin. Is that right?
 
 ## C. Real-world checks (staging or production)
 

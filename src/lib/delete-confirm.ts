@@ -20,10 +20,12 @@ export function isDeleteConfirmed(typed: unknown): boolean {
  * One entry per organization: the caller passes each organization once (two
  * different organizations can share a name, and both count).
  */
-export function previewNames(names: string[], shown = 3): string {
-  if (names.length <= shown) {
+export function previewNames(names: string[], shown = 3, total = names.length): string {
+  // Unit 3.17: a selection of every matching lead sends only the first names and the count (`total`).
+  const count = Math.max(total, names.length);
+  if (count <= shown) {
     if (names.length <= 1) return names[0] ?? "";
     return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
   }
-  return `${names.slice(0, shown).join(", ")} and ${names.length - shown} more`;
+  return `${names.slice(0, shown).join(", ")} and ${(count - Math.min(shown, names.length)).toLocaleString("en-US")} more`;
 }

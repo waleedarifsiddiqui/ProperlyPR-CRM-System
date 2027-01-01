@@ -40,12 +40,15 @@ export function LeadConversationLoader({
   organizationName,
   toName,
   headingLevel = 2,
+  readOnly = false,
 }: {
   leadId: string;
   organizationName: string;
   toName: string | null;
   /** h2 on the record, h3 in the slide-over. */
   headingLevel?: 2 | 3;
+  /** Unit 3.5: a rep who sees the lead only through a mention: no "Check Instantly" (the server refuses it too). */
+  readOnly?: boolean;
 }) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [reload, setReload] = useState(0);
@@ -91,6 +94,7 @@ export function LeadConversationLoader({
       organizationName={organizationName}
       toName={toName}
       headingLevel={headingLevel}
+      readOnly={readOnly}
       onRefreshed={() => setReload((n) => n + 1)}
     />
   );
@@ -101,12 +105,14 @@ function LeadConversationPanel({
   organizationName,
   toName,
   headingLevel,
+  readOnly,
   onRefreshed,
 }: {
   data: LeadConversation;
   organizationName: string;
   toName: string | null;
   headingLevel: 2 | 3;
+  readOnly: boolean;
   onRefreshed: () => void;
 }) {
   const Heading = headingLevel === 2 ? "h2" : "h3";
@@ -153,7 +159,7 @@ function LeadConversationPanel({
         <Heading id={headingId} className={headingLevel === 2 ? "text-lg font-bold" : "text-sm font-semibold text-copy"}>
           Instantly conversation
         </Heading>
-        {data.configured ? (
+        {data.configured && !readOnly ? (
           <button
             type="button"
             onClick={check}

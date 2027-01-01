@@ -5,6 +5,7 @@ import { leads, n8nKeys, n8nPushLog, organizations } from "@/db/schema";
 import type { OrganizationCsvColumn } from "@/lib/csv";
 import { isUuid } from "@/lib/lead-query";
 import { domainKey, nameKey, normalizeEin } from "@/lib/org-import";
+import { checkForDuplicates, type DuplicateCheckResult } from "./duplicates";
 import { InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadsImported, publishNotificationsChanged } from "./events";
 import { importN8nOrganizationInTx, takeImportLock, type N8nImportOutcome, type N8nOrganizationRow } from "./imports";
@@ -21,8 +22,9 @@ import { kickOutreachRemovals } from "./outreach-removal-queue";
  *  - `note`: a research note on an organization's timeline.
  *  - `signal`: the same, prefixed with a short signal type ("Funding round").
  *  - `organization`: a new organization, through the CSV import's own path
- *    (`importN8nOrganizationInTx`): New, unassigned, the same checks and
- *    Review items; the same EIN, or the same name and domain, fills in the
+ *    (`importN8nOrganizationInTx`): New, with no rep from N8N (unit 3.3: the
+ *    assignment rules then give it the next rep in the rotation, as the
+ *    rules' own change, never N8N's), the same checks and Review items; the same EIN, or the same name and domain, fills in the
  *    organization already in the CRM instead (empty fields only).
  *  - `fill`: empty fields of an existing organization, by the import's rules.
  *
@@ -862,6 +864,8 @@ async function runPush(tx: Tx, actor: N8nActor, workflowName: string, message: N
       for (const [field, value] of Object.entries(message.fields)) row[N8N_FIELDS[field as N8nField]] = value;
       const outcome = await importN8nOrganizationInTx(tx, actor, workflowName, row, { organizationId });
       if (!outcome) throw new N8nRefusal(404, "not_found", "No organization in the CRM (outside Trash) matches. Nothing was saved.");
+      // Unit 3.4a (duplicates.md 1): a fill is compared with every other organization outside Trash.
+      if (outcome.created || outcome.filled.length) mergeDuplicateCheck(outcome, await checkForDuplicates(tx, outcome.organizationId, actor));
       const report = fieldReport(message.fields, outcome);
       const action = outcome.created ? "created" : "updated";
       return {
@@ -876,6 +880,12 @@ async function runPush(tx: Tx, actor: N8nActor, workflowName: string, message: N
       };
     }
   }
+}
+
+/** Unit 3.4a: duplicate detection's items join the push's own Review report and notifications. */
+function mergeDuplicateCheck(outcome: N8nImportOutcome, check: DuplicateCheckResult): void {
+  outcome.reviewReasons.push(...check.reasons);
+  outcome.notified.push(...check.notified.filter((id) => !outcome.notified.includes(id)));
 }
 
 /**

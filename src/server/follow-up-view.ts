@@ -1,5 +1,5 @@
 import { alias } from "drizzle-orm/pg-core";
-import { asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { leadTracks, leads, tasks, users } from "@/db/schema";
 import {
@@ -11,7 +11,7 @@ import {
   trackStep,
   type TrackVariant,
 } from "@/lib/follow-up";
-import type { FollowUpStepView, FollowUpTrackSummary, FollowUpView } from "@/lib/follow-up-view";
+import type { FollowUpNextStepView, FollowUpStepView, FollowUpTrackSummary, FollowUpView } from "@/lib/follow-up-view";
 import type { FollowUpTemplateKey } from "@/lib/email-templates";
 import { loadAiDraftForStep } from "./ai-draft-follow-up";
 import type { CurrentUser } from "./auth";
@@ -46,7 +46,7 @@ export async function loadLeadFollowUp(reader: Reader, viewer: Pick<CurrentUser,
     .where(eq(leadTracks.leadId, leadId))
     .orderBy(sql`(${leadTracks.status} = 'active') desc`, desc(leadTracks.createdAt))
     .limit(1);
-  if (!row) return { state: "none" };
+  if (!row) return { state: "none", nextStep: await loadNextStep(reader, viewer, leadId) };
   const track = row.track;
   const variant = track.variant as TrackVariant;
   // Unit 3.7c: the Meeting booked track goes by the meeting time, the lead's agreed time.
@@ -73,6 +73,7 @@ export async function loadLeadFollowUp(reader: Reader, viewer: Pick<CurrentUser,
       endedAt: track.endedAt?.toISOString() ?? null,
       endReason: track.endReason,
       endStatus: track.status === "finished" ? trackEndStatus(track.kind) : null,
+      nextStep: await loadNextStep(reader, viewer, leadId),
     };
   }
 
@@ -131,6 +132,29 @@ export async function loadLeadFollowUp(reader: Reader, viewer: Pick<CurrentUser,
     earlierCheckIns: length === null ? track.stepIndex : 0,
     endText: trackEndText(track.kind),
     endStatus: trackEndStatus(track.kind),
+  };
+}
+
+/**
+ * Unit 3.27 (done rules next-step-always.md 1, 2 and 4): the lead's open
+ * default next step ("Interested: next step"), the earliest, for a panel with
+ * no running track; null when it has none.
+ */
+async function loadNextStep(reader: Reader, viewer: Pick<CurrentUser, "id" | "role">, leadId: string): Promise<FollowUpNextStepView | null> {
+  const [r] = await reader
+    .select({ task: tasks, ownerName: stepOwners.name, ownerEmail: stepOwners.email })
+    .from(tasks)
+    .leftJoin(stepOwners, eq(tasks.ownerId, stepOwners.id))
+    .where(and(eq(tasks.leadId, leadId), eq(tasks.status, "open"), isNotNull(tasks.defaultStep)))
+    .orderBy(asc(tasks.dueAt), asc(tasks.id))
+    .limit(1);
+  if (!r) return null;
+  return {
+    taskId: r.task.id,
+    title: r.task.title,
+    dueAt: r.task.dueAt.toISOString(),
+    ownerName: r.ownerEmail ? displayName({ name: r.ownerName, email: r.ownerEmail }) : null,
+    canManage: canManageTask(viewer, r.task.ownerId),
   };
 }
 

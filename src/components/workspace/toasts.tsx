@@ -17,10 +17,17 @@ import { createPortal } from "react-dom";
  * 2.6b, `data-dialer-open` on <html>), toasts on wider screens move left of it.
  */
 
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
 export interface ToastInput {
   message: string;
   tone?: "done" | "error";
-  action?: { label: string; run: () => void };
+  action?: ToastAction;
+  /** Unit 3.26: a second action after `action` (an outcome's "Undo" and "Open step"). */
+  secondAction?: ToastAction;
 }
 
 interface Toast extends ToastInput {
@@ -111,17 +118,25 @@ function ToastItem({ toast, dismiss }: { toast: Toast; dismiss: (id: number) => 
       ].join(" ")}
     >
       <p className="min-w-0 flex-1 leading-snug">{toast.message}</p>
-      {toast.action ? (
-        <button
-          type="button"
-          onClick={() => {
-            toast.action!.run();
-            onDismiss();
-          }}
-          className="min-h-10 shrink-0 rounded-chip px-3 font-semibold underline-offset-2 hover:underline"
-        >
-          {toast.action.label}
-        </button>
+      {/* Unit 3.26: up to two actions; on a narrow phone they stack, so nothing scrolls sideways. */}
+      {toast.action || toast.secondAction ? (
+        <div className="flex shrink-0 flex-col items-stretch min-[26rem]:flex-row">
+          {[toast.action, toast.secondAction].map((action) =>
+            action ? (
+              <button
+                key={action.label}
+                type="button"
+                onClick={() => {
+                  action.run();
+                  onDismiss();
+                }}
+                className="min-h-10 shrink-0 rounded-chip px-3 font-semibold whitespace-nowrap underline-offset-2 hover:underline"
+              >
+                {action.label}
+              </button>
+            ) : null,
+          )}
+        </div>
       ) : null}
       <button
         type="button"

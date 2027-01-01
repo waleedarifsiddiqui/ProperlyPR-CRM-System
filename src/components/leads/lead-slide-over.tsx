@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReviewItemView } from "@/lib/import-types";
 import type { LeadDetail } from "@/lib/lead-types";
 import { webLink, type OrganizationDetails } from "@/lib/organization-record";
@@ -13,7 +13,9 @@ import { LeadMeetings } from "@/components/meetings/lead-meetings";
 import { MoveToTrash } from "@/components/trash/move-to-trash";
 import { useFlashKey, useLeadChanges, useLeadHidden, useTaskChanges } from "@/components/workspace/live";
 import { callBackAction, LeadTasks, NewTaskButton } from "./lead-tasks";
+import { LeadFiles } from "./lead-files";
 import { LeadFollowUp } from "./lead-follow-up";
+import { useLeadFocusTarget } from "@/components/workspace/lead-focus";
 import { Modal } from "@/components/workspace/modal";
 import { rememberRecent } from "@/components/workspace/recent";
 import {
@@ -37,6 +39,7 @@ import { StateTag } from "./obligation-parts";
 import { obligationOf } from "@/lib/obligation";
 import { OutreachBanner, StoppedAction } from "./outreach-banner";
 import { PublishedEmailValue } from "./promote-email";
+import { commentTimelineItems, LeadCommentComposer, MentionAccessBanner } from "./lead-comments";
 
 /**
  * The lead record as a sheet over the current page: everything the full
@@ -273,6 +276,11 @@ function LeadRecord({
   // Run 4 (slide-over.md rule 1): the full record's "Edit details", here too.
   // Run 2 (R01): "email" when Add email opened it, so the cursor goes to the working email.
   const [editing, setEditing] = useState<boolean | "email">(false);
+  // Unit 3.26 (lead-focus.ts): the bell's "They answered" lands on the outcome buttons, a toast's "Open step" on Follow-up.
+  const outcomesRef = useRef<HTMLElement>(null);
+  const followUpRef = useRef<HTMLElement>(null);
+  useLeadFocusTarget(lead.id, "outcomes", outcomesRef);
+  useLeadFocusTarget(lead.id, "follow-up", followUpRef);
 
   return (
     <article aria-labelledby="lead-title" className="pb-10">
@@ -311,7 +319,8 @@ function LeadRecord({
             <span className="text-sm text-copy">No phone number</span>
           )}
           {/* Unit 2.6: Call through JustCall; none for do-not-call or paused leads (the server refuses them too). */}
-          {lead.phone ? <CallButton lead={lead} onCalled={onChanged} /> : null}
+          {/* Unit 3.5: none for a rep who sees the lead only through a mention (the server refuses them too). */}
+          {lead.phone && !lead.mentionAccess ? <CallButton lead={lead} onCalled={onChanged} /> : null}
           {/* R06: a stopped channel says so where its action would be. */}
           {lead.phone ? <StoppedAction lead={lead} channel="call" /> : null}
           {/* Unit 2.10: the CRM's own compose panel; none for leads that may not be emailed. */}
@@ -326,10 +335,17 @@ function LeadRecord({
         </div>
         {/* R06: the one "Contact stopped" state: why, by whom and when, and who can clear it. */}
         <OutreachBanner lead={lead} className="mt-3" />
-        <section aria-label="Status" className="mt-3">
+        <section ref={outcomesRef} aria-label="Status" className="mt-3">
           <LeadStatusControl lead={lead} onChanged={onChanged} />
         </section>
       </header>
+
+      {/* Unit 3.5 (comments.md rule 4): a rep who sees this lead only through a mention reads it, read-only. */}
+      {lead.mentionAccess ? (
+        <div className="mt-4 px-4 sm:px-5">
+          <MentionAccessBanner access={lead.mentionAccess} />
+        </div>
+      ) : null}
 
       {lead.reviewItems?.length ? (
         <section aria-labelledby="panel-review-title" className="mt-5 px-4 sm:px-5" data-panel-review>
@@ -412,7 +428,7 @@ function LeadRecord({
       </section>
 
       {/* Unit 3.7a-2: the lead's follow-up track (done rule follow-up.md 5), above its tasks. */}
-      <section aria-label="Follow-up" className="mt-5 px-4 sm:px-5">
+      <section ref={followUpRef} tabIndex={-1} aria-label="Follow-up" className="mt-5 px-4 outline-none sm:px-5" data-panel-follow-up>
         <LeadFollowUp lead={lead} heading={<h3 className="text-sm font-semibold text-copy">Follow-up</h3>} />
       </section>
 
@@ -432,8 +448,22 @@ function LeadRecord({
         />
       </section>
 
-      <section aria-label="Notes" className="mt-5 px-4 sm:px-5">
-        <LeadNoteForm lead={lead} onAdded={onChanged} />
+      {/* Unit 3.6: the lead's files (done rules files.md 2–4); live. Read-only for a rep who sees the lead only
+          through a mention (unit 3.5); hidden when the section renders nothing (the lead can't be read). */}
+      <div className="mt-5 px-4 empty:hidden sm:px-5">
+        <LeadFiles leadId={lead.id} headingLevel={3} onChanged={onChanged} />
+      </div>
+
+      {/* Unit 3.5: no notes for a rep who sees the lead only through a mention (the server refuses them too). */}
+      {lead.mentionAccess ? null : (
+        <section aria-label="Notes" className="mt-5 px-4 sm:px-5">
+          <LeadNoteForm lead={lead} onAdded={onChanged} />
+        </section>
+      )}
+
+      {/* Unit 3.5 (comments.md rules 1 and 2): comments with @mentions, for anyone who can see the lead. */}
+      <section aria-label="Comments" className="mt-5 px-4 sm:px-5">
+        <LeadCommentComposer leadId={lead.id} choices={lead.mentionChoices} onSaved={onChanged} />
       </section>
 
       {/* Unit 2.9: the lead's Instantly campaign conversation, with Reply; live. */}
@@ -443,6 +473,7 @@ function LeadRecord({
           organizationName={lead.organizationName}
           toName={lead.personName?.trim() || null}
           headingLevel={3}
+          readOnly={Boolean(lead.mentionAccess)}
         />
       </div>
 
@@ -456,6 +487,7 @@ function LeadRecord({
           entries={lead.timeline}
           headingId="timeline-title"
           entryAction={(entry) => callBackAction(lead, entry, onChanged) ?? replyToEmailAction(lead, entry)}
+          extraItems={commentTimelineItems(lead.comments, { choices: lead.mentionChoices, onChanged })}
         />
       </section>
 

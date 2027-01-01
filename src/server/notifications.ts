@@ -1,9 +1,11 @@
 import { and, desc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
-import { leadOverdueNotices, leads, notifications, organizations, reviewItems, tasks, users } from "@/db/schema";
+import { leadComments, leadOverdueNotices, leads, notifications, organizations, reviewItems, tasks, users } from "@/db/schema";
+import { commentHref } from "@/lib/comments";
 import type { ReviewReason } from "@/lib/import-types";
 import { isUuid } from "@/lib/lead-query";
+import { RULES_NOTIFICATION_LABEL } from "@/lib/lead-rotation";
 import {
   callNotificationLabel,
   NOTIFICATION_ROW_LIMIT,
@@ -105,6 +107,32 @@ export async function notifyLeadsAssignedInTx(
   const values = assignments
     .filter((a) => a.repId && a.repId !== (a.previousRepId ?? null) && a.repId !== assignedById)
     .map((a) => ({ userId: a.repId!, kind: "lead_assigned" as const, leadId: a.leadId, actorId: assignedById }));
+  for (const part of chunks(values)) await tx.insert(notifications).values(part);
+  return [...new Set(values.map((v) => v.userId))];
+}
+
+/**
+ * Unit 3.3 (done rule lead-assignment.md 3): the lead assignment rules gave
+ * these leads a rep. Each new rep gets the same `lead_assigned` notification
+ * as a hand assignment, by "the assignment rules" (`actorLabel`, no
+ * `actorId`), except the person whose own action triggered the rules
+ * (`triggeredById`: they added or imported the lead, or pressed the button).
+ * Returns who was notified.
+ */
+export async function notifyLeadsAssignedByRulesInTx(
+  tx: Tx,
+  assignments: LeadAssignment[],
+  triggeredById: string | null,
+): Promise<string[]> {
+  const values = assignments
+    .filter((a) => a.repId && a.repId !== (a.previousRepId ?? null) && a.repId !== triggeredById)
+    .map((a) => ({
+      userId: a.repId!,
+      kind: "lead_assigned" as const,
+      leadId: a.leadId,
+      actorId: null,
+      actorLabel: RULES_NOTIFICATION_LABEL,
+    }));
   for (const part of chunks(values)) await tx.insert(notifications).values(part);
   return [...new Set(values.map((v) => v.userId))];
 }
@@ -398,6 +426,11 @@ export async function loadLeadNotifications(reader: Reader, viewer: Viewer): Pro
       subjectId: subjects.id,
       subjectName: subjects.name,
       subjectEmail: subjects.email,
+      // Unit 3.5: a mention's comment, the lead's organization (where it opens), and whether a live comment
+      // on the lead still mentions this person (rule 4's read-only access).
+      commentId: notifications.commentId,
+      organizationId: leads.organizationId,
+      mentioned: sql<boolean>`exists (select 1 from ${leadComments} where ${leadComments.leadId} = ${notifications.leadId} and ${leadComments.deletedAt} is null and ${leadComments.mentions} @> array[${viewer.id}]::uuid[])`,
       unread: sql<number>`count(*) filter (where ${notifications.readAt} is null) over ()`.mapWith(Number),
     })
     .from(notifications)
@@ -409,8 +442,8 @@ export async function loadLeadNotifications(reader: Reader, viewer: Viewer): Pro
     .where(
       and(
         eq(notifications.userId, viewer.id),
-        // 5.4 added email_reply; 3.2b lead_overdue, step_due and overdue_digest.
-        inArray(notifications.kind, ["lead_assigned", "review_item", "email_reply", "lead_overdue", "step_due", "overdue_digest"]),
+        // 5.4 added email_reply; 3.2b lead_overdue, step_due and overdue_digest; 3.5 mention.
+        inArray(notifications.kind, ["lead_assigned", "review_item", "email_reply", "lead_overdue", "step_due", "overdue_digest", "mention"]),
         or(
           // About a lead,
           isNotNull(leads.id),
@@ -471,6 +504,20 @@ export async function loadLeadNotifications(reader: Reader, viewer: Viewer): Pro
     }
     const inTrash = Boolean(r.leadDeletedAt || r.orgDeletedAt);
     const sees = canViewLead(viewer, r.leadRepId ?? null);
+    if (r.kind === "mention") {
+      // Unit 3.5 (comments.md rules 3 and 4): "<author> mentioned you on <organization>", opening the record
+      // scrolled to the comment, for as long as the person may see the lead, normally or through a mention.
+      const open = !inTrash && (sees || Boolean(r.mentioned));
+      return {
+        ...base,
+        leadId: r.leadId,
+        leadName: r.leadName,
+        call: null,
+        canOpen: open,
+        blocked: open ? null : inTrash ? "trash" : "comment_removed",
+        href: open && r.organizationId && r.commentId ? commentHref(r.organizationId, r.commentId) : null,
+      };
+    }
     return {
       ...base,
       leadId: r.leadId,

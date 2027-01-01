@@ -473,6 +473,10 @@ function ResultPanel({
   ].filter(Boolean);
   // What a rep's lists won't show afterwards, said plainly.
   const repNotes = [
+    // Unit 3.3 (done rule lead-assignment.md 1): rows with no rep went to the next reps in the rotation.
+    result.assignedByRules
+      ? `${plural(result.assignedByRules, "new organization", "new organizations")} with no rep in the file ${result.assignedByRules === 1 ? "was" : "were"} given one by the assignment rules (round-robin).`
+      : null,
     counts.assignedToOthers
       ? `${plural(counts.assignedToOthers, "organization was", "organizations were")} assigned to other reps, so ${counts.assignedToOthers === 1 ? "it isn't" : "they aren't"} on your lists.`
       : null,

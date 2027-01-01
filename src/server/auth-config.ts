@@ -11,7 +11,7 @@ import {
   type GoogleClaims,
 } from "./sign-in-policy";
 import { publishUsersChanged } from "./events";
-import { countPendingUsers, findOrCreateUserFromGoogle, findUserByEmail } from "./users";
+import { countPendingUsers, findOrCreateUserFromGoogle, findUserByAnyEmail } from "./users";
 
 /**
  * Auth.js configuration, kept apart from `NextAuth()` itself (src/server/auth.ts)
@@ -136,7 +136,8 @@ export function buildAuthConfig({
       async jwt({ token, account }) {
         if (!account) return token;
         const email = typeof token.email === "string" ? token.email : "";
-        const user = email ? await findUserByEmail(await getDb(), email) : null;
+        // Any of the person's sign-in emails (unit 3.31): the session is always their one user row.
+        const user = email ? await findUserByAnyEmail(await getDb(), email) : null;
         // No row means the signIn callback refused; never issue a session.
         if (!user) return null;
         return { sub: user.id, uid: user.id, email: user.email, name: user.name, picture: user.image };
