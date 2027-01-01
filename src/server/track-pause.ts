@@ -148,7 +148,7 @@ export async function pauseFollowUpForReplyInTx(tx: Tx, input: { leadId: string;
  */
 export async function resumeForCompletedStepInTx(
   tx: Tx,
-  input: { track: TrackRow; leadId: string; status: (typeof leads.$inferSelect)["status"]; person: string },
+  input: { track: TrackRow; leadId: string; status: (typeof leads.$inferSelect)["status"]; person: string; how?: "completed" | "invite" },
 ): Promise<void> {
   const now = new Date();
   await tx.update(leadTracks).set({ status: "active", updatedAt: now }).where(eq(leadTracks.id, input.track.id));
@@ -156,7 +156,7 @@ export async function resumeForCompletedStepInTx(
     .update(tasks)
     .set({ pausedAt: null, updatedAt: now })
     .where(and(eq(tasks.trackId, input.track.id), sql`${tasks.pausedAt} is not null`));
-  await writeCrmRow(tx, input.leadId, input.status, resumedRowText(input.person, TRACK_LABELS[input.track.kind], "", "completed"), 1);
+  await writeCrmRow(tx, input.leadId, input.status, resumedRowText(input.person, TRACK_LABELS[input.track.kind], "", input.how ?? "completed"), 1);
 }
 
 /**

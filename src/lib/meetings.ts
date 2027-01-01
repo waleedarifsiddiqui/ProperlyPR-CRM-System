@@ -1,7 +1,7 @@
 import { leadZone, zoneLabel, type LeadZone } from "./lead-zone";
 import { SHARED_SENDER_EMAIL } from "./shared-sender";
 import type { LeadStatus } from "./status-values";
-import { addDays, dateIn, EASTERN, formatDayIn, formatTimeIn, formatWeekdayIn, zoneInstant } from "./time";
+import { addDays, dateIn, EASTERN, formatDayIn, formatEasternMoment, formatTimeIn, formatWeekdayIn, zoneInstant } from "./time";
 
 /**
  * Meetings (unit 5.6; done rules docs/done/meetings.md 1–6; since unit 3.19a
@@ -310,8 +310,51 @@ export interface MeetingView {
 }
 
 /** The record's Meetings section: the lead's meetings and whether this person can book one. */
+/**
+ * Run 3 (R04; company-calendar.md 2): an agreed meeting time with no meeting
+ * on the company calendar yet (status Meeting booked with its agreed time,
+ * and no scheduled meeting at that time): "pending" until its invite is sent,
+ * then it is a meeting (confirmed). Once its start has passed without an
+ * invite it is a missed invitation, to verify or reschedule.
+ */
+export interface PendingSlotView {
+  leadId: string;
+  organizationName: string;
+  personName: string | null;
+  mailingAddress: string | null;
+  phone: string | null;
+  /** The agreed start (ISO). */
+  startsAt: string;
+  /** The invite step's effective deadline (ISO), while it is open. */
+  inviteDueAt: string | null;
+  /** R04: the start had passed when the server read it (a missed invitation); the card's clock takes over after. */
+  started: boolean;
+  /** The booking credit: who agreed it (the rep whose Meeting booked started the follow-up). */
+  agreedByName: string | null;
+  /** The lead's rep. */
+  ownerName: string | null;
+  /** What the outcome buttons and the repairs need. */
+  lead: {
+    id: string;
+    organizationName: string;
+    status: LeadStatus;
+    version: number;
+    workingEmail: string | null;
+    publishedEmailCandidate: string | null;
+    phone: string | null;
+    mailingAddress: string | null;
+    doNotCall: boolean;
+    doNotEmail: boolean;
+    emailAllowed: "yes" | "no" | "unknown";
+    outreachBlock: "do_not_call" | "dnc_phone_review" | null;
+    canEdit: boolean;
+  };
+}
+
 export interface LeadMeetingsView {
   meetings: MeetingView[];
+  /** Run 3 (R04): the lead's agreed time still waiting for its invite, or whose invite was missed. */
+  pending?: PendingSlotView | null;
   /** Why "Book a meeting" isn't offered, or null when it is. */
   bookBlock: string | null;
   /** The company calendar: connected and working. */
@@ -364,3 +407,20 @@ export function meetingWhenText(instant: string | Date, lead: { mailingAddress: 
 
 /** The statuses the cancellation question offers besides Missed meeting (rule 3; "Cancelled" isn't a status). */
 export const CANCEL_KEEP = "keep" as const;
+
+/**
+ * Run 3 (R04): a lead moved to Meeting booked with no meeting time (the
+ * board's Move to, a bulk change, a JustCall disposition, an Instantly
+ * event). An agreed time left from before (a callback's) isn't this
+ * meeting's time: it is cleared, and the status row says so, so Meetings,
+ * Today, Emails due and the meetings job never read it as the meeting (a
+ * pending slot, an invite for the wrong time, a missed invitation).
+ * `set` goes into the change; `line` is added to the row's note, or null.
+ */
+export function clearStaleAgreedTime(toStatus: LeadStatus, agreedTime: Date | null): { set: { agreedTime?: null }; line: string | null } {
+  if (toStatus !== "meeting_booked" || !agreedTime) return { set: {}, line: null };
+  return {
+    set: { agreedTime: null },
+    line: `The agreed time saved before (${formatEasternMoment(agreedTime)}) was cleared: Meeting booked was logged without a meeting time.`,
+  };
+}

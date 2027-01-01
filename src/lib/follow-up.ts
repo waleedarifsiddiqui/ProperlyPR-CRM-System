@@ -27,12 +27,14 @@ import { addDays, daysBetween, easternDate, easternInstant, easternParts, format
  *
  * Track 2 (unit 3.7c, rule 10):
  *  - Meeting booked (the meeting time is the lead's agreed time): invite and
- *    email within 15 min (the rep makes the calendar invite by hand; the CRM
- *    sends no invites) → email to confirm, the day before the meeting → call,
- *    then email the link, the morning of → the meeting itself, held by Hunza.
- *    The track ends with its last step; the CRM moves the lead nowhere (how
- *    the meeting went is the rep's to log). A step whose time has already
- *    passed (a meeting less than a day away) is due at once, never skipped.
+ *    email within 15 min (since Run 3 the calendar invite from the company
+ *    calendar, sent by the CRM when the rep confirms it; R04: due by the
+ *    meeting's start when that is sooner) → email to confirm, the day before
+ *    the meeting → call, then email the link, the morning of → the meeting
+ *    itself, held by Hunza. The track ends with its last step; the CRM moves
+ *    the lead nowhere (how the meeting went is the rep's to log). R04: a
+ *    reminder whose time has already passed when it would be set (a meeting
+ *    less than a day away) is skipped, not created (`meetingReminderPassed`).
  *  - Missed meeting: call after 5 min → email new times after 15 min → call
  *    the next day → Day 3 email → Day 7 final call → Nurture. A lead that
  *    answers (any outcome with a track of its own) leaves it for that track.
@@ -155,8 +157,12 @@ export const REPEATABLE_OUTCOMES: ReadonlySet<LeadStatus> = new Set([
 export type StepTiming =
   /** At the time agreed with the lead (`leads.agreedTime`). */
   | { at: "agreed" }
-  /** This many minutes after the step is set ("within 15 min"). */
-  | { at: "soon"; minutes: number }
+  /**
+   * This many minutes after the step is set ("within 15 min"). R04 (Run 3):
+   * `byMeeting`, the Meeting booked invite: never later than the meeting's
+   * start (the effective deadline is the earlier of the two).
+   */
+  | { at: "soon"; minutes: number; byMeeting?: boolean }
   /** As soon as it is set ("right after"). */
   | { at: "now" }
   /** On Day `day` (Day 1 = the track's first day), at a default time of day. */
@@ -274,9 +280,10 @@ const TRACK_STEPS: Record<Exclude<TrackKind, "nurture">, readonly StepBase[]> = 
   meeting: [
     {
       action: "email",
-      timing: { at: "soon", minutes: 15 },
+      // R04 (Run 3): due 15 minutes after the agreement, or at the meeting's start when that is sooner.
+      timing: { at: "soon", minutes: 15, byMeeting: true },
       name: "Invite and email within 15 min",
-      note: `They booked a meeting. Create the meeting in your calendar and send them the invite yourself (the CRM doesn't send invites), then email them. ${SEND_HINT}`,
+      note: "They agreed a meeting. Send the calendar invite with Prepare invite: the CRM puts the meeting on the company calendar (Hunza is the host) and Google Calendar emails the invite, with the Google Meet link, to the lead. Sending it completes this step; nothing else does. It is due by the meeting's start at the latest; once the meeting has started, no invite goes out for that slot.",
       template: "follow_up.meeting.invite",
     },
     {
@@ -431,7 +438,7 @@ export function stepWhenText(
 ): string {
   const { timing } = step;
   if (timing.at === "agreed") return "At the time agreed with them";
-  if (timing.at === "soon") return `Within ${timing.minutes} minutes`;
+  if (timing.at === "soon") return timing.byMeeting ? `Within ${timing.minutes} minutes, or by the meeting's start if that is sooner` : `Within ${timing.minutes} minutes`;
   if (timing.at === "now") return "Right after the call before it, if that call isn't answered";
   if (timing.at === "after_start") return `${timing.minutes} minutes after it was logged`;
   if (timing.at === "meeting") {
@@ -556,10 +563,11 @@ export function meetingAhead(ctx: Pick<DueContext, "agreedTime" | "now">): Date 
 /**
  * When a step is due. A day step whose time has already passed (a step set
  * late, after the day it belonged to) is due now rather than in the past; an
- * agreed time that is missing or past is due now too. Unit 3.7c: the same
- * for track 2, so a meeting less than a day away has its day-before (and
- * perhaps its morning-of) step due at once rather than skipped; with no
+ * agreed time that is missing or past is due now too. Unit 3.7c: with no
  * meeting time ahead, the meeting's steps are due now and their note says so.
+ * R04 (Run 3): the engine skips a meeting reminder whose time has passed
+ * before it asks for its due time (`meetingReminderPassed`), and the invite
+ * is due by the meeting's start when that is sooner than 15 minutes.
  */
 export function stepDueAt(step: Pick<TrackStep, "timing">, ctx: DueContext): Date {
   const { timing } = step;
@@ -567,7 +575,12 @@ export function stepDueAt(step: Pick<TrackStep, "timing">, ctx: DueContext): Dat
   if (timing.at === "agreed") {
     return ctx.agreedTime && ctx.agreedTime.getTime() > ctx.now.getTime() ? ctx.agreedTime : ctx.now;
   }
-  if (timing.at === "soon") return new Date(ctx.now.getTime() + timing.minutes * 60_000);
+  if (timing.at === "soon") {
+    const due = new Date(ctx.now.getTime() + timing.minutes * 60_000);
+    // R04: the invite is due by the meeting's start when that comes before the 15-minute policy deadline.
+    const meeting = timing.byMeeting ? meetingAhead(ctx) : null;
+    return meeting && meeting.getTime() < due.getTime() ? meeting : due;
+  }
   if (timing.at === "now") return ctx.now;
   if (timing.at === "after_start") {
     return notPast(new Date((ctx.startedAt ?? ctx.now).getTime() + (timing.minutes + (ctx.shiftMinutes ?? 0)) * 60_000));
@@ -586,6 +599,55 @@ export function stepDueAt(step: Pick<TrackStep, "timing">, ctx: DueContext): Dat
   }
   const minutes = slotMinutes(ctx.times, timing.slot, ctx.lastAttemptAt);
   return notPast(easternInstant(addDays(ctx.dayOne, timing.day - 1 + (ctx.shiftDays ?? 0)), Math.floor(minutes / 60), minutes % 60));
+}
+
+/**
+ * R04 (Run 3): a Meeting booked reminder (the day-before email, the
+ * morning-of call) whose own time has already passed when it would be set:
+ * it is skipped, not created (a short-notice meeting has no use for a
+ * day-before email). Also every reminder once the meeting itself has started.
+ * With no meeting time saved at all the step is not skipped (it is due now
+ * and its note asks for the time, as before).
+ */
+export function meetingReminderPassed(step: Pick<TrackStep, "timing">, ctx: Pick<DueContext, "agreedTime" | "now" | "times">): boolean {
+  const { timing } = step;
+  if (timing.at !== "meeting" || !ctx.agreedTime) return false;
+  const meeting = ctx.agreedTime;
+  if (meeting.getTime() <= ctx.now.getTime()) return true;
+  const first = ctx.times.firstSlotMinutes;
+  const meetingDay = easternDate(meeting);
+  const day = timing.when === "before" ? addDays(meetingDay, -1) : meetingDay;
+  let due = easternInstant(day, Math.floor(first / 60), first % 60);
+  const latest = meeting.getTime() - MEETING_MORNING_LEAD_MINUTES * 60_000;
+  if (timing.when === "morning" && due.getTime() > latest) due = new Date(latest);
+  return due.getTime() < ctx.now.getTime();
+}
+
+/**
+ * R04 (Run 3): the invite's two deadlines when a meeting is agreed: the
+ * 15-minute policy deadline (kept in history) and the effective one, the
+ * earlier of that and the meeting's start. `meetingFirst`: the start wins.
+ */
+export function inviteDeadlines(agreedTime: Date | null, now: Date): { policy: Date; effective: Date; meetingFirst: boolean } {
+  const invite = TRACK_STEPS.meeting[0];
+  const minutes = invite.timing.at === "soon" ? invite.timing.minutes : 15;
+  const policy = new Date(now.getTime() + minutes * 60_000);
+  const meeting = agreedTime && agreedTime.getTime() > now.getTime() ? agreedTime : null;
+  const meetingFirst = Boolean(meeting && meeting.getTime() < policy.getTime());
+  return { policy, effective: meetingFirst ? meeting! : policy, meetingFirst };
+}
+
+/** R04: the timeline's words for the invite's deadlines ("Invite due by 2:35 PM ET, the meeting's start; the 15-minute policy deadline was 2:45 PM ET."). */
+export function inviteDeadlineLine(agreedTime: Date | null, now: Date): string {
+  const { policy, effective, meetingFirst } = inviteDeadlines(agreedTime, now);
+  return meetingFirst
+    ? `Invite due by ${formatEasternMoment(effective)}, the meeting's start (earlier than the 15-minute policy deadline, ${formatEasternMoment(policy)}).`
+    : `Invite due by ${formatEasternMoment(policy)} (15 minutes after the meeting was agreed).`;
+}
+
+/** R04: the invite step of the Meeting booked track (its first step). */
+export function isInviteStep(kind: string | null | undefined, index: number | null | undefined): boolean {
+  return kind === "meeting" && index === 0;
 }
 
 // --- Rescheduling (unit 3.21) ------------------------------------------------------

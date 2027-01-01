@@ -51,7 +51,15 @@ export interface NotificationItem {
    * viewer may email now; the row offers "Write email" (unit 3.26), which opens
    * the compose panel for this step. Null otherwise.
    */
-  emailStep?: { toName: string | null; toEmail: string; aiDraftReady?: boolean } | null;
+  /** Run 3: `toEmail` is "" when the lead has no working email (the row's button is then Add email). */
+  emailStep?: {
+    toName: string | null;
+    toEmail: string;
+    aiDraftReady?: boolean;
+    publishedEmailCandidate?: string | null;
+    invite?: boolean;
+    meetingAt?: string | null;
+  } | null;
   /**
    * Unit 3.26 (done rules sales-small-fixes.md 1 and 4): what the row needs to
    * act like Today's. `callStep`: a follow-up step that is only a call (it
@@ -62,6 +70,8 @@ export interface NotificationItem {
    * phone or with a block (do not call, or paused by a Review item).
    */
   callStep?: boolean;
+  /** Run 3 (R05): a step done only by sending (an email step, the meeting's invite): the row has no Complete. */
+  sendStep?: boolean;
   canEdit?: boolean;
   leadStatus?: LeadStatus | null;
   phone?: string | null;
@@ -196,7 +206,7 @@ export type TodayTaskLead = Pick<
   | "mailingAddress"
   | "assignedRepId"
 > &
-  Partial<Pick<LeadSummary, "status" | "version">> & {
+  Partial<Pick<LeadSummary, "publishedEmailCandidate" | "agreedTime" | "status" | "version">> & {
   /** The lead or its organization is in Trash: shown, marked, no call or email (rule 4). */
   inTrash: boolean;
   /** The viewer may open it (sees it, not in Trash). A task's owner keeps it on a lead since given to another rep. */

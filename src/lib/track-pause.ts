@@ -37,7 +37,8 @@ export function stillPausedRowText(by: string, trackLabel: string): string {
 }
 
 /** The row Resume writes: "Follow-up resumed by Sehar. …". */
-export function resumedRowText(person: string, trackLabel: string, stepLine: string, how: "resume" | "completed" = "resume"): string {
+export function resumedRowText(person: string, trackLabel: string, stepLine: string, how: "resume" | "completed" | "invite" = "resume"): string {
+  if (how === "invite") return `Follow-up resumed: the calendar invite was sent, which does the paused step; the ${trackLabel} follow-up carries on.`;
   return how === "completed"
     ? `Follow-up resumed by ${person}, who completed the paused step: the ${trackLabel} follow-up carries on.`
     : `Follow-up resumed by ${person}: the ${trackLabel} follow-up carries on. ${stepLine}.`;

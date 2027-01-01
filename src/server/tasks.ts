@@ -3,7 +3,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { leadStatusHistory, leadTracks, leads, notifications, organizations, tasks, users } from "@/db/schema";
 import { isDefaultStepKind } from "@/lib/default-steps";
-import { TRACK_LABELS, trackStep, type TrackKind, type TrackVariant } from "@/lib/follow-up";
+import { isInviteStep, TRACK_LABELS, trackStep, type TrackKind, type TrackVariant } from "@/lib/follow-up";
 import { isUuid } from "@/lib/lead-query";
 import { parseRescheduleInput, rescheduledLine } from "@/lib/reschedule";
 import {
@@ -618,11 +618,35 @@ export async function completeTask(taskId: string): Promise<TaskView> {
   const db = await getDb();
   const change = await db.transaction(async (tx) => {
     const { lead, task } = await lockTask(tx, user, taskId, { allowTrashed: true });
+    await assertNotSendStep(tx, task);
     return completeTaskInTx(tx, user, lead, task);
   });
   publish(change.change);
   await publishFollowUpAfterTask(db, change.change.leadId, change.followUp);
   return loadTaskView(db, user, taskId);
+}
+
+/** R05 (Run 3): why a step that is done by sending can't be completed by hand. */
+export const SEND_STEP_COMPLETE_MESSAGE =
+  "This step is done by sending its email from the CRM (Write email), so it can't be completed by hand: only a sent email counts.";
+export const INVITE_STEP_COMPLETE_MESSAGE =
+  "This step is the meeting's invitation: it is done by sending the calendar invite (Prepare invite), so it can't be completed by hand.";
+
+/**
+ * R05 (Run 3): "only a confirmed matching action counts as sent". An open
+ * follow-up step that is an email to send (an email request, the meeting's
+ * emails, the missed meeting's) is done only by sending it, and the meeting's
+ * invite only by the calendar invite; Complete (a person's hand) would record
+ * a send that never happened. Call-and-email steps (nurture check-ins, the
+ * morning-of call) and calls keep Complete.
+ */
+async function assertNotSendStep(tx: Tx, task: typeof tasks.$inferSelect): Promise<void> {
+  if (!task.trackId || task.trackStep === null || task.status !== "open") return;
+  const [track] = await tx.select({ kind: leadTracks.kind, variant: leadTracks.variant }).from(leadTracks).where(eq(leadTracks.id, task.trackId)).limit(1);
+  if (!track) return;
+  if (isInviteStep(track.kind, task.trackStep)) throw new ConflictError(INVITE_STEP_COMPLETE_MESSAGE);
+  const step = trackStep(track.kind as TrackKind, track.variant as TrackVariant, task.trackStep);
+  if (step?.action === "email") throw new ConflictError(SEND_STEP_COMPLETE_MESSAGE);
 }
 
 /**

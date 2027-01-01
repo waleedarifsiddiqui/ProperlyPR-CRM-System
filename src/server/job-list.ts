@@ -6,6 +6,7 @@ import { every, type JobDefinition } from "./jobs";
 import { runFilePurgeJob } from "./lead-files";
 import { MAILBOX_POLL_JOB, pollSharedMailbox } from "./mailbox-poll";
 import { MEETINGS_SYNC_INTERVAL_MS, MEETINGS_SYNC_JOB, syncMeetings } from "./meetings-sync";
+import { recordMissedInvitations } from "./missed-invitations";
 import { runLeadOverdueJob, runNotificationCleanupJob, runOverdueDigestJob, runStepDueJob } from "./notification-jobs";
 
 /**
@@ -85,12 +86,18 @@ export const SCHEDULED_JOBS: readonly JobDefinition[] = [
     name: MEETINGS_SYNC_JOB,
     label: "Read meeting changes from Google Calendar",
     description:
-      "About every 2 minutes, reads each booked meeting from the company meetings calendar: a new time moves the meeting (and the lead's agreed time); a cancellation is shown on the lead and the lead's rep is asked what to log. The status never changes on its own.",
+      "About every 2 minutes, reads each booked meeting from the company meetings calendar: a new time moves the meeting (and the lead's agreed time); a cancellation is shown on the lead and the lead's rep is asked what to log. The status never changes on its own. It also records a missed invitation when a meeting starts before its invite was sent.",
     next: every(MEETINGS_SYNC_INTERVAL_MS),
     leaseMs: 5 * 60_000,
     run: async ({ db, now }) => {
+      // R04 (Run 3): first, whether or not the calendar is connected. A failure here is logged and the
+      // Google read still runs, so one bad lead can't stop the calendar sync.
+      const missed = await recordMissedInvitations({ db, now }).catch((error: unknown) => {
+        console.error("Meetings: recording missed invitations failed", error);
+        return { missedInvitationsError: true };
+      });
       const result = await syncMeetings({ db, now });
-      return { ...result };
+      return { ...result, ...missed };
     },
   },
   {

@@ -3,9 +3,12 @@
 import { useRouter } from "next/navigation";
 import { useMemo, useSyncExternalStore, useTransition } from "react";
 import type { TeamMember } from "@/lib/lead-types";
-import { inboxHref, type DueItem, type EmailsDue } from "@/lib/sales-inbox";
+import { DUE_PROMISE_LABELS, dueAction, dueBlocker, dueBlockerText, inboxHref, type DueItem, type EmailsDue } from "@/lib/sales-inbox";
+import { formatEasternMoment } from "@/lib/time";
 import { overdueFor } from "@/lib/task-summary";
 import { EmailButton } from "@/components/email/email-button";
+import { AddEmailButton, PrepareInviteButton } from "@/components/email/email-repair";
+import { MissedInviteActions } from "@/components/meetings/pending-slot";
 import { FollowUpChip } from "@/components/leads/follow-up-chip";
 import { FilterMenu } from "@/components/leads/filter-bar";
 import { OverdueChip } from "@/components/leads/lead-tasks";
@@ -22,6 +25,15 @@ import { useWorkspace } from "@/components/workspace/workspace-provider";
  * template, or the AI draft when one is ready), and sending from there
  * completes the step, as from the record and Today. A step whose lead may not
  * be emailed says why instead (the server refuses those anyway).
+ *
+ * Run 3 (R05): every row shows the promise (email request, meeting
+ * invitation, ...), the owner, the original deadline (in ET, still running
+ * while blocked), an invitation's meeting time, the blocker (no working email,
+ * a published address nobody confirmed, a contact stop, do not email, Email
+ * allowed No, the meeting started) and the one valid next action: Add email,
+ * Confirm this address, Compose email (a request) or Prepare invite (a
+ * meeting), or Verify outcome / Reschedule once the meeting has started (R04).
+ * No generic Complete: only the matching send completes the promise.
  *
  * Only email steps exist so far; a "Send text" step (unit 5.5, after SMS)
  * will list here with its own action (`DueItem.channel`).
@@ -71,13 +83,13 @@ export function EmailsDueList({ data, team }: { data: EmailsDue; team: TeamMembe
           <p className="mt-3 text-[0.9375rem]" data-no-emails-due>
             <span className="font-semibold">No follow-up emails due.</span>{" "}
             <span className="text-copy">
-              An email step of a follow-up track shows here on the day it is due, and stays until it is sent or completed.
+              An email step of a follow-up track shows here on the day it is due, and stays until it is sent (an invitation: until its calendar invite is sent).
             </span>
           </p>
         ) : (
           <>
-            <DueGroup label="Overdue" kind="overdue" items={overdue} now={now} everyone={everyone} hydrated={hydrated} />
-            <DueGroup label="Due today" kind="today" items={today} now={now} everyone={everyone} hydrated={hydrated} />
+            <DueGroup label="Overdue" kind="overdue" items={overdue} now={now} hydrated={hydrated} />
+            <DueGroup label="Due today" kind="today" items={today} now={now} hydrated={hydrated} />
           </>
         )}
         {data.truncated ? <p className="mt-2 text-sm text-copy">Showing the first {data.items.length}, most overdue first.</p> : null}
@@ -91,14 +103,12 @@ function DueGroup({
   kind,
   items,
   now,
-  everyone,
   hydrated,
 }: {
   label: string;
   kind: "overdue" | "today";
   items: DueItem[];
   now: Date;
-  everyone: boolean;
   hydrated: boolean;
 }) {
   if (!items.length) return null;
@@ -109,23 +119,41 @@ function DueGroup({
       </h3>
       <ul aria-label={`${label} emails`} className="mt-1 divide-y divide-ruling border-y border-ruling">
         {items.map((item) => (
-          <DueRow key={item.taskId} item={item} now={now} everyone={everyone} hydrated={hydrated} />
+          <DueRow key={item.taskId} item={item} now={now} hydrated={hydrated} />
         ))}
       </ul>
     </div>
   );
 }
 
-function DueRow({ item, now, everyone, hydrated }: { item: DueItem; now: Date; everyone: boolean; hydrated: boolean }) {
+function DueRow({ item, now, hydrated }: { item: DueItem; now: Date; hydrated: boolean }) {
   const { openLead } = useWorkspace();
   const zone = useLeadZone(item.lead);
   const overdue = new Date(item.dueAt).getTime() < now.getTime();
   const lead = item.lead;
+  // Run 3 (R04): an invitation whose meeting starts while the page is open turns into Verify or Reschedule at once
+  // (the server refuses the stale invite either way).
+  const blocker = dueBlocker(lead, item.promise, item.appointmentAt, now);
+  const action = dueAction(item.promise, blocker);
+  const emailLead = {
+    id: lead.id,
+    organizationName: lead.organizationName,
+    personName: lead.personName,
+    workingEmail: lead.workingEmail,
+    publishedEmailCandidate: lead.publishedEmailCandidate,
+    outreachBlock: lead.outreachBlock,
+    emailAllowed: lead.emailAllowed,
+    doNotEmail: lead.doNotEmail,
+    canEdit: lead.canEdit,
+  };
   return (
     <li
       className="py-3"
       data-due-step={item.taskId}
       data-due-channel={item.channel}
+      data-due-promise={item.promise}
+      data-due-blocker={blocker ?? undefined}
+      data-due-action={action}
       data-lead-row={lead.id}
       data-overdue={overdue ? "true" : undefined}
     >
@@ -145,7 +173,10 @@ function DueRow({ item, now, everyone, hydrated }: { item: DueItem; now: Date; e
             {lead.organizationName}
           </span>
         )}
-        {everyone ? <span className="text-sm text-copy">For {item.ownerName ?? "nobody (account removed)"}</span> : null}
+        {/* Run 3 (R05): the promise type, on every row. */}
+        <span className="rounded-chip border border-ruling bg-pad px-2 py-0.5 text-xs font-semibold" data-due-promise-label>
+          {DUE_PROMISE_LABELS[item.promise]}
+        </span>
       </div>
       <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.9375rem]">
         <span className="wrap-break-word" data-due-title>
@@ -154,29 +185,53 @@ function DueRow({ item, now, everyone, hydrated }: { item: DueItem; now: Date; e
         <FollowUpChip />
         {overdue ? <OverdueChip>{` · ${overdueFor(item.dueAt, now)}`}</OverdueChip> : null}
       </p>
+      {/* The original deadline, in ET with the lead's time; it keeps running while the row is blocked (R05). */}
       <EasternDueTime instant={item.dueAt} zone={zone} className="mt-1 text-[0.9375rem]" timeClassName={overdue ? "font-semibold text-stop" : ""} />
-      {item.blocked ? (
+      {item.appointmentAt ? (
+        <p className="mt-0.5 text-sm text-copy" data-due-appointment>
+          Meeting {formatEasternMoment(item.appointmentAt)} (an appointment, not the deadline)
+        </p>
+      ) : null}
+      <p className="mt-0.5 text-sm text-copy" data-due-owner>
+        Owner: {item.ownerName ?? "nobody (account removed)"}
+      </p>
+      {blocker ? (
+        <p className="mt-2 text-sm font-semibold text-stop" data-due-blocked>
+          {dueBlockerText(blocker, lead, item.promise)}
+        </p>
+      ) : item.blocked ? (
         <p className="mt-2 text-sm font-semibold text-stop" data-due-blocked>
           {item.blocked}
         </p>
-      ) : (
-        <div className="mt-2 flex flex-wrap items-center gap-2" inert={!hydrated}>
-          <EmailButton
-            lead={{
-              id: lead.id,
-              organizationName: lead.organizationName,
-              personName: lead.personName,
-              workingEmail: lead.workingEmail,
-              outreachBlock: lead.outreachBlock,
-              emailAllowed: lead.emailAllowed,
-              doNotEmail: lead.doNotEmail,
-              canEdit: lead.canEdit,
-            }}
-            step={{ taskId: item.taskId, title: item.title }}
-            aiDraftReady={item.aiDraftReady}
-          />
+      ) : null}
+      {/* Run 3 (R05): the one valid next action; no generic Complete (only the matching send counts).
+          Unit 3.26 (sales-small-fixes.md 6): the email button reads "Write email", with the AI draft chip. */}
+      {action !== "none" ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2" inert={!hydrated} data-due-next>
+          {action === "compose" ? (
+            <EmailButton lead={emailLead} step={{ taskId: item.taskId, title: item.title }} aiDraftReady={item.aiDraftReady} />
+          ) : action === "prepare_invite" ? (
+            <PrepareInviteButton lead={emailLead} meetingAt={item.appointmentAt} now={now} />
+          ) : action === "add_email" || action === "confirm_address" ? (
+            <AddEmailButton lead={emailLead} />
+          ) : action === "verify_or_reschedule" ? (
+            <MissedInviteActions
+              lead={{
+                id: lead.id,
+                organizationName: lead.organizationName,
+                status: lead.status,
+                version: lead.version,
+                workingEmail: lead.workingEmail,
+                publishedEmailCandidate: lead.publishedEmailCandidate,
+                phone: lead.phone,
+                mailingAddress: lead.mailingAddress,
+                doNotCall: lead.doNotCall,
+                canEdit: lead.canEdit,
+              }}
+            />
+          ) : null}
         </div>
-      )}
+      ) : null}
     </li>
   );
 }

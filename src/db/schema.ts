@@ -858,6 +858,48 @@ export const calls = pgTable(
 );
 
 /**
+ * Unit 3.9 (migration `0051_inbound_call_picks`; docs/done/inbound-calls.md
+ * rule 3): which lead an incoming call is about, picked by the rep on the
+ * dock's caller card when several leads have the caller's number. The call's
+ * own row (`calls`) only exists once JustCall's "call completed" webhook
+ * arrives, after the call, so the pick is kept here, one per person and
+ * number (a new pick replaces the old one), and the webhook's several-match
+ * path attaches the call to the picked lead when the answering agent picked
+ * it for that number during that call (from its start, less two minutes for
+ * the clocks) and at most `INBOUND_PICK_MAX_AGE_MS` before
+ * (src/server/caller-lookup.ts).
+ */
+export const inboundCallPicks = pgTable(
+  "inbound_call_picks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** The caller's number as ten US digits, like `leads.phone` and `calls.contactPhone`. */
+    phone: text("phone").notNull(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    /** Who picked it: the rep on the call. */
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    pickedAt: timestamp("picked_at", { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * The dialer's call id for the call the pick was made on (the SDK's
+     * `call-ringing` `call_sid`), so the card shows the pick again only for
+     * that same call (after a reload, say), never for a later call from the
+     * number. Null when the dialer gave none.
+     */
+    callSid: text("call_sid"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("inbound_call_picks_user_phone_unique").on(table.userId, table.phone),
+    index("inbound_call_picks_lead_idx").on(table.leadId),
+    check("inbound_call_picks_phone_ten_digits", sql`${table.phone} ~ '^[0-9]{10}$'`),
+  ],
+);
+
+/**
  * Every JustCall webhook delivery we accepted, by JustCall's `request_id`:
  * a retried delivery finds its row and is answered without doing anything
  * again. Written in the same transaction as the work, so a delivery that
@@ -1432,7 +1474,7 @@ export const receivedEmails = pgTable(
     /** Gmail's `sizeEstimate` of the whole message, in bytes. */
     rawSize: integer("raw_size"),
     /**
-     * Unit 5.5a (migration 0051; done rule cadences.md 2): why the message is
+     * Unit 5.5a (migration 0053; done rule cadences.md 2): why the message is
      * an automated one (an auto-reply, a bounce, bulk mail, a machine sender:
      * `pauseExemptReason` in src/lib/mailbox.ts), read from its headers and
      * subject when it arrived; null for a person's reply. Such a message never
@@ -1615,7 +1657,7 @@ export const tasks = pgTable(
      */
     dueNotifiedAt: timestamp("due_notified_at", { withTimezone: true }),
     /**
-     * Unit 5.5a (migration 0051; done rule cadences.md 2): set while the step's
+     * Unit 5.5a (migration 0053; done rule cadences.md 2): set while the step's
      * track is paused because the lead replied by email (`lead_tracks.paused_at`
      * is the same instant). The step stays `open` and keeps its due time, but it
      * is not due: Today, the bell, the step-due job, the overdue digest and the
@@ -1677,7 +1719,7 @@ export const tasks = pgTable(
  *   counted from it: a day step is due on Day N + `shiftDays` (at its default
  *   time), an "after N minutes" step `shiftMinutes` later. `dayOne` stays
  *   the real Day 1. Steps that go by the meeting time are not moved.
- * - Unit 5.5a (migration 0051; done rule cadences.md 2): `status` `paused`:
+ * - Unit 5.5a (migration 0053; done rule cadences.md 2): `status` `paused`:
  *   the lead replied by email while the track had an open step. It is still
  *   the lead's running track (the "one per lead" index covers it, and the
  *   engine applies outcomes, stops and rep changes to it), but its open step
@@ -2382,6 +2424,57 @@ export const leadFiles = pgTable(
 );
 
 export type LeadFile = typeof leadFiles.$inferSelect;
+
+// --- Tags (unit 3.4b; done rule duplicates.md 6; docs/architecture.md, "Merge and tags (unit 3.4b)") ---
+
+/**
+ * A tag admins create on Settings: a name (unique whatever its case) and a
+ * colour from the fixed palette (`TAG_COLORS`, src/lib/tags.ts; the CHECK
+ * below lists the same keys). Deleting one removes it from every lead
+ * (`lead_tags` cascades).
+ */
+export const tags = pgTable(
+  "tags",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    color: text("color").notNull(),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("tags_name_unique").on(sql`lower(${table.name})`),
+    check("tags_name_length", sql`char_length(btrim(${table.name})) between 1 and 40`),
+    check(
+      "tags_color_known",
+      sql`${table.color} IN ('slate', 'red', 'orange', 'amber', 'green', 'teal', 'blue', 'indigo', 'purple', 'pink')`,
+    ),
+  ],
+);
+
+/**
+ * The tags on a lead (unit 3.4b): one row per lead and tag, who added it and
+ * when. Anyone who may edit the lead adds or removes them; a merge gives the
+ * survivor the union of both leads' tags (src/server/merge.ts).
+ */
+export const leadTags = pgTable(
+  "lead_tags",
+  {
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    tagId: uuid("tag_id")
+      .notNull()
+      .references((): AnyPgColumn => tags.id, { onDelete: "cascade" }),
+    addedById: uuid("added_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.leadId, table.tagId] }), index("lead_tags_tag_idx").on(table.tagId)],
+);
+
+export type Tag = typeof tags.$inferSelect;
+export type LeadTag = typeof leadTags.$inferSelect;
+
 export type CompanyCalendar = typeof companyCalendar.$inferSelect;
 export type Meeting = typeof meetings.$inferSelect;
 export type ReceivedEmailRead = typeof receivedEmailReads.$inferSelect;
