@@ -3,8 +3,8 @@
 import { refresh } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import type { ActionResult } from "@/lib/lead-types";
-import type { BookingSlots, CalendarConnectionView, MeetingView } from "@/lib/meetings";
-import { disconnectMyCalendar, getMyCalendar } from "@/server/calendar-connect";
+import type { BookingSlots, CompanyCalendarView, MeetingView } from "@/lib/meetings";
+import { disconnectCompanyCalendar, getCompanyCalendar } from "@/server/calendar-connect";
 import { isExpectedError } from "@/server/errors";
 import { GoogleApiError } from "@/server/google-api";
 import {
@@ -42,7 +42,7 @@ export async function bookingSlotsAction(
   leadId: string,
   input: { durationMinutes?: number; meetingId?: string | null },
 ): Promise<ActionResult<BookingSlots>> {
-  return run(() => getBookingSlots(leadId, input), "Your free times couldn't be read. Try again in a moment.", { refreshPage: false });
+  return run(() => getBookingSlots(leadId, input), "The company calendar's free times couldn't be read. Try again in a moment.", { refreshPage: false });
 }
 
 export async function bookMeetingAction(
@@ -80,11 +80,12 @@ export async function logMeetingOutcomeAction(
   }, "The outcome wasn't saved. Try again in a moment.");
 }
 
-/** Settings' card, read again (after the connect trip, or a change elsewhere). */
-export async function myCalendarAction(): Promise<ActionResult<CalendarConnectionView>> {
-  return run(() => getMyCalendar(), "Your calendar connection couldn't be read.", { refreshPage: false });
+/** Settings' "Company meetings calendar" card (admins; the server function runs `requireAdmin()`), read again after the connect trip. */
+export async function companyCalendarAction(): Promise<ActionResult<CompanyCalendarView>> {
+  return run(() => getCompanyCalendar(), "The company calendar's connection couldn't be read.", { refreshPage: false });
 }
 
-export async function disconnectMyCalendarAction(): Promise<ActionResult<{ wasConnected: boolean; revoked: boolean; kept: boolean }>> {
-  return run(() => disconnectMyCalendar(), "Your calendar wasn't disconnected. Try again in a moment.");
+/** Admins (`requireAdmin()` in the server function). */
+export async function disconnectCompanyCalendarAction(): Promise<ActionResult<{ wasConnected: boolean; revoked: boolean; kept: boolean }>> {
+  return run(() => disconnectCompanyCalendar(), "The company calendar wasn't disconnected. Try again in a moment.");
 }

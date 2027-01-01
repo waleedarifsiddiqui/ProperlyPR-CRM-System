@@ -1919,28 +1919,36 @@ export const receivedEmailReads = pgTable(
 );
 
 /**
- * Unit 5.6 (migration 0038; done rule meetings.md 1): each person's own
- * Google Calendar connection, one row per CRM user. Separate from the shared
- * mailbox (`shared_mailbox`, hunza.k@'s Gmail permission): connecting or
- * disconnecting a calendar never touches that row. The refresh token and the
- * latest access token are encrypted like the shared mailbox's
- * (src/server/token-crypto.ts), bound to this user's own context
- * (`calendar:<userId>`), so one person's token never decrypts as another's.
+ * Unit 3.19a (migration 0044; done rules docs/done/company-calendar.md 1, 3
+ * and 4): the company meetings calendar, one Google Calendar (Hunza's) that
+ * an admin connects on Settings. Every meeting the CRM books goes on it, with
+ * its account as organizer; reps connect nothing. It replaces unit 5.6's
+ * per-person `calendar_connections` (migration 0044 drops that table, so
+ * every rep's stored calendar permission is gone with the release).
  *
- * - `googleEmail` is the Google account that gave it, always the person's
- *   own CRM address (checked against the ID token when it is given).
- * - `needsReconnect`: Google stopped accepting it (revoked, expired, the scope
- *   removed); booking is refused and Settings asks to connect again.
+ * At most one row: `slot` is always 'company' (a check constraint) and
+ * unique. Not tied to a user row, so it outlives any CRM account;
+ * `connectedById` only says which admin connected it. The tokens are
+ * encrypted at rest like the shared mailbox's (src/server/token-crypto.ts),
+ * bound to the company calendar's own context, so the database alone gives no
+ * usable token.
+ *
+ * - `googleEmail`: the Google account whose primary calendar holds the
+ *   meetings (a verified properlypr.com Workspace address, checked against
+ *   the ID token when it is connected). Meetings record it as their
+ *   `organizerEmail`, so a meeting booked on an earlier account is never read
+ *   with this one's token.
+ * - `needsReconnect`: Google stopped accepting it (revoked, expired, a scope
+ *   removed); booking is refused and Settings asks an admin to connect again.
  *   `lastError` is the last failure, one line, never a token.
- * Disconnecting deletes the row. Deleting the person deletes it.
+ * Disconnecting deletes the row.
  */
-export const calendarConnections = pgTable(
-  "calendar_connections",
+export const companyCalendar = pgTable(
+  "company_calendar",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    userId: uuid("user_id")
-      .notNull()
-      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    /** Always 'company': there is never a second row. */
+    slot: text("slot").notNull().default("company"),
     googleEmail: text("google_email").notNull(),
     googleSub: text("google_sub").notNull(),
     /** The scopes Google granted, space-separated, as it returned them. */
@@ -1949,32 +1957,47 @@ export const calendarConnections = pgTable(
     accessTokenEnc: text("access_token_enc"),
     accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
     connectedAt: timestamp("connected_at", { withTimezone: true }).notNull().defaultNow(),
+    /** The admin who connected it. */
+    connectedById: uuid("connected_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     needsReconnect: boolean("needs_reconnect").notNull().default(false),
     lastError: text("last_error"),
     lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
     ...timestamps,
   },
-  (table) => [uniqueIndex("calendar_connections_user").on(table.userId)],
+  (table) => [
+    uniqueIndex("company_calendar_one").on(table.slot),
+    check("company_calendar_slot", sql`${table.slot} = 'company'`),
+  ],
 );
 
 export const MEETING_STATUSES = ["scheduled", "cancelled"] as const;
 export const MEETING_OUTCOMES = ["held", "no_show", "rescheduled"] as const;
 export const MEETING_CANCELLED_BY = ["crm", "google"] as const;
+/** Unit 3.19a: which calendar holds the meeting's event: the company calendar, or (before 3.19a) the rep's own. */
+export const MEETING_CALENDARS = ["company", "rep"] as const;
 
 /**
  * Unit 5.6 (migration 0038; done rules meetings.md 2–4): a meeting booked
- * from the CRM on a rep's own Google Calendar. One row per Google event
- * (`organizerId`'s primary calendar, `calendarEventId`).
+ * from the CRM. One row per Google event (`organizerEmail`'s primary
+ * calendar, `calendarEventId`).
  *
+ * - Since unit 3.19a (migration 0044; company-calendar.md 1) every new
+ *   meeting is on the company calendar (`calendar` 'company'):
+ *   `organizerEmail` is the company calendar's Google account (the event's
+ *   organizer) and `organizerId` is the person who booked it (the booking
+ *   credit: Today, Meetings and the record show it to them). Meetings booked
+ *   before 3.19a on a rep's own calendar are `calendar` 'rep': kept as
+ *   records, their events untouched, no longer read or changed in Google
+ *   (company-calendar.md 4, a known limit).
  * - Times are UTC instants (`startsAt`, `endsAt`); the lead's agreed time is
  *   set to `startsAt` when it is booked or moved.
- * - `guests`: the extra guests (Hunza or anyone), lower case; the lead's own
- *   address is `leadEmail`. `leadResponse` is the lead's answer to the invite
- *   as Google last reported it (`needsAction`, `accepted`, `declined`, `tentative`).
+ * - `guests`: the extra guests, lower case; the lead's own address is
+ *   `leadEmail`. `leadResponse` is the lead's answer to the invite as Google
+ *   last reported it (`needsAction`, `accepted`, `declined`, `tentative`).
  * - Cancelled from the CRM (`cancelledBy` `crm`) or in Google Calendar
  *   (`google`, read back by the meetings job). A cancellation read from
- *   Google is a question for the rep (`cancelAnsweredAt` null until they say
- *   what to log); one made in the CRM is answered at once.
+ *   Google is a question for the lead's rep (`cancelAnsweredAt` null until
+ *   they say what to log); one made in the CRM is answered at once.
  * - `outcome` (held, no-show, rescheduled) is logged afterwards by the rep or an admin.
  * - `googleUpdated`: Google's `updated` stamp the CRM last read, so the job
  *   acts once per change.
@@ -1986,9 +2009,12 @@ export const meetings = pgTable(
     leadId: uuid("lead_id")
       .notNull()
       .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    /** Who booked it (since unit 3.19a; before, also the owner of the calendar it is on). */
     organizerId: uuid("organizer_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
-    /** The organizer's Google address when it was booked (shown if the person is later removed). */
+    /** The Google account whose calendar holds the event, the event's organizer (since 3.19a the company calendar's). */
     organizerEmail: text("organizer_email").notNull(),
+    /** Unit 3.19a: 'company' (synced) or 'rep' (booked before 3.19a on the rep's own calendar; no longer synced). */
+    calendar: text("calendar").$type<(typeof MEETING_CALENDARS)[number]>().notNull().default("company"),
     calendarEventId: text("calendar_event_id").notNull(),
     meetLink: text("meet_link"),
     htmlLink: text("html_link"),
@@ -2022,10 +2048,11 @@ export const meetings = pgTable(
     check("meetings_cancelled_by_known", sql`${table.cancelledBy} IS NULL OR ${table.cancelledBy} IN ('crm', 'google')`),
     check("meetings_cancelled_has_time", sql`(${table.status} = 'cancelled') = (${table.cancelledAt} IS NOT NULL)`),
     check("meetings_ends_after_start", sql`${table.endsAt} > ${table.startsAt}`),
+    check("meetings_calendar_known", sql`${table.calendar} IN ('company', 'rep')`),
   ],
 );
 
-export type CalendarConnection = typeof calendarConnections.$inferSelect;
+export type CompanyCalendar = typeof companyCalendar.$inferSelect;
 export type Meeting = typeof meetings.$inferSelect;
 export type ReceivedEmailRead = typeof receivedEmailReads.$inferSelect;
 export type Notification = typeof notifications.$inferSelect;

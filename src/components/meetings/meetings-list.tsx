@@ -11,8 +11,10 @@ import { MeetingCard } from "./lead-meetings";
 
 /**
  * The Meetings page's list (unit 5.6; docs/done/meetings.md 4): two tabs,
- * Upcoming and Past, in the URL (`?tab=past`); admins can narrow it to one
- * person (`?organizer=<id>`). Meetings are grouped by their US Eastern day
+ * Upcoming and Past, in the URL (`?tab=past`); admins can narrow it to the
+ * meetings one person booked (`?organizer=<id>`; since unit 3.19a every
+ * meeting is on the company calendar, and `organizer` is who booked it).
+ * Meetings are grouped by their US Eastern day
  * (as Today is); each shows US Eastern and the lead's time, the Meet link, and what
  * can be done with it (Reschedule, Cancel, Log outcome, the question for a
  * meeting cancelled in Google Calendar).
@@ -82,7 +84,7 @@ export function MeetingsList({ meetings, tab, admin }: { meetings: MeetingView[]
         <p className="text-base font-semibold">{tab === "upcoming" ? "No meetings coming up" : "No past meetings yet"}</p>
         <p className="mt-1 text-[0.9375rem] leading-relaxed text-copy">
           {tab === "upcoming"
-            ? `Book a meeting from a lead's record with “Book a meeting”${admin ? "" : " once your Google Calendar is connected on Settings"}.`
+            ? `Book a meeting from a lead's record with “Book a meeting”: it goes on the company calendar${admin ? "" : ", and shows here for you"}.`
             : "Meetings show here once their time has passed or they are cancelled."}
         </p>
       </div>
@@ -121,8 +123,8 @@ export function MeetingsList({ meetings, tab, admin }: { meetings: MeetingView[]
           <ol className="divide-y divide-ruling">
             {g.items.map((m) => (
               <li key={m.id}>
+                {/* The card itself says who booked it (unit 3.19a), for everyone. */}
                 <MeetingCard meeting={m} showLead />
-                {admin ? <p className="-mt-2 pb-2 text-xs text-copy">Booked by {m.organizerName}</p> : null}
               </li>
             ))}
           </ol>

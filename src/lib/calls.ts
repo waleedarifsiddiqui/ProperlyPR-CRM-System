@@ -1,3 +1,4 @@
+import type { CallOutcome } from "./call-outcome";
 import { isUuid } from "./lead-query";
 
 /**
@@ -274,6 +275,18 @@ export interface LeadCall {
     at: string | null;
   } | null;
   transcript: { speaker: number | null; text: string; start: number | null }[] | null;
+  /**
+   * Unit 3.25: the call's outcome (JustCall's disposition, or one a person logged after it,
+   * src/lib/call-outcome.ts `assignCallOutcomes`), or null when none was logged.
+   */
+  outcome: CallOutcome | null;
+  /** Unit 3.25: a call that asks for an outcome (`callAsksOutcome`): without one it shows "No outcome". */
+  outcomeAsked: boolean;
+  /**
+   * Unit 3.25: the call offers "Log outcome": the lead's newest call that asks for an outcome, with none yet
+   * (an outcome logged now counts for it; see `assignCallOutcomes`).
+   */
+  outcomeLoggable: boolean;
 }
 
 export interface LeadCalls {

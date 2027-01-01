@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, like
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { calls, leads, organizations, users } from "@/db/schema";
+import { assignCallOutcomes, callAsksOutcome } from "@/lib/call-outcome";
 import { safeRecordingUrl } from "@/lib/call-review";
 import {
   CALLS_PAGE_SIZE,
@@ -17,9 +18,11 @@ import {
   type LeadCalls,
 } from "@/lib/calls";
 import { toCsv } from "@/lib/csv";
+import { dispositionRule } from "@/lib/justcall-dispositions";
 import { EXPORT_LIMIT, isUuid, phoneSearchDigits } from "@/lib/lead-query";
 import { addDays, easternInstant, formatEasternCsv } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { loadLoggedOutcomes } from "./call-outcome";
 import { NotFoundError } from "./errors";
 import { canViewLead } from "./lead-access";
 import { displayName } from "./lead-summary";
@@ -450,7 +453,19 @@ export async function loadLeadCalls(db: Database, user: CurrentUser, leadId: str
     .orderBy(...newestFirst())
     .limit(LEAD_CALLS_LIMIT + 1);
 
-  const list: LeadCall[] = rows.slice(0, LEAD_CALLS_LIMIT).map(({ call, agentUserName, agentUserEmail }) => {
+  // Unit 3.25: each call's outcome (JustCall's disposition, or one a person logged after the call).
+  const listed = rows.slice(0, LEAD_CALLS_LIMIT);
+  const forOutcome = listed.map(({ call }) => ({
+    id: call.id,
+    at: call.startedAt ?? call.createdAt,
+    dispositionStatus: call.handledDisposition ? (dispositionRule(call.handledDisposition)?.status ?? null) : null,
+    disposition: call.handledDisposition,
+    asked: callAsksOutcome(call),
+  }));
+  const since = forOutcome.reduce<Date | null>((min, c) => (min === null || c.at < min ? c.at : min), null);
+  const { outcomes, loggable } = assignCallOutcomes(forOutcome, since ? await loadLoggedOutcomes(db, leadId, since) : []);
+
+  const list: LeadCall[] = listed.map(({ call, agentUserName, agentUserEmail }) => {
     const insights = call.aiInsights ?? { moments: [], tags: [], actionItems: [] };
     return {
       id: call.id,
@@ -476,6 +491,9 @@ export async function loadLeadCalls(db: Database, user: CurrentUser, leadId: str
       transcript: call.aiTranscript?.length
         ? call.aiTranscript.map((line) => ({ speaker: line.speaker, text: line.text, start: line.start }))
         : null,
+      outcome: outcomes.get(call.id) ?? null,
+      outcomeAsked: callAsksOutcome(call),
+      outcomeLoggable: call.id === loggable,
     };
   });
   return { leadId: lead.id, doNotCall: lead.doNotCall, calls: list, more: rows.length > LEAD_CALLS_LIMIT };
