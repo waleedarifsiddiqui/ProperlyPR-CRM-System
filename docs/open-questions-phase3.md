@@ -323,6 +323,46 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 353. **Text and CSV encoding (3.6):** accepted only as UTF-8; Excel's default Windows "CSV" (Windows-1252) with accented characters is refused. Accept Windows-1252 too?
 540. **Files for a mention-only viewer (3.6 merge):** a rep who sees a lead only through an @mention (3.5) now sees its files and can download them, read-only (no Add files, no Remove), reading files.md rule 3 "anyone who can see the lead" together with comments.md rule 4; the cloud's own re-sync of the branch hid them instead (its question 354). Confirm read-only access is wanted.
 541. **Removing a file after losing the lead (3.6 merge):** someone who added a file while the lead was theirs and now sees it only through a mention cannot remove it; removal requires being able to see the lead as its rep or an admin. Is that right?
+380. **Admin Help page opened by a rep (3.12):** shows the in-shell not-found with HTTP status 200 (the shell streams before the role check), same as a missing page; a true 404 would mean moving the role check above the layout's streaming boundary. Fine as is?
+381. **"Campaign import from Instantly" (3.12):** the app only imports JustCall Sales Dialer campaigns; the guide documents that. Is an Instantly campaign import wanted, or was JustCall meant?
+382. **Interested page wording (3.12):** on staging at the base, Interested starts no follow-up step (3.27 adds a default one); the guide tells reps to add a task. Part b updates the Interested, follow-up-steps and nurture pages when 3.27 lands.
+383. **Complete on a call step (3.12):** the guide says Complete counts as "not answered" until 3.26 lands; part b updates it.
+384. **Invite wording (3.12):** the follow-up templates still tell reps to send the invite from their own calendar (3.19a known limit) while the guide says Google sends it via Book a meeting. Confirm the guide's wording is what the user wants, and whether the templates should change.
+360. **Caller card for a rep who can't open the lead (3.9):** shows organization, person, rep and status with no link, pick or form; and any signed-in user can query `/api/dock/caller` for any number. Keep it this way?
+361. **Phone banner (3.9):** the JustCall SDK can't report calls in a phone browser; a banner would need a server-side "ringing" event from JustCall. Wanted?
+362. **Inbound calls and "rep first" (3.9):** JustCall's disposition still applies after the rep logged an outcome on the card. Extend 3.25's rule-2 reading (disposition noted, status unchanged) to inbound calls?
+363. **Open record target (3.9):** goes to the record page everywhere, not the slide-over (a modal would block the dock and the hang-up button). Confirm?
+364. **Pick matching (3.9):** the webhook matches a rep's pick by time window, not by call id, because SDK/webhook `call_sid` equality is unconfirmed. Switch to call id once confirmed?
+365. **"Last email" on the card (3.9):** should it include Instantly campaign emails?
+370. **Merge hooks for later tables (3.4b):** `moveLeadFilesInTx` was an empty hook at the unit's base; at the merge it was wired to move `lead_files`, `lead_comments` and `inbound_call_picks` to the survivor. Confirm that is the full list wanted.
+371. **Survivor without a rep (3.4b):** when the survivor has no rep and the other lead has one, the merge gives the survivor the other's rep (the rep counts as a blank field) and notifies that rep. Wanted, or should the survivor stay unassigned?
+372. **Several leads per organization (3.4b):** only the survivor's first lead receives the other's rows; moot today (one lead per organization), relevant if 3.10 adds more.
+545. **Run 3 has no Help page (Run 3 merge):** Prepare invite, pending slots, missed invitations and Add email / Confirm this address landed before the guide. Include them in the guide back-fill unit?
+550. **Guide pages now wrong after Run 3 (3.12 merge):** `email-step.md`, `work-through-today.md` (Add email now leads to the Add email form, not Edit details), `book-a-meeting.md`, `follow-up-steps.md` (the invite is due by the meeting start when that is sooner than 15 minutes). Fix these four ahead of the back-fill, since they mislead reps?
+551. **Units without guide pages (3.12 merge):** 3.17, 3.31, 3.26, 3.3, 3.5, 3.27, 3.4a, 3.6, Run 3, 3.9, 3.4b have no pages yet (known-limits row 13). Confirm the back-fill comes "after phase 3" as one unit.
+560. **No Help page for inbound calls (3.9 merge):** orchestrator's decision; add it in the back-fill?
+561. **User-account merge and inbound picks (3.9 merge):** merging two accounts (3.31) now drops the older of two inbound-call picks for the same number instead of failing. Acceptable?
+570. **No Help page for merge and tags (3.4b merge):** orchestrator's decision; add it in the back-fill?
+571. **Two next steps after a merge (3.4b merge):** the survivor can carry a track plus the other lead's default step, or two default steps, until the next logged outcome. Should the merge cancel the other's open default steps when the survivor already has a next step?
+572. **Rotation rows after a merge (3.4b merge):** 3.3's `rule_assignments` stay on the merged-away lead, so the rotation's 30-day count is unchanged. Right, or move them?
+573. **Mentions after a merge (3.4b merge):** moved comments give the people mentioned in them read-only access to the survivor's lead. Wanted?
+574. **Merge result counts (3.4b merge):** the result screen names files and comments in the summary but does not count them separately. Is a count wanted?
+340. **Stopped leads on Emails due (Run 3):** stopped (do-not-email / paused) leads now appear on Emails due as blocked rows with no action, as a reading of R05-C; R03/R06 say stopped contacts stay out of every actionable queue, and Today hides them. Confirm Emails due may show them as blocked, or hide them there too.
+341. **Resolved by 3.26:** the button is "Write email" everywhere ("Compose email" is gone).
+342. **Invite without a free/busy check (Run 3):** the invite takes the agreed time as is, 30 minutes by default; no clash check against the company calendar. OK?
+343. **No hand Complete on email or invite steps (Run 3):** send-only steps are completed only by sending; the server refuses Complete. Confirm.
+344. **Resolved in the local fix:** the server now refuses Email requested without an address (the same words as the form); bulk changes are 348.
+345. **Booking closes the invite step (Run 3):** rescheduling or booking through Book a meeting closes the open invite step (see open question 136). Confirm.
+346. **Missed invitations stay on Upcoming for 14 days (Run 3):** the Missed card offers Verify and Reschedule for 14 days; status stays Meeting booked, no no-show. OK?
+347. **Cancelled at the agreed time (Run 3):** a meeting cancelled at the agreed time is not pending, and logging Meeting booked again at that same time is refused ("This meeting was cancelled. Log what happened, or book a new time."). Confirm.
+348. **Bulk Email requested not refused (Run 3):** the bulk action and the board's bulk change still set Email requested on leads with no address; only the single-lead path is refused. Refuse in bulk too?
+349. **Booking credit vs "Agreed by" (Run 3):** `bookingCredit` (who gets the meeting) and `agreedById` (who set the agreed time) can name different people. Which one should reporting use?
+350. **Reminders after re-logging a cancelled time (Run 3):** logging the same time again on a cancelled meeting creates reminders for it. Keep?
+351. **"Has started" during a meeting in progress (Run 3):** the message shows while a booked meeting is in progress. Reword or hide?
+352. **Two sessions, two invites (Run 3):** two browser sessions sending at the same moment can both send an invite. Add a lock, or accept?
+353. **Recheck reads the real clock (Run 3):** the pre-send recheck uses the real clock, not a test clock (no controllable clock without Run 0).
+354. **Stale agreed times from before this release (Run 3):** leads moved to Meeting booked without a time before this release keep an old agreed time that Today, the bell and Emails due show until Meeting booked is logged again. Clean them by a one-off script, or leave?
+355. **Steps that can't be completed by hand (Run 3):** after "keep" the cancelled meeting's later email steps stay, and after Meeting booked at a past time the invite step stays open, until another outcome is logged or an admin deletes the step. OK, or add a way to close them?
 
 ## C. Real-world checks (staging or production)
 

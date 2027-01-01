@@ -1,10 +1,11 @@
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "@/db/client";
-import { importBatches, leadCampaigns, leadDialerCampaigns, leadStatusHistory, leads, organizations, reviewItems, users } from "@/db/schema";
+import { importBatches, leadCampaigns, leadDialerCampaigns, leadStatusHistory, leadTags, leads, organizations, reviewItems, tags, users } from "@/db/schema";
 import type { ChangeEntry, LeadCampaignView, LeadSummary } from "@/lib/lead-types";
 import type { DialerCampaignView } from "@/lib/sales-dialer";
 import { outreachBlock } from "@/lib/outreach";
+import { readTagChips } from "@/lib/tags";
 import { obligationColumns, obligationOwnerJoin, obligationOwners, obligationTask, obligationTaskJoin, toObligation, type ObligationRow } from "./obligation";
 
 /**
@@ -64,6 +65,8 @@ export const summaryColumns = {
   importBatchId: organizations.importBatchId,
   version: leads.version,
   updatedAt: leads.updatedAt,
+  /** Unit 3.4b: the lead's tags as chips (id, name, colour), read with the row. */
+  tags: sql<unknown>`coalesce((select json_agg(json_build_object('id', ${tags.id}, 'name', ${tags.name}, 'color', ${tags.color}) order by lower(${tags.name})) from ${leadTags} inner join ${tags} on ${tags.id} = ${leadTags.tagId} where ${leadTags.leadId} = ${leads.id}), '[]'::json)`,
 };
 
 /**
@@ -119,6 +122,7 @@ export function toSummary(row: SummaryRow): LeadSummary {
     importBatchId: row.importBatchId ?? null,
     version: row.version ?? 1,
     updatedAt: (row.updatedAt ?? new Date(0)).toISOString(),
+    tags: readTagChips(row.tags),
   };
 }
 

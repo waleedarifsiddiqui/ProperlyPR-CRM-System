@@ -1,10 +1,12 @@
-import { and, desc, eq, ne, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { followUpSettings, leadStatusHistory, leadTracks, leads, tasks } from "@/db/schema";
+import { followUpSettings, leadStatusHistory, leadTracks, leads, meetings, tasks } from "@/db/schema";
 import {
   decideOutcome,
   DEFAULT_FOLLOW_UP_TIMES,
+  inviteDeadlineLine,
   meetingAhead,
+  meetingReminderPassed,
   missedCallAlreadyCounted,
   parseFollowUpTimes,
   rescheduleFollowUpLine,
@@ -27,6 +29,7 @@ import { CRM_ACTOR_LABEL } from "@/lib/outreach-removals";
 import { statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { describeTaskForTimeline } from "@/lib/tasks";
+import { formatEasternMoment } from "@/lib/time";
 import { requireAdmin, type CurrentUser } from "./auth";
 import {
   cancelDefaultStepsForTrashInTx,
@@ -115,6 +118,8 @@ export const CONTACT_STOPPED_REASON = "contact stopped (marked do not call)";
 /** `tasks.cancelReason` for steps a stopped or replaced track cancelled. */
 export const CANCEL_REASON_TRACK_STOPPED = "follow_up_stopped";
 export const CANCEL_REASON_TRACK_REPLACED = "follow_up_replaced";
+/** R04 (Run 3): the meeting started before its invite step was done (`recordMissedInvitationInTx`). */
+export const CANCEL_REASON_INVITE_MISSED = "invite_missed";
 
 /** The follow-up times admins set on Settings, or the defaults. */
 export async function loadFollowUpTimes(reader: Reader): Promise<FollowUpTimes> {
@@ -298,6 +303,8 @@ async function startTrack(run: Run, lead: LeadRow, kind: TrackKind, variant: Tra
     [
       trackStartedLine(kind, dayOne, { meetingAt: meetingAhead({ agreedTime: lead.agreedTime, now: run.now }) }),
       `First step: ${describeTaskForTimeline(step)}.`,
+      // R04 (Run 3): the 15-minute policy deadline stays in history beside the effective one (the meeting's start when sooner).
+      kind === "meeting" ? inviteDeadlineLine(lead.agreedTime, run.now) : null,
       from !== lead.status ? `Moved to ${statusLabel(lead.status)}.` : null,
     ]
       .filter(Boolean)
@@ -365,8 +372,20 @@ async function advance(
       .where(eq(tasks.id, step.id));
     if (step.ownerId) run.ownerIds.add(step.ownerId);
   }
-  const nextIndex = track.stepIndex + 1;
-  const next = trackStep(track.kind, track.variant as TrackVariant, nextIndex);
+  let nextIndex = track.stepIndex + 1;
+  let next = trackStep(track.kind, track.variant as TrackVariant, nextIndex);
+  // R04 (Run 3): a meeting reminder whose time has already passed is skipped, not created.
+  const skipped: string[] = [];
+  if (track.kind === "meeting") {
+    while (next && meetingReminderPassed(next, { agreedTime: lead.agreedTime, now: run.now, times: run.times })) {
+      skipped.push(next.name);
+      nextIndex += 1;
+      next = trackStep(track.kind, track.variant as TrackVariant, nextIndex);
+    }
+  }
+  const skippedLine = skipped.length
+    ? ` Skipped, as ${skipped.length === 1 ? "its time had" : "their times had"} already passed: ${skipped.join("; ")}.`
+    : "";
   if (next) {
     const moved: TrackRow = { ...track, stepIndex: nextIndex, lastAttemptAt: at };
     await run.tx
@@ -381,7 +400,7 @@ async function advance(
       lead,
       "track_step",
       from,
-      `${doneName}: done (${why}). Next: ${describeTaskForTimeline(created)}.${from !== lead.status ? " Moved back to Nurture." : ""}`,
+      `${doneName}: done (${why}).${skippedLine} Next: ${describeTaskForTimeline(created)}.${from !== lead.status ? " Moved back to Nurture." : ""}`,
     );
     return;
   }
@@ -395,7 +414,7 @@ async function advance(
     lead,
     "track_ended",
     from,
-    `${TRACK_LABELS[track.kind]} follow-up finished: ${doneName} done (${why}).${end ? ` Moved to ${statusLabel(end)}.` : ""}`,
+    `${TRACK_LABELS[track.kind]} follow-up finished: ${doneName} done (${why}).${skippedLine}${end ? ` Moved to ${statusLabel(end)}.` : ""}`,
   );
   if (end === "nurture") await startTrack(run, lead, "nurture", null, { at, byUserId: null });
 }
@@ -586,6 +605,113 @@ export async function followUpStepCompletedInTx(
   // Completed already by completeTask: `advance` only sets what follows.
   await advance(run, { ...lead }, track, { ...task, status: "done" }, run.now, input.why ?? `completed by ${displayName(by) ?? by.email}`, by.id);
   if (task.ownerId) run.ownerIds.add(task.ownerId);
+  return resultOf(run);
+}
+
+/**
+ * R04/R05 (Run 3): the invitation promise is kept only by the matching
+ * action: the calendar invite sent from the company calendar (booking,
+ * Prepare invite, the status path with an agreed time, or a reschedule that
+ * Google announces). Called in that write's transaction, under the lead's
+ * lock: the Meeting booked track's open invite step is done (`why`: "invite
+ * sent by Google Calendar to …") and the engine sets the next reminder,
+ * skipping those whose time has passed. Null when there is no open invite
+ * step (already done, no track, or the track has moved on).
+ */
+export async function followUpInviteSentInTx(
+  tx: Tx,
+  /** `by`: who sent it; null for the meetings job closing a step whose meeting was booked already (below). */
+  input: { leadId: string; by: Pick<CurrentUser, "id"> | null; why: string },
+): Promise<FollowUpResult | null> {
+  const lead = await leadNow(tx, input.leadId);
+  if (!lead || lead.deletedAt || lead.doNotCall) return null;
+  const track = await activeTrack(tx, lead.id);
+  if (!track || track.kind !== "meeting" || track.stepIndex !== 0) return null;
+  const step = await openStep(tx, track.id);
+  if (!step || step.trackStep !== 0) return null;
+  const run = await startRun(tx, input.by?.id ?? null);
+  await advance(run, lead, track, step, run.now, input.why, input.by?.id ?? null);
+  return resultOf(run);
+}
+
+/**
+ * Whether the lead has a meeting booked at its agreed time, scheduled or
+ * since cancelled (in Google, or in the CRM answered "keep"): its invite went
+ * with the booking (Google sent it). Meetings booked before Run 3 left the
+ * invite step open (open question 136), and so can Meeting booked logged
+ * again at the same time when the invite can't be re-sent: such a step is
+ * closed as sent, never recorded as missed. A cancelled one is never pending
+ * either, and no invite goes for its time again (`pendingSlot` in
+ * src/server/meeting-views.ts, `sendInviteAs` in src/server/meetings.ts).
+ * Returns the meeting's status (a scheduled one first), or null.
+ */
+export async function meetingAtAgreedTime(tx: Tx, lead: Pick<LeadRow, "id" | "agreedTime">): Promise<"scheduled" | "cancelled" | null> {
+  if (!lead.agreedTime) return null;
+  const rows = await tx
+    .select({ status: meetings.status })
+    .from(meetings)
+    .where(and(eq(meetings.leadId, lead.id), inArray(meetings.status, ["scheduled", "cancelled"]), eq(meetings.startsAt, lead.agreedTime)));
+  if (rows.some((r) => r.status === "scheduled")) return "scheduled";
+  return rows.length ? "cancelled" : null;
+}
+
+/**
+ * R04: whether the lead's agreed time is the meeting time of its Meeting booked
+ * follow-up: it was still ahead when the follow-up started. A time already
+ * past then was left from something else (a callback's time kept when Meeting
+ * booked was logged without a time, before Run 3 cleared it in
+ * `changeStatusAs`), so it is no meeting's time.
+ */
+export function agreedTimeIsTracks(agreedTime: Date | null, track: Pick<TrackRow, "createdAt">): boolean {
+  return agreedTime !== null && agreedTime.getTime() > track.createdAt.getTime();
+}
+
+/** Why an open invite step whose meeting was booked at the agreed time closes as sent (`meetingAtAgreedTime`). */
+export function bookedInviteWhy(state: "scheduled" | "cancelled"): string {
+  return state === "scheduled"
+    ? "the invite was sent by Google Calendar when the meeting was booked"
+    : "the invite was sent by Google Calendar when the meeting was booked; that meeting was cancelled since, so no invite goes for that time again";
+}
+
+/**
+ * R04 (Run 3): the meeting has started and its invite step is still open.
+ * The stale invite can no longer be sent (every dispatch rechecks the start),
+ * so the step is closed as a missed invitation (`invite_missed`), kept on the
+ * timeline with its deadline, and the track ends (its reminders' times have
+ * passed too). The status stays Meeting booked: no no-show is inferred; the
+ * rep verifies the outcome or reschedules. Locks the lead first (the writers'
+ * order). Null when there is nothing to record (run twice, it writes once).
+ */
+export async function recordMissedInvitationInTx(tx: Tx, leadId: string, now: Date): Promise<FollowUpResult | null> {
+  const [lead] = await tx.select().from(leads).where(eq(leads.id, leadId)).for("update").limit(1);
+  if (!lead || lead.deletedAt || !lead.agreedTime || lead.agreedTime.getTime() > now.getTime()) return null;
+  const track = await activeTrack(tx, lead.id);
+  if (!track || track.kind !== "meeting" || track.stepIndex !== 0) return null;
+  // The agreed time is this meeting's only if it was still ahead when the Meeting booked follow-up started. One
+  // already past then was left from before (a callback's time, on a lead moved to Meeting booked with no time
+  // before Run 3 cleared such times): no meeting time is known, so no invitation can have been missed.
+  if (!agreedTimeIsTracks(lead.agreedTime, track)) return null;
+  const step = await openStep(tx, track.id);
+  if (!step || step.trackStep !== 0) return null;
+  // A meeting was booked at that time (still on the calendar, or cancelled since): its invite went when it was
+  // booked, so nothing was missed.
+  const booked = await meetingAtAgreedTime(tx, lead);
+  if (booked) return followUpInviteSentInTx(tx, { leadId: lead.id, by: null, why: bookedInviteWhy(booked) });
+  const run = await startRun(tx, null);
+  await cancelStep(run, step, CANCEL_REASON_INVITE_MISSED);
+  await endTrack(run, track, "finished", "Missed invitation: the meeting started before the invite was sent");
+  await writeRow(
+    run,
+    lead,
+    "track_ended",
+    lead.status,
+    [
+      `Missed invitation: the meeting on ${formatEasternMoment(lead.agreedTime)} started before the invite was sent (it was due by ${formatEasternMoment(step.dueAt)}).`,
+      "No invite goes out for that time now. Verify how it went (log the outcome), or reschedule with a new time.",
+      "The CRM doesn't assume a no-show, and the status stays as it is.",
+      `${TRACK_LABELS.meeting} follow-up ended; its reminders' times have passed.`,
+    ].join(" "),
+  );
   return resultOf(run);
 }
 

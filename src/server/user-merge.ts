@@ -1,6 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
+  inboundCallPicks,
   instantlyCampaignReps,
   leadComments,
   leadRotation,
@@ -132,6 +133,15 @@ async function settleOnePerPerson(tx: Tx, keepId: string, mergeId: string): Prom
     delete from notifications m
     where m.kind = 'mention' and m.user_id = ${mergeId}
       and exists (select 1 from notifications k where k.kind = 'mention' and k.user_id = ${keepId} and k.comment_id = m.comment_id)
+  `);
+  // Unit 3.9: one inbound-call pick per (user_id, phone) (`inbound_call_picks_user_phone_unique`). Where
+  // both rows picked a lead for the same number, the older pick goes, so moving `user_id` below can't collide.
+  await tx.execute(sql`
+    delete from ${inboundCallPicks} d
+    using ${inboundCallPicks} o
+    where d.user_id in (${keepId}, ${mergeId}) and o.user_id in (${keepId}, ${mergeId})
+      and d.user_id <> o.user_id and d.phone = o.phone
+      and (d.picked_at, d.id) < (o.picked_at, o.id)
   `);
 }
 
