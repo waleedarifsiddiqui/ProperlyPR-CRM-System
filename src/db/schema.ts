@@ -858,6 +858,48 @@ export const calls = pgTable(
 );
 
 /**
+ * Unit 3.9 (migration `0051_inbound_call_picks`; docs/done/inbound-calls.md
+ * rule 3): which lead an incoming call is about, picked by the rep on the
+ * dock's caller card when several leads have the caller's number. The call's
+ * own row (`calls`) only exists once JustCall's "call completed" webhook
+ * arrives, after the call, so the pick is kept here, one per person and
+ * number (a new pick replaces the old one), and the webhook's several-match
+ * path attaches the call to the picked lead when the answering agent picked
+ * it for that number during that call (from its start, less two minutes for
+ * the clocks) and at most `INBOUND_PICK_MAX_AGE_MS` before
+ * (src/server/caller-lookup.ts).
+ */
+export const inboundCallPicks = pgTable(
+  "inbound_call_picks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** The caller's number as ten US digits, like `leads.phone` and `calls.contactPhone`. */
+    phone: text("phone").notNull(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    /** Who picked it: the rep on the call. */
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    pickedAt: timestamp("picked_at", { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * The dialer's call id for the call the pick was made on (the SDK's
+     * `call-ringing` `call_sid`), so the card shows the pick again only for
+     * that same call (after a reload, say), never for a later call from the
+     * number. Null when the dialer gave none.
+     */
+    callSid: text("call_sid"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("inbound_call_picks_user_phone_unique").on(table.userId, table.phone),
+    index("inbound_call_picks_lead_idx").on(table.leadId),
+    check("inbound_call_picks_phone_ten_digits", sql`${table.phone} ~ '^[0-9]{10}$'`),
+  ],
+);
+
+/**
  * Every JustCall webhook delivery we accepted, by JustCall's `request_id`:
  * a retried delivery finds its row and is answered without doing anything
  * again. Written in the same transaction as the work, so a delivery that

@@ -5,6 +5,7 @@ import { unstable_rethrow } from "next/navigation";
 import type { DockCallResult, DockEmailResult } from "@/lib/dock";
 import type { ComposeInfo } from "@/lib/email";
 import type { ActionResult } from "@/lib/lead-types";
+import { pickInboundLead, type InboundPick } from "@/server/caller-lookup";
 import { getDockComposeInfo, sendDockEmail, startDockCall } from "@/server/dock";
 import { isExpectedError } from "@/server/errors";
 import { GmailNotConnectedError, GmailReconnectError } from "@/server/gmail-connect";
@@ -31,6 +32,30 @@ export async function startDockCallAction(input: { number: string; leadId?: stri
     if (isExpectedError(error)) return { ok: false, error: error.message };
     console.error("Dock call failed", error instanceof Error ? error.name : "error");
     return { ok: false, error: "The call didn't start. Check your connection and try again." };
+  }
+}
+
+/**
+ * Unit 3.9: the caller card's "This call is about this lead" when several
+ * leads have the caller's number. `pickInboundLead` (src/server/caller-lookup.ts)
+ * runs `requireUser()` and accepts only a lead with the number that the
+ * person may open, and attaches the call at once if JustCall already put it
+ * on Review. No `refresh()`: the attach publishes its own live updates.
+ */
+export async function pickInboundLeadAction(input: {
+  phone: string;
+  leadId: string;
+  /** The dialer's call id and the card's lookup time: which stored call to attach if JustCall already reported it. */
+  callSid?: string;
+  since?: string;
+}): Promise<ActionResult<InboundPick>> {
+  try {
+    return { ok: true, data: await pickInboundLead(input?.phone, input?.leadId, { callSid: input?.callSid, since: input?.since }) };
+  } catch (error) {
+    unstable_rethrow(error);
+    if (isExpectedError(error)) return { ok: false, error: error.message };
+    console.error("Picking the lead for an incoming call failed", error instanceof Error ? error.name : "error");
+    return { ok: false, error: "That wasn't saved. Check your connection and try again." };
   }
 }
 

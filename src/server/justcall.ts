@@ -22,6 +22,7 @@ import { statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { formatEasternMoment } from "@/lib/time";
 import { loadCallChange } from "./call-audience";
+import { attachPickedInboundCallInTx } from "./caller-lookup";
 import { NotFoundError } from "./errors";
 import { publishCallChanged, publishNotificationsChanged } from "./events";
 import { displayName } from "./lead-summary";
@@ -70,7 +71,10 @@ import { findUserByAnyEmail } from "./users";
  *    call is the lead's. None or several: a Review item (`unmatched_call` or
  *    `multi_match_call`) for admins and the agent's rep (src/server/review.ts).
  *    The agent is matched to a CRM user by email; an unknown agent's items are
- *    for admins only.
+ *    for admins only. Unit 3.9: an answered incoming call with several
+ *    matches that its agent picked a lead for on the dock's caller card (at
+ *    most two hours before) is attached to that lead instead, as Review's
+ *    Attach would (`attachPickedInboundCallInTx`, src/server/caller-lookup.ts).
  * 5. Disposition → status (src/lib/justcall-dispositions.ts) through
  *    `applyLeadChangeInTx` as `JUSTCALL_ACTOR` (timeline source "justcall",
  *    no author), so the change is published live exactly like a manual one.
@@ -492,7 +496,8 @@ export interface ProcessResult {
   detail: string;
 }
 
-type Applied = { leadId: string; outcome: Awaited<ReturnType<typeof applyLeadChangeInTx>> };
+/** `actor`: who the live event names (unit 3.9: the agent whose pick attached the call); JustCall when absent. */
+type Applied = { leadId: string; outcome: Awaited<ReturnType<typeof applyLeadChangeInTx>>; actor?: Actor };
 
 /**
  * Applies one verified event, once. Exported for tests; the route goes
@@ -550,9 +555,9 @@ export async function processJustCallEvent(
   });
 
   // After the commit, as every other writer does: open screens update now.
-  for (const { leadId, outcome } of done.applied) {
+  for (const { leadId, outcome, actor } of done.applied) {
     try {
-      await publishAppliedChange(db, JUSTCALL_ACTOR, leadId, outcome);
+      await publishAppliedChange(db, actor ?? JUSTCALL_ACTOR, leadId, outcome);
     } catch (error) {
       // Saved; only the live update failed. Screens catch up on their next refresh.
       log.error(`JustCall webhook: the change to lead ${leadId} was saved but couldn't be published live.`, error);
@@ -662,13 +667,24 @@ async function applyCallEvent(
 
   // Matching: once, when the number first arrives.
   let newlyMatched = false;
+  // Unit 3.9: attached to the lead the agent picked on the dock's caller card (already applied, as Review's attach).
+  let attachedByPick = false;
   if (call.matchStatus === "pending" && spec.kind === "completed") {
     const match = await matchLeads(tx, call.contactPhone);
+    const picked = match.total > 1 ? await attachPickedInboundCallInTx(tx, call) : null;
     if (match.ids.length === 1) {
       set.matchStatus = call.matchStatus = "matched";
       set.leadId = call.leadId = match.ids[0];
       newlyMatched = true;
       notes.push(`matched lead ${match.ids[0]}`);
+    } else if (picked) {
+      set.matchStatus = call.matchStatus = "matched";
+      set.leadId = call.leadId = picked.leadId;
+      set.resolution = call.resolution = "attached";
+      Object.assign(set, picked.work.set);
+      applied.push(...picked.work.applied.map((a) => ({ ...a, actor: picked.picker })));
+      attachedByPick = true;
+      notes.push(`matched ${match.total} leads; attached to lead ${picked.leadId}, picked in the dock by its agent`, ...picked.work.notes);
     } else {
       set.matchStatus = call.matchStatus = match.total === 0 ? "unmatched" : "multiple";
       const found = match.total === 0 ? "matched no lead" : `matched ${match.total} leads`;
@@ -695,7 +711,7 @@ async function applyCallEvent(
     }
   }
 
-  if (call.matchStatus === "matched" && call.leadId) {
+  if (call.matchStatus === "matched" && call.leadId && !attachedByPick) {
     try {
       const leadWork = await applyCallToLead(tx, JUSTCALL_ACTOR, call, { newlyMatched });
       Object.assign(set, leadWork.set);
@@ -730,8 +746,12 @@ function withoutTranscript(data: Json): Json {
   };
 }
 
-/** Leads (not in Trash) with this ten-digit number. */
-async function matchLeads(tx: Tx, phone: string | null): Promise<{ ids: string[]; total: number }> {
+/**
+ * Leads (not in Trash) with this ten-digit number, oldest first. Unit 3.9:
+ * also the dock's caller card (src/server/caller-lookup.ts), so the card
+ * finds exactly the leads this webhook will match the call to.
+ */
+export async function matchLeads(tx: Database | Tx, phone: string | null): Promise<{ ids: string[]; total: number }> {
   if (!phone) return { ids: [], total: 0 };
   const where = and(eq(leads.phone, phone), isNull(leads.deletedAt), isNull(organizations.deletedAt));
   const [{ total }] = await tx
