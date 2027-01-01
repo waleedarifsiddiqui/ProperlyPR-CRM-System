@@ -102,6 +102,15 @@ async function settleOnePerPerson(tx: Tx, keepId: string, mergeId: string): Prom
   `);
   // Unit 3.5: one `mention` per person per comment (`notifications_mention_once`). Where both rows were
   // mentioned in the same comment, the merged row's copy goes, so moving `user_id` below can't collide.
+  // If that copy was still unread, the kept copy becomes unread too, so the bell doesn't lose it.
+  await tx.execute(sql`
+    update notifications k set read_at = null, updated_at = now()
+    where k.kind = 'mention' and k.user_id = ${keepId} and k.read_at is not null
+      and exists (
+        select 1 from notifications m
+        where m.kind = 'mention' and m.user_id = ${mergeId} and m.comment_id = k.comment_id and m.read_at is null
+      )
+  `);
   await tx.execute(sql`
     delete from notifications m
     where m.kind = 'mention' and m.user_id = ${mergeId}
