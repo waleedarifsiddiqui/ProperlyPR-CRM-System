@@ -5,9 +5,10 @@ import { fillTemplate, FOLLOW_UP_TEMPLATE_INFO, templateValues, type FollowUpTem
 import type { StepComposeInfo } from "@/lib/email";
 import { isUuid } from "@/lib/lead-query";
 import { leadZone } from "@/lib/lead-zone";
+import { withoutSignOff } from "@/lib/signature";
 import { loadAiDraftForStep } from "./ai-draft-follow-up";
 import type { CurrentUser } from "./auth";
-import { loadCompanyPhone } from "./company-settings";
+import { loadCompanyPhone, loadSignature } from "./company-settings";
 import { loadTemplate } from "./email-templates";
 import type { Tx } from "./leads";
 import { canManageTask, taskStepInfo } from "./tasks";
@@ -92,7 +93,11 @@ export async function stepEmailBody(
   reader: Reader,
   input: { leadId: string; key: FollowUpTemplateKey; user: Pick<CurrentUser, "id" | "name" | "email">; taskId?: string },
 ): Promise<Pick<StepComposeInfo, "source" | "subject" | "body" | "missing" | "templateName" | "template" | "ai">> {
-  const fromTemplate = await templateBody(reader, input);
+  // Unit 3.23 (done rule sender-identity.md 2): Send appends Hunza Khan's signature, so the template and the
+  // draft lose any sign-off at their end (unit 5.2's "ProperlyPR" and phone, in drafts made before 3.23 or a
+  // template an admin signed): never a second signature.
+  const signature = await loadSignature(reader);
+  const fromTemplate = await templateBody(reader, input, signature);
   if (!input.taskId) return fromTemplate;
   const ai = await loadAiDraftForStep(reader, { taskId: input.taskId, leadId: input.leadId, key: input.key });
   if (!ai) return fromTemplate;
@@ -101,7 +106,7 @@ export async function stepEmailBody(
     source: "ai_draft",
     templateName: fromTemplate.templateName,
     subject: ai.subject,
-    body: ai.body,
+    body: withoutSignOff(ai.body, signature),
     // Nothing the CRM failed to fill: a {placeholder} in a draft is "still in the text", and Send refuses it too.
     missing: [],
     template: { subject: fromTemplate.subject, body: fromTemplate.body, missing: fromTemplate.missing },
@@ -112,6 +117,7 @@ export async function stepEmailBody(
 async function templateBody(
   reader: Reader,
   input: { leadId: string; key: FollowUpTemplateKey; user: Pick<CurrentUser, "id" | "name" | "email"> },
+  signature: string,
 ): Promise<Pick<StepComposeInfo, "source" | "subject" | "body" | "missing" | "templateName">> {
   const [lead] = await reader
     .select({
@@ -125,7 +131,7 @@ async function templateBody(
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
     .where(eq(leads.id, input.leadId))
     .limit(1);
-  // Unit 5.2 (done rule follow-up.md 9b): signed "ProperlyPR" with the company phone, not the person writing.
+  // Unit 5.2 (done rule follow-up.md 9b): the company phone, never the person writing.
   const companyPhone = await loadCompanyPhone(reader);
   const template = await loadTemplate(reader, input.key);
   const filled = fillTemplate(
@@ -138,7 +144,7 @@ async function templateBody(
       zone: lead ? leadZone({ mailingAddress: lead.mailingAddress, phone: lead.phone }) : null,
     }),
   );
-  return { source: "template", templateName: FOLLOW_UP_TEMPLATE_INFO[input.key].name, ...filled };
+  return { source: "template", templateName: FOLLOW_UP_TEMPLATE_INFO[input.key].name, ...filled, body: withoutSignOff(filled.body, signature) };
 }
 
 /** The lead's open email step this person may send from (the earliest due), for a compose opened without one. */

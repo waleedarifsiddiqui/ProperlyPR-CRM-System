@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useTransition } from "react";
 import type { TeamMember } from "@/lib/lead-types";
 import {
-  formatPktShort,
+  formatEasternShort,
   hasInboxFilters,
   INBOX_MAX,
   INBOX_PAGE_SIZE,
@@ -27,7 +27,7 @@ import { AnsweredChip, InboxEmailPane, PaperclipIcon } from "./inbox-email";
  * see, newest first: unread ones (for this person) tinted with a bar and the
  * sender in bold; the sender, the subject, the first line, the lead and its
  * rep, "Answered" once a reply went in the thread. Search (sender and
- * subject) and the filters (unanswered, rep, date in PKT) live in the URL.
+ * subject) and the filters (unanswered, rep, date in US Eastern) live in the URL.
  *
  * Wide screens: the list on the left and the open email beside it. Phones:
  * one at a time; the open email has "Back to the inbox". Nothing scrolls
@@ -97,7 +97,7 @@ export function InboxView({
               from={query.from}
               to={query.to}
               onChange={(from, to) => go({ from, to })}
-              hint="Emails received on these days, Pakistan time (PKT)."
+              hint="Emails received on these days, US Eastern time (ET)."
             />
             {filtered ? (
               <button
@@ -188,7 +188,7 @@ function InboxRow({ email, href, selected }: { email: InboxEmail; href: string; 
             {sender}
           </span>
           <time dateTime={email.receivedAt} className="shrink-0 text-xs text-copy">
-            {formatPktShort(email.receivedAt)}
+            {formatEasternShort(email.receivedAt)}
           </time>
         </span>
         <span className={`block truncate text-[0.9375rem] ${email.read ? "" : "font-semibold"}`} data-inbox-subject>

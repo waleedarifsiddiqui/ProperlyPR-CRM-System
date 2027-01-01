@@ -6,37 +6,42 @@ import { StatusTag } from "@/components/leads/status";
 import { useToast } from "@/components/workspace/toasts";
 import { zoneLabel } from "@/lib/lead-zone";
 import {
-  formatMeetingInZone,
-  formatMeetingPkt,
+  formatMeetingRange,
   LEAD_RESPONSE_LABELS,
   MEETING_OUTCOME_LABELS,
   meetingZone,
+  sameAsEastern,
   type MeetingOutcome,
   type MeetingView,
 } from "@/lib/meetings";
 import { ALL_STATUSES, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
-import { formatTimeIn, KARACHI } from "@/lib/time";
+import { EASTERN } from "@/lib/time";
 
 /**
  * Pieces every meetings screen shares (unit 5.6; docs/done/meetings.md 3
- * and 4): the time in the lead's zone and PKT, the state line, the
- * cancellation question, Cancel and the outcome form. Times are fixed zones
- * (the lead's, or Eastern when it isn't known, and Pakistan), so the server's
- * HTML and the browser's agree.
+ * and 4): the time in US Eastern and the lead's zone (unit 3.15,
+ * eastern-times.md 1), the state line, the cancellation question, Cancel and
+ * the outcome form. Times are fixed zones (Eastern and the lead's), so the
+ * server's HTML and the browser's agree.
  */
 
+/** "Mon, Jan 5, 11:00 AM–11:30 AM ET" over the lead's own time ("… CT for the lead"). */
 export function MeetingWhen({ meeting, className = "" }: { meeting: Pick<MeetingView, "startsAt" | "endsAt" | "mailingAddress" | "phone">; className?: string }) {
   const { zone, known } = meetingZone(meeting);
-  const label = known ? zoneLabel(zone, meeting.startsAt) : "ET";
+  let forLead = "lead's time unknown";
+  if (known) {
+    forLead = sameAsEastern(meeting.startsAt, zone)
+      ? "same time for the lead"
+      : `${formatMeetingRange(meeting.startsAt, meeting.endsAt, zone, zoneLabel(zone, meeting.startsAt))} for the lead`;
+  }
   return (
     <span className={`block ${className}`} data-meeting-when>
-      <span className="block font-semibold tabular-nums" data-zone-time="lead">
-        {formatMeetingInZone(meeting.startsAt, zone, label)}–{formatTimeIn(meeting.endsAt, zone)}{" "}
-        <span className="text-sm font-normal text-copy">{known ? "lead's time" : "(lead's zone unknown)"}</span>
+      <span className="block font-semibold tabular-nums" data-zone-time="et">
+        {formatMeetingRange(meeting.startsAt, meeting.endsAt, EASTERN, "ET")}
       </span>
-      <span className="block text-sm text-copy tabular-nums" data-zone-time="pkt">
-        {formatMeetingPkt(meeting.startsAt)}–{formatTimeIn(meeting.endsAt, KARACHI)} PKT
+      <span className="block text-sm text-copy tabular-nums" data-zone-time="lead">
+        {forLead}
       </span>
     </span>
   );

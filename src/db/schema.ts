@@ -121,13 +121,13 @@ export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 
 /**
- * Unit 3.31 (migration 0043; done rules docs/done/user-emails.md): a person's
+ * Unit 3.31 (migration 0044; done rules docs/done/user-emails.md): a person's
  * extra sign-in emails. `users.email` stays the primary address (shown in the
  * UI); each row here is one more @properlypr.com Google account that signs in
  * as the same user. An admin adds and removes them on Settings → Users.
  *
  * An address belongs to one person across the whole CRM: `email` is unique
- * here, and two triggers from migration 0043 refuse an extra email that is
+ * here, and two triggers from migration 0044 refuse an extra email that is
  * some user's primary address and a user whose primary address is someone's
  * extra email (Postgres error 23505, like a unique index). Look a person up
  * by any of their addresses with `findUserByAnyEmail` (src/server/users.ts).
@@ -270,7 +270,7 @@ export const historyKind = pgEnum("history_kind", [
   // The note says which and why ("Removed from JustCall: marked do not call.").
   "outreach_removed",
   // Unit 3.1a (migration `0022`): a task on the lead was added, completed, edited (or reopened) or deleted
-  // by a person. The note's first line names the task ("Call back (due Dec 24, 2026 at 11:00 AM PKT)").
+  // by a person. The note's first line names the task ("Call back (due Dec 24, 2026 at 11:00 AM ET)"; rows written before unit 3.15 say PKT).
   "task_created",
   "task_completed",
   "task_edited",
@@ -1440,8 +1440,8 @@ export const scheduledJobs = pgTable("scheduled_jobs", {
 /**
  * A reminder on one lead for one person (done rules `docs/done/tasks.md`):
  * call back, send information, follow up, or a custom task, due at an
- * instant. Due times are entered and shown in Pakistan time (Asia/Karachi)
- * and stored here in UTC (rule 7).
+ * instant. Due times are entered and shown in US Eastern time (unit 3.15,
+ * eastern-times.md; before it, Pakistan time) and stored here in UTC.
  *
  * - `ownerId`: the person it is assigned to (the creator, or a person an
  *   admin chose). Null only if that account was removed since; then only
@@ -1693,7 +1693,8 @@ export interface AiDraftSources {
  * - `signedAsId`: whose name and phone the draft was signed with, on drafts
  *   made before unit 5.2. Since 5.2 (done rule follow-up.md 9b) every draft is
  *   signed "ProperlyPR" with the company phone, never a rep, so new rows leave
- *   it null; the column stays for the older rows' history.
+ *   it null; the column stays for the older rows' history. Since unit 3.23 a
+ *   draft ends at its closing and Hunza Khan's signature is appended on send.
  * - `subject`/`body` (ready only), `model`, `stopReason` (Claude's), `failure`
  *   (in words, never the transcript), `retryable`, `attempts`, `claimToken` and
  *   `claimedAt` (the run asking now; a stale claim may be retaken), `draftedAt`.
@@ -1900,22 +1901,34 @@ export const notificationSettings = pgTable(
  * Unit 5.2 (migration 0037; done rule follow-up.md 9b): the company's own
  * settings. One row (`id` = 'default'); with no row, nothing is set.
  *
- * - `phone`: the one shared phone number every email the CRM drafts or
- *   prefills is signed with ("ProperlyPR" and this number, never a rep's name
- *   or phone), 10 US digits, set by an admin on Settings → "Company phone".
- *   Null until set: emails are then signed "ProperlyPR" alone.
+ * - `phone`: the one shared phone number (never a rep's), 10 US digits, set
+ *   by an admin on Settings → "Company phone". Since unit 3.23 it is the
+ *   `{company_phone}` in Hunza Khan's signature below. Null until set: the
+ *   signature then leaves its phone line out.
+ * - `signature` (unit 3.23, migration 0043; done rule sender-identity.md 2):
+ *   Hunza Khan's signature, appended to every email the CRM sends, edited by
+ *   an admin on Settings → "Email signature". Plain text, at most 500
+ *   characters; `{company_phone}` in it is the `phone` above. Null until an
+ *   admin saves one: the default in src/lib/signature.ts is used. Since 3.23
+ *   the phone is signed under Hunza's name, not "ProperlyPR" alone.
+ *   `signatureUpdatedAt` / `signatureUpdatedById`: the signature's last save
+ *   (or put-back), kept apart from the phone's `updatedAt` / `updatedById`.
  */
 export const companySettings = pgTable(
   "company_settings",
   {
     id: text("id").primaryKey(),
     phone: text("phone"),
+    signature: text("signature"),
+    signatureUpdatedAt: timestamp("signature_updated_at", { withTimezone: true }),
+    signatureUpdatedById: uuid("signature_updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     updatedById: uuid("updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     ...timestamps,
   },
   (table) => [
     check("company_settings_one", sql`${table.id} = 'default'`),
     check("company_settings_phone_digits", sql`${table.phone} IS NULL OR ${table.phone} ~ '^[0-9]{10}$'`),
+    check("company_settings_signature_length", sql`${table.signature} IS NULL OR char_length(${table.signature}) BETWEEN 1 AND 500`),
   ],
 );
 

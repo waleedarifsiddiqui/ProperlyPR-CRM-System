@@ -43,9 +43,16 @@ export interface ComposeInfo {
   toName: string | null;
   /** The lead's working email: the only address the CRM sends to. */
   toEmail: string;
-  /** Unit 2.15: always the shared sender, "ProperlyPR" and hunza.k@properlypr.com, whoever writes. */
+  /** Unit 2.15: always the shared sender, since unit 3.23 "Hunza Khan" and hunza.k@properlypr.com, whoever writes. */
   fromName: string | null;
   fromEmail: string;
+  /**
+   * Unit 3.23 (done rule sender-identity.md 2): Hunza Khan's signature as the
+   * server will append it under the message on Send (filled in from
+   * Settings), shown read-only under the message. Not sent back: the server
+   * reads it again when it sends.
+   */
+  signature: string;
   /** Whether the shared mailbox is connected (nobody can send while it isn't). */
   connected: boolean;
   /** Whether this person may connect it (only someone signed in as hunza.k@properlypr.com). */
@@ -150,7 +157,7 @@ export interface SharedMailboxView {
   connected: boolean;
   /** The address every email goes from (hunza.k@properlypr.com). */
   email: string;
-  /** The whole From line, `ProperlyPR <hunza.k@properlypr.com>`. */
+  /** The whole From line, `Hunza Khan <hunza.k@properlypr.com>` (unit 3.23). */
   from: string;
   /** ISO instant, or null when not connected. */
   connectedAt: string | null;

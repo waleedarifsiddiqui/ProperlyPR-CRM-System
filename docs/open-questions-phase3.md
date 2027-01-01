@@ -184,6 +184,30 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 204. **Migration 0040 clash (3.21):** settled: the cloud worker renumbered the branch's migration to `0041_reschedule_shift` after merging Run 4 into the branch. Closed.
 205. **Orchestrator note (3.21 merge):** 200–203 above still need answers; 204 is closed.
 206. **Cloud branches may pre-merge staging (3.21 merge):** the cloud run merged staging into `unit/3.21` itself before the merge unit ran, so the briefed conflicts and renumbering were already done. Future merge briefs should check `git log origin/unit/<x>` first. No decision needed; recorded so the user knows cloud lanes may push merge commits onto their own unit branches.
+210. **Old timeline notes that say "PKT" (3.15):** notes written before 3.15 still say PKT in their stored text. Rewrite them to ET, relabel them, or leave them as history? Left as written now.
+211. **Booking panel day tabs (3.15):** the tabs follow the lead's days, with no zone label. Should they follow Eastern days instead?
+212. **Bell rows (3.15):** show the ET time only, without the lead's time, as before. Should they show the lead's time too?
+213. **"Same time for the lead" / "lead's time unknown" wording (3.15):** the typing previews, the booking slots and the meeting timeline text show nothing where the other displays say this. Should they say it too?
+214. **Top bar "Updated 3:05 PM" (3.15):** should it carry "ET" like every other time?
+215. **Merge briefs should name the done-rules file (3.15 merge):** the merge brief gave the gate but named no rules file; the worker used `docs/done/eastern-times.md`. Orchestrator note: future merge briefs name the file. No decision needed.
+216. **Stored "PKT" in old task notes (3.15 merge):** same question as 210, raised again by the merge reviewer; one answer covers both.
+217. **`pktInputValue` alias (3.15 merge):** the code keeps this deprecated alias but the documented alias list doesn't mention it. Add it to the list so the two match? Docs-only fix.
+230. **Paused leads keep their running track (3.30):** should a pause (phone matches a do-not-call lead) also end the running follow-up track and stop new tracks from starting, the way do not call does? Today its steps are held back and the track resumes once the Review item is resolved.
+231. **Do not email and an open email-only step (3.30):** when a lead is marked do not email, what should happen to an open Send info step? Today it stays open and is unlisted; if a rep completes it by hand it counts as the email being sent.
+232. **Work-tab filter still lists stopped leads (3.30):** R06's observation says the restricted lead appeared under Available, but R03-A (Run 2) counts a stopped lead among the leads labelled Available. The filter was left alone; Today's first calls excludes them. Drop stopped leads from the work tabs too?
+233. **R05-C vs R06 on Emails due (3.30):** R05-C (Run 3) expects a contact stop to appear in Emails due as a blocked row with an explanation; R06 takes stopped leads out of Emails due. Which should Run 3 follow?
+234. **Held-back count repeats (3.30):** the step-due job reports "N due steps on stopped contacts held back" on every run (every 30 s). Fine as the recorded suppression decision, or record each step once?
+235. **Paused lead's step still reads as overdue (3.30 merge):** a paused lead's Follow-up panel shows its open step as overdue with Reschedule, and list rows and board cards show its due date in red. Should a paused lead's step read as held, like a DNC lead's? (Same root as 230.)
+236. **Hiding the "Do not call" button (3.30 merge):** today it follows the do-not-call flag when the lead carries one, so it can stay visible for a moment after a click until the record reloads. Hide it whenever the status is Do not call as well, even if an admin cleared the flag?
+237. **Work-tab filter (3.30 merge):** same question as 232, raised again by the merge reviewer; one answer covers both.
+238. **CSV export and paused leads (3.30 merge):** the list export leaves out DNC leads but still includes paused ones (already so before 3.30). Leave paused leads out too?
+171. **Default signature (3.23):** what are Hunza's title and ProperlyPR's website? An admin can type them on Settings → Email signature now; the shipped default has only his name, ProperlyPR and the company phone.
+172. **Instantly replies (3.23):** should campaign replies sent through Instantly carry Hunza Khan's name and signature too? Today they carry neither (Instantly is on the back burner).
+173. **Saved copy of sent emails (3.23):** `lead_emails.body_text` (used as AI history) includes the signature, as sent. Keep that, or store only the rep's text?
+174. **"his" vs "her" (3.23):** `docs/decisions.md` refers to Hunza as "her" while the done rules say "his"; the screen wording follows the rules ("Add Hunza's title (under his name)…"). Which is right?
+175. **320px screens (3.23, pre-existing):** on an iPhone SE the app shell's header is 340px wide, so every screen (the compose panel included) is 20px wider than the screen. Predates this unit. Should a unit fix it?
+176. **Leading spaces in signature lines (3.23 merge):** kept when saved; they make no difference to sent emails. Should the editor strip them?
+177. **Local databases that ran the branch-numbered migration (3.23 merge):** any dev PGlite that applied the branch's original `0040_sender_signature` (the CRM-323 worktree) must be reset before running staging's migrations. Orchestrator note, no decision needed.
 
 ## C. Real-world checks (staging or production)
 

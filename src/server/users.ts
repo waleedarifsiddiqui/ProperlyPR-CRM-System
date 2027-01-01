@@ -128,7 +128,7 @@ export async function findUserByEmail(db: Database, email: string): Promise<User
  * extra one (`user_emails`). Trimmed and compared in lower case. The one
  * lookup everything that matches a person by email uses: sign-in, JustCall
  * agents, Sales Dialer campaigns, the shared-sender and calendar grants,
- * approvals. An address belongs to at most one person (migration 0043), so
+ * approvals. An address belongs to at most one person (migration 0044), so
  * there is never more than one match.
  */
 export async function findUserByAnyEmail(db: Database | Tx, email: string | null | undefined): Promise<User | null> {

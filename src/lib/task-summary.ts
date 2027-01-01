@@ -1,7 +1,7 @@
 import type { LeadSummary } from "./lead-types";
 import type { LeadNotifications } from "./notifications";
-import { isTaskDueToday, isTaskOverdue, pktDate, type TaskView } from "./tasks";
-import { addDays, KARACHI, zoneInstant } from "./time";
+import { isTaskDueToday, isTaskOverdue, type TaskView } from "./tasks";
+import { addDays, easternDate, easternInstant, nextEasternMidnight } from "./time";
 
 /**
  * Tasks on Today and the notification bell (unit 3.1b; done rules
@@ -10,8 +10,10 @@ import { addDays, KARACHI, zoneInstant } from "./time";
  * these so every screen agrees, and the unit tests run them with a fixed
  * "now".
  *
- * Time (rule 7, "use PKT"): "overdue" is an instant comparison; "due today"
- * is the Karachi calendar day (`isTaskOverdue`, `isTaskDueToday` from 3.1a).
+ * Time (unit 3.15, done rules `docs/done/eastern-times.md`): "overdue" is an
+ * instant comparison; "due today" is the US Eastern calendar day
+ * (`isTaskOverdue`, `isTaskDueToday` from 3.1a). The device's zone never
+ * changes what a list contains.
  */
 
 // --- The bell ---------------------------------------------------------------------
@@ -54,7 +56,7 @@ export interface NotificationItem {
 export interface NotificationCounts {
   /** Open, past due, not new. */
   overdue: number;
-  /** Open, due later today (Karachi day), not new. */
+  /** Open, due later today (Eastern day), not new. */
   dueToday: number;
   /** Open and new (given by someone else since the viewer last looked), whenever due. */
   assigned: number;
@@ -66,7 +68,7 @@ export interface NotificationCounts {
 export interface NotificationSummary {
   /** When the server counted (ISO); the browser keeps the newest. */
   at: string;
-  /** The Karachi day the server counted for (YYYY-MM-DD). */
+  /** The US Eastern day the server counted for (YYYY-MM-DD). */
   day: string;
   counts: NotificationCounts;
   /** The rows, new ones first, then by due time; at most `NOTIFICATION_ITEM_LIMIT`. */
@@ -111,7 +113,7 @@ export interface NotificationBuckets {
  * The panel's three lists, as of `now`: "Assigned to you" (new ones, and
  * those in `keepAssigned`, the ones that were new when the panel opened and
  * stay there while it is open), then overdue, then due today. A task is in
- * one list only. Anything else (a stale row from before Karachi midnight that
+ * one list only. Anything else (a stale row from before Eastern midnight that
  * is neither overdue nor due today) is left out.
  */
 export function bucketNotifications(
@@ -133,10 +135,12 @@ export function bucketNotifications(
   return buckets;
 }
 
-/** The start of the next Karachi calendar day after `now` (the bell recounts "due today" then). */
-export function nextKarachiMidnight(now: Date): Date {
-  return zoneInstant(KARACHI, addDays(pktDate(now), 1), 0, 0);
-}
+/**
+ * @deprecated Unit 3.15: "due today" is the Eastern day now; use
+ * `nextEasternMidnight` from src/lib/time.ts. Kept only so the tests now out
+ * of date still compile; it answers Eastern midnight.
+ */
+export const nextKarachiMidnight = nextEasternMidnight;
 
 /** How long a task has been overdue, short: "5 min", "2 h", "3 days". */
 export function overdueFor(dueAt: string | Date, now: Date): string {
@@ -212,7 +216,7 @@ export interface TaskGroups<T> {
 
 /**
  * Open tasks for Today, as of `now`: overdue first (the longest overdue on
- * top), then due today (Karachi day), then the next seven days, then the
+ * top), then due today (US Eastern day), then the next seven days, then the
  * rest. Each list soonest first.
  */
 export function groupOpenTasks<T extends { task: Pick<TaskView, "status" | "dueAt" | "createdAt" | "id"> }>(
@@ -221,7 +225,7 @@ export function groupOpenTasks<T extends { task: Pick<TaskView, "status" | "dueA
   laterDays = TODAY_LATER_DAYS,
 ): TaskGroups<T> {
   const groups: TaskGroups<T> = { overdue: [], today: [], later: [], beyond: [] };
-  const horizon = zoneInstant(KARACHI, addDays(pktDate(now), laterDays + 1), 0, 0).getTime();
+  const horizon = easternInstant(addDays(easternDate(now), laterDays + 1)).getTime();
   const sorted = [...items].sort(
     (a, b) =>
       new Date(a.task.dueAt).getTime() - new Date(b.task.dueAt).getTime() ||

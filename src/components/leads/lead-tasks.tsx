@@ -13,11 +13,11 @@ import type { LeadZone } from "@/lib/lead-zone";
 import {
   cancelledTaskLine,
   DO_NOT_CALL_TASK_MESSAGE,
-  formatPkt,
+  formatEastern,
   isOutreachTaskType,
   isTaskOverdue,
   newTaskValues,
-  parsePktInput,
+  parseEasternInput,
   parseTaskInput,
   QUICK_DUE_LABELS,
   quickDueValue,
@@ -36,7 +36,7 @@ import {
   type TaskView,
 } from "@/lib/tasks";
 import { EmailButton } from "@/components/email/email-button";
-import { PktDueTime, useLeadZone } from "@/components/time/two-zone";
+import { EasternDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
 import { useToast } from "@/components/workspace/toasts";
 import { CallButton } from "./click-to-call";
@@ -49,8 +49,8 @@ export { FollowUpChip };
  * Tasks on the lead record and the slide-over (unit 3.1a; done rules
  * `docs/done/tasks.md`): open tasks soonest first, overdue ones marked red,
  * then done and cancelled ones under "Show completed (n)". Due times show in
- * Pakistan time first, then the lead's own (`PktDueTime`, rules 7 and
- * lead-time 5).
+ * US Eastern first, then the lead's own (`EasternDueTime`; unit 3.15,
+ * eastern-times.md 1, and lead-time 5).
  *
  * Complete, Edit, Delete (and Reopen) are for the task's owner and admins
  * (rule 1; the server checks again). Unit 3.21: so is Reschedule
@@ -234,11 +234,11 @@ function OpenTask({
         {task.followUp ? <FollowUpChip /> : null}
         {overdue ? <OverdueChip /> : null}
       </p>
-      <PktDueTime
+      <EasternDueTime
         instant={task.dueAt}
         zone={zone}
         className="mt-1 text-[0.9375rem]"
-        pktClassName={overdue ? "font-semibold text-stop" : ""}
+        timeClassName={overdue ? "font-semibold text-stop" : ""}
       />
       <p className="mt-1 text-sm text-copy">
         For {task.ownerName ?? "nobody (account removed)"}
@@ -372,11 +372,11 @@ function ClosedTask({ task, zone, onChanged }: { task: TaskView; zone: LeadZone 
         </span>
         {task.followUp ? <FollowUpChip /> : null}
       </p>
-      <PktDueTime instant={task.dueAt} zone={zone} className="mt-1 text-sm text-copy" />
+      <EasternDueTime instant={task.dueAt} zone={zone} className="mt-1 text-sm text-copy" />
       <p className="mt-1 text-sm" data-task-outcome>
         {done
-          ? `Completed by ${task.completedByName ?? "someone"}, ${task.completedAt ? formatPkt(task.completedAt) : ""}`
-          : `${cancelledTaskLine(task.cancelReason)}${task.cancelledAt ? ` (${formatPkt(task.cancelledAt)})` : ""}`}
+          ? `Completed by ${task.completedByName ?? "someone"}, ${task.completedAt ? formatEastern(task.completedAt) : ""}`
+          : `${cancelledTaskLine(task.cancelReason)}${task.cancelledAt ? ` (${formatEastern(task.cancelledAt)})` : ""}`}
       </p>
       {task.canManage ? (
         <div className="mt-2 flex flex-wrap gap-2 empty:hidden">
@@ -560,7 +560,7 @@ function TaskForm({
 }
 
 /**
- * The task's fields: type, title (Custom only), due time in PKT with quick
+ * The task's fields: type, title (Custom only), due time in US Eastern (ET) with quick
  * choices and what it is for the lead, and, unless `compact`, the note and
  * (admins) who it is for.
  */
@@ -596,7 +596,7 @@ export function TaskFields({
     }`;
   const invalid = (field: TaskField) => (errorField === field ? true : undefined);
   const types = doNotCall ? TASK_TYPES.filter((t) => t === "custom" || t === values.type) : TASK_TYPES;
-  const instant = parsePktInput(values.due);
+  const instant = parseEasternInput(values.due);
 
   return (
     <>
@@ -639,7 +639,7 @@ export function TaskFields({
       ) : null}
       <div className="min-w-0">
         <label htmlFor={`${id}-due`} className="text-sm font-semibold">
-          Due (PKT)
+          Due (ET)
         </label>
         <input
           id={`${id}-due`}
@@ -652,7 +652,7 @@ export function TaskFields({
           className={`${control("due")} min-h-11`}
         />
         <p id={`${id}-due-hint`} className="mt-1 text-xs text-copy">
-          Enter it in Pakistan time (PKT), wherever you are.
+          Enter it in US Eastern time (ET), wherever you are.
         </p>
         <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Quick due times">
           {(Object.keys(QUICK_DUE_LABELS) as QuickDue[]).map((choice) => (
@@ -667,7 +667,7 @@ export function TaskFields({
           ))}
         </div>
         <div id={`${id}-due-preview`} aria-live="polite" data-task-due-preview className="mt-2 text-sm empty:hidden">
-          {instant ? <PktDueTime instant={instant.toISOString()} zone={zone} /> : null}
+          {instant ? <EasternDueTime instant={instant.toISOString()} zone={zone} /> : null}
         </div>
       </div>
       {compact ? null : (
@@ -719,7 +719,7 @@ export function TaskFields({
 /**
  * "Also add a task" under the note form and "Change status with a note"
  * (done rule tasks.md 3): collapsed by default; one click opens it with the
- * defaults (Call back, tomorrow 10:00 AM PKT), and the one submit saves the
+ * defaults (Call back, tomorrow 10:00 AM ET), and the one submit saves the
  * note or status change and the task together.
  */
 export function AlsoAddTask({
@@ -782,7 +782,7 @@ export function callBackAction(
 /**
  * "Call back" on a JustCall row of the timeline (done rule tasks.md 3: a task
  * from a call disposition in one click): adds a Call back task due tomorrow
- * at 10:00 AM PKT, which can be edited under Tasks.
+ * at 10:00 AM ET, which can be edited under Tasks.
  */
 export function CallBackFromCall({
   leadId,
@@ -810,7 +810,7 @@ export function CallBackFromCall({
             toast({ message: result.error, tone: "error" });
             return;
           }
-          toast({ message: `Added a Call back task, due ${formatPkt(result.data.dueAt)}. Change it under Tasks.` });
+          toast({ message: `Added a Call back task, due ${formatEastern(result.data.dueAt)}. Change it under Tasks.` });
           onChanged?.();
         });
       }}

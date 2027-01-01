@@ -5,7 +5,7 @@ import { resetFollowUpTemplateAction, saveFollowUpTemplateAction } from "@/app/a
 import { useToast } from "@/components/workspace/toasts";
 import { BODY_MAX, SUBJECT_MAX } from "@/lib/email";
 import { PLACEHOLDER_NAMES, PLACEHOLDERS, parseTemplateInput, type TemplateView } from "@/lib/email-templates";
-import { formatPkt } from "@/lib/tasks";
+import { formatEastern } from "@/lib/tasks";
 
 /**
  * Settings → "Follow-up email templates" (unit 3.7a-2; done rule
@@ -31,8 +31,9 @@ export function FollowUpTemplatesCard({ initial }: { initial: TemplateView[] }) 
       <p className="mt-1 max-w-[70ch] text-[0.9375rem] leading-relaxed text-copy">
         What a follow-up step&apos;s email starts as when the AI hasn&apos;t drafted it (AI drafting isn&apos;t set up, there was
         nothing to draft from, or the draft failed), or when the rep picks the template. The rep reads and edits it before
-        sending; the CRM never sends one by itself. Placeholders are filled from the lead and the company phone; emails are
-        signed ProperlyPR, never with the rep&apos;s name.
+        sending; the CRM never sends one by itself. Placeholders are filled from the lead and the company phone. End a
+        template at its closing (&ldquo;Best,&rdquo;): every email gets Hunza Khan&apos;s signature (Email signature) under it
+        when it is sent, never the rep&apos;s name.
       </p>
       <ul className="mt-3 divide-y divide-ruling border-y border-ruling">
         {initial.map((template) => (
@@ -48,7 +49,7 @@ export function FollowUpTemplatesCard({ initial }: { initial: TemplateView[] }) 
 function savedLine(template: TemplateView): string {
   if (template.isDefault && !template.updatedAt) return "The default text.";
   const who = template.updatedByName ? ` by ${template.updatedByName}` : "";
-  const when = template.updatedAt ? `, ${formatPkt(template.updatedAt)}` : "";
+  const when = template.updatedAt ? `, ${formatEastern(template.updatedAt)}` : "";
   return template.isDefault ? `The default text (put back${who}${when}).` : `Changed${who}${when}.`;
 }
 

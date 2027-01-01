@@ -69,6 +69,7 @@ import {
   type DraftRequest,
 } from "./ai-draft";
 import { loadCompanyPhone } from "./company-settings";
+import { notEmailStopped } from "./contact-stop";
 import type { Tx } from "./leads";
 
 /**
@@ -99,9 +100,11 @@ import type { Tx } from "./leads";
  * one, and nothing is drafted for a lead with no transcript (the step says
  * so and the template is used).
  *
- * **Signed as ProperlyPR** (unit 5.2, done rule follow-up.md 9b): the
- * prompt carries the company phone from Settings, never the rep's name or
- * phone; `ai_email_drafts.signed_as_id` is left null on new rows.
+ * **Never the rep** (unit 5.2, done rule follow-up.md 9b): the prompt never
+ * carries the rep's name or phone; `ai_email_drafts.signed_as_id` is left
+ * null on new rows. Since unit 3.23 (sender-identity.md 2) the draft ends at
+ * its closing and Send appends Hunza Khan's signature; the prompt names that
+ * signature (with the company phone) so the model doesn't write one.
  *
  * **Privacy and failures** are unit 3.7b's: a lead that may not be emailed
  * sends nothing; a refusal or a cut-off answer falls back to the template with
@@ -405,8 +408,8 @@ async function followUpCandidates(db: Database, now: Date) {
         // checks a paused lead and an unsubscribed address).
         isNull(leads.deletedAt),
         isNull(organizations.deletedAt),
-        eq(leads.doNotCall, false),
-        eq(leads.doNotEmail, false),
+        // R06: no draft for a stopped contact (do not call, paused, or do not email).
+        notEmailStopped(),
         ne(leads.emailAllowed, "no"),
         sql`btrim(coalesce(${leads.workingEmail}, '')) <> ''`,
         or(and(eq(leadTracks.kind, "email"), eq(tasks.trackStep, EMAIL_AGAIN_STEP_INDEX)), eq(leadTracks.kind, "nurture")),
@@ -488,7 +491,7 @@ export async function runFollowUpDrafts(deps: Deps): Promise<FollowUpDraftRunRes
         : await claimRetry(db, plan.row, sources, at);
     if (!claimed) continue;
 
-    // Unit 5.2 (done rule follow-up.md 9b): signed "ProperlyPR" with the company phone, never the rep.
+    // Units 5.2 and 3.23: the signature the CRM adds (Hunza Khan, the company phone), never the rep's.
     const companyPhone = await loadCompanyPhone(db);
     const request = followUpDraftRequest({
       key,

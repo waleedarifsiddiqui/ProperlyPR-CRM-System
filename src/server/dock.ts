@@ -23,8 +23,10 @@ import { checkDraft, type ComposeInfo } from "@/lib/email";
 import { isUuid } from "@/lib/lead-query";
 import { formatPhone } from "@/lib/phone";
 import { isSharedSenderPerson, SHARED_SENDER_EMAIL, SHARED_SENDER_NAME } from "@/lib/shared-sender";
+import { appendSignature } from "@/lib/signature";
 import { requireUser, type CurrentUser } from "./auth";
 import { dialBases, startJustCallCall } from "./click-to-call";
+import { loadSignature } from "./company-settings";
 import { accessForSending, rethrowFailedSend, sendLeadEmail, sendThroughGmail } from "./email";
 import { buildMessage, InvalidAddressError, isPlainAddress, toBase64Url } from "./email-message";
 import {
@@ -71,8 +73,9 @@ import { DNC_PHONE_REASON, unsubscribedAddresses } from "./outreach";
  *  - it matches nothing → allowed, and recorded in the person's own history
  *    (`outreach_log`, which names them), not on any lead (rule 4). Email to
  *    such an address goes, like every email, only from the shared mailbox
- *    `ProperlyPR <hunza.k@properlypr.com>` (unit 2.15, shared-sender.md
- *    rule 1, which supersedes dock.md rule 5's sending account).
+ *    (unit 2.15, shared-sender.md rule 1, which supersedes dock.md rule 5's
+ *    sending account), as `Hunza Khan <hunza.k@properlypr.com>` with his
+ *    signature (unit 3.23, sender-identity.md rules 1 and 2).
  * A refusal records nothing and asks JustCall and Google nothing.
  */
 
@@ -281,6 +284,7 @@ export async function getDockComposeInfo(): Promise<ComposeInfo> {
     toEmail: "",
     fromName: SHARED_SENDER_NAME,
     fromEmail: SHARED_SENDER_EMAIL,
+    signature: await loadSignature(db),
     connected: await hasSharedMailbox(db),
     canConnect: isSharedSenderPerson(user),
     blocked: null,
@@ -329,9 +333,11 @@ export async function sendDockEmail(
       if ((await routeAddress(tx, user, email, null)).kind !== "none") {
         throw new ConflictError("That address was just added to a lead. Press Send again.");
       }
+      // Unit 3.23 (done rule sender-identity.md 2): Hunza Khan's signature under this email too.
+      const sentBody = appendSignature(body, await loadSignature(tx));
       let raw: string;
       try {
-        raw = toBase64Url(buildMessage({ toName: null, toEmail: email, subject, body, date: new Date(now()) }));
+        raw = toBase64Url(buildMessage({ toName: null, toEmail: email, subject, body: sentBody, date: new Date(now()) }));
       } catch (error) {
         if (error instanceof InvalidAddressError) throw new InvalidInputError(ADDRESS_INPUT_ERROR);
         throw error;
