@@ -1,0 +1,17 @@
+// Scratch config (kept out of the repo): the repo's playwright.config.ts unchanged, except that the
+// phone and desktop projects depend only on "seed" (the mailbox/company setup projects fail on 3.23
+// wording on this base), and a JSON report for counting. Run from anywhere with:
+//   PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers npx playwright test -c <this file> --project phone --project desktop --trace off <spec files>
+import base from "/home/user/ProperlyPR-CRM-System/playwright.config";
+const REPO = "/home/user/ProperlyPR-CRM-System";
+const ws = Array.isArray(base.webServer) ? base.webServer[0] : base.webServer!;
+export default {
+  ...base,
+  testDir: `${REPO}/tests/e2e`,
+  outputDir: `${REPO}/test-results`,
+  reporter: [["list"], ["json", { outputFile: process.env.PW_JSON ?? `${REPO}/test-results/pw-results.json` }]],
+  projects: (base.projects ?? [])
+    .filter((p) => !["mailbox", "mailbox-off", "company"].includes(p.name ?? ""))
+    .map((p) => (p.name === "phone" || p.name === "desktop" ? { ...p, dependencies: ["seed"] } : p)),
+  webServer: { ...ws, cwd: REPO },
+};

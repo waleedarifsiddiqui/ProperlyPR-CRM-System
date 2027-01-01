@@ -31,6 +31,10 @@ import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
 import { useLeadChanges, usePendingUsers } from "@/components/workspace/live";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { TodayTasksSection, useHydrated } from "./today-tasks";
+// Unit 8.4 (rep-workflow-fixes.md 4): the meeting's state, blockers and recovery on a Today row.
+import { CheckCalendarButton, LeadMeetingState, MeetingBlockers } from "@/components/meetings/meeting-state-badge";
+import { useLeadMeeting } from "@/components/meetings/meeting-calendar-context";
+import { MissedInviteActions } from "@/components/meetings/pending-slot";
 
 /**
  * Today (Run 4, R09; done rules second-walkthrough-runs.md R09 and
@@ -185,7 +189,8 @@ export function TodayView({
       </div>
 
       {/* Unit 5.6: the viewer's meetings today (done rule meetings.md 4). */}
-      {meetings ? <TodayMeetings meetings={meetings} /> : null}
+      {/* Unit 8.4: its scope is labelled beside the team's work. */}
+      {meetings ? <TodayMeetings meetings={meetings} scope={work.scope} /> : null}
 
       {/* Unit 3.1b: open tasks not listed above (later ones, and ones that are neither a call nor an email). */}
       {tasks ? <TodayTasksSection data={tasks} viewerId={viewerId} shownAbove={shownAbove} /> : null}
@@ -316,6 +321,10 @@ function TodayRow({
   const zone = useLeadZone(lead);
   // The lead's own time under the Eastern one (lead-time.md 4, eastern-times.md 1): reps call across US zones.
   const forLead = row.dueAt ? leadHalfText(row.dueAt, zone, false) : null;
+  // Unit 8.4: a Meeting booked lead's meeting state (one derivation, src/lib/meeting-state.ts).
+  const meeting = useLeadMeeting(lead, now);
+  // Unit 8.4: no Prepare invite while the company calendar can't take it (the blocker says why); Add email stays.
+  const inviteHeld = Boolean(row.invite && lead.workingEmail?.trim() && meeting.blockers.some((b) => b.kind === "calendar"));
   return (
     <li className="py-3" data-today-row={row.key} data-lead-row={lead.id} data-overdue={row.overdue ? "true" : undefined}>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
@@ -346,6 +355,8 @@ function TodayRow({
             {row.followUp ? <FollowUpChip /> : null}
             <StatusTag status={lead.status} className="text-sm text-copy" />
             {lead.obligation ? <StateTag state={lead.obligation.state} /> : null}
+            {/* Unit 8.4: the meeting's state beside Meeting booked. */}
+            <LeadMeetingState lead={lead} now={now} />
           </p>
           <p className="mt-0.5 text-[0.9375rem]" data-today-due>
             {due ? (
@@ -371,7 +382,8 @@ function TodayRow({
           ) : null}
           {/* Run 2 (R01): the email can't go yet. Run 3: the repair is the row's own "Add email" (or "Confirm this
               address") beside Call, the same dialog as Emails due's. */}
-          {row.blocker ? (
+          {/* Unit 8.4: a pending meeting's blockers are listed together below instead. */}
+          {row.blocker && meeting.blockers.length === 0 ? (
             <p className="mt-0.5 text-[0.9375rem]" data-today-blocker={row.blocker}>
               <span className="font-semibold text-stop">
                 {row.blocker === "do_not_email"
@@ -382,6 +394,8 @@ function TodayRow({
               </span>
             </p>
           ) : null}
+          {/* Unit 8.4: every current blocker on a pending meeting's invite (the address, the company calendar). */}
+          {meeting.blockers.length ? <MeetingBlockers blockers={meeting.blockers} lead={lead} addressButton={false} /> : null}
           {everyone ? (
             <p className="mt-0.5 text-sm text-copy" data-today-owner>
               Owner: {row.ownerName ?? "Nobody"}
@@ -403,7 +417,7 @@ function TodayRow({
             <>
               <CallButton lead={lead} />
               {/* Run 3: an invitation's action is Prepare invite; a missing address is "Add email" (EmailButton). */}
-              {row.kind === "email" || row.emailStep ? (
+              {(row.kind === "email" || row.emailStep) && !inviteHeld ? (
                 <EmailButton
                   lead={lead}
                   step={row.emailStep ? { ...row.emailStep, ...(row.invite ? { invite: true, meetingAt: row.appointmentAt, now } : {}) } : null}
@@ -415,12 +429,25 @@ function TodayRow({
         </div>
       </div>
       <div className="mt-2">
-        <OutcomeButtons
-          lead={{ ...lead, canEdit: true }}
-          noteField="toggle"
-          label={`Log the outcome for ${lead.organizationName}`}
-          onLogged={() => onLogged(row)}
-        />
+        {/* Unit 8.4: an unconfirmed meeting whose start has passed offers Verify outcome and Reschedule, not the
+            generic call outcomes; one waiting for verification can be checked with the calendar. */}
+        {meeting.state === "needs_verification" ? (
+          <div className="mb-2">
+            <CheckCalendarButton leadId={lead.id} />
+          </div>
+        ) : null}
+        {meeting.recovery ? (
+          <div data-today-recovery>
+            <MissedInviteActions lead={{ ...lead, canEdit: true }} />
+          </div>
+        ) : (
+          <OutcomeButtons
+            lead={{ ...lead, canEdit: true }}
+            noteField="toggle"
+            label={`Log the outcome for ${lead.organizationName}`}
+            onLogged={() => onLogged(row)}
+          />
+        )}
       </div>
     </li>
   );

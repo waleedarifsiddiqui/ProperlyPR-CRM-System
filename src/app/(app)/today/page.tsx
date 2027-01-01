@@ -5,11 +5,13 @@ import { getSection } from "@/components/shell/sections";
 import { ContestPanel } from "@/components/goals/contest-panel";
 import { PacePanel } from "@/components/goals/pace-panel";
 import { TodayView } from "@/components/today/today-view";
+import { MeetingCalendarProvider } from "@/components/meetings/meeting-calendar-context";
+
 import { requireUser } from "@/server/auth";
 import { getTodayContests } from "@/server/contests";
 import { getTodayPace } from "@/server/goals";
 import { getTodayChanges } from "@/server/leads";
-import { getTodayMeetings } from "@/server/meetings";
+import { getCompanyCalendarState, getTodayMeetings } from "@/server/meetings";
 import { getTodayTasks } from "@/server/task-summary";
 import { todayWork } from "@/server/today-work";
 import { getPendingUserCount } from "@/server/user-admin";
@@ -42,7 +44,7 @@ async function TodayContent({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
   const everyone = admin && params.tasks === "everyone";
   const owner = typeof params.owner === "string" ? params.owner : null;
-  const [work, pending, tasks, meetings, changes, pace, contests] = await Promise.all([
+  const [work, pending, tasks, meetings, changes, pace, contests, calendar] = await Promise.all([
     todayWork({ everyone, ownerId: owner }),
     admin ? getPendingUserCount() : null,
     getTodayTasks({ everyone, owner }),
@@ -54,8 +56,11 @@ async function TodayContent({ searchParams }: { searchParams: SearchParams }) {
     getTodayPace(),
     // Unit 4.5b: contests the person is in (admins: every one), running or over in the last 7 days.
     getTodayContests(),
+    // Unit 8.4: the company calendar's connection, for a pending meeting's blockers on Today's rows.
+    getCompanyCalendarState(),
   ]);
   return (
+    <MeetingCalendarProvider calendar={calendar} viewerIsAdmin={admin}>
     <TodayView
       work={work}
       pendingApprovals={pending}
@@ -70,6 +75,7 @@ async function TodayContent({ searchParams }: { searchParams: SearchParams }) {
         </>
       }
     />
+    </MeetingCalendarProvider>
   );
 }
 

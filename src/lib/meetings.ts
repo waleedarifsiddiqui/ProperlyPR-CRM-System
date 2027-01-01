@@ -1,6 +1,7 @@
 import { leadZone, zoneLabel, type LeadZone } from "./lead-zone";
 import { SHARED_SENDER_EMAIL } from "./shared-sender";
 import type { LeadStatus } from "./status-values";
+import type { CalendarConnection, SlotCalendar } from "./meeting-state";
 import { addDays, dateIn, EASTERN, formatDayIn, formatEasternMoment, formatTimeIn, formatWeekdayIn, zoneInstant } from "./time";
 
 /**
@@ -333,6 +334,18 @@ export interface PendingSlotView {
   agreedByName: string | null;
   /** The lead's rep. */
   ownerName: string | null;
+  /**
+   * Unit 8.4 (rep-workflow-fixes.md 4): the calendar's evidence for the slot
+   * (`none` or `uncertain` here: a confirmed slot is a meeting), the 15-minute
+   * policy deadline kept in history beside the effective one above, the
+   * company calendar's connection and its account (the configured host), and
+   * whether the viewer is an admin (who can reconnect the calendar).
+   */
+  slot?: SlotCalendar;
+  policyDueAt?: string | null;
+  calendar?: CalendarConnection;
+  hostEmail?: string | null;
+  viewerIsAdmin?: boolean;
   /** What the outcome buttons and the repairs need. */
   lead: {
     id: string;

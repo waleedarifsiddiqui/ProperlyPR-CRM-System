@@ -18,12 +18,16 @@ import {
   fakeAddBusy,
   fakeCancelInGoogle,
   fakeDeleteEvent,
+  fakeEventIdTaken,
+  fakeFaults,
   fakeFreeBusy,
   fakeGetEvent,
   fakeInsertEvent,
   fakeMoveEvent,
   fakePatchEvent,
   fakeRespond,
+  takeReadFault,
+  takeWriteFault,
   type FakeCalendar,
 } from "@/server/fake-google-calendar";
 import {
@@ -346,6 +350,18 @@ async function handle(request: Request, path: string[]): Promise<Response> {
     if (what === "move" && str(body.start) && str(body.end)) return json({ ok: fakeMoveEvent(cal, eventId, String(body.start), String(body.end)) });
     if (what === "cancel") return json({ ok: fakeCancelInGoogle(cal, eventId) });
     if (what === "respond") return json({ ok: fakeRespond(cal, eventId, str(body.guest) ?? "", str(body.response) ?? "accepted") });
+    // Unit 8.4: the next insert makes its event and then answers `status` (default 504, Google's answer lost);
+    // `reads`: that many following event reads fail with 503.
+    if (what === "faults") {
+      const faults = fakeFaults(cal);
+      if (typeof body.afterWrite === "number") faults.afterWrite.push(body.afterWrite);
+      if (typeof body.reads === "number") faults.reads = body.reads;
+      if (body.clear === true) {
+        faults.afterWrite = [];
+        faults.reads = 0;
+      }
+      return json({ ok: true, faults });
+    }
     return json({ error: "unknown calendar test action" }, 400);
   }
   if (route === "test/calendar/state" && method === "GET") {
@@ -567,13 +583,22 @@ async function handle(request: Request, path: string[]): Promise<Response> {
       return json(fakeFreeBusy(cal, { timeMin: String(body.timeMin ?? ""), timeMax: String(body.timeMax ?? "") }));
     }
     if (rest === "calendars/primary/events" && method === "POST") {
-      const event = fakeInsertEvent(cal, await readJson(request), { sendUpdates: q.get("sendUpdates"), conferenceDataVersion: q.get("conferenceDataVersion") });
-      return event ? json(event) : json({ error: { code: 400, message: "Bad Request" } }, 400);
+      const body = await readJson(request);
+      // Unit 8.4: an id the client chose that is taken already: Google's 409.
+      if (fakeEventIdTaken(cal, body.id)) return json({ error: { code: 409, message: "The requested identifier already exists.", status: "ALREADY_EXISTS" } }, 409);
+      const event = fakeInsertEvent(cal, body, { sendUpdates: q.get("sendUpdates"), conferenceDataVersion: q.get("conferenceDataVersion") });
+      if (!event) return json({ error: { code: 400, message: "Bad Request" } }, 400);
+      // Unit 8.4: the event is made, but the answer is lost (a 5xx in place of it).
+      const fault = takeWriteFault(cal);
+      if (fault !== null) return json({ error: { code: typeof fault === "number" ? fault : 504, message: "Backend Error" } }, typeof fault === "number" ? fault : 504);
+      return json(event);
     }
     const one = /^calendars\/primary\/events\/([^/]+)$/.exec(rest);
     if (one) {
       const eventId = decodeURIComponent(one[1]);
       if (method === "GET") {
+        // Unit 8.4: a read the test made fail.
+        if (takeReadFault(cal)) return json({ error: { code: 503, message: "Backend Error" } }, 503);
         const event = fakeGetEvent(cal, eventId);
         return event ? json(event) : notFound();
       }

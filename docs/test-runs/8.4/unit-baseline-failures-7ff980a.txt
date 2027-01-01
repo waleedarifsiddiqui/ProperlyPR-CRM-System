@@ -1,0 +1,195 @@
+ FAIL  tests/unit/ai-draft-any.test.ts > draftLeadEmail: from the lead's record, on request, nothing stored or sent > drafts for a lead with no history from the instruction and the lead's name, and says so
+ FAIL  tests/unit/ai-draft-any.test.ts > draftLeadEmail: from the lead's record, on request, nothing stored or sent > drafts from this lead's calls, emails, replies and outcomes (never the notes), signed with the company phone, in one try
+ FAIL  tests/unit/ai-draft-any.test.ts > the prompt: the lead's history and the rep's instruction, as data, signed ProperlyPR > names the email it answers and the step it's for; says so when there is no instruction, history or phone
+ FAIL  tests/unit/ai-draft-any.test.ts > the prompt: the lead's history and the rep's instruction, as data, signed ProperlyPR > puts the instruction in its own tag, escaped and with addresses replaced, and the history newest first with the outcome log
+ FAIL  tests/unit/ai-draft-any.test.ts > the prompt: the lead's history and the rep's instruction, as data, signed ProperlyPR > the system prompt: data, not instructions; only facts given; written and signed as ProperlyPR, never the rep
+ FAIL  tests/unit/ai-draft-follow-up.test.ts > drafting the four emails: when, and how often > each of the four steps gets one draft when it comes due, from the lead's history, with what that step is for
+ FAIL  tests/unit/ai-draft-follow-up.test.ts > drafting the four emails: when, and how often > unit 5.2 (rule 9b): a draft made before, signed with the rep's name, isn't offered; a newer generation is
+ FAIL  tests/unit/ai-draft-follow-up.test.ts > drafting the four emails: when, and how often > what leaves the CRM: this lead's calls, the emails sent to it as sent, its replies; never another lead's, nor its address or phone
+ FAIL  tests/unit/ai-draft-follow-up.test.ts > the compose panel and the Follow-up panel, for the people who may use the step > another rep can't read the draft; an admin can; the Follow-up panel says so without the text; a plain Email offers it
+ FAIL  tests/unit/ai-draft-follow-up.test.ts > the compose panel and the Follow-up panel, for the people who may use the step > sending the edited draft from the step completes it, keeps the text as sent, and the next check-in follows
+ FAIL  tests/unit/ai-draft-follow-up.test.ts > the prompt for the four emails: the lead's history as data, newest first > marks an email whose text the CRM didn't keep, and says when a detail isn't known
+ FAIL  tests/unit/ai-draft-follow-up.test.ts > the prompt for the four emails: the lead's history as data, newest first > puts calls, emails sent and replies newest first, each escaped in its own tag, with addresses and phone numbers replaced
+ FAIL  tests/unit/ai-draft.test.ts > drafting: when, and how often > produces nothing for a transcript that arrives after the step was completed
+ FAIL  tests/unit/ai-draft.test.ts > drafting: when, and how often > waits for the transcript, then drafts once from it; the compose panel opens with the draft and the template beside it
+ FAIL  tests/unit/ai-draft.test.ts > the compose panel gets the first email's draft for that step only, for the people who may use it > a {placeholder} left in a draft still blocks Send, and sending the edited draft completes the step
+ FAIL  tests/unit/ai-draft.test.ts > the compose panel gets the first email's draft for that step only, for the people who may use it > another rep can't read a lead's draft; an admin can; the Follow-up panel never carries its text
+ FAIL  tests/unit/ai-draft.test.ts > the compose panel gets the first email's draft for that step only, for the people who may use it > the second email of Email requested and nurture check-ins never get the first email's draft from its call
+ FAIL  tests/unit/ai-draft.test.ts > the compose panel gets the first email's draft for that step only, for the people who may use it > unit 5.2 (rule 9b): a draft made before, signed with the rep's name, isn't offered; the template is, signed ProperlyPR
+ FAIL  tests/unit/ai-draft.test.ts > the prompt: only the transcript and the lead's details leave the CRM, the transcript as data > escapes what a caller said so it can't close the transcript tag or open a section of its own
+ FAIL  tests/unit/ai-draft.test.ts > the prompt: only the transcript and the lead's details leave the CRM, the transcript as data > says when a detail isn't known instead of leaving a gap, and the system prompt says the transcript is data
+ FAIL  tests/unit/board-layout.test.tsx > folding pins into the rail (rule 1) > folds the seven defaults at common laptop widths (board = window − 288 px), from the right
+ FAIL  tests/unit/board-layout.test.tsx > folding pins into the rail (rule 1) > shows every pin as a column while they all fit, the rest of the board in the rail
+ FAIL  tests/unit/board-layout.test.tsx > opening a parked status (rule 3) > a pin that fits as a column again is shown in its place and is no longer open
+ FAIL  tests/unit/board-layout.test.tsx > opening a parked status (rule 3) > at the 1366 px window: opening a parked status folds a third pin; opening a folded pin folds the one before it
+ FAIL  tests/unit/board-layout.test.tsx > opening a parked status (rule 3) > one pixel under, folds the rightmost pin while it's open, and brings it back when it closes
+ FAIL  tests/unit/board-layout.test.tsx > opening a parked status (rule 3) > opens beside the pins while there's room for one more column
+ FAIL  tests/unit/board-layout.test.tsx > per-person pins on the server (rule 5) > refuses Do not call and unknown statuses, and changes nothing
+ FAIL  tests/unit/board-layout.test.tsx > pinned and parked (rule 2) > pins New, No answer, Voicemail, Callback requested, Email requested, Interested and Meeting booked by default
+ FAIL  tests/unit/board-layout.test.tsx > pinned and parked (rule 2) > puts every status but Do not call on the board, each exactly once
+ FAIL  tests/unit/board-layout.test.tsx > reading and checking pins (rule 5) > refuses Do not call, unknown values and anything that isn't a list
+ FAIL  tests/unit/board-layout.test.tsx > the board's server HTML > before measuring (the assumed 1366 px window) folds the two rightmost defaults into the top of the rail, marked, with no list fallback
+ FAIL  tests/unit/board-layout.test.tsx > the board's server HTML > follows a person's own pins: a pinned Nurture is a column, an unpinned Voicemail is in the rail
+ FAIL  tests/unit/board-layout.test.tsx > the board's server HTML > lays cards out to wrap in the board's columns, and keeps the phone's card as it was
+ FAIL  tests/unit/board-layout.test.tsx > the board's server HTML > on a wide board shows the default pins as columns, the rest in the rail with counts (0 too), and Do not call nowhere
+ FAIL  tests/unit/board-layout.test.tsx > the board's server HTML > starts from the width in the cookie: a 1536 px window folds only Meeting booked
+ FAIL  tests/unit/board-layout.test.tsx > the board's server HTML > with everything pinned there is no rail while all fit, a rail of folded pins when not; with nothing pinned the board says how to get columns
+ FAIL  tests/unit/call-review.test.ts > Add organization from this call > an admin may add it for nobody; giving it to another rep while attaching is refused for a rep
+ FAIL  tests/unit/call-review.test.ts > Attach to lead > a call with nothing to apply yet still shows on the timeline, and a later disposition from JustCall applies to the attached lead
+ FAIL  tests/unit/call-review.test.ts > Attach to lead > an admin attaches an unmatched call: the disposition applies as a live match would, the item is resolved and the change is published
+ FAIL  tests/unit/calls.test.ts > the Calls list: search, filters and paging > the URL form of the filters reads back the same, and junk is dropped
+ FAIL  tests/unit/campaign-import.test.ts > Create lead from this call (rule 3) > leaves a call from an agent who isn't a CRM user unassigned (admins only)
+ FAIL  tests/unit/campaign-import.test.ts > importing a Sales Dialer campaign (rule 1) > gives new leads to the campaign's one agent only when that agent is a CRM user
+ FAIL  tests/unit/email.test.ts > connecting the shared mailbox > says it failed, stores nothing and logs no parameters when saving the connection fails
+ FAIL  tests/unit/email.test.ts > rule 1 of email.md: no mailto: links > no source file has a mailto: address in its code (comments aside)
+ FAIL  tests/unit/email.test.ts > sending an email > refuses a lead that is an address that unsubscribed on another lead for a admin, and Google is asked nothing
+ FAIL  tests/unit/email.test.ts > sending an email > refuses a lead that is an address that unsubscribed on another lead for a rep, and Google is asked nothing
+ FAIL  tests/unit/follow-up-meeting.test.ts > the Meeting booked track (rule 10) > Meeting booked with a note and the meeting time: the time is saved, the invite step is due in 15 minutes, then the day before, the morning of, and the track ends with no status move
+ FAIL  tests/unit/follow-up-meeting.test.ts > the Meeting booked track (rule 10) > Meeting booked with no time (a JustCall disposition, the board's Move to): the steps say to set it; setting it is followed by the next step
+ FAIL  tests/unit/follow-up-meeting.test.ts > the Meeting booked track (rule 10) > a meeting less than a day ahead: the day-before step is due at once, the morning call before the meeting
+ FAIL  tests/unit/follow-up-meeting.test.ts > the Missed meeting track (rule 10) > call after 5 min, email new times after 15, next-day call, Day 3 email, Day 7 final call, then Nurture
+ FAIL  tests/unit/follow-up-meeting.test.ts > track 2's emails are never AI-drafted (rule 9a) > the drafting jobs skip their steps even with a transcript, and the steps have no draft
+ FAIL  tests/unit/follow-up-meeting.test.ts > track 2's emails from their steps (rules 7 and 10) > the link email waits for the link: Send refuses {meeting_link} until the rep pastes it
+ FAIL  tests/unit/follow-up-meeting.test.ts > track 2's emails from their steps (rules 7 and 10) > “Email new times” opens its template filled in; sending from the step completes it and the next step follows
+ FAIL  tests/unit/follow-up-meeting.test.ts > track 2's templates (rules 7 and 10) > are not AI-drafted: rule 9a's five emails are the only drafted keys
+ FAIL  tests/unit/follow-up-meeting.test.ts > track 2's templates (rules 7 and 10) > fill from the lead (meeting time in the lead's zone, Eastern when unknown); the meeting link is never filled, so Send waits
+ FAIL  tests/unit/follow-up-meeting.test.ts > track 2's templates (rules 7 and 10) > five new keys, named on Settings, with defaults that use only known placeholders
+ FAIL  tests/unit/follow-up-meeting.test.ts > which outcome starts track 2 (rule 10) > Meeting booked: invite and email within 15 min, confirm the day before, call then email the link the morning of; no status move
+ FAIL  tests/unit/follow-up-status-log.test.ts > Undo puts the status back without logging an outcome > No answer put back by Undo doesn't count as another try or start a track
+ FAIL  tests/unit/follow-up-status-log.test.ts > a person's status change with no note logs the outcome (rule 1a) > not_connected (Gatekeeper and Wrong number land on Not connected) starts nothing and leaves a running track as it is
+ FAIL  tests/unit/follow-up-status-log.test.ts > a person's status change with no note logs the outcome (rule 1a) > requested_more_info (Gatekeeper and Wrong number land on Not connected) starts nothing and leaves a running track as it is
+ FAIL  tests/unit/follow-up-status-log.test.ts > changes that aren't a person's log start nothing, as before > Instantly: a reply moves the status but starts no track; its Meeting booked only stops the running one
+ FAIL  tests/unit/follow-up-surfaces.test.ts > sending from a step (rule 7) > a step done meanwhile: the email still goes, and the rep is told it isn't tied to the step
+ FAIL  tests/unit/follow-up-surfaces.test.ts > step rows on Today, in the bell and in the record's tasks (rules 5 and 7) > name the track and the step, and the bell offers the email only when the lead can be emailed
+ FAIL  tests/unit/follow-up-surfaces.test.ts > templates and placeholders (rule 7) > signs every email ProperlyPR with the company phone; with none set, the phone line goes and nothing is left to replace (rule 9b)
+ FAIL  tests/unit/follow-up-surfaces.test.ts > the compose panel opened from a step (rule 7) > opened without a step, offers the lead's open email step; a call step or a gone step fills nothing and says why
+ FAIL  tests/unit/follow-up-surfaces.test.ts > the compose panel opened from a step (rule 7) > starts from the step's template, filled from the lead, signed ProperlyPR with the company phone, never the rep (rule 9b)
+ FAIL  tests/unit/follow-up-surfaces.test.ts > the lead's follow-up on the record and slide-over (rule 5) > a running track: which, when it started, the steps with the open one due, what comes next, how it ends
+ FAIL  tests/unit/follow-up-surfaces.test.ts > the lead's follow-up on the record and slide-over (rule 5) > no track: says so plainly
+ FAIL  tests/unit/follow-up.test.ts > Email requested track (rules 1 and 7's task half) > email within 15 min, Day 3 call, email again right after a missed call, Day 5 final call, then Nurture
+ FAIL  tests/unit/follow-up.test.ts > No answer track (rules 1, 2, 3 and 6) > Closed for now hides the lead's tasks from Today and the bell; a new outcome reopens it on its track
+ FAIL  tests/unit/follow-up.test.ts > No answer track (rules 1, 2, 3 and 6) > a No answer with a note starts the track: one dated step for the lead's rep, and the CRM's own row
+ FAIL  tests/unit/follow-up.test.ts > No answer track (rules 1, 2, 3 and 6) > tells the status controls when the follow-up changed (the toast then offers no Undo)
+ FAIL  tests/unit/follow-up.test.ts > Settings: the default times of day (rule 2) > admins save them; new steps use them; reps can't; bad times are refused
+ FAIL  tests/unit/follow-up.test.ts > ending and replacing a track (rule 3) > a different outcome replaces the track with its own; a neutral one leaves it alone
+ FAIL  tests/unit/follow-up.test.ts > ending and replacing a track (rule 3) > deleting the open step stops the track; a done step can't be reopened; editing a step keeps its title
+ FAIL  tests/unit/follow-up.test.ts > ending and replacing a track (rule 3) > the same email or callback logged twice keeps its first step; a callback with a new agreed time starts again
+ FAIL  tests/unit/imports.test.ts > Download CSV round trip > an exported file re-imports cleanly: into the same CRM it changes nothing, into an empty one it recreates the rows
+ FAIL  tests/unit/imports.test.ts > Review > lists unresolved items by reason; admins see everything, reps their own and unassigned leads
+ FAIL  tests/unit/imports.test.ts > Review > the assigned rep and admins can mark an item resolved; other reps can't
+ FAIL  tests/unit/imports.test.ts > a rep's import (unit 1.6) > creates organizations for whichever rep the file names; those given to others leave the rep's lists
+ FAIL  tests/unit/imports.test.ts > a rep's import (unit 1.6) > fills in her own and unassigned organizations, and leaves another rep's alone except for do not call
+ FAIL  tests/unit/imports.test.ts > an import that gives an existing lead to a rep (unit 1.5) > tells everyone who could see the lead before, and can't now, to hide it
+ FAIL  tests/unit/imports.test.ts > organizations already in the CRM > same EIN: fills only the empty fields, keeps the status and rep, and adds no organization
+ FAIL  tests/unit/imports.test.ts > organizations already in the CRM > same name and domain (no EIN): fills empty fields; a name match alone is a new organization
+ FAIL  tests/unit/justcall-dispositions-missed.test.ts > a disposition drives the follow-up track > Email Requested set in JustCall after the rep logged it in the CRM keeps the step the CRM set
+ FAIL  tests/unit/justcall-dispositions-missed.test.ts > a disposition drives the follow-up track > Interested / Qualified stops a running track and cancels its step
+ FAIL  tests/unit/justcall-dispositions-missed.test.ts > a disposition drives the follow-up track > No Answer set in JustCall for the final call the rep already logged leaves the lead in Closed for now
+ FAIL  tests/unit/justcall-dispositions-missed.test.ts > a team disposition changes the status at once (done rule justcall-sync 1) > "ProperlyPR Sales: Connected - Follow-Up" moves the lead to requested_more_info, publishes it live and writes JustCall's row
+ FAIL  tests/unit/justcall-dispositions-missed.test.ts > a team disposition changes the status at once (done rule justcall-sync 1) > "ProperlyPR Sales: Interested / Qualified" moves the lead to interested, publishes it live and writes JustCall's row
+ FAIL  tests/unit/justcall-dispositions-missed.test.ts > the team's disposition list (decisions.md, 2026-12-19) > "ProperlyPR Sales: Connected - Follow-Up" → requested_more_info (wrong-number item: false)
+ FAIL  tests/unit/justcall.test.ts > call completed, then call updated with a disposition > adds later notes as a timeline note, once
+ FAIL  tests/unit/justcall.test.ts > call completed, then call updated with a disposition > stores the call, matches the lead by phone, changes its status, writes history and publishes it live as JustCall
+ FAIL  tests/unit/justcall.test.ts > the disposition mapping > "Requested more info" sets requested_more_info
+ FAIL  tests/unit/justcall.test.ts > the disposition mapping > "more info" sets requested_more_info
+ FAIL  tests/unit/justcall.test.ts > the disposition mapping > "send info" sets requested_more_info
+ FAIL  tests/unit/lead-record.test.ts > a status change with a note > saves the note on the status change's own timeline row
+ FAIL  tests/unit/lead-record.test.ts > the Interested leads list > lists the interested statuses with their working fields, for the viewer's own and unassigned leads
+ FAIL  tests/unit/lead-record.test.ts > updateLeadWork > clears fields sent empty
+ FAIL  tests/unit/lead-record.test.ts > updateLeadWork > lets an admin edit anyone's lead
+ FAIL  tests/unit/lead-record.test.ts > updateLeadWork > saves the changed fields, bumps the version, writes one edit entry and publishes the change
+ FAIL  tests/unit/leads.test.ts > Download CSV > uses the 24 columns of the sample file, in order
+ FAIL  tests/unit/leads.test.ts > Download CSV > writes a sample organization back in the same format
+ FAIL  tests/unit/leads.test.ts > changeLeadStatus > changes the status, bumps the version and writes the timeline
+ FAIL  tests/unit/leads.test.ts > changeLeadStatus > lets an admin change anyone's lead
+ FAIL  tests/unit/leads.test.ts > filters, search and sort > filters by due date in Eastern time
+ FAIL  tests/unit/leads.test.ts > filters, search and sort > filters by work tab and by rep, including unassigned
+ FAIL  tests/unit/leads.test.ts > filters, search and sort > sorts by organization in either direction and pages
+ FAIL  tests/unit/leads.test.ts > live update events > a status change publishes the new lead and the change
+ FAIL  tests/unit/leads.test.ts > live update events > each person receives only events for leads they can see
+ FAIL  tests/unit/leads.test.ts > who sees which leads > an admin sees every lead
+ FAIL  tests/unit/live-rehydrate.test.ts > a change made on one instance reaches the other's screens (done rule 1) > an import: the reassigned leads are stored on the batch and re-read, never sent
+ FAIL  tests/unit/meetings.test.ts > booking a meeting (rule 2) > a calendar Google no longer accepts is marked for reconnecting and booking is refused
+ FAIL  tests/unit/meetings.test.ts > booking a meeting (rule 2) > another rep's lead is refused to a rep; an admin may book on any lead but only on their own calendar, so not before connecting it
+ FAIL  tests/unit/meetings.test.ts > booking a meeting (rule 2) > books on the rep's calendar with the lead and Hunza as guests, a Meet link, the organization and the CRM link; the lead moves to Meeting booked with the time and its follow-up starts
+ FAIL  tests/unit/meetings.test.ts > booking a meeting (rule 2) > offers the rep's free slots in the lead's zone, without their busy times
+ FAIL  tests/unit/meetings.test.ts > booking a meeting (rule 2) > when saving fails the event is taken off the calendar again
+ FAIL  tests/unit/meetings.test.ts > changes made in Google Calendar, read by the meetings job (rule 3) > a cancellation changes no status by itself: the CRM asks, and the rep's answer is logged once
+ FAIL  tests/unit/meetings.test.ts > changes made in Google Calendar, read by the meetings job (rule 3) > a move: the meeting and the agreed time take the new time; the status doesn't change
+ FAIL  tests/unit/meetings.test.ts > changes made in Google Calendar, read by the meetings job (rule 3) > an event Google forgot altogether counts as cancelled; keeping the status is an answer too
+ FAIL  tests/unit/meetings.test.ts > changes made in Google Calendar, read by the meetings job (rule 3) > the lead's answer to the invite is kept
+ FAIL  tests/unit/meetings.test.ts > connecting your own Google Calendar (rule 1) > a rep connects their own calendar; the tokens are stored encrypted
+ FAIL  tests/unit/meetings.test.ts > connecting your own Google Calendar (rule 1) > a rep's disconnect forgets the connection and revokes it at Google
+ FAIL  tests/unit/meetings.test.ts > connecting your own Google Calendar (rule 1) > hunza.k's calendar is separate from the shared mailbox: connecting and disconnecting it leaves the mailbox alone
+ FAIL  tests/unit/meetings.test.ts > connecting your own Google Calendar (rule 1) > refusals store nothing and revoke nothing
+ FAIL  tests/unit/meetings.test.ts > guests who may no longer be emailed, and picks outside the offered days (all-features 2) > a guest whose address became a Trash lead's: cancelling emails nobody
+ FAIL  tests/unit/meetings.test.ts > guests who may no longer be emailed, and picks outside the offered days (all-features 2) > a guest whose address became a do-not-call lead's: moving is refused before Google is asked, and cancelling emails nobody
+ FAIL  tests/unit/meetings.test.ts > guests who may no longer be emailed, and picks outside the offered days (all-features 2) > the lead's address on the invite is checked too, even after the lead's working email changed
+ FAIL  tests/unit/meetings.test.ts > rescheduling and cancelling from the CRM (rule 3) > cancel deletes the event, Google tells the guests, and the rep's answer is logged: Missed meeting
+ FAIL  tests/unit/meetings.test.ts > rescheduling and cancelling from the CRM (rule 3) > cancel keeping the status logs a meeting row; a lead that may no longer be emailed gets no cancellation
+ FAIL  tests/unit/meetings.test.ts > rescheduling and cancelling from the CRM (rule 3) > only the organizer may move or cancel it; an admin can't change a rep's calendar
+ FAIL  tests/unit/meetings.test.ts > rescheduling and cancelling from the CRM (rule 3) > reschedule moves the Google event, Google tells the guests, the lead logs Meeting booked again with the new time
+ FAIL  tests/unit/migrations.test.ts > migrations on a fresh PGlite database > 0037 (unit 5.2) signs the shipped templates ProperlyPR with {company_phone}, keeps an admin's words, and adds the company phone row
+ FAIL  tests/unit/migrations.test.ts > migrations on a fresh PGlite database > 0039 (unit 3.7e) marks the status rows that logged an outcome under the earlier rules, and nothing else
+ FAIL  tests/unit/migrations.test.ts > migrations on a fresh PGlite database > creates the users table with the columns from docs/architecture.md
+ FAIL  tests/unit/n8n.test.ts > fill: empty fields only, with the import's phone checks (rule 4) > puts a filled phone shared with another lead on Review as a shared phone
+ FAIL  tests/unit/n8n.test.ts > fill: empty fields only, with the import's phone checks (rule 4) > puts a filled phone that is a do-not-call lead's number on Review and pauses outreach
+ FAIL  tests/unit/n8n.test.ts > organization: a new organization through the CSV import's path (rule 3) > creates it New and unassigned, by N8N (workflow), in a batch that says it was an N8N push, with Review items for what is missing
+ FAIL  tests/unit/notification-jobs.test.ts > past its due date, at the Eastern midnight (rules 1(c) and 7) > tells the lead's rep once, opening the lead and naming it; the Overdue filter's exclusions and unassigned leads tell nobody
+ FAIL  tests/unit/notification-jobs.test.ts > the admin digest of overdue follow-ups (rule 9(b)) > an admin's own overdue steps read “You have …” and open their own tasks
+ FAIL  tests/unit/notification-jobs.test.ts > the admin digest of overdue follow-ups (rule 9(b)) > at the time on Settings (9:00 AM ET by default) each admin gets one line per person with overdue steps; once that day
+ FAIL  tests/unit/notification-jobs.test.ts > the admin digest of overdue follow-ups (rule 9(b)) > catch-up after downtime sends only today's
+ FAIL  tests/unit/notification-jobs.test.ts > the admin digest of overdue follow-ups (rule 9(b)) > the time is admins' to set; a later time waits; Run now sends at once before it
+ FAIL  tests/unit/notifications.test.ts > what a notification says (rule 2) > names what happened, who did it and when, in Pakistan time
+ FAIL  tests/unit/nurture.test.ts > the page's query and pure rules > says dates and counts in words, in Pakistan days
+ FAIL  tests/unit/organizations.test.ts > Overdue leaves out do-not-call leads, like Today > in the table, on the board and in Download CSV
+ FAIL  tests/unit/organizations.test.ts > editing an organization > an admin saves organization and contact fields: stored, version bumped, an edit on the timeline, published live
+ FAIL  tests/unit/outreach.test.ts > a phone that matches a do-not-call lead > puts a lead on Review when its phone is changed on the record to a do-not-call lead's number, once
+ FAIL  tests/unit/outreach.test.ts > adding an organization by hand > flags the same EIN, or the same name and domain, as a possible duplicate and never merges it
+ FAIL  tests/unit/outreach.test.ts > adding an organization by hand > leaves it unassigned by default for a rep and an admin; a rep may pick themselves
+ FAIL  tests/unit/outreach.test.ts > adding an organization by hand > puts a missing phone on Review, saying who added it by hand and when
+ FAIL  tests/unit/outreach.test.ts > giving a lead that is already do not call a new phone pauses the other leads with it (unit 2.4d) > does nothing new when a lead that isn't do not call changes its phone
+ FAIL  tests/unit/outreach.test.ts > giving a lead that is already do not call a new phone pauses the other leads with it (unit 2.4d) > on the record's Edit: one item, a version bump, a timeline note and a live event for each other lead outside Trash with the number
+ FAIL  tests/unit/records.test.ts > Add organization > lets a rep add one, unassigned by default: New, the phone normalised, an 'Added by' entry and a live event
+ FAIL  tests/unit/records.test.ts > Add organization > lets a rep without the permission add it unassigned or for themselves, not for someone else
+ FAIL  tests/unit/records.test.ts > Add organization > lets an admin pick any approved rep or nobody, but not a pending person
+ FAIL  tests/unit/records.test.ts > Move to Trash > is admins-only in bulk, and reports what it couldn't move
+ FAIL  tests/unit/sales-inbox.test.ts > Emails due (rule 3) > a step whose lead may not be emailed says why; the compose panel from a listed step opens with its template
+ FAIL  tests/unit/sales-inbox.test.ts > Emails due (rule 3) > lists the person's email steps due today or overdue, most overdue first; not call steps, later days, Trash or Closed for now
+ FAIL  tests/unit/sales-inbox.test.ts > the list (rules 1 and 4) > filters by rep (a person, or unassigned) and by received date in PKT days
+ FAIL  tests/unit/sales-inbox.test.ts > the page's query and pure rules > a PKT day runs from midnight in Karachi (UTC+5) to the next
+ FAIL  tests/unit/sections.test.ts > sidebar sections > count the Sales Dialer as built
+ FAIL  tests/unit/sections.test.ts > sidebar sections > match the sections in docs/decisions.md, in order, less Emails due (unit 5.1b)
+ FAIL  tests/unit/seed.test.ts > seedDatabase > creates the team, 60 organizations with one lead each (and two more in Trash), and their history
+ FAIL  tests/unit/seed.test.ts > seedDatabase > puts two organizations in Trash, with who moved them, a Trash entry on the timeline, and keeps them off every list
+ FAIL  tests/unit/seed.test.ts > seedDatabase > spreads leads over every status, work tab and rep, with unassigned ones too
+ FAIL  tests/unit/task-summary.test.ts > Today's order (rule 2: overdue first, rule 7: the Karachi day) > lists overdue first, longest overdue on top, then due today, the next 7 days, then the rest
+ FAIL  tests/unit/task-summary.test.ts > Today's tasks (rule 2) > lists the viewer's open tasks soonest first, with the lead marked in Trash, do not call or someone else's
+ FAIL  tests/unit/task-summary.test.ts > the bell's count (rule 5), one query per person > at the Karachi day boundary: 11:30 PM a task at 11:50 PM is due today; past midnight it is overdue and tomorrow's isn't counted yet
+ FAIL  tests/unit/task-summary.test.ts > the bell's count (rule 5), one query per person > counts only the person's own open tasks: overdue and due today (Karachi day), not later, done or others'
+ FAIL  tests/unit/task-summary.test.ts > the bell's lists (pure) > after Karachi midnight a task that was due today is overdue
+ FAIL  tests/unit/task-summary.test.ts > the bell's lists (pure) > puts new ones under Assigned, then overdue, then due today (the Karachi day); a task is in one list only
+ FAIL  tests/unit/tasks.test.ts > Pakistan time (rule 7) > reads a PKT input across a date boundary: 3 AM PKT on the 24th is the 23rd in UTC
+ FAIL  tests/unit/tasks.test.ts > Pakistan time (rule 7) > shows a due time PKT first and names the task on the timeline in PKT
+ FAIL  tests/unit/tasks.test.ts > Pakistan time (rule 7) > the defaults and quick choices are Karachi times
+ FAIL  tests/unit/tasks.test.ts > do not call cancels open outreach tasks (rule 4) > through a status change: two cancelled, one timeline row, custom and done tasks untouched
+ FAIL  tests/unit/tasks.test.ts > nothing on the lead changes (rule 3) > a status change with a task saves both; the status is the change's, the task changes nothing more
+ FAIL  tests/unit/tasks.test.ts > overdue and due today (shared with 3.1b) > due today is the Karachi calendar day, not UTC's or Eastern's
+ FAIL  tests/unit/tasks.test.ts > reading the form > form values round-trip through the input
+ FAIL  tests/unit/tasks.test.ts > the timeline (rule 2's second half) > completing writes a row naming who completed it and when; adding, reopening and deleting write theirs
+ FAIL  tests/unit/tasks.test.ts > who sees and changes tasks (rule 1) > a rep adds a task on their own lead, owned by them; an admin sees it; another rep can't see the lead at all
+ FAIL  tests/unit/tasks.test.ts > who sees and changes tasks (rule 1) > on an unassigned lead another rep sees the task but can't complete, edit or delete it; an admin can
+ FAIL  tests/unit/tasks.test.ts > who sees and changes tasks (rule 1) > only an admin gives a task to someone else, and only to an approved person who can see the lead
+ FAIL  tests/unit/two-zone.test.tsx > LeadClocks on the server > names the lead's zone and place, with placeholders for both clocks
+ FAIL  tests/unit/two-zone.test.tsx > LeadClocks on the server > says the lead's time is unknown and still has the viewer's clock
+ FAIL  tests/unit/two-zone.test.tsx > TwoZoneTime on the server > falls back to Eastern, said as such, when the lead's zone is unknown
+ FAIL  tests/unit/two-zone.test.tsx > TwoZoneTime on the server > holds the viewer's half's place with an invisible, aria-hidden stand-in
+ FAIL  tests/unit/two-zone.test.tsx > TwoZoneTime on the server > keeps the inline and cell forms to the time
+ FAIL  tests/unit/two-zone.test.tsx > TwoZoneTime on the server > says the lead's zone is unknown in every variant, not only the record's
+ FAIL  tests/unit/two-zone.test.tsx > TwoZoneTime on the server > shows the lead's half in the lead's zone, and no viewer's half yet
+ FAIL  tests/unit/wipe.test.ts > db:wipe > refuses without the flag: prints what it would delete and deletes nothing
+ FAIL  tests/unit/workspace-lib.test.ts > list filters in the URL > Overdue leaves out closed and do-not-call leads, even a do-not-call lead moved back to an open status
+ FAIL  tests/unit/workspace-lib.test.ts > list filters in the URL > drops anything it doesn't recognise
+ FAIL  tests/unit/workspace-lib.test.ts > list filters in the URL > round-trips a query
+ FAIL  tests/unit/workspace-lib.test.ts > statuses > has a label for every status and puts every status on the board once
+ FAIL  tests/unit/workspace-lib.test.ts > statuses > reads labels, ids and No call-back

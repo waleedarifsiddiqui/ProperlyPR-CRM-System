@@ -16,6 +16,9 @@ import { EasternDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
 import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
+// Unit 8.4 (rep-workflow-fixes.md 4): an invitation's meeting state and calendar blocker.
+import { MeetingCalendarProvider, useLeadMeeting } from "@/components/meetings/meeting-calendar-context";
+import { CheckCalendarButton, MeetingBlockers, MeetingStateBadge } from "@/components/meetings/meeting-state-badge";
 
 /**
  * "Emails due" (unit 5.1; done rule inbox-templates.md 3): the follow-up
@@ -54,6 +57,7 @@ export function EmailsDueList({ data, team }: { data: EmailsDue; team: TeamMembe
   useRegisterLeadSequence([...new Set([...overdue, ...today].filter((i) => i.lead.canEdit).map((i) => i.lead.id))]);
 
   return (
+    <MeetingCalendarProvider calendar={data.calendar ?? null} viewerIsAdmin={data.viewerIsAdmin ?? false}>
     <section aria-labelledby="emails-due-title" className="mt-4 rounded-panel bg-sheet p-4 sm:p-5" data-emails-due={data.scope}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
@@ -95,6 +99,7 @@ export function EmailsDueList({ data, team }: { data: EmailsDue; team: TeamMembe
         {data.truncated ? <p className="mt-2 text-sm text-copy">Showing the first {data.items.length}, most overdue first.</p> : null}
       </div>
     </section>
+    </MeetingCalendarProvider>
   );
 }
 
@@ -135,6 +140,9 @@ function DueRow({ item, now, hydrated }: { item: DueItem; now: Date; hydrated: b
   // (the server refuses the stale invite either way).
   const blocker = dueBlocker(lead, item.promise, item.appointmentAt, now);
   const action = dueAction(item.promise, blocker);
+  // Unit 8.4: an invitation's meeting state, and the company calendar as a further blocker (the email one is above).
+  const meeting = useLeadMeeting({ ...lead, agreedTime: item.appointmentAt, meetingSlot: item.meetingSlot ?? null }, now);
+  const calendarBlockers = meeting.blockers.filter((b) => b.kind === "calendar");
   const emailLead = {
     id: lead.id,
     organizationName: lead.organizationName,
@@ -177,6 +185,7 @@ function DueRow({ item, now, hydrated }: { item: DueItem; now: Date; hydrated: b
         <span className="rounded-chip border border-ruling bg-pad px-2 py-0.5 text-xs font-semibold" data-due-promise-label>
           {DUE_PROMISE_LABELS[item.promise]}
         </span>
+        {meeting.state ? <MeetingStateBadge state={meeting.state} /> : null}
       </div>
       <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.9375rem]">
         <span className="wrap-break-word" data-due-title>
@@ -204,13 +213,20 @@ function DueRow({ item, now, hydrated }: { item: DueItem; now: Date; hydrated: b
           {item.blocked}
         </p>
       ) : null}
+      {/* Unit 8.4: shown together with the email blocker above. */}
+      <MeetingBlockers blockers={calendarBlockers} lead={emailLead} addressButton={false} />
+      {meeting.state === "needs_verification" && lead.canEdit ? (
+        <div className="mt-2">
+          <CheckCalendarButton leadId={lead.id} />
+        </div>
+      ) : null}
       {/* Run 3 (R05): the one valid next action; no generic Complete (only the matching send counts).
           Unit 3.26 (sales-small-fixes.md 6): the email button reads "Write email", with the AI draft chip. */}
       {action !== "none" ? (
         <div className="mt-2 flex flex-wrap items-center gap-2" inert={!hydrated} data-due-next>
           {action === "compose" ? (
             <EmailButton lead={emailLead} step={{ taskId: item.taskId, title: item.title }} aiDraftReady={item.aiDraftReady} />
-          ) : action === "prepare_invite" ? (
+          ) : action === "prepare_invite" && calendarBlockers.length === 0 ? (
             <PrepareInviteButton lead={emailLead} meetingAt={item.appointmentAt} now={now} />
           ) : action === "add_email" || action === "confirm_address" ? (
             <AddEmailButton lead={emailLead} />

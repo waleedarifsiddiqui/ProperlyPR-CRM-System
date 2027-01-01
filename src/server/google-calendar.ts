@@ -53,6 +53,13 @@ export interface CalendarEventInput {
   attendees: string[];
   /** A fresh id per booking, so a retried request can't make two Meet links. */
   requestId: string;
+  /**
+   * Unit 8.4: the event's own id, chosen by the CRM (Google accepts a client id
+   * of 5-1024 base32hex characters, a-v and 0-9). The same id per lead and slot
+   * (src/server/meeting-calendar-write.ts), so a request retried after an
+   * unclear answer gets 409 from Google instead of making a second event.
+   */
+  id?: string;
 }
 
 export type SendUpdates = "all" | "none";
@@ -202,6 +209,8 @@ export function createCalendarClient(config: Pick<GoogleConfig, "calendarUrl">, 
       const body = await json(`calendars/primary/events?${query.toString()}`, accessToken, {
         method: "POST",
         body: JSON.stringify({
+          // Unit 8.4: the CRM's deterministic event id (see `CalendarEventInput.id`).
+          ...(input.id ? { id: input.id } : {}),
           summary: input.summary,
           description: input.description,
           start: { dateTime: input.start, timeZone: input.timeZone },

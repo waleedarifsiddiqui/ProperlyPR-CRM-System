@@ -4,6 +4,7 @@ import type { EmailAllowed } from "./lead-types";
 import type { LeadStatus } from "./status-values";
 import type { OutreachBlock } from "./outreach";
 import { taskOutreachBlock } from "./tasks";
+import type { CalendarConnection, SlotCalendar } from "./meeting-state";
 import { addDays, EASTERN, easternInstant, formatDayIn, formatTimeIn } from "./time";
 
 /**
@@ -273,6 +274,8 @@ export interface DueItem {
   appointmentAt: string | null;
   /** Unit 3.26 (done rule sales-small-fixes.md 6): the step's AI draft is ready (the "AI draft ready" chip). */
   aiDraftReady?: boolean;
+  /** Unit 8.4 (rep-workflow-fixes.md 4): an invitation's slot as the company calendar has it (the meeting's state). */
+  meetingSlot?: SlotCalendar | null;
 }
 
 export interface EmailsDue {
@@ -284,6 +287,9 @@ export interface EmailsDue {
   now: string;
   items: DueItem[];
   truncated: boolean;
+  /** Unit 8.4: the company calendar's connection (an invitation's calendar blocker), and whether the viewer is an admin. */
+  calendar?: CalendarConnection;
+  viewerIsAdmin?: boolean;
 }
 
 /** Run 3 (R05): a row's promise, from its follow-up step. */

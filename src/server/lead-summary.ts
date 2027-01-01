@@ -6,6 +6,8 @@ import type { ChangeEntry, LeadCampaignView, LeadSummary } from "@/lib/lead-type
 import type { DialerCampaignView } from "@/lib/sales-dialer";
 import { outreachBlock } from "@/lib/outreach";
 import { readTagChips } from "@/lib/tags";
+import type { SlotCalendar } from "@/lib/meeting-state";
+import { slotCalendarSql } from "./meeting-state";
 import { obligationColumns, obligationOwnerJoin, obligationOwners, obligationTask, obligationTaskJoin, toObligation, type ObligationRow } from "./obligation";
 
 /**
@@ -80,7 +82,8 @@ export const summaryColumns = {
  * `obligationTask` and `obligationOwners` (`summaryQuery` does).
  */
 export function leadSummaryColumns(now: Date = new Date()) {
-  return { ...summaryColumns, ...obligationColumns(now) };
+  // Unit 8.4: the calendar's evidence for the agreed meeting slot (the meeting's state beside Meeting booked).
+  return { ...summaryColumns, ...obligationColumns(now), meetingSlot: slotCalendarSql };
 }
 
 /** Only for the row type below: the summary columns without the obligation. */
@@ -93,12 +96,18 @@ function baseSummaryQuery(db: Database) {
     .leftJoin(users, eq(leads.assignedRepId, users.id));
 }
 
-type SummaryRow = Awaited<ReturnType<typeof baseSummaryQuery>>[number] & Partial<Omit<ObligationRow, keyof typeof summaryColumns>>;
+type SummaryRow = Awaited<ReturnType<typeof baseSummaryQuery>>[number] &
+  Partial<Omit<ObligationRow, keyof typeof summaryColumns>> & {
+    /** Unit 8.4: read with `leadSummaryColumns`. */
+    meetingSlot?: SlotCalendar | null;
+  };
 
 export function toSummary(row: SummaryRow): LeadSummary {
   return {
     // Run 2: present whenever the query read `leadSummaryColumns` (every list, Today, the record, live events).
     ...(row.obKind !== undefined ? { obligation: toObligation(row as SummaryRow & ObligationRow) } : {}),
+    // Unit 8.4: the agreed meeting slot's calendar evidence (when the query read it).
+    ...(row.meetingSlot !== undefined ? { meetingSlot: row.meetingSlot } : {}),
     id: row.id,
     organizationId: row.organizationId,
     organizationName: row.organizationName,

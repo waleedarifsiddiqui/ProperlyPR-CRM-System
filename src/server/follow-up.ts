@@ -49,6 +49,8 @@ import { resumeForCompletedStepInTx } from "./track-pause";
 import { webhookLeadChangedInTx } from "./webhooks";
 import { runWorkflowRulesInTx } from "./workflow-rules";
 import { isReopen } from "@/lib/workflow-rules";
+// Unit 8.4: the fixed clock.
+import { now as clockNow } from "@/lib/clock";
 
 /**
  * The follow-up engine (unit 3.7a-1; done rules `docs/done/follow-up.md` 1,
@@ -177,7 +179,8 @@ async function startRun(tx: Tx, fallbackOwnerId: string | null): Promise<Run> {
   return {
     tx,
     times: await loadFollowUpTimes(tx),
-    now: new Date(),
+    // Unit 8.4: the fixed clock (src/lib/clock.ts): the real time outside tests.
+    now: clockNow(),
     rowOffsetMs: 3,
     fallbackOwnerId,
     ownerIds: new Set(),
@@ -373,6 +376,10 @@ async function startTrack(run: Run, lead: LeadRow, kind: TrackKind, variant: Tra
       stepIndex: 0,
       lastAttemptAt: outcome.at,
       startedById: outcome.byUserId,
+      // Unit 8.4: started on the engine's clock (the fixed test clock in tests; the same instant as the
+      // database's own default otherwise), so "agreed after the follow-up started" reads the same everywhere.
+      createdAt: run.now,
+      updatedAt: run.now,
     })
     .returning();
   const step = await createStep(run, lead, track);

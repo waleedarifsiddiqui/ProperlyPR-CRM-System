@@ -1,0 +1,39 @@
+
+> properlypr-crm@0.1.0 test
+> node scripts/vitest.mjs run tests/unit/meeting-state.test.ts tests/unit/meeting-calendar-84.test.ts --reporter=verbose
+
+
+ RUN  v5.1.2 /home/user/ProperlyPR-CRM-System
+
+ ✓ tests/unit/meeting-state.test.ts > meetingStateOf: the four labels beside Meeting booked > uses exactly the four labels the assignment names 2ms
+ ✓ tests/unit/meeting-state.test.ts > meetingStateOf: the four labels beside Meeting booked > pending before the start, missed at and after it (a start at exactly now has started) 1ms
+ ✓ tests/unit/meeting-state.test.ts > meetingStateOf: the four labels beside Meeting booked > confirmed only from the calendar's evidence for that slot; uncertain is Needs verification before and after the start 0ms
+ ✓ tests/unit/meeting-state.test.ts > meetingStateOf: the four labels beside Meeting booked > no label for another status, no time, a cancelled meeting at that slot or a time left from before 0ms
+ ✓ tests/unit/meeting-state.test.ts > meetingStateOf: the four labels beside Meeting booked > Verify outcome / Reschedule for an unconfirmed meeting whose start has passed, never for a confirmed one 0ms
+ ✓ tests/unit/meeting-state.test.ts > meetingBlockers: every current blocker together > no working email and a disconnected calendar: both, the address first; a rep is told only an admin reconnects 1ms
+ ✓ tests/unit/meeting-state.test.ts > meetingBlockers: every current blocker together > an admin gets the Settings repair; a permitted address leaves only the calendar 0ms
+ ✓ tests/unit/meeting-state.test.ts > meetingBlockers: every current blocker together > a restriction first, then the missing address too (adding one never grants permission) 0ms
+ ✓ tests/unit/meeting-state.test.ts > meetingBlockers: every current blocker together > nothing once confirmed, and nothing once the start has passed (the actions are Verify outcome and Reschedule) 1ms
+ ✓ tests/unit/meeting-state.test.ts > the facts shown apart > 4B's deadlines: agreed at 2:30 PM for 2:35 PM, effective 2:35 PM, policy 2:45 PM 0ms
+ ✓ tests/unit/meeting-state.test.ts > the facts shown apart > a future agreement keeps the normal 15-minute deadline 0ms
+ ✓ tests/unit/meeting-state.test.ts > the facts shown apart > the configured host and the booking credit 0ms
+ ✓ tests/unit/meeting-state.test.ts > the facts shown apart > the calendar confirmation in words 0ms
+ ✓ tests/unit/meeting-calendar-84.test.ts > 4B: logged at 2:30 PM for 2:35 PM > 4B-1: immediate action, effective due 2:35 PM, policy due 2:45 PM kept in history, zero retroactive reminders 74ms
+ ✓ tests/unit/meeting-calendar-84.test.ts > 4B: logged at 2:30 PM for 2:35 PM > 4B-2: dispatched at 2:34 PM: only 2:34 PM can send 89ms
+ ✓ tests/unit/meeting-calendar-84.test.ts > 4B: logged at 2:30 PM for 2:35 PM > 4B-2: dispatched at exactly 2:35 PM: only 2:34 PM can send 43ms
+ ✓ tests/unit/meeting-calendar-84.test.ts > 4B: logged at 2:30 PM for 2:35 PM > 4B-2: dispatched at 2:36 PM: only 2:34 PM can send 39ms
+ ✓ tests/unit/meeting-calendar-84.test.ts > 4B: logged at 2:30 PM for 2:35 PM > 4B-3: at 3:27 PM the two missed-invite runs offer Verify outcome and Reschedule on Today and Meetings, no stale send, no automatic no-show, history kept 161ms
+ ✓ tests/unit/meeting-calendar-84.test.ts > 4C: a future agreement, an unclear answer, the retry and the duplicate confirmation > 4C-1: a future agreement keeps the normal 15-minute deadline 31ms
+ ✓ tests/unit/meeting-calendar-84.test.ts > 4C: a future agreement, an unclear answer, the retry and the duplicate confirmation > 4C-2: write made, answer lost, read-back failing: Needs verification; the retry reconciles first and adopts: one event, one invitation; a duplicate confirmation changes nothing 118ms
+ ✓ tests/unit/meeting-calendar-84.test.ts > 4C: a future agreement, an unclear answer, the retry and the duplicate confirmation > 4C-3: answer lost but the read-back works: adopted at once, confirmed; Google's 409 on a replayed id is adopted, not duplicated 67ms
+ ✓ tests/unit/meeting-calendar-84.test.ts > 4C: a future agreement, an unclear answer, the retry and the duplicate confirmation > 4C-4: still uncertain: the calendar check confirms from the event tied to the lead and slot; checked twice, one meeting 76ms
+ ✓ tests/unit/meeting-calendar-84.test.ts > 4C: a future agreement, an unclear answer, the retry and the duplicate confirmation > 4C-4b: a second rep can neither check nor confirm another rep's uncertain meeting; the server refuses and writes nothing 71ms
+ ✓ tests/unit/meeting-calendar-84.test.ts > 4C: a future agreement, an unclear answer, the retry and the duplicate confirmation > 4C-5: an uncertain slot whose start passes is not recorded as a missed invitation; Today offers Verify outcome / Reschedule 63ms
+ ✓ tests/unit/meeting-calendar-84.test.ts > 4C: a future agreement, an unclear answer, the retry and the duplicate confirmation > 4C-6: rescheduled once: the prior slot's reminders retire, one event moved, one current slot, the credit kept 126ms
+ ✓ tests/unit/meeting-calendar-84.test.ts > 4C: a future agreement, an unclear answer, the retry and the duplicate confirmation > 4C-7: the missed-invite action records the outcome once (a double click) and keeps an unrelated follow-up intact 94ms
+
+ Test Files  2 passed (2)
+      Tests  26 passed (26)
+   Start at  20:49:19
+   Duration  3.58s (tests 85%, import 9%, transform 5%)
+

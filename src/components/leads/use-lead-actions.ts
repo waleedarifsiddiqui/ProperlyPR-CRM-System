@@ -127,7 +127,8 @@ export function useLeadActions() {
       toast({
         // Run 3: a Meeting booked whose invite did not go out says why, as a warning.
         message: `${what}${movedOn}${meetingLine}${nextLine}${stillDnc}`,
-        ...(meeting?.state === "pending" ? { tone: "error" as const } : {}),
+        // Unit 8.4: a result Google didn't confirm (Needs verification) warns too.
+        ...(meeting?.state === "pending" || meeting?.state === "needs_verification" ? { tone: "error" as const } : {}),
         action: undo ?? openStep,
         secondAction: undo ? openStep : undefined,
       });

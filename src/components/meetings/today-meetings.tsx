@@ -12,7 +12,7 @@ import { MeetingCard } from "./lead-meetings";
  * time and US Eastern with its Meet link, and any of those cancelled in Google
  * Calendar that still need an answer. Refreshes with the page.
  */
-export function TodayMeetings({ meetings }: { meetings: MeetingView[] }) {
+export function TodayMeetings({ meetings, scope = "mine" }: { meetings: MeetingView[]; scope?: "mine" | "everyone" }) {
   return (
     <section aria-labelledby="today-meetings-title" className="mt-6 rounded-panel bg-sheet p-4 sm:p-5" data-today-meetings data-tour="today-meetings">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -23,6 +23,12 @@ export function TodayMeetings({ meetings }: { meetings: MeetingView[] }) {
           All meetings
         </Link>
       </div>
+      {/* Unit 8.4 (rep-workflow-fixes.md 4): this list is the viewer's own, even beside the team's work in Everyone. */}
+      <p className="mt-0.5 text-sm text-copy" data-today-meetings-scope={scope}>
+        {scope === "everyone"
+          ? "Only your own meetings (booked by you or on your leads), not the team's: see Meetings → Everyone for theirs."
+          : "Your own meetings today (booked by you or on your leads), from the company calendar."}
+      </p>
       {meetings.length === 0 ? (
         <p className="mt-2 text-sm text-copy">No meetings today. Book one from a lead&apos;s record.</p>
       ) : (

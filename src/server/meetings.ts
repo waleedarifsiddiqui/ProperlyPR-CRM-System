@@ -28,7 +28,7 @@ import type { LeadStatus } from "@/lib/status-values";
 import type { TaskInput } from "@/lib/tasks";
 import { dateIn, easternDate, easternInstant, addDays, formatEasternMoment, zoneInstant } from "@/lib/time";
 import { requireUser, type CurrentUser } from "./auth";
-import { companyCalendarEmail, withCalendar } from "./calendar-connect";
+import { companyCalendarEmail, companyCalendarState, withCalendar } from "./calendar-connect";
 import { loadCompanyPhone } from "./company-settings";
 import {
   AddressUnsubscribedError,
@@ -58,6 +58,14 @@ import { queryMeeting, queryMeetings, queryPendingSlots, queryTodayMeetings, typ
 import { loadNextStep } from "./next-step";
 import { assertAddressEmailable, assertAddressNotUnsubscribed, assertEmailAllowed } from "./outreach";
 import { crmPublicUrl } from "./public-url";
+// Unit 8.4: the fixed clock, calendar writes that reconcile before retrying, and the slot's uncertainty notes.
+import { now as clockNow } from "@/lib/clock";
+import type { CalendarConnection } from "@/lib/meeting-state";
+import { calendarEventIdFor, CalendarUncertainError, createOrAdoptEvent, eventMatchesSlot, isUnclearAnswer, MAX_EVENT_ATTEMPTS } from "./meeting-calendar-write";
+import { isCalendarUncertain, recordCalendarReconciled, recordCalendarUncertain } from "./meeting-state";
+
+/** Unit 8.4: the fixed clock (src/lib/clock.ts) in milliseconds, for the `deps.now` fallbacks below. */
+const nowMs = (): number => clockNow().getTime();
 
 /**
  * Meetings booked from the CRM (unit 5.6; done rules docs/done/meetings.md
@@ -309,7 +317,7 @@ export async function getBookingSlots(
 ): Promise<BookingSlots> {
   const user = await requireUser();
   const db = await getDb();
-  const now = new Date((deps.now ?? Date.now)());
+  const now = new Date((deps.now ?? nowMs)());
   const lead = await inviteTarget(db, user, leadId);
   if (input.meetingId) {
     const meeting = await changeableMeeting(db, user, input.meetingId, now);
@@ -373,7 +381,8 @@ export async function bookMeeting(
 ): Promise<MeetingView> {
   const user = await requireUser();
   const db = await getDb();
-  const now = new Date((deps.now ?? Date.now)());
+  // Unit 8.4: the fixed clock (src/lib/clock.ts) unless a test passes its own.
+  const now = new Date((deps.now ?? nowMs)());
   const durationMinutes = durationOf(input.durationMinutes);
   const lead = await inviteTarget(db, user, leadId);
   await assertNoUpcoming(db, lead.id, now);
@@ -385,7 +394,7 @@ export async function bookMeeting(
   await assertGuestsEmailable(db, guests);
   const pick = await checkPick(db, lead, input.start, durationMinutes, now, deps);
 
-  const { event, organizerEmail, title } = await insertCompanyEvent(db, lead, pick, guests, deps);
+  const { event, organizerEmail, title, adopted } = await insertCompanyEvent(db, user, lead, pick, guests, deps);
 
   const meetingId = randomUUID();
   const when = meetingWhenText(pick.start, lead);
@@ -405,6 +414,7 @@ export async function bookMeeting(
         await tx.insert(meetings).values(
           meetingRow({ id: meetingId, leadId: lead.id, creditId: user.id, userId: user.id, organizerEmail, event, title, pick, leadEmail: lead.leadEmail, guests, now }),
         );
+        await settleAdopted(tx, user, adopted, { leadId: lead.id, startsAt: pick.start, eventId: event.id, organizerEmail });
         // Unit 6.3 (done rule platform.md 7).
         await auditMeetingInTx(tx, user, "meeting.booked", { id: meetingId, leadId: lead.id, title }, {
           after: { startsAt: pick.start, endsAt: pick.end, organizerEmail, guests },
@@ -417,8 +427,9 @@ export async function bookMeeting(
   } catch (error) {
     // Nothing was saved: take the event off the calendar again. A lead that may no longer be emailed gets no cancellation.
     // (ForbiddenError: a guest's address is now a Trash lead's, or the lead is another rep's now; nobody is told then either.)
+    // Unit 8.4: an adopted event was made by an earlier request (perhaps one that saved it): it is never removed here.
     const blocked = isEmailRefusal(error) || error instanceof ForbiddenError;
-    await removeEventQuietly(db, { organizerEmail }, event.id, blocked ? "none" : "all", deps);
+    if (!adopted) await removeEventQuietly(db, { organizerEmail }, event.id, blocked ? "none" : "all", deps);
     throw error;
   }
   await publishInviteStep(db, lead.id, inviteDone);
@@ -452,35 +463,71 @@ async function publishInviteStep(db: Database, leadId: string, result: FollowUpR
  */
 async function insertCompanyEvent(
   db: Database,
+  user: CurrentUser,
   lead: InviteTarget,
   pick: { start: Date; end: Date; zone: string },
   guests: string[],
   deps: Deps,
-): Promise<{ event: CalendarEvent; organizerEmail: string; title: string }> {
+): Promise<{ event: CalendarEvent; organizerEmail: string; title: string; adopted: boolean }> {
   const organizationId = await organizationOf(db, lead.id);
   const companyPhone = await loadCompanyPhone(db);
   const title = meetingTitle(lead.organizationName);
-  const { event, organizerEmail } = await withCalendar(
-    db,
-    async (token, calendar, organizer) => ({
-      organizerEmail: organizer,
-      event: await calendar.insertEvent(token, {
-        summary: title,
-        description: meetingDescription({
-          organizationName: lead.organizationName,
-          crmLink: await crmLink(lead.id, organizationId),
-          companyPhone: companyPhone ? formatPhone(companyPhone) : null,
-        }),
-        start: pick.start.toISOString(),
-        end: pick.end.toISOString(),
-        timeZone: pick.zone,
-        attendees: [lead.leadEmail, ...guests],
-        requestId: randomUUID(),
-      }),
-    }),
-    deps,
-  );
-  return { event, organizerEmail, title };
+  // Unit 8.4 (rep-workflow-fixes.md 4, check 4C): one event id per lead and slot, so a retry after an unclear
+  // answer adopts the first write instead of making a second event; an earlier uncertain write is read back first.
+  const reconcileFirst = await isCalendarUncertain(db, lead.id, pick.start);
+  const noteFor = (organizerEmail: string, eventId: string) => ({ leadId: lead.id, startsAt: pick.start, eventId, organizerEmail });
+  let organizer = (await companyCalendarEmail(db)) ?? "";
+  try {
+    const { written, organizerEmail } = await withCalendar(
+      db,
+      async (token, calendar, email) => {
+        organizer = email;
+        return {
+          organizerEmail: email,
+          written: await createOrAdoptEvent(
+            calendar,
+            token,
+            {
+              summary: title,
+              description: meetingDescription({
+                organizationName: lead.organizationName,
+                crmLink: await crmLink(lead.id, organizationId),
+                companyPhone: companyPhone ? formatPhone(companyPhone) : null,
+              }),
+              start: pick.start.toISOString(),
+              end: pick.end.toISOString(),
+              timeZone: pick.zone,
+              attendees: [lead.leadEmail, ...guests],
+              requestId: randomUUID(),
+            },
+            { leadId: lead.id, start: pick.start, reconcileFirst },
+          ),
+        };
+      },
+      deps,
+    );
+    // Definitely not there before this write: the earlier uncertainty is over. An event found there is settled by
+    // the save that writes its meeting row (`settleAdopted`), so a save that fails leaves it Needs verification.
+    if (reconcileFirst && !written.adopted) {
+      await recordCalendarReconciled(db, user, { ...noteFor(organizerEmail, written.eventId), result: "absent" });
+    }
+    return { event: written.event, organizerEmail, title, adopted: written.adopted };
+  } catch (error) {
+    if (error instanceof CalendarUncertainError) {
+      await recordCalendarUncertain(db, user, { ...noteFor(organizer, error.eventId), error: error.reason });
+    }
+    throw error;
+  }
+}
+
+/** Unit 8.4: in the save that writes an adopted event's meeting row, the slot's uncertainty notes are settled. */
+async function settleAdopted(
+  tx: Tx,
+  user: CurrentUser,
+  adopted: boolean,
+  note: { leadId: string; startsAt: Date; eventId: string; organizerEmail: string },
+): Promise<void> {
+  if (adopted) await recordCalendarReconciled(tx, user, { ...note, result: "found" });
 }
 
 /** The `meetings` row for a new company-calendar meeting. `creditId`: who gets the booking credit (R04: the rep who booked it). */
@@ -597,7 +644,7 @@ function isSynced(meeting: { calendar: string; organizerEmail: string }, current
 export async function rescheduleMeeting(meetingId: string, input: { start?: unknown }, deps: Deps = {}): Promise<MeetingView> {
   const user = await requireUser();
   const db = await getDb();
-  const now = new Date((deps.now ?? Date.now)());
+  const now = new Date((deps.now ?? nowMs)());
   const meeting = await changeableMeeting(db, user, meetingId, now);
   assertMovable(meeting);
   const lead = await inviteTarget(db, user, meeting.leadId);
@@ -718,7 +765,7 @@ function answerLine(answer: CancelAnswer, current: LeadStatus): string {
 export async function cancelMeeting(meetingId: string, input: { answer?: unknown; note?: unknown }, deps: Deps = {}): Promise<void> {
   const user = await requireUser();
   const db = await getDb();
-  const now = new Date((deps.now ?? Date.now)());
+  const now = new Date((deps.now ?? nowMs)());
   const meeting = await changeableMeeting(db, user, meetingId, now);
   const answer = parseAnswer(input.answer);
   const extra = cleanExtra(input.note);
@@ -778,7 +825,7 @@ export async function cancelMeeting(meetingId: string, input: { answer?: unknown
 export async function answerCancelledMeeting(meetingId: string, input: { answer?: unknown; note?: unknown }): Promise<void> {
   const user = await requireUser();
   const db = await getDb();
-  const now = new Date();
+  const now = new Date(nowMs());
   const meeting = await visibleMeeting(db, user, meetingId);
   if (!canEditLead(user, meeting.assignedRepId)) throw new ForbiddenError("This lead is assigned to another rep. Only they or an admin can answer.");
   if (meeting.status !== "cancelled" || meeting.cancelledBy !== "google") throw new ConflictError("This meeting wasn't cancelled in Google Calendar.");
@@ -821,7 +868,7 @@ export async function logMeetingOutcome(
 ): Promise<void> {
   const user = await requireUser();
   const db = await getDb();
-  const now = new Date((deps.now ?? Date.now)());
+  const now = new Date((deps.now ?? nowMs)());
   const meeting = await visibleMeeting(db, user, meetingId);
   if (!canEditLead(user, meeting.assignedRepId)) {
     throw new ForbiddenError("This lead is assigned to another rep. Only they or an admin can log how its meeting went.");
@@ -968,7 +1015,9 @@ async function sendInviteAs(
   input: { durationMinutes?: unknown; guests?: unknown },
   deps: Deps,
 ): Promise<InviteSent> {
-  const now = new Date((deps.now ?? Date.now)());
+  // Unit 8.4: the fixed clock (src/lib/clock.ts) unless a test passes its own.
+  const clock = deps.now ?? nowMs;
+  const now = new Date(clock());
   const lead = await inviteTarget(db, user, leadId);
   const start = await agreedStart(db, lead.id, now);
   const durationMinutes = durationOf(input.durationMinutes);
@@ -1003,7 +1052,7 @@ async function sendInviteAs(
 
   const end = new Date(start.getTime() + durationMinutes * 60_000);
   const creditId = await bookingCredit(db, lead.id, user.id);
-  const { event, organizerEmail, title } = await insertCompanyEvent(db, lead, { start, end, zone }, guests, deps);
+  const { event, organizerEmail, title, adopted } = await insertCompanyEvent(db, user, lead, { start, end, zone }, guests, deps);
   const meetingId = randomUUID();
   const note = [
     `Meeting on ${when} put on the company calendar (${organizerEmail}), with a Google Meet link, at the time agreed with them.`,
@@ -1022,13 +1071,15 @@ async function sendInviteAs(
           // Under the lead's lock: the stop, the address and the start time again (R04, R05).
           await inviteTarget(tx, user, lead.id);
           await assertGuestsEmailable(tx, guests);
-          const again = await agreedStart(tx, lead.id, new Date());
+          // Unit 8.4: rechecked on the same clock as the rest (the fixed test clock, or the real time).
+          const again = await agreedStart(tx, lead.id, new Date(clock()));
           if (again.getTime() !== start.getTime()) throw new ConflictError("The agreed meeting time changed meanwhile. Reload and try again.");
           await assertNoUpcoming(tx, lead.id, now);
           await assertNotCancelledAtAgreed(tx, lead.id, start);
           await tx.insert(meetings).values(
             meetingRow({ id: meetingId, leadId: lead.id, creditId, userId: user.id, organizerEmail, event, title, pick: { start, end }, leadEmail: lead.leadEmail, guests, now }),
           );
+          await settleAdopted(tx, user, adopted, { leadId: lead.id, startsAt: start, eventId: event.id, organizerEmail });
           await auditMeetingInTx(tx, user, "meeting.booked", { id: meetingId, leadId: lead.id, title }, {
             after: { startsAt: start, endsAt: end, organizerEmail, guests, organizerId: creditId },
           });
@@ -1038,6 +1089,20 @@ async function sendInviteAs(
     );
     saved = result.lead;
   } catch (error) {
+    // Unit 8.4: an adopted event was made by an earlier request: never removed here. When that request (or a
+    // second click) saved it already, this is the same booking confirmed twice: one meeting, nothing new sent.
+    if (adopted) {
+      const [same] = await db
+        .select({ id: meetings.id })
+        .from(meetings)
+        .where(and(eq(meetings.organizerEmail, organizerEmail), eq(meetings.calendarEventId, event.id)))
+        .limit(1);
+      if (same) {
+        const view = await queryMeeting(db, user, visibleTo(user), same.id, { now });
+        if (view) return { meeting: view, already: true, lead: null };
+      }
+      throw error;
+    }
     const blocked = isEmailRefusal(error) || error instanceof ForbiddenError;
     await removeEventQuietly(db, { organizerEmail }, event.id, blocked ? "none" : "all", deps);
     throw error;
@@ -1045,7 +1110,151 @@ async function sendInviteAs(
   await publishInviteStep(db, lead.id, inviteDone);
   const view = await queryMeeting(db, user, visibleTo(user), meetingId, { now });
   if (!view) throw new NotFoundError(NOT_FOUND);
-  return { meeting: view, already: false, lead: saved };
+  return { meeting: view, already: adopted, lead: saved };
+}
+
+/** Unit 8.4: a simultaneous check already saved the verified meeting (its transaction is rolled back). */
+class AlreadyVerified extends Error {}
+
+/** Unit 8.4: what "Check the calendar" found. */
+export interface CalendarVerified {
+  result: "confirmed" | "absent" | "uncertain" | "nothing";
+  message: string;
+}
+
+/**
+ * Unit 8.4 (rep-workflow-fixes.md 4, check 4C): a meeting that needs
+ * verification (a create request for its slot got no clear answer) is
+ * checked with Google Calendar by reading its event id back, nothing else:
+ * - there, live, at exactly the agreed start: it is the booking. The meeting
+ *   row is written once (a second check, or a confirmation arriving twice,
+ *   writes nothing), the invite step closes as sent, the rep who agreed it
+ *   keeps the credit; the state is Confirmed;
+ * - definitely not there: noted; the slot is pending again (or, after the
+ *   start, a missed invitation), and Prepare invite may send it;
+ * - Google still not answering: it stays Needs verification.
+ * Reading needs no email permission (nothing is sent); only someone who may
+ * change the lead can ask.
+ */
+export async function verifyMeetingCalendar(leadId: string, deps: Deps = {}): Promise<CalendarVerified> {
+  const user = await requireUser();
+  const db = await getDb();
+  const now = new Date((deps.now ?? nowMs)());
+  if (!isUuid(leadId)) throw new NotFoundError();
+  const [lead] = await db
+    .select({
+      id: leads.id,
+      status: leads.status,
+      agreedTime: leads.agreedTime,
+      assignedRepId: leads.assignedRepId,
+      workingEmail: leads.workingEmail,
+      organizationName: organizations.name,
+      mailingAddress: organizations.mailingAddress,
+      phone: leads.phone,
+    })
+    .from(leads)
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .where(and(eq(leads.id, leadId), visibleTo(user)))
+    .limit(1);
+  if (!lead) throw new NotFoundError();
+  if (!canEditLead(user, lead.assignedRepId)) throw new ForbiddenError("Only the lead's rep or an admin can check this meeting.");
+  if (lead.status !== "meeting_booked" || !lead.agreedTime) return { result: "nothing", message: "This lead has no agreed meeting time to check." };
+  const start = lead.agreedTime;
+  if (!(await isCalendarUncertain(db, lead.id, start))) {
+    return { result: "nothing", message: "Nothing to check: the CRM already knows whether this meeting is on the company calendar." };
+  }
+  let read: { event: CalendarEvent | null; eventId: string; organizerEmail: string };
+  try {
+    read = await withCalendar(
+      db,
+      async (token, calendar, email) => {
+        for (let attempt = 0; attempt < MAX_EVENT_ATTEMPTS; attempt++) {
+          const eventId = calendarEventIdFor(lead.id, start, attempt);
+          const event = await calendar.getEvent(token, eventId);
+          if (!event) return { event: null, eventId, organizerEmail: email };
+          if (eventMatchesSlot(event, start)) return { event, eventId, organizerEmail: email };
+        }
+        return { event: null, eventId: calendarEventIdFor(lead.id, start, 0), organizerEmail: email };
+      },
+      deps,
+    );
+  } catch (error) {
+    if (isUnclearAnswer(error) || (error instanceof GoogleApiError && error.kind === "rate_limited")) {
+      return { result: "uncertain", message: "Google Calendar still isn't answering, so the meeting still needs verification. Try again in a minute." };
+    }
+    throw error;
+  }
+  const note = { leadId: lead.id, startsAt: start, eventId: read.eventId, organizerEmail: read.organizerEmail };
+  if (!read.event) {
+    await recordCalendarReconciled(db, user, { ...note, result: "absent" });
+    return {
+      result: "absent",
+      message:
+        start.getTime() <= now.getTime()
+          ? "Checked: the meeting isn't on the company calendar, so no invite went. Verify how it went, or reschedule."
+          : "Checked: the meeting isn't on the company calendar, so no invite went yet. Prepare the invite again.",
+    };
+  }
+  const event = read.event;
+  const confirmed: CalendarVerified = { result: "confirmed", message: "Checked: the meeting is on the company calendar. It is confirmed." };
+  const [already] = await db
+    .select({ id: meetings.id })
+    .from(meetings)
+    .where(and(eq(meetings.organizerEmail, read.organizerEmail), eq(meetings.calendarEventId, event.id)))
+    .limit(1);
+  if (already) {
+    await recordCalendarReconciled(db, user, { ...note, result: "found" });
+    return confirmed;
+  }
+  const attendees = event.attendees.filter((a) => !a.organizer && a.email !== read.organizerEmail.toLowerCase()).map((a) => a.email);
+  const given = lead.workingEmail?.trim().toLowerCase() ?? "";
+  const leadEmail = given && attendees.includes(given) ? given : (attendees[0] ?? "");
+  const guests = attendees.filter((a) => a !== leadEmail);
+  const end = event.end ? new Date(event.end) : new Date(start.getTime() + DEFAULT_MEETING_DURATION * 60_000);
+  const creditId = await bookingCredit(db, lead.id, user.id);
+  const title = meetingTitle(lead.organizationName);
+  const meetingId = randomUUID();
+  const when = meetingWhenText(start, lead);
+  let inviteDone: FollowUpResult | null = null;
+  try {
+    await writeLeadChange(
+      db,
+      user,
+      lead.id,
+      (current) => ({
+        set: {},
+        history: {
+          kind: "meeting",
+          fromStatus: current.status,
+          toStatus: current.status,
+          note: `Checked with Google Calendar: the meeting on ${when} is on the company calendar (${read.organizerEmail}); its invite went to ${guestsText(leadEmail, guests)}. Confirmed.`,
+          source: "manual",
+        },
+      }),
+      {
+        inTx: async (tx) => {
+          const inserted = await tx
+            .insert(meetings)
+            .values(meetingRow({ id: meetingId, leadId: lead.id, creditId, userId: user.id, organizerEmail: read.organizerEmail, event, title, pick: { start, end }, leadEmail, guests, now }))
+            .onConflictDoNothing()
+            .returning({ id: meetings.id });
+          // A check running at the same moment saved it first: roll this one back (no second timeline row).
+          if (!inserted.length) throw new AlreadyVerified();
+          await auditMeetingInTx(tx, user, "meeting.booked", { id: meetingId, leadId: lead.id, title }, {
+            after: { startsAt: start, endsAt: end, organizerEmail: read.organizerEmail, guests, organizerId: creditId },
+            details: { verified: true },
+          });
+          await recordCalendarReconciled(tx, user, { ...note, result: "found" });
+          inviteDone = await followUpInviteSentInTx(tx, { leadId: lead.id, by: user, why: `invite sent by Google Calendar to ${guestsText(leadEmail, guests)} (checked on the company calendar)` });
+        },
+      },
+    );
+  } catch (error) {
+    if (error instanceof AlreadyVerified) return confirmed;
+    throw error;
+  }
+  await publishInviteStep(db, lead.id, inviteDone);
+  return { result: "confirmed", message: "Checked: the meeting is on the company calendar, and its invite went. It is confirmed." };
 }
 
 /** The lead's upcoming meeting is at another time than the one agreed: move it there (Google tells the guests). */
@@ -1088,7 +1297,8 @@ async function moveToAgreed(
         inTx: async (tx) => {
           await inviteTarget(tx, user, lead.id);
           await assertBookedGuestsEmailable(tx, invitedOf(meeting));
-          const again = await agreedStart(tx, lead.id, new Date());
+          // Unit 8.4: the fixed clock (src/lib/clock.ts) unless a test passes its own.
+          const again = await agreedStart(tx, lead.id, new Date((deps.now ?? nowMs)()));
           if (again.getTime() !== start.getTime()) throw new ConflictError("The agreed meeting time changed meanwhile. Reload and try again.");
           const moved = await tx
             .update(meetings)
@@ -1133,7 +1343,11 @@ async function moveToAgreed(
 }
 
 /** What the status path did about the meeting (company-calendar.md 2): the invite went, or the slot is pending and why. */
-export type AgreedMeetingOutcome = { state: "confirmed"; message: string } | { state: "pending"; message: string };
+export type AgreedMeetingOutcome =
+  | { state: "confirmed"; message: string }
+  | { state: "pending"; message: string }
+  // Unit 8.4: Google Calendar didn't confirm whether the event was made (src/server/meeting-calendar-write.ts).
+  | { state: "needs_verification"; message: string };
 
 /**
  * Company-calendar.md 2: Meeting booked chosen as a status with an agreed
@@ -1159,7 +1373,8 @@ export async function changeStatusWithMeeting(
   if (toStatus !== "meeting_booked" || options?.undo || result.duplicate || !agreedTime?.trim()) return result;
   if (result.lead.status !== "meeting_booked" || !result.lead.agreedTime) return result;
   // A time already past when it was logged: no invite can go, and it is no slot (`pendingSlot` leaves it out).
-  if (Date.parse(result.lead.agreedTime) <= Date.now()) {
+  // Unit 8.4: on the fixed clock (src/lib/clock.ts).
+  if (Date.parse(result.lead.agreedTime) <= nowMs()) {
     return {
       ...result,
       meeting: { state: "pending", message: "No invite went out: that meeting time has already passed. Log how it went, or log Meeting booked with a new time." },
@@ -1194,6 +1409,10 @@ export async function changeStatusWithMeeting(
         meeting: { state: "pending", message: "No invite went out: the meeting at that time was cancelled. To meet then after all, use Book a meeting, or log a different time." },
       };
     }
+    // Unit 8.4: Google didn't say whether it made the event: the meeting needs verification (never "no invite went out").
+    if (error instanceof CalendarUncertainError) {
+      return { ...result, meeting: { state: "needs_verification", message: error.message } };
+    }
     const reason = isExpectedError(error) || error instanceof GoogleApiError ? error.message : "The invite couldn't be sent just now.";
     if (!isExpectedError(error) && !(error instanceof GoogleApiError)) console.error("Meetings: the invite after Meeting booked failed", error);
     return { ...result, meeting: { state: "pending", message: `The meeting is pending: no invite went out. ${reason}` } };
@@ -1204,7 +1423,7 @@ export async function changeStatusWithMeeting(
 export async function listMeetings(query: MeetingsQuery): Promise<MeetingView[]> {
   const user = await requireUser();
   const db = await getDb();
-  return queryMeetings(db, user, visibleTo(user), query);
+  return queryMeetings(db, user, visibleTo(user), query, { now: new Date(nowMs()) });
 }
 
 /**
@@ -1216,11 +1435,11 @@ export async function listMeetings(query: MeetingsQuery): Promise<MeetingView[]>
 export async function listPendingSlots(query: Pick<MeetingsQuery, "organizer">): Promise<PendingSlotView[]> {
   const user = await requireUser();
   const db = await getDb();
-  return queryPendingSlots(db, user, visibleTo(user), { organizer: query.organizer });
+  return queryPendingSlots(db, user, visibleTo(user), { organizer: query.organizer, now: new Date(nowMs()) });
 }
 
 /** Today's "Your meetings" (rule 4): the meetings the person booked or whose lead is theirs, on today's US Eastern day, and cancellations awaiting an answer. */
-export async function getTodayMeetings({ now = new Date() }: { now?: Date } = {}): Promise<MeetingView[]> {
+export async function getTodayMeetings({ now = new Date(nowMs()) }: { now?: Date } = {}): Promise<MeetingView[]> {
   const user = await requireUser();
   const db = await getDb();
   const today = easternDate(now);
@@ -1229,4 +1448,14 @@ export async function getTodayMeetings({ now = new Date() }: { now?: Date } = {}
     dayEnd: easternInstant(addDays(today, 1)),
     now,
   });
+}
+
+/**
+ * Unit 8.4: the company calendar's connection for a signed-in person's screen
+ * (Today): whether a pending meeting's invite is blocked by the calendar. No
+ * Google call.
+ */
+export async function getCompanyCalendarState(): Promise<CalendarConnection> {
+  await requireUser();
+  return companyCalendarState(await getDb());
 }

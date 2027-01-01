@@ -151,6 +151,9 @@ export const AUDIT_ACTIONS = {
   "meeting.outcome_logged": { group: "meetings", label: "Logged how a meeting went" },
   "meeting.moved_in_calendar": { group: "meetings", label: "Meeting moved in Google Calendar" },
   "meeting.cancelled_in_calendar": { group: "meetings", label: "Meeting cancelled in Google Calendar" },
+  // Unit 8.4: a calendar invite whose result Google didn't confirm, and the check that settled it (src/server/meeting-state.ts).
+  "meeting.calendar_uncertain": { group: "meetings", label: "Calendar invite: result unknown" },
+  "meeting.calendar_reconciled": { group: "meetings", label: "Calendar invite: checked with Google Calendar" },
   "call.logged": { group: "meetings", label: "Logged a call" },
   "call.attached": { group: "meetings", label: "Attached a call to an organization" },
   "call.inbound_lead_picked": { group: "meetings", label: "Picked the lead for an incoming call" },

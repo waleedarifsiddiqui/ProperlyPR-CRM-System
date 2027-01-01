@@ -1,3 +1,5 @@
+// Unit 8.4: the fixed clock.
+import { now as clockNow } from "@/lib/clock";
 import { and, asc, count, eq, inArray, isNull, notInArray, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
 import { leads, organizations, tasks, users } from "@/db/schema";
@@ -107,7 +109,8 @@ function todayKind(kind: ObligationKind): TodayWorkKind | null {
 export async function loadTodayWork(
   db: Database,
   user: CurrentUser,
-  { everyone = false, ownerId = null, now = new Date(), firstCalls = true }: TodayWorkOptions = {},
+  // Unit 8.4: the fixed clock (src/lib/clock.ts) by default: the real time outside tests.
+  { everyone = false, ownerId = null, now = clockNow(), firstCalls = true }: TodayWorkOptions = {},
 ): Promise<TodayWork> {
   const scope = everyone && user.role === "admin" ? "everyone" : "mine";
   let owner: { id: string; name: string } | null = null;

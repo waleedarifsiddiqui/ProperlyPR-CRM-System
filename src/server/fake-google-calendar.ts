@@ -62,9 +62,44 @@ export interface FakeCalendar {
   notices: FakeNotice[];
   /** Bumped on every change, so `updated` always moves forward even within one millisecond. */
   clock: number;
+  /**
+   * Unit 8.4: faults a test asks for (`fakeFaults`). `afterWrite`: the next
+   * inserts make the event, then answer with this instead of the event (a
+   * timeout, or an HTTP status such as 503), as when Google's answer is lost.
+   * `reads`: that many following reads of an event fail with 503.
+   */
+  faults?: { afterWrite: ("timeout" | number)[]; reads: number };
 }
 
 const id = () => randomBytes(10).toString("hex");
+
+/** Unit 8.4: an event id a client may choose, as Google accepts it (5-1024 characters of base32hex: a-v, 0-9). */
+export function isClientEventId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-v0-9]{5,1024}$/.test(value);
+}
+
+/** Unit 8.4: an event already has this id (Google answers 409 to an insert with it, even after a delete). */
+export function fakeEventIdTaken(cal: FakeCalendar, eventId: unknown): boolean {
+  return isClientEventId(eventId) && cal.events.some((e) => e.id === eventId);
+}
+
+/** Unit 8.4: the test's faults on this calendar (created empty). */
+export function fakeFaults(cal: FakeCalendar): { afterWrite: ("timeout" | number)[]; reads: number } {
+  cal.faults ??= { afterWrite: [], reads: 0 };
+  return cal.faults;
+}
+
+/** Unit 8.4: the fault to answer an insert with after making the event, if the test asked for one. */
+export function takeWriteFault(cal: FakeCalendar): "timeout" | number | null {
+  return cal.faults?.afterWrite.shift() ?? null;
+}
+
+/** Unit 8.4: whether this read of an event fails (the test asked for failing reads). */
+export function takeReadFault(cal: FakeCalendar): boolean {
+  if (!cal.faults || cal.faults.reads <= 0) return false;
+  cal.faults.reads -= 1;
+  return true;
+}
 
 export function createFakeCalendar(email: string): FakeCalendar {
   return { email: email.toLowerCase(), events: [], busy: [], notices: [], clock: 0 };
@@ -111,7 +146,8 @@ export function fakeInsertEvent(
   const start = dateTimeOf(body.start);
   const end = dateTimeOf(body.end);
   if (!start || !end || Date.parse(end.dateTime) <= Date.parse(start.dateTime)) return null;
-  const eventId = id();
+  // Unit 8.4: the client's own id when it gives a valid one (the caller checks `fakeEventIdTaken` first: 409).
+  const eventId = isClientEventId(body.id) ? body.id : id();
   const at = stamp(cal);
   const guests = (Array.isArray(body.attendees) ? body.attendees : []).flatMap((a: unknown) => {
     const email = a && typeof a === "object" ? (a as Record<string, unknown>).email : null;

@@ -4,13 +4,14 @@ import { useState } from "react";
 import type { PendingSlotView } from "@/lib/meetings";
 import { meetingZone, sameAsEastern } from "@/lib/meetings";
 import { zoneLabel } from "@/lib/lead-zone";
-import { dueAction, dueBlocker, dueBlockerText } from "@/lib/sales-inbox";
+import { MEETING_STATE_EXPLAINED, meetingBlockers, meetingStarted, meetingStateOf, needsRecovery } from "@/lib/meeting-state";
 import type { LeadStatus } from "@/lib/status-values";
-import { EASTERN, formatDayIn, formatEasternMoment, formatTimeIn } from "@/lib/time";
-import { AddEmailButton, PrepareInviteButton } from "@/components/email/email-repair";
+import { EASTERN, formatDayIn, formatTimeIn } from "@/lib/time";
+import { PrepareInviteButton } from "@/components/email/email-repair";
 import { OutcomeButtons } from "@/components/leads/outcome-buttons";
 import { useNow } from "@/components/time/use-now";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
+import { CheckCalendarButton, MeetingBlockers, MeetingFacts, MeetingHost, MeetingStateBadge } from "./meeting-state-badge";
 
 /**
  * Run 3 (R04; company-calendar.md 2): an agreed meeting time with no meeting
@@ -29,9 +30,21 @@ export function PendingSlotCard({ slot, showLead = false }: { slot: PendingSlotV
   const clock = useNow();
   const now = clock === null ? null : new Date(clock);
   // The server's reading first (so the first paint is right), then the 15-second clock.
-  const started = slot.started || (now !== null && new Date(slot.startsAt).getTime() <= now.getTime());
-  const blocker = started ? "meeting_started" : dueBlocker(slot.lead, "invitation", slot.startsAt, now ?? new Date(0));
-  const action = dueAction("invitation", blocker);
+  const at = now ?? (slot.started ? new Date(slot.startsAt) : new Date(0));
+  // Unit 8.4 (rep-workflow-fixes.md 4): the meeting's state, blockers and actions from the one shared derivation.
+  const state = meetingStateOf({ status: "meeting_booked", agreedTime: slot.startsAt, slot: slot.slot ?? "none", now: at }) ?? "invite_pending";
+  const started = meetingStarted(slot.startsAt, at);
+  const recovery = needsRecovery(state, slot.startsAt, at);
+  const blockers = meetingBlockers({
+    state,
+    lead: slot.lead,
+    agreedTime: slot.startsAt,
+    calendar: slot.calendar ?? null,
+    viewerIsAdmin: slot.viewerIsAdmin ?? false,
+    now: at,
+  });
+  const emailBlocked = blockers.some((b) => b.kind === "email");
+  const calendarBlocked = blockers.some((b) => b.kind === "calendar");
   const { zone, known } = meetingZone(slot);
   const forLead = !known
     ? "lead's time unknown"
@@ -39,7 +52,12 @@ export function PendingSlotCard({ slot, showLead = false }: { slot: PendingSlotV
       ? "same time for the lead"
       : `${formatTimeIn(slot.startsAt, zone)} ${zoneLabel(zone, slot.startsAt)} for the lead`;
   return (
-    <article className="py-3" data-pending-slot={slot.leadId} data-meeting-status={started ? "missed_invitation" : "pending"} data-lead-row={showLead ? slot.leadId : undefined}>
+    <article
+      className="py-3"
+      data-pending-slot={slot.leadId}
+      data-meeting-status={state === "missed_invitation" ? "missed_invitation" : state === "needs_verification" ? "needs_verification" : "pending"}
+      data-lead-row={showLead ? slot.leadId : undefined}
+    >
       {showLead ? (
         <p className="text-[0.9375rem] font-semibold wrap-break-word">
           <button type="button" onClick={() => openLead(slot.leadId)} data-meeting-lead className="text-left font-semibold underline-offset-2 hover:underline">
@@ -57,44 +75,29 @@ export function PendingSlotCard({ slot, showLead = false }: { slot: PendingSlotV
         </span>
       </span>
       <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-        {started ? (
-          <span className="rounded-chip border border-stop px-2 py-0.5 font-semibold text-stop" data-meeting-state="missed_invitation">
-            Missed invitation
-          </span>
-        ) : (
-          <span className="rounded-chip border border-ruling bg-pad px-2 py-0.5 font-semibold" data-meeting-state="pending">
-            Pending: invite not sent
-          </span>
-        )}
-        {!started && slot.inviteDueAt ? (
-          <span className={now && new Date(slot.inviteDueAt).getTime() < now.getTime() ? "font-semibold text-stop" : "text-copy"} data-pending-invite-due>
-            Invite due by {formatEasternMoment(slot.inviteDueAt)}
-          </span>
-        ) : null}
+        <span className="text-copy">Meeting booked</span>
+        <MeetingStateBadge state={state} />
       </p>
-      <p className="mt-1 text-sm wrap-break-word text-copy" data-pending-credit>
-        {/* Who agreed it is known only from a Meeting booked follow-up (none after an Undo, say, or on imported data). */}
-        {slot.agreedByName ? `Agreed by ${slot.agreedByName}. ` : ""}Hunza is the host (company calendar)
-        {slot.ownerName && slot.ownerName !== slot.agreedByName ? `. The lead's rep is ${slot.ownerName}` : ""}.
-      </p>
-      {started ? (
+      <MeetingFacts appointmentAt={slot.startsAt} inviteDueAt={started ? null : slot.inviteDueAt} policyDueAt={slot.policyDueAt ?? null} slot={slot.slot ?? "none"} now={at} />
+      <MeetingHost hostEmail={slot.hostEmail ?? null} creditName={slot.agreedByName} ownerName={slot.ownerName} />
+      {state === "missed_invitation" ? (
         <p className="mt-1 text-sm" data-pending-missed>
           The meeting started before an invite went out, so none can go now. Verify how it went, or reschedule. Nothing is logged as a
           no-show unless you log it.
         </p>
-      ) : blocker ? (
-        <p className="mt-1 text-sm font-semibold text-stop" data-pending-blocker={blocker}>
-          {dueBlockerText(blocker, slot.lead, "invitation")}
+      ) : state === "needs_verification" ? (
+        <p className="mt-1 text-sm font-semibold text-stop" data-pending-uncertain>
+          {MEETING_STATE_EXPLAINED.needs_verification}
         </p>
       ) : null}
+      <MeetingBlockers blockers={blockers} lead={slot.lead} />
       {slot.lead.canEdit ? (
-        <div className="mt-2">
-          {started || action === "verify_or_reschedule" ? (
+        <div className="mt-2 flex flex-col gap-2">
+          {state === "needs_verification" ? <CheckCalendarButton leadId={slot.leadId} /> : null}
+          {recovery ? (
             <MissedInviteActions lead={slot.lead} />
-          ) : action === "prepare_invite" ? (
+          ) : state === "invite_pending" && !emailBlocked && !calendarBlocked ? (
             <PrepareInviteButton lead={slot.lead} meetingAt={slot.startsAt} now={now ?? undefined} />
-          ) : action === "add_email" || action === "confirm_address" ? (
-            <AddEmailButton lead={slot.lead} />
           ) : null}
         </div>
       ) : null}

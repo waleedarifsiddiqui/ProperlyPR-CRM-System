@@ -1,0 +1,4 @@
+rep-workflow/meeting-state-84.spec.ts:150	desktop	expected	4A: a 3:30 PM slot with no email and no calendar shows the same pending state and both blockers everywhere; repaired and confirmed, it reads Confirmed everywhere
+rep-workflow/meeting-state-84.spec.ts:150	phone	skipped	4A: a 3:30 PM slot with no email and no calendar shows the same pending state and both blockers everywhere; repaired and confirmed, it reads Confirmed everywhere
+rep-workflow/meeting-state-84.spec.ts:289	desktop	expected	4B: logged at 2:30 PM for 2:35 PM; dispatch at 2:34 PM sends, at 2:35 and 2:36 PM it can't; at 3:27 PM Today and Meetings offer Verify outcome and Reschedule
+rep-workflow/meeting-state-84.spec.ts:289	phone	skipped	4B: logged at 2:30 PM for 2:35 PM; dispatch at 2:34 PM sends, at 2:35 and 2:36 PM it can't; at 3:27 PM Today and Meetings offer Verify outcome and Reschedule

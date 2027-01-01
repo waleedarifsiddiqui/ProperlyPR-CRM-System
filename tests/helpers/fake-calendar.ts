@@ -6,10 +6,13 @@ import {
   createFakeCalendar,
   FAKE_API_DISABLED_BODY,
   fakeDeleteEvent,
+  fakeEventIdTaken,
   fakeFreeBusy,
   fakeGetEvent,
   fakeInsertEvent,
   fakePatchEvent,
+  takeReadFault,
+  takeWriteFault,
   type FakeCalendar,
 } from "@/server/fake-google-calendar";
 import { GoogleApiError } from "@/server/google-api";
@@ -75,9 +78,12 @@ export function createFakeCalendarApi(google: FakeGoogle): FakeCalendarApi {
     },
     async insertEvent(token, input) {
       const cal = owner("insertEvent", token, [input], CALENDAR_EVENTS_SCOPE);
+      // Unit 8.4: a client-chosen id that is taken already is Google's 409.
+      if (fakeEventIdTaken(cal, input.id)) throw calendarError(409, { error: { code: 409, message: "The requested identifier already exists." } });
       const event = fakeInsertEvent(
         cal,
         {
+          ...(input.id ? { id: input.id } : {}),
           summary: input.summary,
           description: input.description,
           start: { dateTime: input.start, timeZone: input.timeZone },
@@ -88,6 +94,10 @@ export function createFakeCalendarApi(google: FakeGoogle): FakeCalendarApi {
         { sendUpdates: "all", conferenceDataVersion: "1" },
       );
       if (!event) throw calendarError(400, { error: { code: 400, message: "Bad Request" } });
+      // Unit 8.4: the event is made, but the answer is lost (`fakeFaults(cal).afterWrite`).
+      const fault = takeWriteFault(cal);
+      if (fault === "timeout") throw new GoogleApiError("timeout", "Google Calendar didn't answer within 15 seconds.");
+      if (fault !== null) throw calendarError(fault, { error: { code: fault, message: "Backend Error" } });
       return readCalendarEvent(event as unknown as Record<string, unknown>);
     },
     async patchEvent(token, eventId, input, { sendUpdates }) {
@@ -102,6 +112,8 @@ export function createFakeCalendarApi(google: FakeGoogle): FakeCalendarApi {
     },
     async getEvent(token, eventId) {
       const cal = owner("getEvent", token, [eventId], CALENDAR_EVENTS_SCOPE);
+      // Unit 8.4: a read the test made fail.
+      if (takeReadFault(cal)) throw calendarError(503, { error: { code: 503, message: "Backend Error" } });
       const event = fakeGetEvent(cal, eventId);
       return event ? readCalendarEvent(event as unknown as Record<string, unknown>, eventId) : null;
     },
