@@ -17,7 +17,7 @@ Met a new prospect? Add the organization and its contact by hand. The CRM checks
 
 ## What happens next, by itself
 
-- The lead starts as **New**.
+- The lead starts as **New**. The person you typed becomes its first contact, the primary. Add more people later in the record's **Contacts** list.
 - The CRM runs the same checks as an import. No phone, a phone shared with another organization, or a possible duplicate each create a [Review](/review) item. The message at the bottom says which.
 - If the phone belongs to a do-not-call lead, outreach to the new lead is paused until someone checks it on Review.
 - Adding an organization never calls, texts or emails anyone.

@@ -20,6 +20,8 @@ import { assertCallCanBeSortedOut, attachCallToNewLeadInTx, publishAttachedCall 
 import { promotedEmailNote } from "@/lib/promote-email";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { checkForDuplicates } from "./duplicates";
+import { reviewDoNotCallPhone } from "./dnc-phone-review";
+import { createPrimaryContactsInTx, leadHasPhone } from "./contact-store";
 import { canAssignReps, canEditOrganization, canViewLead } from "./lead-access";
 import { mentionAccess } from "./comment-reads";
 import {
@@ -33,8 +35,7 @@ import {
 } from "./leads";
 import { insertReviewItemsInTx, notifyLeadsAssignedInTx, personActor } from "./notifications";
 import { assignNewLeadsByRulesInTx, rulesActorFor } from "./lead-rotation";
-import { doNotCallLeadsWithPhone, emailKey, hasOpenDncPhoneItem, unsubscribedAddresses } from "./outreach";
-import { queueOutreachRemovalsInTx } from "./outreach-removal-queue";
+import { emailKey, unsubscribedAddresses } from "./outreach";
 import { missingPhoneReview, sharedPhoneReview, type ReviewPlan } from "./record-checks";
 import { reviewItemsForOrganization } from "./review";
 import { canRestoreOrganization } from "./trash";
@@ -484,47 +485,6 @@ export async function addWorkingEmail(leadId: string, value: string): Promise<{ 
   return { lead: result.lead, email };
 }
 
-/**
- * After someone sets a lead's phone on the record: if do-not-call leads (not
- * in Trash) have that number, a `dnc_phone` Review item on this lead, unless
- * one is open already. Its details say who changed the phone and when.
- */
-async function reviewDoNotCallPhone(
-  tx: Tx,
-  user: CurrentUser,
-  organizationId: string,
-  leadId: string,
-  phone: string,
-): Promise<{ removals: number; notified: string[] }> {
-  const dnc = await doNotCallLeadsWithPhone(tx, phone, { exceptLeadId: leadId });
-  if (!dnc.length || (await hasOpenDncPhoneItem(tx, leadId))) return { removals: 0, notified: [] };
-  const plan = sharedPhoneReview(
-    phone,
-    dnc.map((d) => ({ name: d.name, doNotCall: true })),
-    { selfDoNotCall: false },
-  );
-  if (!plan) return { removals: 0, notified: [] };
-  // Unit 3.2a (done rule notifications.md 1(b)): the lead's rep is told.
-  const { notified } = await insertReviewItemsInTx(
-    tx,
-    [
-      {
-        organizationId,
-        leadId,
-        reason: plan.reason,
-        details: {
-          ...plan.details,
-          editedById: user.id,
-          editedByName: displayName(user),
-          editedAt: new Date().toISOString(),
-        },
-      },
-    ],
-    personActor(user.id),
-  );
-  return { removals: await queueOutreachRemovalsInTx(tx, [leadId], "paused"), notified };
-}
-
 // --- Add organization by hand (unit 1.7) -----------------------------------------------
 
 const normalisedName = sql<string>`lower(regexp_replace(btrim(${organizations.name}), '\\s+', ' ', 'g'))`;
@@ -595,7 +555,8 @@ async function findOrganizationMatches(
       .select({ id: organizations.id, name: organizations.name, repId: leads.assignedRepId, doNotCall: leads.doNotCall })
       .from(leads)
       .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-      .where(and(eq(leads.phone, candidate.phone), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
+      // Unit 3.10 (several-contacts.md 5): any contact's phone, not only the working phone.
+      .where(and(leadHasPhone(candidate.phone), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
       .orderBy(asc(organizations.createdAt), asc(organizations.id))
       .limit(100);
     for (const r of rows) note(r.id, r.name, r.repId, "phone", r.doNotCall);
@@ -773,6 +734,8 @@ export async function createOrganization(
         assignedRepId: repId,
       })
       .returning({ id: leads.id });
+    // Unit 3.10 (done rule several-contacts.md 5): the lead's one contact, the primary, from the person typed.
+    await createPrimaryContactsInTx(tx, [newLead.id], user.id);
     const [history] = await tx
       .insert(leadStatusHistory)
       .values({

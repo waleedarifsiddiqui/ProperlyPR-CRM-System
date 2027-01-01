@@ -22,6 +22,7 @@ import { DNC_CALL_REASON } from "./justcall";
 import { canEditLeadWork, canViewLead } from "./lead-access";
 import { applyLeadChangeInTx, displayName, publishAppliedChange } from "./leads";
 import { DNC_PHONE_REASON, hasOpenDncPhoneItem } from "./outreach";
+import { phoneHolders } from "./contact-store";
 
 /** Unit 2.12: the CRM couldn't take a lead out of JustCall or Instantly (src/server/outreach-removals.ts). */
 const REMOVAL_FAILED_REASON = "removal_failed" as const;
@@ -187,9 +188,12 @@ async function loadMatchViews(db: Database, user: CurrentUser, rows: ItemRow[]):
   const dncRows = rows.filter((r) => r.reason === "dnc_phone" && typeof r.details?.phone === "string");
   const phones = [...new Set(dncRows.map((r) => String(r.details!.phone)))];
   if (phones.length) {
-    const found = await db
+    // Unit 3.10 (several-contacts.md 6): a do-not-call lead holds every one of its contacts' numbers.
+    const pairs = await phoneHolders(db, phones);
+    const holderIds = [...new Set(pairs.map((p) => p.leadId))];
+    const leadRows = holderIds.length
+      ? await db
       .select({
-        phone: leads.phone,
         leadId: leads.id,
         organizationId: organizations.id,
         name: organizations.name,
@@ -199,13 +203,15 @@ async function loadMatchViews(db: Database, user: CurrentUser, rows: ItemRow[]):
       .innerJoin(organizations, eq(leads.organizationId, organizations.id))
       .where(
         and(
-          inArray(leads.phone, phones),
+          inArray(leads.id, holderIds),
           eq(leads.doNotCall, true),
           isNull(leads.deletedAt),
           isNull(organizations.deletedAt),
         ),
       )
-      .orderBy(asc(organizations.createdAt), asc(leads.id));
+      .orderBy(asc(organizations.createdAt), asc(leads.id))
+      : [];
+    const found = leadRows.flatMap((l) => pairs.filter((p) => p.leadId === l.leadId).map((p) => ({ ...l, phone: p.phone })));
     for (const r of dncRows) {
       const matches = found
         .filter((f) => f.phone === r.details!.phone && f.leadId !== r.leadId)

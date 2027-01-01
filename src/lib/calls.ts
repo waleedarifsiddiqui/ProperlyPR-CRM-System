@@ -295,6 +295,11 @@ export interface LeadCall {
    * (an outcome logged now counts for it; see `assignCallOutcomes`).
    */
   outcomeLoggable: boolean;
+  /**
+   * Unit 3.10 (done rule several-contacts.md 3): the contact the call was with ("Jane Doe (Owner)"), shown
+   * when the lead has several contacts; null otherwise, or when no contact has the call's number.
+   */
+  contactName?: string | null;
 }
 
 export interface LeadCalls {

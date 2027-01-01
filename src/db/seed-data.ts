@@ -512,6 +512,30 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
   // --- Insert ------------------------------------------------------------------------
   await db.insert(organizations).values(planned.map((p) => p.org)).onConflictDoNothing();
   await db.insert(leads).values(planned.map((p) => p.lead)).onConflictDoNothing();
+  // Unit 3.10: each seeded lead's person becomes its one contact, the primary, by migration 0057's rule
+  // (the app does the same through src/server/contact-store.ts). Leads that already have one are left alone.
+  await db.execute(sql`
+    insert into lead_contacts (lead_id, name, role, phone, email, notes, is_primary)
+    select l.id,
+      case when btrim(coalesce(l.person_name, '')) = '' then null else l.person_name end,
+      case
+        when lower(coalesce(l.contact_role, '')) ~ 'decision[[:space:]-]*maker' then 'decision_maker'
+        when lower(coalesce(l.contact_role, '')) ~ 'office[[:space:]-]*manager' then 'office_manager'
+        when lower(coalesce(l.contact_role, '')) ~ '(^|[^a-z])owner([^a-z]|$)' then 'owner'
+        else 'other'
+      end,
+      l.phone,
+      case when btrim(coalesce(l.working_email, '')) = '' then null else l.working_email end,
+      case
+        when btrim(coalesce(l.contact_role, '')) = '' then null
+        when lower(btrim(l.contact_role)) in ('owner', 'office manager', 'decision maker') then null
+        else 'Role: ' || btrim(l.contact_role)
+      end,
+      true
+    from leads l
+    where not exists (select 1 from lead_contacts c where c.lead_id = l.id)
+      and (btrim(coalesce(l.person_name, '')) <> '' or l.phone is not null or btrim(coalesce(l.working_email, '')) <> '')
+  `);
 
   const history: (typeof leadStatusHistory.$inferInsert)[] = [];
   planned.forEach((p, index) => {

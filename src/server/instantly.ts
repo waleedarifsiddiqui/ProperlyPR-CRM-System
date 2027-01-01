@@ -27,6 +27,7 @@ import { queueRemovalsForAddress, readRepliesBeforeLeaving, recordCampaignsLeft 
 import { fetchThreadForDelivery, type ThreadRequest, type WebhookReply } from "./instantly-replies";
 import { addNotified, applyLeadChangeInTx, INSTANTLY_ACTOR, publishAppliedChange, type AppliedLeadChange, type Tx } from "./leads";
 import { insertReviewItemsInTx, labelActor } from "./notifications";
+import { leadHasEmail } from "./contact-store";
 
 /**
  * Instantly.ai's webhook (unit 2.7; done rules instantly.md 2–5 and 7;
@@ -636,10 +637,8 @@ async function markLeadsDoNotEmailDirectly(
     .where(
       and(
         eq(leads.doNotEmail, false),
-        or(
-          sql`lower(btrim(${leads.workingEmail})) = ${email}`,
-          sql`lower(btrim(${leads.publishedEmailCandidate})) = ${email}`,
-        ),
+        // Unit 3.10 (several-contacts.md 7): any contact's email too.
+        leadHasEmail([email]),
         which,
       ),
     )
@@ -673,10 +672,8 @@ async function matchLeadsByEmail(tx: Tx, email: string): Promise<{ id: string; o
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
     .where(
       and(
-        or(
-          sql`lower(btrim(${leads.workingEmail})) = ${email}`,
-          sql`lower(btrim(${leads.publishedEmailCandidate})) = ${email}`,
-        ),
+        // Unit 3.10 (several-contacts.md 7): any contact's email too.
+        leadHasEmail([email]),
         isNull(leads.deletedAt),
         isNull(organizations.deletedAt),
       ),

@@ -1,7 +1,8 @@
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
 import { leadEmails, leadStatusHistory, leads, organizations, receivedEmails, tasks } from "@/db/schema";
-import { checkDraft, emailSentNote, type ComposeInfo, type EmailSent } from "@/lib/email";
+import { contactWithRole, emailableContacts, type ContactView } from "@/lib/contacts";
+import { checkDraft, emailSentNote, type ComposeContact, type ComposeInfo, type EmailSent } from "@/lib/email";
 import { unfilledMessage, unfilledPlaceholders } from "@/lib/email-templates";
 import { replySubject } from "@/lib/instantly-replies";
 import { isUuid } from "@/lib/lead-query";
@@ -30,6 +31,7 @@ import { currentGoogleClient, GOOGLE_NOT_CONFIGURED_MESSAGE, GoogleApiError, typ
 import { canEditLead } from "./lead-access";
 import { applyLeadChangeInTx, publishAppliedChange, type Tx } from "./leads";
 import { assertAddressEmailable, assertAddressNotUnsubscribed, assertEmailAllowed, emailKey } from "./outreach";
+import { contactIdForEmail, loadContacts } from "./contact-store";
 
 /**
  * Email from the lead record (unit 2.10; docs/done/email.md rules 1, 3 and
@@ -104,6 +106,36 @@ async function readLead(reader: Database | Tx, leadId: string, lock: boolean): P
 }
 
 const NO_EMAIL_MESSAGE = "This lead has no working email. Add one on the record first.";
+const CONTACT_GONE_MESSAGE = "That contact is no longer on this lead, or has no email. Pick another.";
+
+/**
+ * Unit 3.10 (done rule several-contacts.md 3): who a new email is to. With
+ * `contactId`, that contact of the lead (it must have an email); without,
+ * the lead's working email, which is its primary contact's (the contact
+ * found by address, or none for a lead with no contact). `several`: the lead
+ * has two or more contacts, so the timeline names the contact.
+ */
+async function readRecipient(
+  reader: Database | Tx,
+  row: LeadRow,
+  contactId: unknown,
+): Promise<{ toEmail: string; toName: string | null; contactId: string | null; contact: ContactView | null; contacts: ContactView[] }> {
+  const contacts = await loadContacts(reader, row.id);
+  if (contactId != null && contactId !== "") {
+    const contact = typeof contactId === "string" ? contacts.find((c) => c.id === contactId) : undefined;
+    if (!contact || !contact.email?.trim()) throw new InvalidInputError(CONTACT_GONE_MESSAGE);
+    return { toEmail: contact.email.trim(), toName: contact.name?.trim() || null, contactId: contact.id, contact, contacts };
+  }
+  const toEmail = row.workingEmail?.trim() ?? "";
+  const key = toEmail.toLowerCase();
+  const contact = key ? (contacts.find((c) => c.isPrimary && c.email?.trim().toLowerCase() === key) ?? contacts.find((c) => c.email?.trim().toLowerCase() === key) ?? null) : null;
+  return { toEmail, toName: row.personName?.trim() || null, contactId: contact?.id ?? (key ? await contactIdForEmail(reader, row.id, key) : null), contact, contacts };
+}
+
+/** The To picker's list (unit 3.10): every contact with an email, the primary first. */
+function composeContacts(contacts: ContactView[]): ComposeContact[] {
+  return emailableContacts(contacts).map((c) => ({ id: c.id, label: contactWithRole(c), email: c.email!.trim(), isPrimary: c.isPrimary }));
+}
 const REPLY_GONE_MESSAGE = "That email is no longer on this lead's timeline.";
 
 /** Unit 5.4: the email being answered, and where the reply goes. */
@@ -150,21 +182,27 @@ async function readReplyTarget(reader: Database | Tx, leadId: string, receivedId
  * email's id): To is that email's sender and the subject "Re: …"; the same
  * checks apply, to the sender's address.
  */
-export async function getEmailComposeInfo(leadId: string, replyTo?: unknown, stepTaskId?: unknown): Promise<ComposeInfo> {
+export async function getEmailComposeInfo(leadId: string, replyTo?: unknown, stepTaskId?: unknown, contactId?: unknown): Promise<ComposeInfo> {
   const user = await requireUser();
   if (typeof leadId !== "string" || !isUuid(leadId)) throw new NotFoundError();
   const db = await getDb();
   const row = await readLead(db, leadId, false);
   if (!row || row.deletedAt || row.orgDeletedAt || !canEditLead(user, row.assignedRepId)) throw new NotFoundError();
   const reply = replyTo == null ? null : await readReplyTarget(db, leadId, replyTo);
-  const toEmail = reply ? reply.toEmail : (row.workingEmail?.trim() ?? "");
+  // Unit 3.10: a new email is to the contact picked (the primary by default).
+  const recipient = reply ? null : await readRecipient(db, row, contactId);
+  const toEmail = reply ? reply.toEmail : recipient!.toEmail;
   if (!toEmail) throw new InvalidInputError(NO_EMAIL_MESSAGE);
   let blocked: string | null = null;
   try {
     await assertEmailAllowed(db, leadId);
-    // A reply may go to an address that isn't this lead's own: every lead with it counts.
+    // A reply may go to an address that isn't this lead's own: every lead with it counts. Unit 3.10: so may
+    // a contact's address (another lead's contact), so every lead with it counts for a new email too.
     if (reply) await assertAddressEmailable(db, toEmail);
-    else await assertAddressNotUnsubscribed(db, toEmail);
+    else {
+      await assertAddressEmailable(db, toEmail, { ignoreTrash: true });
+      await assertAddressNotUnsubscribed(db, toEmail);
+    }
   } catch (error) {
     // ForbiddenError: a reply's address belongs to a lead in Trash (`assertAddressEmailable`, the dock's class).
     if (error instanceof DoNotCallError || error instanceof DoNotEmailError || (reply && error instanceof ForbiddenError)) {
@@ -189,8 +227,9 @@ export async function getEmailComposeInfo(leadId: string, replyTo?: unknown, ste
   return {
     leadId,
     organizationName: row.organizationName,
-    toName: reply ? reply.toName : row.personName?.trim() || null,
+    toName: reply ? reply.toName : recipient!.toName,
     toEmail,
+    ...(recipient ? { contactId: recipient.contactId, contacts: composeContacts(recipient.contacts) } : {}),
     fromName: SHARED_SENDER_NAME,
     fromEmail: SHARED_SENDER_EMAIL,
     signature: await loadSignature(db),
@@ -317,7 +356,8 @@ async function recordStepSendFailure(db: Database, user: CurrentUser, leadId: st
  */
 export async function sendLeadEmail(
   leadId: string,
-  draft: { subject?: unknown; body?: unknown },
+  /** Unit 3.10: `contactId`, the contact picked in To (default: the primary, the lead's working email). */
+  draft: { subject?: unknown; body?: unknown; contactId?: unknown },
   deps: Deps & {
     /**
      * Unit 5.4 (docs/done/email-replies.md rule 5): the id of an email on this
@@ -356,10 +396,10 @@ export async function sendLeadEmail(
   const seen = await readLead(db, leadId, false);
   if (!seen || seen.deletedAt || seen.orgDeletedAt || !canEditLead(user, seen.assignedRepId)) throw new NotFoundError();
   await assertEmailAllowed(db, leadId);
-  const firstTo = replying ? (await readReplyTarget(db, leadId, deps.replyTo)).toEmail : seen.workingEmail;
+  const firstTo = replying ? (await readReplyTarget(db, leadId, deps.replyTo)).toEmail : (await readRecipient(db, seen, draft?.contactId)).toEmail;
   if (!emailKey(firstTo)) throw new InvalidInputError(NO_EMAIL_MESSAGE);
-  if (replying) await assertAddressEmailable(db, firstTo!);
-  else await assertAddressNotUnsubscribed(db, firstTo!);
+  await assertAddressEmailable(db, firstTo!, { ignoreTrash: !replying });
+  if (!replying) await assertAddressNotUnsubscribed(db, firstTo!);
   if (!(await hasSharedMailbox(db))) throw new GmailNotConnectedError();
 
   // 3. The access token, outside the transaction (a refresh is a Google call).
@@ -382,11 +422,17 @@ export async function sendLeadEmail(
       if (!row || row.deletedAt || row.orgDeletedAt || !canEditLead(user, row.assignedRepId)) throw new NotFoundError();
       await assertEmailAllowed(tx, leadId);
       const reply = replying ? await readReplyTarget(tx, leadId, deps.replyTo) : null;
-      const toEmail = reply ? reply.toEmail : (row.workingEmail?.trim() ?? "");
+      // Unit 3.10 (several-contacts.md 3): the contact picked, else the primary (the lead's working email).
+      const recipient = reply ? null : await readRecipient(tx, row, draft?.contactId);
+      const toEmail = reply ? reply.toEmail : recipient!.toEmail;
       if (!toEmail) throw new InvalidInputError(NO_EMAIL_MESSAGE);
       // Unit 5.4: a reply's address may belong to other leads; any of them that may not be emailed refuses it.
-      if (reply) await assertAddressEmailable(tx, toEmail);
-      else await assertAddressNotUnsubscribed(tx, toEmail);
+      // Unit 3.10 (several-contacts.md 6): so may a contact's address, so a new email runs the same check.
+      await assertAddressEmailable(tx, toEmail, { ignoreTrash: !reply });
+      if (!reply) await assertAddressNotUnsubscribed(tx, toEmail);
+      // The timeline names the contact when the lead has several (rule 3: which contact it was with).
+      const contactLine =
+        recipient?.contact && recipient.contacts.length > 1 ? `\nTo contact: ${contactWithRole(recipient.contact)}` : "";
 
       // Unit 3.23 (done rule sender-identity.md 2): Hunza Khan's signature, as Settings has it now, under
       // every email, whoever wrote it; the rep can't leave it off (the panel shows it read-only).
@@ -396,7 +442,7 @@ export async function sendLeadEmail(
       try {
         raw = toBase64Url(
           buildMessage({
-            toName: reply ? reply.toName : row.personName?.trim() || null,
+            toName: reply ? reply.toName : recipient!.toName,
             toEmail,
             subject,
             body: sentBody,
@@ -423,7 +469,8 @@ export async function sendLeadEmail(
           fromStatus: lead.status,
           toStatus: lead.status,
           source: "manual",
-          note: emailSentNote(subject, SHARED_SENDER_EMAIL, toEmail),
+          note: emailSentNote(subject, SHARED_SENDER_EMAIL, toEmail) + contactLine,
+          contactId: recipient?.contactId ?? null,
         },
       }));
 
@@ -447,6 +494,8 @@ export async function sendLeadEmail(
         gmailMessageId: sent.id,
         gmailThreadId: sent.threadId,
         sentAt,
+        // Unit 3.10: which contact it was to (null for a reply, or a lead with no contact).
+        contactId: recipient?.contactId ?? null,
       });
       await markSharedMailboxUsed(tx, sent.mailboxId, sentAt);
       const stepOutcome = step ? await completeStepWithEmail(tx, user, leadId, step, fromStep!.complete, subject) : null;

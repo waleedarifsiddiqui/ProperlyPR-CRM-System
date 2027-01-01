@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
 import { leadEmails, leads, mailboxFailures, organizations, outreachLog, receivedEmails, sharedMailbox } from "@/db/schema";
 import { GMAIL_READ_SCOPE, hasScope } from "@/lib/email";
@@ -25,6 +25,7 @@ import { attachmentNames, messageText } from "./gmail-message";
 import { addNotified, applyLeadChangeInTx, publishAppliedChange, type MailboxActor, type Tx } from "./leads";
 import { loadSync, updateSync } from "./mailbox-sync";
 import { insertReviewItemsInTx, labelActor, notifyEmailReplyInTx } from "./notifications";
+import { leadHasEmail } from "./contact-store";
 
 /**
  * Replies into the CRM (unit 5.4; done rules docs/done/email-replies.md;
@@ -560,7 +561,6 @@ export async function matchReceived(db: Database | Tx, input: { threadId: string
 
   const addresses = [...new Set(input.addresses.map((a) => a.trim().toLowerCase()).filter(Boolean))];
   if (!addresses.length) return { kind: "review", candidateLeadIds: threadLeads };
-  const list = sql.join(addresses.map((a) => sql`${a}`), sql`, `);
   const rows = await db
     .selectDistinct({ id: leads.id })
     .from(leads)
@@ -569,7 +569,8 @@ export async function matchReceived(db: Database | Tx, input: { threadId: string
       and(
         isNull(leads.deletedAt),
         isNull(organizations.deletedAt),
-        or(sql`lower(btrim(${leads.workingEmail})) in (${list})`, sql`lower(btrim(${leads.publishedEmailCandidate})) in (${list})`),
+        // Unit 3.10 (several-contacts.md 7): any contact's email too.
+        leadHasEmail(addresses),
       ),
     )
     .limit(51);

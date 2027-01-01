@@ -27,6 +27,9 @@ export const ORGANIZATION_FORM_GROUPS: { legend: string; hint?: string; fields: 
   { legend: "Organization", fields: ["name", "industry", "website", "domain", "mailingAddress", "mission"] },
   {
     legend: "Contact",
+    // Unit 3.10: the person, role, phone and working email are the primary contact's (the lead mirrors it);
+    // other contacts are added and edited in the Contacts list.
+    hint: "Person, role, phone and working email are the primary contact's. More contacts are added in the record's Contacts list.",
     fields: ["personName", "contactRole", "phone", "workingEmail", "publishedEmailCandidate", "emailAllowed", "permissionEvidence"],
     needsLead: true,
   },

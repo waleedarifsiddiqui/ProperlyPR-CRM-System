@@ -34,6 +34,8 @@ export const DOCK_KEYS = { call: "c", email: "e" } as const;
 /** One suggestion under the dock's number or To field: a lead the person may see. */
 export interface DockSuggestion {
   leadId: string;
+  /** Unit 3.10: the contact this suggestion is (one per contact); null for a lead with no contact. */
+  contactId?: string | null;
   organizationName: string;
   personName: string | null;
   /** Ten digits, or null. */

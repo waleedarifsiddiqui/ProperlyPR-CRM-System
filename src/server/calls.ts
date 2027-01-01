@@ -30,6 +30,8 @@ import { canReadLead } from "./comment-reads";
 import { contactStoppedSql } from "./contact-stop";
 import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
+import { contactWithRole } from "@/lib/contacts";
+import { contactMatchesPattern, loadContacts } from "./contact-store";
 
 /**
  * The Calls section and a lead's Calls panel (unit 2.3; docs/architecture.md,
@@ -121,7 +123,8 @@ function callFilters(user: CurrentUser, query: CallQuery): SQL | undefined {
     conditions.push(
       or(
         // Names only where this person may see the organization.
-        and(seesLead(user), or(ilike(organizations.name, pattern), ilike(leads.personName, pattern))),
+        // Unit 3.10: any contact's name of the lead too.
+        and(seesLead(user), or(ilike(organizations.name, pattern), ilike(leads.personName, pattern), contactMatchesPattern(pattern))),
         digits !== null ? like(calls.contactPhone, `%${digits}%`) : undefined,
         digits !== null ? like(calls.contactNumberRaw, `%${digits}%`) : undefined,
       ),
@@ -474,6 +477,13 @@ export async function loadLeadCalls(db: Database, user: CurrentUser, leadId: str
   const since = forOutcome.reduce<Date | null>((min, c) => (min === null || c.at < min ? c.at : min), null);
   const { outcomes, loggable } = assignCallOutcomes(forOutcome, since ? await loadLoggedOutcomes(db, leadId, since) : []);
 
+  // Unit 3.10 (several-contacts.md 3): on a lead with several contacts, each call names the contact it was with.
+  const contacts = await loadContacts(db, leadId);
+  const contactName = (id: string | null) => {
+    if (!id || contacts.length < 2) return null;
+    const c = contacts.find((x) => x.id === id);
+    return c ? contactWithRole(c) : null;
+  };
   const list: LeadCall[] = listed.map(({ call, agentUserName, agentUserEmail }) => {
     const insights = call.aiInsights ?? { moments: [], tags: [], actionItems: [] };
     return {
@@ -503,6 +513,7 @@ export async function loadLeadCalls(db: Database, user: CurrentUser, leadId: str
       outcome: outcomes.get(call.id) ?? null,
       outcomeAsked: callAsksOutcome(call),
       outcomeLoggable: call.id === loggable,
+      contactName: contactName(call.contactId),
     };
   });
   return { leadId: lead.id, doNotCall: lead.doNotCall, calls: list, more: rows.length > LEAD_CALLS_LIMIT };

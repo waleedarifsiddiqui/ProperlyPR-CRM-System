@@ -73,6 +73,9 @@ import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/ti
 import { clearStaleAgreedTime } from "@/lib/meetings";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { checkLeadForDuplicates } from "./duplicates";
+import { contactMatchesPattern, leadPhoneContains, loadContacts, mirrorLeadToPrimaryInTx, touchesPrimary } from "./contact-store";
+import { assertMayChangeContacts, planDecisionMaker, recordDecisionMakerInTx, type DecisionMakerChoice, type DecisionMakerPlan } from "./lead-contacts";
+import { contactWithRole, type ContactView } from "@/lib/contacts";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange, publishNotificationsChanged } from "./events";
 import {
@@ -174,6 +177,9 @@ function filtersFor(query: LeadQuery, now: Date, { warm = false }: { warm?: bool
         ilike(leads.personName, pattern),
         ilike(leads.workingEmail, pattern),
         digits !== null ? like(leads.phone, `%${digits}%`) : undefined,
+        // Unit 3.10 (several-contacts.md 7): any contact's name, email or phone.
+        contactMatchesPattern(pattern),
+        digits !== null ? leadPhoneContains(digits) : undefined,
       ),
     );
   }
@@ -535,6 +541,8 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     mentionAccess: viaMention ? { authorName: viaMention.authorName } : null,
     // Unit 4.1: the Deal block's probability and weighted value come from the status's % (read now).
     statusProbabilities: await loadStatusProbabilities(db),
+    // Unit 3.10: the Contacts list, and the Call and Email pickers.
+    contacts: await loadContacts(db, leadId),
   };
 }
 
@@ -1081,10 +1089,18 @@ export async function applyLeadChangeInTx(
       ...keepFirstMark,
       doNotCall,
       doNotEmail,
+      // Unit 3.10 (several-contacts.md 6): who asked not to be called goes with the flag.
+      ...(options.clearDoNotCall ? { doNotCallContactId: null } : {}),
       version: lead.version + 1,
       updatedAt: new Date(),
     })
     .where(eq(leads.id, leadId));
+  // Unit 3.10 (several-contacts.md 2): the lead's person, role, phone and working email mirror its primary
+  // contact, so a change to them by any path (Edit details, "Use as working email", "Add email", an email
+  // given with an outcome, the import's or N8N's fill) updates the primary contact in this transaction.
+  if (touchesPrimary(set)) {
+    await mirrorLeadToPrimaryInTx(tx, { ...lead, ...set } as typeof leads.$inferSelect, set, system ? null : user.id);
+  }
   if (organizationRep !== undefined) {
     await tx
       .update(organizations)
@@ -1292,7 +1308,7 @@ export async function writeLeadChange(
      * the lead's row lock (a meeting's own row, src/server/meetings.ts). If it
      * throws, nothing is saved.
      */
-    inTx?: (tx: Tx) => Promise<void>;
+    inTx?: (tx: Tx, outcome: AppliedLeadChange) => Promise<void>;
     /** Run 4, R08-C: the outcome button's click id (see `applyLeadChangeInTx`). */
     requestKey?: string;
   } = {},
@@ -1303,7 +1319,7 @@ export async function writeLeadChange(
     // R08-C: a click already saved adds nothing else either (no task, no extra rows).
     if (outcome.duplicate) return { outcome, task: null };
     const task = alsoTask ? await createTaskInTx(tx, user, leadId, alsoTask, { afterLeadChange: Boolean(outcome.row) }) : null;
-    if (inTx) await inTx(tx);
+    if (inTx) await inTx(tx, outcome);
     return { outcome, task };
   });
   const result = await publishAppliedChange(db, user, leadId, outcome);
@@ -1448,8 +1464,14 @@ async function changeStatusAs(
     requestKey,
     email,
     requestNeedsAddress = false,
+    decisionMaker,
+    askedBy,
   }: {
     how: StatusChangeHow;
+    /** Unit 3.10 (several-contacts.md 4): Not connected's "Who decides?" answer, read (`planDecisionMaker`). */
+    decisionMaker?: DecisionMakerPlan;
+    /** Unit 3.10 (rule 6): the contact who asked not to be called, with Do not call. */
+    askedBy?: ContactView;
     /**
      * R05-E (sales-small-fixes.md 2): Email requested logged with the status
      * controls (`changeLeadStatusReporting`) must come with an address when
@@ -1518,6 +1540,22 @@ async function changeStatusAs(
     }
     if (inTx) await inTx(tx);
   };
+  // Unit 3.10 (several-contacts.md 4): the "Who decides?" contact is written after the outcome's row, in its
+  // transaction, and that row names it; anything it changed besides (a first contact becoming the primary)
+  // is published after the commit.
+  let decisionApplied: AppliedLeadChange | null = null;
+  const afterChangeWithContacts = async (tx: Tx, applied: AppliedLeadChange) => {
+    if (decisionMaker && applied.row) decisionApplied = await recordDecisionMakerInTx(tx, user, leadId, decisionMaker, applied.row.id);
+    await afterChange(tx);
+  };
+  // The lines the outcome's row adds for them ("Who decides: Jane Doe (Decision maker)", "Asked by: …").
+  const contactLines = (lead: typeof leads.$inferSelect): string[] => [
+    ...(decisionMaker ? [`Who decides: ${decisionMaker.label}`] : []),
+    ...(askedBy && !lead.doNotCall ? [`Asked by: ${contactWithRole(askedBy)}`] : []),
+  ];
+  const withLines = (text: string | null, lead: typeof leads.$inferSelect) => [text, ...contactLines(lead)].filter(Boolean).join("\n") || null;
+  const contactOf = (lead: typeof leads.$inferSelect) =>
+    decisionMaker?.existing?.id ?? (askedBy && !lead.doNotCall ? askedBy.id : null);
   const result = await writeLeadChange(
     db,
     user,
@@ -1538,7 +1576,14 @@ async function changeStatusAs(
         if (REPEATABLE_OUTCOMES.has(toStatus) && (note || how === "log")) {
           return {
             set: { ...withTime, ...emailChange },
-            history: { kind: "status_change", fromStatus: lead.status, toStatus, note, source: "manual" },
+            history: {
+              kind: "status_change",
+              fromStatus: lead.status,
+              toStatus,
+              note: withLines(note, lead),
+              source: "manual",
+              contactId: contactOf(lead),
+            },
           };
         }
         // Otherwise the status it already has: nothing to change. A note sent
@@ -1546,10 +1591,18 @@ async function changeStatusAs(
         // (No address is saved here, so none is reported as set: the outcome
         // buttons' Email requested and Meeting booked are repeatable, above.)
         emailSet = null;
-        if (!note) return { set: {}, history: null };
+        // Unit 3.10: a "Who decides?" answer on a lead already Not connected is kept as a note that names the contact.
+        if (!note && !decisionMaker) return { set: {}, history: null };
         return {
           set: {},
-          history: { kind: "note", fromStatus: lead.status, toStatus: lead.status, note, source: "manual" },
+          history: {
+            kind: "note",
+            fromStatus: lead.status,
+            toStatus: lead.status,
+            note: withLines(note, lead),
+            source: "manual",
+            contactId: decisionMaker?.existing?.id ?? null,
+          },
         };
       }
       // Run 3 (R04): Meeting booked logged with no meeting time (the board's Move to and drag, a bulk change)
@@ -1563,26 +1616,54 @@ async function changeStatusAs(
           status: toStatus,
           // Sticky: once do-not-call, always do-not-call (docs/architecture.md).
           doNotCall: lead.doNotCall || toStatus === "do_not_call",
+          // Unit 3.10 (several-contacts.md 6): who asked, when this change marks the lead.
+          ...(askedBy && !lead.doNotCall && toStatus === "do_not_call" ? { doNotCallContactId: askedBy.id } : {}),
           ...withTime,
           ...stale.set,
           ...emailChange,
         },
-        history: { kind: "status_change", fromStatus: lead.status, toStatus, note: rowNote, source: "manual" },
+        history: {
+          kind: "status_change",
+          fromStatus: lead.status,
+          toStatus,
+          note: withLines(rowNote, lead),
+          source: "manual",
+          contactId: contactOf(lead),
+        },
       };
     },
     {
       ...(alsoTask ? { alsoTask } : {}),
       ...(outcome ? { outcome } : {}),
-      inTx: afterChange,
+      inTx: afterChangeWithContacts,
       ...(requestKey ? { requestKey } : {}),
     },
   );
   publishNotificationsChanged(duplicateNotified);
+  let lead = result.lead;
+  const extra = decisionApplied as AppliedLeadChange | null;
+  if (extra) {
+    try {
+      lead = (await publishAppliedChange(db, user, leadId, extra)).lead;
+    } catch (error) {
+      console.error(`The decision maker on lead ${leadId} was saved but couldn't be published live.`, error instanceof Error ? error.message : error);
+    }
+  }
   return {
-    lead: result.lead,
+    lead,
     followUpChanged: Boolean(result.followUpChanged),
     ...(result.duplicate ? { duplicate: true } : {}),
   };
+}
+
+/** Unit 3.10 (several-contacts.md 6): the contact who asked not to be called, read before the change; null when none was picked. */
+async function readAskedBy(db: Database, user: CurrentUser, leadId: string, contactId: unknown): Promise<ContactView | null> {
+  if (contactId == null || contactId === "") return null;
+  // The lead's contacts only for someone who may change the lead (the change checks it again under the lock).
+  await assertMayChangeContacts(user, leadId);
+  const contact = typeof contactId === "string" ? (await loadContacts(db, leadId)).find((c) => c.id === contactId) : undefined;
+  if (!contact) throw new InvalidInputError("That contact is no longer on this lead. Pick another, or leave it empty.");
+  return contact;
 }
 
 /** R08: the outcomes the buttons ask an email address with (when the lead has no working email). */
@@ -1703,6 +1784,14 @@ export interface StatusChangeOptions {
   undo?: boolean;
   requestKey?: string | null;
   email?: string | null;
+  /**
+   * Unit 3.10 (done rule several-contacts.md 4): with Not connected, the
+   * answer to "Who decides?": an existing contact of the lead (`contactId`)
+   * or a new one (name, phone, email), marked decision maker. Optional.
+   */
+  decisionMaker?: DecisionMakerChoice | null;
+  /** Unit 3.10 (rule 6): with Do not call, the contact who asked (optional), stored on the lead. */
+  doNotCallContactId?: string | null;
 }
 
 /**
@@ -1726,13 +1815,19 @@ export async function changeLeadStatusReporting(
   const requestKey = options?.requestKey ?? undefined;
   if (requestKey !== undefined && !isUuid(requestKey)) throw new InvalidInputError("That click couldn't be read. Try again.");
   const email = parseOutcomeEmail(toStatus, options?.email);
+  const logging = options?.undo !== true;
+  // Unit 3.10: read before the change, so a contact that isn't the lead's refuses the whole outcome.
+  const decisionMaker = logging && toStatus === "not_connected" ? await planDecisionMaker(user, leadId, options?.decisionMaker ?? null) : null;
+  const askedBy = logging && toStatus === "do_not_call" ? await readAskedBy(db, user, leadId, options?.doNotCallContactId ?? null) : null;
   const result = await changeStatusAs(db, user, leadId, toStatus, cleaned, {
-    how: options?.undo === true ? "undo" : "log",
+    how: logging ? "log" : "undo",
     requestNeedsAddress: true,
     alsoTask,
     agreedTime: parseCallbackTime(toStatus, agreedTime),
     ...(requestKey ? { requestKey } : {}),
     ...(email ? { email } : {}),
+    ...(decisionMaker ? { decisionMaker } : {}),
+    ...(askedBy ? { askedBy } : {}),
   });
   // Unit 3.26: what is next, for the toast (a read after the commit; an Undo or a repeated click says nothing).
   if (options?.undo === true || result.duplicate) return result;

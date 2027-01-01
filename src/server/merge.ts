@@ -7,6 +7,7 @@ import {
   inboundCallPicks,
   leadCampaigns,
   leadComments,
+  leadContacts,
   leadDialerCampaigns,
   leadEmailMessages,
   leadEmails,
@@ -53,6 +54,9 @@ import { checkForDuplicates, lockDuplicatePair } from "./duplicates";
 import { CANCEL_REASON_TRACK_STOPPED, CONTACT_STOPPED_REASON } from "./follow-up";
 import { addNotified, applyLeadChangeInTx, displayName, publishAppliedChange, type AppliedLeadChange, type Tx } from "./leads";
 import { queueOutreachRemovalsInTx } from "./outreach-removal-queue";
+import { loadContacts } from "./contact-store";
+import { pauseLeadsSharingPhone } from "./outreach";
+import { mirrorSet } from "./lead-contacts";
 import { cancelOutreachTasksInTx, publishTaskChange } from "./tasks";
 
 /**
@@ -599,6 +603,8 @@ async function mergeInTx(tx: Tx, user: CurrentUser, itemId: string, survivorId: 
           deletedAt: at,
           deletedById: user.id,
           ...(justcallFrom?.id === current.id ? { justcallContactId: null, justcallExportedAt: null, justcallExportedById: null } : {}),
+          // Unit 3.10: its contacts go to the survivor below, so "who asked" stays with them there, not here.
+          ...(current.doNotCallContactId ? { doNotCallContactId: null } : {}),
         },
         history: {
           kind: "trashed",
@@ -675,6 +681,31 @@ async function mergeInTx(tx: Tx, user: CurrentUser, itemId: string, survivorId: 
       else if (now.emailAllowed === "no") queued += await queueOutreachRemovalsInTx(tx, [survivorLead.id], "email_not_allowed", { targets: ["instantly"] });
     }
     if (queued) outcome.removals = (outcome.removals ?? 0) + queued;
+    // Unit 3.10 (done rules several-contacts.md 5, duplicates.md 4): the other's contacts come to the
+    // survivor's lead, after its blank fields were filled above (so its primary already carries them).
+    const { movedPhones, applied: contactsApplied } = await mergeContactsInTx(tx, user, otherLeads, survivorLead.id, {
+      madeDoNotCall,
+      otherName: other.name,
+    });
+    if (contactsApplied) survivorChanges.push({ leadId: survivorLead.id, outcome: contactsApplied });
+    // Rule 6 (several-contacts.md): on a survivor that is do not call, the numbers its new contacts brought
+    // pause the other leads that have them, as a new number on a do-not-call lead does (unit 2.4d).
+    if (now.doNotCall) {
+      for (const phone of movedPhones) {
+        const paused = await pauseLeadsSharingPhone(tx, {
+          leadId: survivorLead.id,
+          organizationId: survivorId,
+          organizationName: survivor.name,
+          phone,
+          markedById: user.id,
+          markedByName: actorName,
+          via: "manual",
+          cause: "phone_change",
+          at,
+        });
+        if (paused.length) outcome.paused = [...(outcome.paused ?? []), ...paused];
+      }
+    }
     survivorChanges.unshift({ leadId: survivorLead.id, outcome });
   }
 
@@ -786,4 +817,92 @@ async function moveLeadFilesInTx(tx: Tx, fromLeadIds: string[], to: string, surv
   await tx.update(leadFiles).set({ leadId: to, organizationId: survivorId }).where(inArray(leadFiles.leadId, fromLeadIds));
   await tx.update(leadComments).set({ leadId: to }).where(inArray(leadComments.leadId, fromLeadIds));
   await tx.update(inboundCallPicks).set({ leadId: to }).where(inArray(inboundCallPicks.leadId, fromLeadIds));
+}
+
+/**
+ * Unit 3.10 (done rules several-contacts.md 5 and duplicates.md 4): the other
+ * organization's contacts move to the survivor's lead. The survivor keeps its
+ * primary; every other contact comes as a secondary one, except one that is
+ * the same person as a survivor's contact: the same phone or the same email
+ * (ignoring case), and no different name. That one fills the survivor's
+ * contact's blank fields (name, role when Other, phone, email, notes) and is
+ * dropped, and the calls, emails and timeline rows that named it name the
+ * survivor's contact instead. The survivor lead's own columns are set from
+ * its primary again if a fill changed it (rule 2), and a do-not-call mark
+ * the merge brought keeps who asked.
+ */
+async function mergeContactsInTx(
+  tx: Tx,
+  user: CurrentUser,
+  otherLeads: (typeof leads.$inferSelect)[],
+  survivorLeadId: string,
+  { madeDoNotCall, otherName }: { madeDoNotCall: boolean; otherName: string },
+): Promise<{ movedPhones: string[]; applied: AppliedLeadChange | null }> {
+  const at = new Date();
+  // The phones of the contacts that came over as they were (not merged into a survivor's contact).
+  const movedPhones = new Set<string>();
+  const kept = await loadContacts(tx, survivorLeadId);
+  const mapped = new Map<string, string>();
+  const key = (v: string | null | undefined) => v?.trim().toLowerCase() || null;
+  for (const lead of otherLeads) {
+    for (const o of await loadContacts(tx, lead.id)) {
+      const same = kept.find(
+        (s) =>
+          ((o.phone && s.phone === o.phone) || (key(o.email) && key(s.email) === key(o.email))) &&
+          (!key(o.name) || !key(s.name) || key(o.name) === key(s.name)),
+      );
+      if (!same) {
+        await tx
+          .update(leadContacts)
+          .set({ leadId: survivorLeadId, isPrimary: false, updatedById: user.id, updatedAt: at })
+          .where(eq(leadContacts.id, o.id));
+        kept.push({ ...o, isPrimary: false });
+        mapped.set(o.id, o.id);
+        if (o.phone) movedPhones.add(o.phone);
+        continue;
+      }
+      const fill: Partial<typeof leadContacts.$inferInsert> = {};
+      if (!same.name?.trim() && o.name?.trim()) fill.name = same.name = o.name;
+      if (same.role === "other" && o.role !== "other") fill.role = same.role = o.role;
+      if (!same.phone && o.phone) fill.phone = same.phone = o.phone;
+      if (!same.email?.trim() && o.email?.trim()) fill.email = same.email = o.email;
+      if (!same.notes?.trim() && o.notes?.trim()) fill.notes = same.notes = o.notes;
+      if (Object.keys(fill).length) {
+        await tx.update(leadContacts).set({ ...fill, updatedById: user.id, updatedAt: at }).where(eq(leadContacts.id, same.id));
+      }
+      // What named the dropped contact names the survivor's now (it would be emptied otherwise).
+      await tx.update(calls).set({ contactId: same.id }).where(eq(calls.contactId, o.id));
+      await tx.update(leadEmails).set({ contactId: same.id }).where(eq(leadEmails.contactId, o.id));
+      await tx.update(leadStatusHistory).set({ contactId: same.id }).where(eq(leadStatusHistory.contactId, o.id));
+      await tx.delete(leadContacts).where(eq(leadContacts.id, o.id));
+      mapped.set(o.id, same.id);
+    }
+  }
+  const [survivor] = await tx.select().from(leads).where(eq(leads.id, survivorLeadId)).limit(1);
+  if (!survivor) return { movedPhones: [], applied: null };
+  const set: Partial<typeof leads.$inferInsert> = { ...mirrorSet(survivor, kept.find((c) => c.isPrimary) ?? null) };
+  if (madeDoNotCall && !survivor.doNotCallContactId) {
+    const asked = otherLeads.find((l) => l.doNotCall && l.doNotCallContactId)?.doNotCallContactId;
+    if (asked && mapped.has(asked)) set.doNotCallContactId = mapped.get(asked)!;
+  }
+  // Through the usual lead-write path (duplicates.md rule 4), with its own row, only when the contacts
+  // changed the survivor's own columns (a primary completed from the same person) or who asked.
+  let applied: AppliedLeadChange | null = null;
+  if (Object.keys(set).length) {
+    applied = await applyLeadChangeInTx(tx, user, survivorLeadId, (current) => ({
+      set,
+      history: {
+        kind: "edit",
+        fromStatus: current.status,
+        toStatus: current.status,
+        source: "manual",
+        note: `Contacts merged from ${otherName}: ${
+          set.doNotCallContactId && Object.keys(set).length === 1 ? "who asked not to be called is kept." : "the primary contact's details were completed."
+        }`,
+      },
+    }));
+  }
+  const phoneNow = (set.phone as string | null | undefined) ?? survivor.phone;
+  if (phoneNow) movedPhones.delete(phoneNow);
+  return { movedPhones: [...movedPhones], applied };
 }

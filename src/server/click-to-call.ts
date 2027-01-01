@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { leads, organizations } from "@/db/schema";
+import { contactWithRole } from "@/lib/contacts";
 import { callStartedNote, justCallDialTargets, type ClickToCallResult } from "@/lib/click-to-call";
 import type { LeadSummary } from "@/lib/lead-types";
 import { isUuid } from "@/lib/lead-query";
@@ -11,6 +12,7 @@ import { canViewLead } from "./lead-access";
 import { applyLeadChangeInTx, claimLeadByCallInTx, publishAppliedChange } from "./leads";
 import { assertOutreachAllowed } from "./outreach";
 import { areTestRoutesEnabled } from "./test-routes";
+import { loadContacts } from "./contact-store";
 
 /**
  * Click-to-call through JustCall (unit 2.6): the "Call" button on the
@@ -64,7 +66,17 @@ export function dialBases(env: Env = process.env): { webDialerUrl?: string; appU
   return { ...(web ? { webDialerUrl: web } : {}), ...(app ? { appUrl: app } : {}) };
 }
 
-export async function startJustCallCall(leadId: string): Promise<ClickToCallResult> {
+export async function startJustCallCall(
+  leadId: string,
+  /**
+   * Unit 3.10 (done rule several-contacts.md 3): who to call. `contactId`: that
+   * contact of the lead (it must have a phone); `phone`: the contact with that
+   * number (the dock's typed number); neither: the lead's working phone, its
+   * primary contact's. The guard is the lead's, unchanged: do not call blocks
+   * every contact (rule 6).
+   */
+  target: { contactId?: unknown; phone?: string | null } = {},
+): Promise<ClickToCallResult> {
   const user = await requireUser();
   if (typeof leadId !== "string" || !isUuid(leadId)) throw new NotFoundError();
   const db = await getDb();
@@ -86,8 +98,27 @@ export async function startJustCallCall(leadId: string): Promise<ClickToCallResu
     if (!row || row.deletedAt || row.orgDeletedAt || !canViewLead(user, row.assignedRepId)) throw new NotFoundError();
     // The guard (done rules 2 and 5), under the lead's lock, before any link exists.
     await assertOutreachAllowed(tx, leadId);
-    if (!row.phone) throw new InvalidInputError("This lead has no phone number to call. Add one on the record first.");
-    const phone = row.phone;
+    // Unit 3.10: the contact picked, the contact with the typed number, or the primary (the lead's phone).
+    const contacts = await loadContacts(tx, leadId);
+    let phone: string | null = row.phone;
+    let contact = null as (typeof contacts)[number] | null;
+    if (target.contactId != null && target.contactId !== "") {
+      contact = contacts.find((c) => c.id === target.contactId) ?? null;
+      if (!contact || !contact.phone) {
+        throw new InvalidInputError("That contact is no longer on this lead, or has no phone. Pick another.");
+      }
+      phone = contact.phone;
+    } else if (target.phone) {
+      phone = target.phone;
+      contact = contacts.find((c) => c.phone === phone && c.isPrimary) ?? contacts.find((c) => c.phone === phone) ?? null;
+      if (!contact && row.phone !== phone) throw new InvalidInputError("That number isn't this lead's any more.");
+    } else {
+      contact = phone ? (contacts.find((c) => c.isPrimary && c.phone === phone) ?? contacts.find((c) => c.phone === phone) ?? null) : null;
+    }
+    if (!phone) throw new InvalidInputError("This lead has no phone number to call. Add one on the record first.");
+    const dialled = phone;
+    // Rule 3: the row records which contact; its note names them when the lead has several.
+    const named = contact && contacts.length > 1 ? contact : null;
 
     const outcome = await applyLeadChangeInTx(tx, user, leadId, (lead) => ({
       set: {},
@@ -96,13 +127,14 @@ export async function startJustCallCall(leadId: string): Promise<ClickToCallResu
         fromStatus: lead.status,
         toStatus: lead.status,
         source: "manual",
-        note: callStartedNote(formatPhone(phone)),
+        note: callStartedNote(formatPhone(dialled), named ? contactWithRole(named) : null),
+        contactId: contact?.id ?? null,
       },
     }));
     // Unit 2.11: a rep's call to an unassigned lead claims it for them, in
     // this transaction (an admin's call doesn't; see `claimLeadByCallInTx`).
     const claim = await claimLeadByCallInTx(tx, user, leadId, user.id, { source: "manual" });
-    return { outcome, claim, organizationName: row.organizationName, phone };
+    return { outcome, claim, organizationName: row.organizationName, phone: dialled };
   });
 
   // Committed. If the lead can't be read back (moved to Trash a moment later),

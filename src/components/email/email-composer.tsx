@@ -125,6 +125,12 @@ export interface ComposeTarget {
    * marks the step done unless the rep unticks it.
    */
   step?: { taskId: string; title: string };
+  /**
+   * Unit 3.10 (done rule several-contacts.md 3): the contact of the lead it is
+   * to (a contact's own Email button, or the To picker); left out, the
+   * primary (the lead's working email).
+   */
+  contactId?: string | null;
 }
 
 /** The same draft: the same lead, the same email answered (or none), the same follow-up step (or none). */
@@ -334,13 +340,15 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
         // Unit 5.4: a reply to a received email asks about that email too.
         // Unit 3.7a-2: from a follow-up step, the step too (the server fills its template).
         result = target.leadId
-          ? await emailComposeInfoAction(target.leadId, target.gmailReply?.receivedId ?? null, target.step?.taskId ?? null)
+          ? await emailComposeInfoAction(target.leadId, target.gmailReply?.receivedId ?? null, target.step?.taskId ?? null, target.contactId ?? null)
           : await dockComposeInfoAction();
       } catch {
         result = { ok: false, error: "The email couldn't be started. Check your connection and try again." };
       }
       setCompose((current) => {
         if (!current || !sameTarget(current.target, target)) return current;
+        // Unit 3.10: an answer for a contact picked before the one picked now.
+        if ((current.target.contactId ?? null) !== (target.contactId ?? null)) return current;
         if (!result.ok) return { ...current, phase: { kind: "error", message: result.error, refusal: "load" } };
         const step = result.data.step;
         // The step's draft fills an untouched panel only: a draft brought back from the trip to Google keeps its text.
@@ -395,7 +403,11 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
     store.setOpener(
       (target) => {
         const current = composeRef.current;
-        if (current && sameTarget(current.target, target)) {
+        // Unit 3.10: a contact's own Email button on a draft to another contact of the same lead, untouched,
+        // starts again for that contact; otherwise the draft there is comes back.
+        const otherContact =
+          target.contactId != null && (current?.target.contactId ?? current?.info?.contactId ?? null) !== target.contactId;
+        if (current && sameTarget(current.target, target) && !(otherContact && !isDirty(current))) {
           setCompose({ ...current, minimised: false, focusKey: current.focusKey + 1 });
           return;
         }
@@ -442,6 +454,18 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
       // the lead's hadn't arrived). Typing an address asks nothing: the first load is in flight or done.
       const before = composeRef.current;
       if (next.leadId || (before?.target.leadId && !before.info)) load(next);
+    },
+    [load],
+  );
+
+  /** Unit 3.10: the To picker: the same draft, to another contact of the lead (its info is read again). */
+  const pickContact = useCallback(
+    (contactId: string) => {
+      const current = composeRef.current;
+      if (!current || !current.target.leadId || current.phase.kind === "sending") return;
+      const next = { ...current.target, contactId };
+      setCompose((now) => (now ? { ...now, target: next, phase: { kind: "loading" }, notice: null } : now));
+      load(next);
     },
     [load],
   );
@@ -650,7 +674,12 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
       let result: Awaited<ReturnType<typeof sendDockEmailAction>> | Awaited<ReturnType<typeof sendLeadEmailAction>>;
       try {
         result = leadId
-          ? await sendLeadEmailAction(leadId, checked.draft, replyTo, step)
+          ? await sendLeadEmailAction(
+              leadId,
+              { ...checked.draft, ...(replyTo ? {} : { contactId: current.target.contactId ?? current.info?.contactId ?? null }) },
+              replyTo,
+              step,
+            )
           : await sendDockEmailAction({ to: typed!, ...checked.draft });
       } catch {
         result = {
@@ -695,6 +724,7 @@ export function EmailComposerProvider({ children }: { children: React.ReactNode 
           pills={pills}
           onChange={update}
           onRetarget={retarget}
+          onPickContact={pickContact}
           onSend={send}
           onConnect={connect}
           onRetryLoad={() => {
@@ -1134,6 +1164,7 @@ function ComposePanel({
   pills,
   onChange,
   onRetarget,
+  onPickContact,
   onSend,
   onConnect,
   onRetryLoad,
@@ -1149,6 +1180,8 @@ function ComposePanel({
   onChange: (patch: Partial<Compose>) => void;
   /** Unit 2.14: the dock's To field changed who the draft is to. */
   onRetarget: (target: ComposeTarget) => void;
+  /** Unit 3.10: the To picker chose another contact of the lead. */
+  onPickContact: (contactId: string) => void;
   onSend: () => void;
   onConnect: () => void;
   onRetryLoad: () => void;
@@ -1178,6 +1211,10 @@ function ComposePanel({
   const dirty = isDirty(compose);
   const line = statusLine(compose);
   const toLabel = (reply ? replyInfo?.toName : info?.toName) ?? target.toName;
+  // Unit 3.10: the To picker's contacts (a new email to a lead only), and the one the draft is to.
+  const contactChoices = !reply && !target.gmailReply && target.leadId ? (info?.contacts ?? []) : [];
+  const chosenContactId = target.contactId ?? info?.contactId ?? null;
+  const chosenContact = contactChoices.find((c) => c.id === chosenContactId) ?? null;
   const toEmail = (reply ? replyInfo?.toEmail : info?.toEmail) ?? target.toEmail;
   const what = reply || target.gmailReply ? "Reply" : "Email";
   // Unit 2.14: a draft started from the dock, To not yet a lead (typed by hand, or empty).
@@ -1376,6 +1413,32 @@ function ComposePanel({
                 <div className="flex min-w-0 items-baseline gap-3 px-3 py-2">
                   <dt className="w-14 shrink-0 text-sm text-copy">To</dt>
                   <dd className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2" data-email-to>
+                    {contactChoices.length > 1 ? (
+                      // Unit 3.10 (several-contacts.md 3): which contact of the lead, the primary by default.
+                      <label className="block w-full min-w-0">
+                        <span className="sr-only">Which contact</span>
+                        <select
+                          value={chosenContact ? chosenContact.id : ""}
+                          onChange={(e) => e.target.value && onPickContact(e.target.value)}
+                          disabled={busy}
+                          data-email-contact
+                          className="block min-h-10 w-full min-w-0 rounded-chip border border-ruling bg-sheet px-2 text-sm"
+                        >
+                          {chosenContact ? null : (
+                            // The draft's contact isn't one with an email (or none is chosen): say so rather than show another.
+                            <option value="" disabled>
+                              Choose a contact
+                            </option>
+                          )}
+                          {contactChoices.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.label}
+                              {c.isPrimary ? " (primary)" : ""} · {c.email}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : null}
                     {toLabel ? <span className="font-semibold">{toLabel}</span> : null}
                     <span className="break-all">{toEmail}</span>
                     <span className="text-xs text-copy">
@@ -1383,9 +1446,11 @@ function ComposePanel({
                         ? "the address in this conversation"
                         : target.gmailReply
                           ? "who wrote the email"
-                          : target.dock
-                            ? `${target.organizationName}'s working email`
-                            : "the lead's working email"}
+                          : chosenContact && !chosenContact.isPrimary
+                            ? "a contact's email"
+                            : target.dock
+                              ? `${target.organizationName}'s working email`
+                              : "the lead's working email"}
                     </span>
                     {target.dock && !busy ? (
                       <button

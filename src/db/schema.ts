@@ -587,6 +587,15 @@ export const leads = pgTable(
      */
     dealValueCents: bigint("deal_value_cents", { mode: "number" }),
     expectedCloseDate: date("expected_close_date", { mode: "string" }),
+    /**
+     * Unit 3.10 (migration `0057`; done rule several-contacts.md 6): the
+     * contact who asked not to be called, picked (optionally) when the lead
+     * was marked do not call. Do not call stays on the lead and blocks every
+     * contact; this only records who asked. Cleared with the flag.
+     */
+    doNotCallContactId: uuid("do_not_call_contact_id").references((): AnyPgColumn => leadContacts.id, {
+      onDelete: "set null",
+    }),
     ...timestamps,
     ...softDelete,
   },
@@ -610,6 +619,48 @@ export const leads = pgTable(
     check(
       "leads_deal_value_range",
       sql`${table.dealValueCents} IS NULL OR ${table.dealValueCents} BETWEEN 0 AND 10000000000`,
+    ),
+  ],
+);
+
+/**
+ * Unit 3.10 (migration `0057`; done rules several-contacts.md 1-6): the
+ * people at an organization the CRM talks to, per lead: name, role, phone,
+ * email and notes. Exactly one contact per lead may be the primary
+ * (`lead_contacts_one_primary`); the lead's own `personName`, `contactRole`,
+ * `phone` and `workingEmail` mirror the primary (src/server/lead-contacts.ts),
+ * so every reader of those columns keeps working. A lead with no person at
+ * all has no contact until one is added. Matching (calls, emails, search,
+ * duplicates) and the do-not-call checks read every contact's phone and email.
+ */
+export const leadContacts = pgTable(
+  "lead_contacts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    name: text("name"),
+    /** `owner`, `office_manager`, `decision_maker` or `other` (CONTACT_ROLES, src/lib/contacts.ts). */
+    role: text("role").notNull().default("other"),
+    /** Ten US digits, or null (src/lib/phone.ts normalises), like `leads.phone`. */
+    phone: text("phone"),
+    email: text("email"),
+    notes: text("notes"),
+    isPrimary: boolean("is_primary").notNull().default(false),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    updatedById: uuid("updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    index("lead_contacts_lead_idx").on(table.leadId),
+    index("lead_contacts_phone_idx").on(table.phone),
+    index("lead_contacts_email_idx").on(sql`lower(btrim(${table.email}))`),
+    uniqueIndex("lead_contacts_one_primary").on(table.leadId).where(sql`${table.isPrimary}`),
+    check("lead_contacts_phone_ten_digits", sql`${table.phone} IS NULL OR ${table.phone} ~ '^[0-9]{10}$'`),
+    check(
+      "lead_contacts_role_known",
+      sql`${table.role} IN ('owner', 'office_manager', 'decision_maker', 'other')`,
     ),
   ],
 );
@@ -659,6 +710,14 @@ export const leadStatusHistory = pgTable(
      * below is the last guard. Null on every other row.
      */
     requestKey: uuid("request_key"),
+    /**
+     * Unit 3.10 (migration `0057`; done rule several-contacts.md 3, 4, 6): the
+     * contact the row is about: who a call started from the CRM was to
+     * (`justcall_call`), the contact added, edited or made primary, the
+     * decision maker named on a Not connected outcome, the contact who asked
+     * not to be called. Null on every other row.
+     */
+    contactId: uuid("contact_id").references((): AnyPgColumn => leadContacts.id, { onDelete: "set null" }),
     ...timestamps,
   },
   (table) => [
@@ -854,6 +913,13 @@ export const calls = pgTable(
     aiReportAt: timestamp("ai_report_at", { withTimezone: true }),
     /** The `data` object of each event type, latest per type, for debugging and the Calls tab. */
     rawPayload: jsonb("raw_payload").$type<Record<string, unknown>>().notNull().default({}),
+    /**
+     * Unit 3.10 (migration `0057`; done rule several-contacts.md 3): the
+     * contact of the matched lead whose phone is `contactPhone`, set when the
+     * call gets its lead (the webhook's match, an attach from Review or the
+     * dock). Null when the lead has no contact with that number.
+     */
+    contactId: uuid("contact_id").references((): AnyPgColumn => leadContacts.id, { onDelete: "set null" }),
     ...timestamps,
   },
   (table) => [
@@ -1312,6 +1378,12 @@ export const leadEmails = pgTable(
      * Null for emails sent before 0032: only their subject is known.
      */
     bodyText: text("body_text"),
+    /**
+     * Unit 3.10 (migration `0057`; done rule several-contacts.md 3): the
+     * contact the email was addressed to (picked in the composer, the
+     * primary by default). Null for emails sent before 0057.
+     */
+    contactId: uuid("contact_id").references((): AnyPgColumn => leadContacts.id, { onDelete: "set null" }),
     ...timestamps,
   },
   (table) => [

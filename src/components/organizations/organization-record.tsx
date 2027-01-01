@@ -19,6 +19,7 @@ import {
   titleCase,
 } from "@/components/leads/lead-record-parts";
 import { CallButton } from "@/components/leads/click-to-call";
+import { LeadContacts } from "@/components/leads/lead-contacts";
 import { EmailButton } from "@/components/email/email-button";
 import { replyToEmailAction } from "@/components/email/reply-button";
 import { LeadClocks } from "@/components/time/two-zone";
@@ -341,12 +342,19 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
     <>
       {lead ? (
         <section aria-labelledby="contact-title">
-          <h2 id="contact-title" className="text-sm font-semibold text-copy">
-            Contact
-          </h2>
           {/* Unit 3.15: the lead's local time beside US Eastern, before the number. */}
-          <LeadClocks lead={lead} className="mt-2" />
-          <dl className="mt-2 divide-y divide-ruling border-y border-ruling">
+          <LeadClocks lead={lead} className="mb-2" />
+          {/* Unit 3.10 (several-contacts.md 1-3): every contact, with its own Call and Email; the primary's
+              phone and email are the lead's working phone and email (the rows below). */}
+          <LeadContacts
+            lead={lead}
+            heading={
+              <h2 id="contact-title" className="text-sm font-semibold text-copy">
+                Contacts
+              </h2>
+            }
+          />
+          <dl className="mt-4 divide-y divide-ruling border-y border-ruling">
             <Row term="Phone">
               {lead.phone ? (
                 <span className="flex flex-wrap items-center justify-between gap-2">
@@ -355,7 +363,8 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
                   </span>
                   {/* Unit 2.6: Call through JustCall; none for do-not-call or paused leads (the server refuses them too). */}
                   {/* Unit 3.5: none for a rep who sees the lead only through a mention (the server refuses them too). */}
-                  {lead.mentionAccess ? null : <CallButton lead={lead} />}
+                  {/* Unit 3.10: with several contacts that have a phone, Call asks which one. */}
+                  {lead.mentionAccess ? null : <CallButton lead={lead} contacts={lead.contacts} />}
                   <StoppedAction lead={lead} channel="call" />
                 </span>
               ) : (

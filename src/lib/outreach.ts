@@ -67,6 +67,12 @@ export interface ContactStop {
   at: string | null;
   /** An all-channel stop on a lead that is also do not email (shown as one extra line). */
   alsoDoNotEmail: boolean;
+  /**
+   * Unit 3.10 (done rule several-contacts.md 6): for do not call, the contact
+   * who asked ("Jane Doe (Owner)"), when one was picked; do not call still
+   * blocks every contact of the lead. Null otherwise.
+   */
+  askedBy?: string | null;
 }
 
 /** The stop's kind for a lead, strongest first; null when nothing stops contacting it. */

@@ -8,15 +8,15 @@ Keep the lead's phone, email and contact right, so the CRM can call and email th
 
 ## Steps
 
-1. Open the lead. Under **Contact**, press **Edit details**.
-2. Change what you need: the organization's name and address, the person's name and role, **Phone**, **Working email** and the rest. Press **Save changes**.
+1. Open the lead and press **Edit details**.
+2. Change what you need: the organization's name and address, the person's name and role, **Phone**, **Working email** and the rest. Press **Save changes**. The person, role, phone and working email are the primary contact's. To add or change other people, use the **Contacts** list: see [Contacts on a lead](contacts-on-a-lead.md).
 3. Found the email on their website? It shows as **Published email**. If they confirm it, press **Use as working email**.
 4. Under **Work**, **Edit work details** lets you write a **Next step**, a **Due date** and an **Agreed time (ET)** by hand. Normally the follow-up sets these for you.
 5. The lead has no rep? The **Rep** row says **Unassigned**. Press **Assign to me** to make it yours.
 
 ## What happens next, by itself
 
-- Every change is saved on the lead's timeline with your name.
+- Every change is saved on the lead's timeline with your name. A change to the person, phone or working email updates the primary contact too.
 - A new phone number is checked against the rest of the CRM. If it matches another organization or a do-not-call lead, a Review item is created. A match with a do-not-call lead pauses outreach to this lead until someone sorts it out.
 - A lead you take shows on your Today and in your lists at once.
 

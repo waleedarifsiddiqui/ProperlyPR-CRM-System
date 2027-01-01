@@ -14,6 +14,7 @@ import { easternDate, formatEasternTime, formatShortDate } from "@/lib/time";
 import { taskInputFromValues, type TaskField, type TaskFormValues } from "@/lib/tasks";
 import { AlsoAddTask, checkTaskValues } from "./lead-tasks";
 import { OutcomeButtons } from "./outcome-buttons";
+import type { ContactView } from "@/lib/contacts";
 import { StatusTag } from "./status";
 import { useLeadActions } from "./use-lead-actions";
 
@@ -26,6 +27,8 @@ import { useLeadActions } from "./use-lead-actions";
 
 type StatusLead = Pick<LeadSummary, "id" | "organizationName" | "status" | "version"> & {
   canEdit: boolean;
+  /** Unit 3.10: the lead's contacts (Do not call's "Who asked?", Not connected's "Who decides?"). */
+  contacts?: ContactView[];
 } & Partial<Pick<LeadSummary, "doNotCall" | "mailingAddress" | "phone" | "workingEmail" | "publishedEmailCandidate">>;
 
 /** What "Also add a task" needs of the lead (unit 3.1a). */

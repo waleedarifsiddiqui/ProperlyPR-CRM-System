@@ -18,6 +18,7 @@ import { nextStepSentence } from "@/lib/next-step";
 import { OUTCOME_BUTTONS, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import type { TaskInput } from "@/lib/tasks";
+import type { DecisionMakerInput } from "@/lib/contacts";
 import { useLocalChanges } from "@/components/workspace/live";
 import { requestLeadFocus } from "@/components/workspace/lead-focus";
 import { useToast } from "@/components/workspace/toasts";
@@ -52,18 +53,24 @@ export function useLeadActions() {
         requestKey?: string;
         /** R08: the address given with Email requested or Meeting booked (becomes the working email). */
         email?: string;
+        /** Unit 3.10 (several-contacts.md 4): Not connected's "Who decides?" answer (an existing contact, or a new one). */
+        decisionMaker?: DecisionMakerInput | null;
+        /** Unit 3.10 (several-contacts.md 6): the contact who asked not to be called, with Do not call. */
+        doNotCallContactId?: string | null;
       } = {},
     ): Promise<LeadSummary | null> {
       const note = options.note?.trim() || undefined;
       // Unit 3.7e (done rule follow-up.md 1a): an outcome that matters to the follow-up may be logged
       // again with the status the lead already has, note or not ("No answer (again)").
       const logsAgain = !options.isUndo && REPEATABLE_OUTCOMES.has(to);
-      if (lead.status === to && !note && !options.task && !logsAgain) return null;
+      if (lead.status === to && !note && !options.task && !logsAgain && !options.decisionMaker) return null;
       local.begin(lead.id);
       // Undo puts the status back and logs no outcome; every other change logs one (rule 1a).
       const result = await changeStatusAction(lead.id, to, note, options.task, options.agreedTime, options.isUndo === true, {
         ...(options.requestKey ? { requestKey: options.requestKey } : {}),
         ...(options.email?.trim() ? { email: options.email.trim() } : {}),
+        ...(options.decisionMaker ? { decisionMaker: options.decisionMaker } : {}),
+        ...(options.doNotCallContactId ? { doNotCallContactId: options.doNotCallContactId } : {}),
       });
       if (!result.ok) {
         toast({ message: result.error, tone: "error" });

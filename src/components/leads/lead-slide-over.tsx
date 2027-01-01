@@ -29,6 +29,7 @@ import {
   titleCase,
 } from "./lead-record-parts";
 import { CallButton } from "./click-to-call";
+import { LeadContacts } from "./lead-contacts";
 import { EmailButton } from "@/components/email/email-button";
 import { replyToEmailAction } from "@/components/email/reply-button";
 import { LeadClocks } from "@/components/time/two-zone";
@@ -283,6 +284,9 @@ function LeadRecord({
   const followUpRef = useRef<HTMLElement>(null);
   useLeadFocusTarget(lead.id, "outcomes", outcomesRef);
   useLeadFocusTarget(lead.id, "follow-up", followUpRef);
+  // Unit 3.10: the Contacts list (the header's "+N contacts" opens it).
+  const contactsRef = useRef<HTMLElement>(null);
+  const [contactsOpen, setContactsOpen] = useState(false);
 
   return (
     <article aria-labelledby="lead-title" className="pb-10">
@@ -306,6 +310,23 @@ function LeadRecord({
               ) : (
                 "No contact name yet"
               )}
+              {/* Unit 3.10: the primary, and how many more contacts (opens the Contacts list below). */}
+              {lead.contacts.length > 1 ? (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContactsOpen(true);
+                      contactsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+                    }}
+                    className="inline-flex min-h-8 items-center font-semibold text-carbon underline underline-offset-2"
+                    data-contacts-count
+                  >
+                    +{lead.contacts.length - 1} contact{lead.contacts.length === 2 ? "" : "s"}
+                  </button>
+                </>
+              ) : null}
             </p>
             {/* Run 2 (lead-states.md 2): the lead's one state, from the shared rule. */}
             <StateTag state={obligationOf(lead).state} className="mt-1" />
@@ -322,7 +343,8 @@ function LeadRecord({
           )}
           {/* Unit 2.6: Call through JustCall; none for do-not-call or paused leads (the server refuses them too). */}
           {/* Unit 3.5: none for a rep who sees the lead only through a mention (the server refuses them too). */}
-          {lead.phone && !lead.mentionAccess ? <CallButton lead={lead} onCalled={onChanged} /> : null}
+          {/* Unit 3.10: with several contacts that have a phone, Call asks which one (the primary first). */}
+          {lead.phone && !lead.mentionAccess ? <CallButton lead={lead} contacts={lead.contacts} onCalled={onChanged} /> : null}
           {/* R06: a stopped channel says so where its action would be. */}
           {lead.phone ? <StoppedAction lead={lead} channel="call" /> : null}
           {/* Unit 2.10: the CRM's own compose panel; none for leads that may not be emailed. */}
@@ -376,9 +398,21 @@ function LeadRecord({
         </section>
       ) : null}
 
+      {/* Unit 3.10 (several-contacts.md 1-3): the primary contact, "+N contacts" opening the whole list. */}
+      <section ref={contactsRef} aria-label="Contacts" className={`mt-5 scroll-mt-4 px-4 sm:px-5 ${editing ? "hidden" : ""}`}>
+        <LeadContacts
+          lead={lead}
+          collapsed
+          expanded={contactsOpen}
+          onExpandedChange={setContactsOpen}
+          onChanged={onChanged}
+          heading={<h3 className="text-sm font-semibold text-copy">Contacts</h3>}
+        />
+      </section>
+
       <section aria-label="Contact" className={`mt-5 px-4 sm:px-5 ${editing ? "hidden" : ""}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-copy">Contact</h3>
+          <h3 className="text-sm font-semibold text-copy">Outreach</h3>
           {/* The same rule as the full record (admins; reps on their own and unassigned leads); the server checks it too. */}
           {lead.canEdit ? (
             <button

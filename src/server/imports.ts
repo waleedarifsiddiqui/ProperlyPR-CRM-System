@@ -45,6 +45,7 @@ import { assignNewLeadsByRulesInTx } from "./lead-rotation";
 import { publishTaskChange, type TaskChange } from "./tasks";
 import { kickOutreachRemovals, queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import { pauseLeadsSharingPhone } from "./outreach";
+import { createPrimaryContactsInTx, phoneHolders } from "./contact-store";
 import { missingPhoneReview, sharedPhoneReview, type PhoneSharer, type ReviewPlan } from "./record-checks";
 
 /**
@@ -470,19 +471,26 @@ async function planImport(
   const newPhones = [...new Set(targets.filter(phoneIsNew).map((t) => t.lead.phone!))];
   const inCrm = new Map<string, { leadId: string; organizationId: string; name: string; doNotCall: boolean }[]>();
   for (const part of chunks(newPhones, LOOKUP_CHUNK)) {
-    const rows = await db
-      .select({
-        phone: leads.phone,
-        leadId: leads.id,
-        organizationId: organizations.id,
-        name: organizations.name,
-        doNotCall: leads.doNotCall,
-      })
-      .from(leads)
-      .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-      .where(and(inArray(leads.phone, part), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
-      .orderBy(asc(organizations.name));
-    for (const r of rows) inCrm.set(r.phone!, [...(inCrm.get(r.phone!) ?? []), r]);
+    // Unit 3.10 (several-contacts.md 5 and 6): any contact's phone of a lead in the CRM counts, not only its working phone.
+    const pairs = await phoneHolders(db, part);
+    const ids = [...new Set(pairs.map((p) => p.leadId))];
+    const rows = ids.length
+      ? await db
+          .select({
+            leadId: leads.id,
+            organizationId: organizations.id,
+            name: organizations.name,
+            doNotCall: leads.doNotCall,
+          })
+          .from(leads)
+          .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+          .where(and(inArray(leads.id, ids), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
+          .orderBy(asc(organizations.name))
+      : [];
+    const byLead = new Map(rows.map((r) => [r.leadId, r]));
+    for (const r of rows) {
+      for (const p of pairs) if (p.leadId === r.leadId) inCrm.set(p.phone, [...(inCrm.get(p.phone) ?? []), byLead.get(r.leadId)!]);
+    }
   }
   // Do not call as it will be once this file is in: the CRM's flag, the
   // file's (it can set the flag, never clear it), and skipped rows' (3b).
@@ -1166,6 +1174,8 @@ async function writePlan(
 
   for (const part of chunks(newOrgs, CHUNK)) await tx.insert(organizations).values(part);
   for (const part of chunks(newLeads, CHUNK)) await tx.insert(leads).values(part);
+  // Unit 3.10 (done rule several-contacts.md 5): each new lead's one contact, the primary, from its person.
+  for (const part of chunks(newLeads.map((l) => l.id!), CHUNK)) await createPrimaryContactsInTx(tx, part, personId);
   for (const part of chunks(history, CHUNK)) await tx.insert(leadStatusHistory).values(part);
   // Unit 3.2a (done rule notifications.md 1(a)): a rep the file gives a new lead is told, unless they imported it themselves.
   notified.push(...(await notifyLeadsAssignedInTx(tx, newAssignments, personId)));

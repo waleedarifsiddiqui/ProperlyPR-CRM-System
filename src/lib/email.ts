@@ -36,9 +36,26 @@ export const SUBJECT_MAX = 200;
 export const BODY_MAX = 20_000;
 
 /** What the compose panel needs to know when it opens (`getEmailComposeInfo`). */
+/** Unit 3.10: a contact the compose panel's To picker offers (contacts with an email, the primary first). */
+export interface ComposeContact {
+  id: string;
+  /** "Jane Doe (Decision maker)". */
+  label: string;
+  email: string;
+  isPrimary: boolean;
+}
+
 export interface ComposeInfo {
   leadId: string;
   organizationName: string;
+  /**
+   * Unit 3.10 (done rule several-contacts.md 3): the contact To is (the
+   * primary by default; null for a reply, the dock's typed address, or a
+   * lead with no contact), and every contact of the lead with an email,
+   * for the To picker (shown when there are two or more).
+   */
+  contactId?: string | null;
+  contacts?: ComposeContact[];
   /** The contact's name, if the CRM has one. */
   toName: string | null;
   /** The lead's working email: the only address the CRM sends to. */

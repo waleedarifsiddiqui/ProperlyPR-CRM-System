@@ -1,4 +1,5 @@
 import type { CommentView, MentionChoice } from "./comments";
+import type { ContactView } from "./contacts";
 import type { StatusProbabilities } from "./deal";
 import type { FollowUpView } from "./follow-up-view";
 import type { LeadMeetingsView } from "./meetings";
@@ -274,6 +275,12 @@ export interface LeadDetail extends LeadSummary {
    * (`forecastValue`, src/lib/deal.ts), so a status change shows at once.
    */
   statusProbabilities: StatusProbabilities;
+  /**
+   * Unit 3.10 (done rules several-contacts.md 1 and 2): the lead's contacts,
+   * the primary first (whose name, phone and email the lead's own fields
+   * mirror), for the Contacts list and the Call and Email pickers.
+   */
+  contacts: ContactView[];
 }
 
 /** "In Instantly campaign X since …" on the record and the slide-over (unit 2.8). */

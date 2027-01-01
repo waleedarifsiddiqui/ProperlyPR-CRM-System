@@ -17,9 +17,13 @@ import { startJustCallCall } from "@/server/click-to-call";
  * phone only lets a page open an app shortly after the tap), and refreshes the
  * page itself afterwards.
  */
-export async function startJustCallCallAction(leadId: string): Promise<ActionResult<ClickToCallResult>> {
+export async function startJustCallCallAction(
+  leadId: string,
+  /** Unit 3.10: the contact picked (default: the primary, the lead's working phone). */
+  contactId?: string | null,
+): Promise<ActionResult<ClickToCallResult>> {
   try {
-    return { ok: true, data: await startJustCallCall(leadId) };
+    return { ok: true, data: await startJustCallCall(leadId, contactId ? { contactId } : {}) };
   } catch (error) {
     unstable_rethrow(error);
     if (isExpectedError(error)) return { ok: false, error: error.message };

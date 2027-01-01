@@ -7,6 +7,7 @@ import { useDialerDock, useDialerDockView } from "@/components/dialer/dialer-doc
 import { isHandheld, JUSTCALL_DIALER_WINDOW } from "@/lib/click-to-call";
 import { callLine } from "@/lib/dialer";
 import { formatPhone } from "@/lib/phone";
+import { callableContacts, contactPhoneChoice, type ContactView } from "@/lib/contacts";
 import type { LeadSummary } from "@/lib/lead-types";
 import { useLocalChanges } from "@/components/workspace/live";
 import { keepOpenBehind } from "@/components/workspace/modal";
@@ -66,8 +67,21 @@ export function CallButton({
   className = "",
   variant = "button",
   small = false,
+  contacts,
+  contact = null,
+  label: buttonLabel = "Call",
 }: {
   lead: CallLead;
+  /**
+   * Unit 3.10 (done rule several-contacts.md 3): the lead's contacts. With two
+   * or more that have a phone, Call asks which one first (the primary at the
+   * top); with one or none, it calls the lead's phone (the primary's).
+   */
+  contacts?: ContactView[];
+  /** Unit 3.10: a contact's own Call (the Contacts list): calls that contact, no picker. */
+  contact?: Pick<ContactView, "id" | "name" | "phone"> | null;
+  /** The button's text (default "Call"). */
+  label?: string;
   /** After the call was started (e.g. the slide-over reloads its timeline). */
   onCalled?: () => void;
   className?: string;
@@ -89,6 +103,7 @@ export function CallButton({
   const dock = useDialerDock();
   const dockView = useDialerDockView();
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const [picking, setPicking] = useState(false);
 
   useEffect(() => {
     if (status.state !== "calling") return;
@@ -96,12 +111,15 @@ export function CallButton({
     return () => clearTimeout(timer);
   }, [status]);
 
-  if (!lead.phone || lead.outreachBlock) return null;
+  const phone = contact ? contact.phone : lead.phone;
+  const choices = contact ? [] : callableContacts(contacts ?? []);
+  if (!phone || lead.outreachBlock) return null;
 
   // This lead's call in the dock, if it is the one the dock is on.
   const dockCall = dockView.state.call && dockView.state.call.leadId === lead.id ? dockView.state.call : null;
 
-  const call = () => {
+  const call = (contactId: string | null = contact?.id ?? null) => {
+    setPicking(false);
     const handheld = isHandheld(navigator);
     // Decided at the click: the dock if it is up and signed in, else JustCall's window.
     const viaDock = !handheld && dock !== null && dock.getSnapshot().usable;
@@ -137,7 +155,7 @@ export function CallButton({
     startTransition(async () => {
       let result: Awaited<ReturnType<typeof startJustCallCallAction>>;
       try {
-        result = await startJustCallCallAction(lead.id);
+        result = await startJustCallCallAction(lead.id, contactId);
       } catch {
         // The request never got an answer (connection lost), or the session
         // ended and Next.js is taking the person to sign in: nothing was opened.
@@ -196,7 +214,7 @@ export function CallButton({
   };
 
   if (variant === "icon") {
-    const label = `Call ${lead.organizationName}${lead.phone ? ` (${formatPhone(lead.phone)})` : ""}`;
+    const label = `Call ${lead.organizationName}${phone ? ` (${formatPhone(phone)})` : ""}`;
     const live = dockCall && status.state !== "pending" && status.state !== "error";
     return (
       <button
@@ -205,7 +223,7 @@ export function CallButton({
         onClick={(event) => {
           // A row or card that opens the lead on a click mustn't open it too.
           event.stopPropagation();
-          call();
+          call(null);
         }}
         disabled={status.state === "pending"}
         data-click-to-call={lead.id}
@@ -227,13 +245,37 @@ export function CallButton({
       <button
         ref={buttonRef}
         type="button"
-        onClick={call}
+        // Unit 3.10: with several contacts that have a phone, ask which one first (each choice is its own click,
+        // so JustCall's window still opens from a click).
+        onClick={() => (choices.length > 1 ? setPicking((p) => !p) : call())}
         disabled={status.state === "pending"}
+        aria-expanded={choices.length > 1 ? picking : undefined}
         data-click-to-call={lead.id}
+        data-click-to-call-contact={contact?.id}
         className={`inline-flex min-h-11 items-center rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet hover:bg-focus disabled:opacity-60 ${className}`}
       >
-        {status.state === "pending" ? "Starting call…" : "Call"}
+        {status.state === "pending" ? "Starting call…" : buttonLabel}
       </button>
+      {picking && choices.length > 1 ? (
+        <span role="group" aria-label="Call which contact?" className="flex min-w-0 basis-full flex-col gap-1 rounded-chip border border-ruling bg-sheet p-2" data-call-picker>
+          <span className="text-xs font-semibold text-copy">Call which contact?</span>
+          {choices.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => call(c.id)}
+              data-call-contact={c.id}
+              className="min-h-10 rounded-chip border border-ruling px-3 text-left text-sm font-semibold break-words hover:border-carbon hover:bg-wash"
+            >
+              {contactPhoneChoice(c)}
+              {c.isPrimary ? <span className="font-normal text-copy"> · primary</span> : null}
+            </button>
+          ))}
+          <button type="button" onClick={() => setPicking(false)} className="min-h-9 self-start px-1 text-sm font-semibold text-copy underline underline-offset-2">
+            Cancel
+          </button>
+        </span>
+      ) : null}
       {dockCall && status.state !== "pending" && status.state !== "error" ? (
         <span role="status" className="min-w-0 basis-full text-sm font-semibold break-words" data-call-status="live">
           {callLine(dockCall, dockView.now)}

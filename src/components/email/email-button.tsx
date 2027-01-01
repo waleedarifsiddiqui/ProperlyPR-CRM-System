@@ -37,8 +37,15 @@ export function EmailButton({
   aiDraftReady = false,
   label,
   className = "",
+  contact = null,
 }: {
   lead: EmailLead;
+  /**
+   * Unit 3.10 (done rule several-contacts.md 3): a contact's own Email (the
+   * Contacts list): the compose panel opens to that contact. Left out, the
+   * primary (the lead's working email); the panel's To picker offers the rest.
+   */
+  contact?: { id: string; name: string | null; email: string | null } | null;
   /**
    * Unit 3.7a-2 (done rule follow-up.md 7): a follow-up step that sends an
    * email. The button opens the compose panel filled in from the step's AI
@@ -68,19 +75,20 @@ export function EmailButton({
 }) {
   const composer = useEmailComposer();
   const ref = useRef<HTMLButtonElement>(null);
-  const email = lead.workingEmail?.trim();
+  const email = contact ? contact.email?.trim() : lead.workingEmail?.trim();
   // A contact stop, do not email, Email allowed No or another rep's lead: no email and no repair from here.
   if (!composer || lead.outreachBlock || lead.emailAllowed === "no" || lead.doNotEmail || lead.canEdit === false) return null;
   // Run 3 (R04, R05): the invitation's one action is the calendar invite.
   if (step?.invite) return <PrepareInviteButton lead={lead} meetingAt={step.meetingAt ?? null} now={step.now} className={className} />;
   // Run 3 (sales-small-fixes.md 2): "Add email" wherever the Email button is hidden for lack of an address.
-  if (!email) return <AddEmailButton lead={lead} className={className} />;
+  if (!email) return contact ? null : <AddEmailButton lead={lead} className={className} />;
 
   const button = (
     <button
       ref={ref}
       type="button"
       data-email-compose={lead.id}
+      data-email-compose-contact={contact?.id}
       data-email-compose-step={step?.taskId}
       onClick={() => {
         // Run 4 (walkthrough friction 5): the slide-over stays open behind the compose panel.
@@ -88,9 +96,10 @@ export function EmailButton({
         composer.open({
           leadId: lead.id,
           organizationName: lead.organizationName,
-          toName: lead.personName?.trim() || null,
+          toName: (contact ? contact.name : lead.personName)?.trim() || null,
           toEmail: email,
           ...(step ? { step: { taskId: step.taskId, title: step.title } } : {}),
+          ...(contact ? { contactId: contact.id } : {}),
         });
       }}
       className={`inline-flex min-h-10 items-center gap-2 rounded-chip border border-ruling px-4 text-sm font-semibold hover:bg-wash ${className}`}

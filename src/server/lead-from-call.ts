@@ -8,6 +8,7 @@ import { attachCallsMatchingLeads, callContactName, readUnmatchedCallItem } from
 import { ConflictError, InvalidInputError } from "./errors";
 import { displayName } from "./lead-summary";
 import { createOrganization } from "./organizations";
+import { leadHasPhone } from "./contact-store";
 
 /**
  * "Create lead from this call" on Review (unit 2.17; done rules
@@ -62,7 +63,8 @@ export async function createLeadFromCall(itemId: string): Promise<LeadFromCallRe
     .select({ doNotCall: leads.doNotCall, deletedAt: leads.deletedAt, orgDeletedAt: organizations.deletedAt })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-    .where(eq(leads.phone, phone));
+    // Unit 3.10: any contact's number of a lead, not only its working phone.
+    .where(leadHasPhone(phone));
   if (holders.some((h) => h.doNotCall)) {
     throw new InvalidInputError(
       `${formatPhone(phone)} is the number of a lead marked do not call, so no lead is made from this call. Mark it resolved or a wrong number.`,

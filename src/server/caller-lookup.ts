@@ -32,6 +32,7 @@ import { matchLeads, type CallLeadWork } from "./justcall";
 import { canViewLead } from "./lead-access";
 import { displayName, summaryQuery, toSummary } from "./lead-summary";
 import type { Tx } from "./leads";
+import { leadHasPhone, loadContacts } from "./contact-store";
 
 /**
  * Unit 3.9 (docs/done/inbound-calls.md; docs/architecture.md, "Inbound calls
@@ -79,7 +80,7 @@ export async function lookUpCaller(rawPhone: unknown, rawSid: unknown = null): P
   const rows = await summaryQuery(db).where(inArray(leads.id, ids));
   const byId = new Map(rows.map((row) => [row.id, toSummary(row)]));
   const summaries = ids.map((id) => byId.get(id)).filter((s): s is LeadSummary => s !== undefined);
-  const list = await Promise.all(summaries.map((summary) => callerLead(db, user, summary)));
+  const list = await Promise.all(summaries.map((summary) => callerLead(db, user, summary, phone)));
 
   // The person's pick for this same call (the dialer's call id): a pick made on an earlier call from the number isn't shown.
   const sid = callSidOf(rawSid);
@@ -101,13 +102,15 @@ export async function lookUpCaller(rawPhone: unknown, rawSid: unknown = null): P
   return { phone, leads: list, total: match.total, pickedLeadId: picked?.leadId ?? null, checkedAt };
 }
 
-async function callerLead(db: Reader, viewer: CurrentUser, summary: LeadSummary): Promise<CallerLead> {
+async function callerLead(db: Reader, viewer: CurrentUser, summary: LeadSummary, phone: string): Promise<CallerLead> {
   const canOpen = canViewLead(viewer, summary.assignedRepId);
+  // Unit 3.10 (several-contacts.md 7): the person is the contact whose number is calling (the primary otherwise).
+  const caller = (await loadContacts(db, summary.id)).find((c) => c.phone === phone);
   const base = {
     leadId: summary.id,
     organizationId: summary.organizationId,
     organizationName: summary.organizationName,
-    personName: summary.personName,
+    personName: caller?.name?.trim() || summary.personName,
     repName: summary.assignedRepName,
     status: summary.status,
     doNotCall: summary.doNotCall,
@@ -226,7 +229,7 @@ export async function pickInboundLead(
     .select({ id: leads.id, assignedRepId: leads.assignedRepId, organizationName: organizations.name })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-    .where(and(eq(leads.id, leadId), eq(leads.phone, phone), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
+    .where(and(eq(leads.id, leadId), leadHasPhone(phone), isNull(leads.deletedAt), isNull(organizations.deletedAt)))
     .limit(1);
   if (!lead || !canViewLead(user, lead.assignedRepId)) throw new NotFoundError(gone);
   const now = new Date();
@@ -348,7 +351,7 @@ export async function attachPickedInboundCallInTx(
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
     .where(
-      and(eq(leads.id, pick.leadId), eq(leads.phone, call.contactPhone), isNull(leads.deletedAt), isNull(organizations.deletedAt)),
+      and(eq(leads.id, pick.leadId), leadHasPhone(call.contactPhone), isNull(leads.deletedAt), isNull(organizations.deletedAt)),
     )
     .limit(1);
   if (!lead || !canViewLead(picker, lead.assignedRepId)) return null;

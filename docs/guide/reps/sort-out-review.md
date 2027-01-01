@@ -21,6 +21,7 @@ screens: /review
 ## What happens next, by itself
 
 - Attaching a call puts it on the lead and applies JustCall's disposition, as if it had matched by itself.
+- Calls, phone checks and duplicate checks look at every contact of a lead, not only its primary: a number that two leads' contacts share matches both and lands here.
 - A resolved item leaves the list at once. The organization's record keeps a line saying who resolved it.
 - While **Phone matches a do-not-call lead** is open, the CRM won't call, email or export that lead.
 - You get a bell notification when a Review item is created on one of your leads.
