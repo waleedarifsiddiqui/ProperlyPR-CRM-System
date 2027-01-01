@@ -5,6 +5,7 @@ import { unstable_rethrow } from "next/navigation";
 import type { ActionResult } from "@/lib/lead-types";
 import { attachCallToLead, markCallWrongNumber, type AttachCallResult } from "@/server/call-review";
 import { attachEmailToLead, type AttachEmailResult } from "@/server/email-replies";
+import { dismissDuplicate } from "@/server/duplicates";
 import { ConflictError, isExpectedError, NotFoundError } from "@/server/errors";
 import { createLeadFromCall, type LeadFromCallResult } from "@/server/lead-from-call";
 import { resolveReviewItem } from "@/server/review";
@@ -58,6 +59,26 @@ export async function createLeadFromCallAction(itemId: string): Promise<ActionRe
  */
 export async function attachEmailAction(itemId: string, leadId: string): Promise<ActionResult<AttachEmailResult>> {
   return run("Attaching an email", () => attachEmailToLead(itemId, leadId));
+}
+
+/**
+ * "Not a duplicate" on a possible-duplicate pair (unit 3.4a). `dismissDuplicate`
+ * (src/server/duplicates.ts) checks the person on the server: an admin, or the
+ * rep the item's lead is assigned to when they can see both organizations.
+ * An item someone else already resolved refreshes the page, so it leaves the list.
+ */
+export async function dismissDuplicateAction(itemId: string): Promise<ActionResult<{ id: string }>> {
+  try {
+    const data = await dismissDuplicate(itemId);
+    refresh();
+    return { ok: true, data };
+  } catch (error) {
+    unstable_rethrow(error);
+    if (error instanceof NotFoundError) refresh();
+    if (isExpectedError(error)) return { ok: false, error: error.message };
+    console.error("Marking a pair not a duplicate failed", error);
+    return { ok: false, error: "That wasn't saved. Check your connection and try again." };
+  }
 }
 
 async function run<T>(what: string, work: () => Promise<T>): Promise<ActionResult<T>> {

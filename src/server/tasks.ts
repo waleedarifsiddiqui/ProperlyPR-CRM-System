@@ -2,12 +2,15 @@ import { and, asc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { leadStatusHistory, leadTracks, leads, notifications, organizations, tasks, users } from "@/db/schema";
+import { isDefaultStepKind } from "@/lib/default-steps";
 import { TRACK_LABELS, trackStep, type TrackKind, type TrackVariant } from "@/lib/follow-up";
 import { isUuid } from "@/lib/lead-query";
 import { parseRescheduleInput, rescheduledLine } from "@/lib/reschedule";
 import {
   CANCEL_REASON_DO_NOT_CALL,
   compareOpenTasks,
+  DEFAULT_STEP_DELETE_MESSAGE,
+  DEFAULT_STEP_REOPEN_MESSAGE,
   describeTaskForTimeline,
   DO_NOT_CALL_TASK_MESSAGE,
   doNotCallCancellationLine,
@@ -130,8 +133,12 @@ export function canManageTask(viewer: Pick<CurrentUser, "id" | "role">, ownerId:
  * (they reschedule it, or log the call's outcome); an admin still can, which
  * stops the track. Other tasks: whoever may manage them (rule 1).
  */
-export function canDeleteTask(viewer: Pick<CurrentUser, "id" | "role">, task: { ownerId: string | null; trackId: string | null }): boolean {
-  if (task.trackId && viewer.role !== "admin") return false;
+export function canDeleteTask(
+  viewer: Pick<CurrentUser, "id" | "role">,
+  task: { ownerId: string | null; trackId: string | null; defaultStep?: string | null },
+): boolean {
+  // Unit 3.27: nor the lead's default next step (next-step-always.md): it is rescheduled, completed or logged.
+  if ((task.trackId || task.defaultStep) && viewer.role !== "admin") return false;
   return canManageTask(viewer, task.ownerId);
 }
 
@@ -165,6 +172,7 @@ export function toView(row: TaskRow, viewer: Pick<CurrentUser, "id" | "role">): 
     followUp: t.trackId !== null,
     step: taskStepInfo(t, row.trackKind, row.trackVariant),
     aiDraftReady: Boolean(row.aiDraftReady),
+    defaultStep: isDefaultStepKind(t.defaultStep) ? t.defaultStep : null,
   };
 }
 
@@ -467,7 +475,8 @@ export async function updateTask(taskId: string, input: unknown): Promise<TaskVi
     if (task.status !== "open") throw new ConflictError("Only open tasks can be edited. Reopen it first.");
     // Unit 3.7a-1: a follow-up step keeps the title that names its track and step ("No answer: Day 3 call,
     // new time of day") when its type stays the same; the form only sends a title for Custom tasks.
-    const keepsStepTitle = Boolean(task.trackId) && input0.type === task.type && input0.type !== "custom";
+    // Unit 3.27: so does a default next step ("Interested: next step").
+    const keepsStepTitle = Boolean(task.trackId || task.defaultStep) && input0.type === task.type && input0.type !== "custom";
     const parsed: ParsedTask = keepsStepTitle ? { ...input0, title: task.title } : input0;
     if (lead.doNotCall && isOutreachTaskType(parsed.type)) throw new InvalidInputError(DO_NOT_CALL_TASK_MESSAGE);
     const owner =
@@ -487,7 +496,8 @@ export async function updateTask(taskId: string, input: unknown): Promise<TaskVi
     const now = new Date();
     const dueMoved = task.dueAt.getTime() !== parsed.dueAt.getTime();
     const moved = dueMoved ? await followUpStepMovedInTx(tx, { lead, task, from: task.dueAt, to: parsed.dueAt }) : null;
-    const remind = Boolean(task.trackId) && dueMoved && parsed.dueAt.getTime() > now.getTime();
+    // Unit 3.27: a default next step is announced like a step (notification-jobs.ts), so its reminder follows too.
+    const remind = Boolean(task.trackId || task.defaultStep) && dueMoved && parsed.dueAt.getTime() > now.getTime();
     await tx
       .update(tasks)
       .set({
@@ -575,11 +585,13 @@ export async function rescheduleTask(taskId: string, input: unknown): Promise<Re
     if (task.status !== "open") throw new ConflictError("Only open tasks can be rescheduled.");
     if (task.dueAt.getTime() === dueAt.getTime()) return { change: null, notified: [] as string[], line: null };
     const moved = await followUpStepMovedInTx(tx, { lead, task, from: task.dueAt, to: dueAt });
+    // Steps and (unit 3.27) default next steps are announced when due: their reminder follows the new time.
+    const announced = Boolean(task.trackId || task.defaultStep);
     await tx
       .update(tasks)
-      .set({ dueAt, ...(task.trackId ? { dueNotifiedAt: null } : {}), updatedAt: now })
+      .set({ dueAt, ...(announced ? { dueNotifiedAt: null } : {}), updatedAt: now })
       .where(eq(tasks.id, task.id));
-    const notified = task.trackId ? await retireStepDueNotificationsInTx(tx, task.id, now) : [];
+    const notified = announced ? await retireStepDueNotificationsInTx(tx, task.id, now) : [];
     await writeHistory(tx, lead, user, "task_edited", withNote([rescheduledLine(task.title, task.dueAt, dueAt), moved?.line ?? null]));
     const change = { leadId: lead.id, leadAssignedRepId: lead.assignedRepId, ownerIds: task.ownerId ? [task.ownerId] : [] } satisfies TaskChange;
     return { change, notified, line: moved?.line ?? null };
@@ -657,6 +669,8 @@ export async function reopenTask(taskId: string): Promise<TaskView> {
     if (task.status === "cancelled") throw new ConflictError("A cancelled task can't be reopened. Add a new task instead.");
     // Unit 3.7a-1: a follow-up step is done once its track has moved on; reopening it would leave two open steps.
     if (task.trackId) throw new ConflictError(FOLLOW_UP_REOPEN_MESSAGE);
+    // Unit 3.27: nor a default next step: the next outcome has completed it, or set another.
+    if (task.defaultStep) throw new ConflictError(DEFAULT_STEP_REOPEN_MESSAGE);
     if (lead.doNotCall && isOutreachTaskType(task.type as TaskType)) throw new InvalidInputError(DO_NOT_CALL_TASK_MESSAGE);
     await tx
       .update(tasks)
@@ -680,7 +694,7 @@ export async function deleteTask(taskId: string): Promise<{ id: string; leadId: 
   const change = await db.transaction(async (tx) => {
     const { lead, task } = await lockTask(tx, user, taskId, { allowTrashed: true });
     // Unit 3.21 (done rule reschedule-step.md 3): a rep can't delete a follow-up step; an admin can.
-    if (!canDeleteTask(user, task)) throw new ForbiddenError(FOLLOW_UP_DELETE_MESSAGE);
+    if (!canDeleteTask(user, task)) throw new ForbiddenError(task.defaultStep ? DEFAULT_STEP_DELETE_MESSAGE : FOLLOW_UP_DELETE_MESSAGE);
     await tx.delete(tasks).where(eq(tasks.id, task.id));
     await writeHistory(tx, lead, user, "task_deleted", describeTaskForTimeline(task));
     // Unit 3.7a-1: deleting a track's open step stops the track (a row says so).

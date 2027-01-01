@@ -12,6 +12,7 @@ import {
 } from "@/app/actions/leads";
 import type { ActionResult, LeadSummary } from "@/lib/lead-types";
 import type { LeadWorkField } from "@/lib/lead-work";
+import { defaultStepForOutcome } from "@/lib/default-steps";
 import { REPEATABLE_OUTCOMES } from "@/lib/follow-up";
 import { nextStepSentence } from "@/lib/next-step";
 import { OUTCOME_BUTTONS, statusLabel } from "@/lib/statuses";
@@ -83,9 +84,11 @@ export function useLeadActions() {
       // change back couldn't put a started, moved or stopped follow-up back, so those have none).
       const withNote = note && options.task ? " with a note and a task" : note ? " with a note" : options.task ? " with a task" : "";
       const again = lead.status === to;
+      // Unit 3.27: Interested and Not connected (under "More") read as logged outcomes too: they set a next step.
+      const logged = OUTCOME_BUTTONS.includes(to) || defaultStepForOutcome(to) !== null;
       const what = again
         ? `${statusLabel(to)} logged again for ${lead.organizationName}${withNote}.`
-        : OUTCOME_BUTTONS.includes(to)
+        : logged
           ? `${statusLabel(to)} logged for ${lead.organizationName}${withNote}.`
           : `Moved ${lead.organizationName} to ${statusLabel(to)}${withNote}.`;
       // Unit 3.7a-1: the follow-up moved it on at once (Not interested goes to Nurture; a finished track to Closed for now).

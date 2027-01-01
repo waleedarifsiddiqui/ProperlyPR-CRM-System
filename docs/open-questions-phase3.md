@@ -297,6 +297,32 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 304. **Track steps and mention-only owners (3.5):** should completing a follow-up track step be refused to a task owner who can't see the lead?
 500. **Databases that ran unit/3.5 before its renumbering (3.5 merge):** any shared or preview database that migrated `unit/3.5` while its migration was still `0046_lead_comments` would skip `0046_lead_rotation` and then fail on `0047_lead_comments`; such a database needs a reset or its `__drizzle_migrations` rows fixed by hand before it deploys staging. Fresh, staging, production and local `.data/dev` databases are unaffected. Did any exist?
 501. **Caret after picking a mention (3.5 merge):** typing straight after picking a mention can put the first character at the end of the text (seen with automated typing). Fix the caret placement, or leave it?
+330. **Not connected during a running track (3.27):** built as the rule reads: "Try again" is created beside the track's open step, so the rep has two open calls and the one due first is the obligation. Should it instead wait or replace?
+331. **Meeting booked completes the Interested task (3.27):** rule 1 and the brief say "completed by: meeting booked"; rule 4 lists Interested → Meeting booked among the things that cancel. Which?
+332. **3.26's next-step toast and default tasks (3.27):** whoever merges second makes 3.26's toast read the open default task. Should default tasks also get 3.26's "No answer / They answered" choices?
+333. **Interested without a logged outcome (3.27):** Instantly's interested event, a CSV import or Undo creates no default task. Should it?
+334. **"Day 2" reading (3.27):** two business days after the day of the outcome (Thu → Mon, Fri → Tue); the other reading is the next business day. Which is meant?
+335. **Business days and US holidays (3.27):** only Saturday and Sunday are skipped (Interested on Dec 31 is due Jan 1). Acceptable?
+336. **Deleting or reopening a default task (3.27):** as for track steps, a rep can't; an admin can delete. Confirm.
+337. **Admin logs Interested on a rep's lead (3.27):** the task goes to the lead's rep, not the admin. Confirm.
+338. **Migration rather than title matching (3.27):** `tasks.default_step` was added so edits and renames can't detach default tasks. OK? (Renumbered at merge.)
+510. **Default step on a holiday (3.27 merge):** seen live: Interested logged late on Dec 31 (ET) became due Jan 1 (New Year's Day) at 11 AM ET, because business days skip weekends only (the branch's question 335). Skip the company calendar's holidays too?
+310. **Reused `possible_duplicate` reason (3.4a):** it already existed (2.3c), so no enum change; older 2.3c items without a pair render as before. OK?
+311. **EIN kept as a signal (3.4a):** moved from 2.3c's hand-add check so Add organization gives one item per pair; it now also applies on edits and N8N fills. OK?
+312. **Re-raised items (3.4a):** after "Not a duplicate", a new signal re-raises the pair listing every current signal, marking the new one "(new)" and naming the dismissed ones. OK?
+313. **Shared hosts (3.4a):** facebook.com, linktr.ee, sites.google.com, wixsite.com and similar (`SHARED_HOSTS`) never count as "same website domain". OK? Anything to add?
+314. **Who sees a pair item (3.4a):** it sits on the organization whose save raised it, so a rep whose organization is the other one doesn't see it. Should reps of both see it?
+315. **Closing a pair item (3.4a):** no "Mark resolved"; only "Not a duplicate" (and 3.4b's merge) close it, so an assigned rep who can't see the other organization needs an admin. OK?
+316. **City after a state dismissal (3.4a):** a later city match isn't a new signal after "Same name and state" was dismissed. OK?
+317. **Accents in names (3.4a):** only ASCII letters and digits are kept, so "Café" and "Cafe" don't match. Fold accents?
+318. **Outcome-button email (3.4a):** the working email typed with Email requested / Meeting booked (R08) also runs the check though rule 1 doesn't name it. OK?
+319. **Lock strength (3.4a):** `editOrganizationInTx` and the import row path now lock `FOR NO KEY UPDATE` instead of `FOR UPDATE` to prevent deadlocks. Flagged because it touches shared code.
+350. **Stale "R2" wording (3.6):** `files.md` rules 2 and 4 still say "R2" in two places although rule 1 names a Railway bucket; read as "the bucket". Only the user edits the file.
+351. **Purge on permanent delete (3.6):** nothing calls `purgeLeadFiles` yet: Trash has restore but no permanent delete; rule 4's "a lead purged from Trash purges its files" takes effect once one exists. OK to leave until then?
+352. **Path-style addressing (3.6):** hard-coded as the brief asked; Railway's docs say newer buckets use virtual-hosted URLs. If the staging check fails, add an optional `S3_FORCE_PATH_STYLE` variable?
+353. **Text and CSV encoding (3.6):** accepted only as UTF-8; Excel's default Windows "CSV" (Windows-1252) with accented characters is refused. Accept Windows-1252 too?
+540. **Files for a mention-only viewer (3.6 merge):** a rep who sees a lead only through an @mention (3.5) now sees its files and can download them, read-only (no Add files, no Remove), reading files.md rule 3 "anyone who can see the lead" together with comments.md rule 4; the cloud's own re-sync of the branch hid them instead (its question 354). Confirm read-only access is wanted.
+541. **Removing a file after losing the lead (3.6 merge):** someone who added a file while the lead was theirs and now sees it only through a mention cannot remove it; removal requires being able to see the lead as its rep or an admin. Is that right?
 520. **Interested table at 768–1279 px (3.32):** its eight columns need about 830–860 px in a 720–736 px box, so the table scrolls about 100–140 px sideways inside its own box, with the Organization column pinned; the page itself does not scroll. Keep, or hide a column there (e.g. State, or Next step as Organizations does below 1280 px), or switch to the phone cards below 1280 px?
 521. **Wordmark under 360 px (3.32):** the phone header shows "ProperlyPR" without "CRM" under 360 px so Search, the bell and Menu keep their size (truncating instead read "ProperlyP…"). OK?
 522. **Interested time columns (3.32):** from 768 px the Due cell is always two lines (time, then "· N hours late"), and the Agreed time's Eastern line wraps (date, then time) below 1536 px, so the table fits from 1280 px. OK, or keep one line and let the table scroll inside its box at 1280–1340 px?
