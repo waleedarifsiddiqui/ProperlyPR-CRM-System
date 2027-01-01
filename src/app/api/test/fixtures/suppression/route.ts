@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import { getDb } from "@/db/client";
 import { insertLeads, leadSourceColumns } from "@/db/lead-insert";
 import { leadStatusHistory, leadTracks, organizations, tasks, users } from "@/db/schema";
+import { now as clockNow } from "@/lib/clock";
 import { trackStep } from "@/lib/follow-up";
 import { addDays, easternDate } from "@/lib/time";
 import { createPrimaryContactsInTx } from "@/server/contact-store";
@@ -42,9 +43,10 @@ export async function POST(request: Request) {
     repId = rep?.id ?? null;
   }
 
-  const now = Date.now();
+  // Phase 8: relative to the test clock (src/lib/clock.ts), so a record made at a frozen "now" is old by then.
+  const now = clockNow().getTime();
   const ago = (days: number, ms = 0) => new Date(now - days * 86_400_000 + ms);
-  const today = easternDate();
+  const today = easternDate(new Date(now));
   const nurtureStart = addDays(today, -120);
   const instruction = "Nurture: check in again in 90 days";
 
