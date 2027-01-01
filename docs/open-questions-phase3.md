@@ -290,6 +290,13 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 450. Lead assignment (3.3): "Assign unassigned leads" also gives out leads that are unassigned only because their CSV "Assigned rep" named someone the CRM doesn't know (open "rep not matched" Review item). Rule 1's wording covers them, but the file meant a specific rep. Should the button leave those until the Review item is resolved?
 451. Lead assignment (3.3) / user emails (3.31): the CSV "Assigned rep" matcher (loadTeam in imports.ts, from before 3.3) matches a rep by name or primary email only, not by the extra sign-in emails 3.31 added, so a file naming a rep by an extra address stays unassigned with "rep not matched". Use findUserByAnyEmail there like sign-in, JustCall and the campaign import do?
 452. Lead assignment (3.3): when a rep adds an organization with "Next rep in the rotation" and the rules give it to another rep, the rep can no longer open it (the form returns to Organizations and the toast names who got it; known limit). Should a rep's hand-add default to themselves instead of the rotation?
+300. **Comment times (3.5):** comments.md rule 1 says "in PKT" but `eastern-times.md` is binding, so they show in Eastern. Confirm Eastern.
+301. **Mention-only access can mention others (3.5):** which opens the lead to them too. Keep?
+302. **Mention notification opens the full record (3.5):** not the slide-over. Keep?
+303. **Admins in the picker (3.5):** admins can be mentioned and get mention notifications. Keep?
+304. **Track steps and mention-only owners (3.5):** should completing a follow-up track step be refused to a task owner who can't see the lead?
+500. **Databases that ran unit/3.5 before its renumbering (3.5 merge):** any shared or preview database that migrated `unit/3.5` while its migration was still `0046_lead_comments` would skip `0046_lead_rotation` and then fail on `0047_lead_comments`; such a database needs a reset or its `__drizzle_migrations` rows fixed by hand before it deploys staging. Fresh, staging, production and local `.data/dev` databases are unaffected. Did any exist?
+501. **Caret after picking a mention (3.5 merge):** typing straight after picking a mention can put the first character at the end of the text (seen with automated typing). Fix the caret placement, or leave it?
 
 ## C. Real-world checks (staging or production)
 

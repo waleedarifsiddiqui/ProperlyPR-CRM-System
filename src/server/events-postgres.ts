@@ -32,7 +32,9 @@ import {
  * can be longer. The envelope holds ids only:
  *
  *   lead.changed    lead id, timeline entry id, previous rep id, trashed
- *                   (the lead summary and the change are re-read)
+ *                   (the lead summary and the change are re-read); unit
+ *                   3.5: `comment`, the id is a comment's (re-read with the
+ *                   people its mentions let in)
  *   users.changed   pending count, subject id (small; sent as they are)
  *   leads.imported  batch id (`reassigned` is re-read from import_batches)
  *   call.changed    call id (its lead, the lead's rep and its agent are
@@ -77,6 +79,8 @@ export type Envelope =
       changeId: string;
       previousAssignedRepId: string | null;
       trashed?: true;
+      /** Unit 3.5: `changeId` is a `lead_comments` row (a comment change), not a timeline row. */
+      comment?: true;
     }
   | {
       v: 1;
@@ -171,6 +175,7 @@ export function toEnvelope(event: WorkspaceEvent, origin: string): Envelope {
         changeId: event.change.id,
         previousAssignedRepId: event.previousAssignedRepId,
         ...(event.trashed ? { trashed: true as const } : {}),
+        ...(event.change.kind === "comment" ? { comment: true as const } : {}),
       };
     case "users.changed":
       return {
@@ -233,6 +238,7 @@ export function decodeEnvelope(payload: string | undefined): Envelope | null {
     case "lead.changed":
       if (!isUuid(e.leadId) || !isUuid(e.changeId) || !isUuidOrNull(e.previousAssignedRepId)) return null;
       if (e.trashed !== undefined && e.trashed !== true) return null;
+      if (e.comment !== undefined && e.comment !== true) return null;
       return {
         ...base,
         type: "lead.changed",
@@ -240,6 +246,7 @@ export function decodeEnvelope(payload: string | undefined): Envelope | null {
         changeId: e.changeId,
         previousAssignedRepId: e.previousAssignedRepId,
         ...(e.trashed ? { trashed: true as const } : {}),
+        ...(e.comment ? { comment: true as const } : {}),
       };
     case "users.changed":
       if (typeof e.pendingCount !== "number" || !Number.isInteger(e.pendingCount) || e.pendingCount < 0) return null;
