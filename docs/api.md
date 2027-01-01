@@ -80,7 +80,7 @@ An admin adds a webhook on **Settings → Webhooks**: the URL (https, or http), 
 
 | Event | When | `data` |
 | --- | --- | --- |
-| `lead.created` | A lead is added (Add organization, a CSV import, an N8N push, a Sales Dialer campaign import, "Create lead from this call") | The lead, with the rep it ended up with |
+| `lead.created` | A lead is added (Add organization, a CSV import or an import from a Google Sheet link, an N8N push, a Sales Dialer campaign import, "Create lead from this call") | The lead, with the rep it ended up with |
 | `lead.status_changed` | A lead's status changes: a person, a JustCall disposition, Instantly, or the follow-up system moving it on | The lead, plus `previous_status` and `logs_outcome` (true when the change logged a call outcome) |
 | `lead.rep_assigned` | A lead is given to a rep (by a person, the assignment rules, or a call claiming it); not sent when it is unassigned | The lead, plus `previous_assigned_rep_id` |
 | `call.logged` | A call's "call completed" event arrives from JustCall (once per call) | The call |

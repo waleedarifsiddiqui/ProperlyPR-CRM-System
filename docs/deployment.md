@@ -192,6 +192,27 @@ railway run --environment staging --service Postgres -- powershell -NoProfile -C
 
 It prints the database first (`Postgres (<host>:<port>/railway)`), then one `PASS` or `FAIL` line per check and `All N checks passed.`
 
+## Scheduled jobs (in-app timer)
+
+Since unit 5.4 the background work runs on a timer inside each `crm-app` process (decisions.md "Scheduled jobs"), not on a Railway cron service; a job's claim on its `scheduled_jobs` row keeps two instances from running it at once. Nothing to configure; don't set `DISABLE_SCHEDULED_JOBS` on `crm-app` (it turns the timer off; it exists for the tests). Admins see each job's last run and can press **Run now** on Settings → **Scheduled jobs**. The list is `SCHEDULED_JOBS` in `src/server/job-list.ts` (details: `docs/architecture.md`, "Scheduled jobs (unit 5.4)"); the sections below say which unit added each one.
+
+| Job | On Settings | When | Unit |
+| --- | --- | --- | --- |
+| `mailbox.poll` | Read replies from hunza.k@properlypr.com | About once a minute (50 s) | 5.4 |
+| `ai_draft.make` | Draft follow-up emails from call transcripts | About every 30 s | 3.7b, 3.7b-2, 3.13 |
+| `call_score.make` | Score calls for coaching from their transcripts | About every 30 s | 4.6 |
+| `notifications.lead_overdue` | Tell reps about leads past their due date | US Eastern midnight | 3.2b |
+| `notifications.step_due` | Tell reps when a follow-up step is due | About every 30 s | 3.2b |
+| `notifications.overdue_digest` | Send admins the daily digest of overdue follow-ups | Checks every minute; sends once a day at the Daily digest time | 3.2b |
+| `meetings.sync` | Read meeting changes from Google Calendar | About every 2 minutes | 5.6, 3.19a |
+| `notifications.cleanup` | Delete read notifications after 30 days | US Eastern midnight | 3.2b |
+| `files.purge` | Delete removed files after 30 days | US Eastern midnight | 3.6 |
+| `exports.build` | Build full exports | Every 15 s (and at once when an export is started) | 6.4, 6.5 |
+| `exports.purge` | Delete full exports after 7 days | US Eastern midnight | 6.4 |
+| `webhooks.deliver` | Send webhook deliveries | About every 10 s | 6.2 |
+| `api.purge` | Delete API logs after 30 days | US Eastern midnight | 6.2 |
+| `sheets.live_report` | Refresh the live reporting Sheet | Every 15 minutes (nothing until social@properlypr.com connects it) | 6.5 |
+
 ## JustCall webhook
 
 Since unit 2.1, JustCall tells the CRM about calls: when a rep sets a disposition in JustCall, the lead with that phone number moves to the matching status on every open screen. How it works is in `docs/architecture.md`, "JustCall".
@@ -255,7 +276,7 @@ Since unit 2.4, people can send leads to JustCall as contacts (bulk bar on Organ
 
 ## Click-to-call through JustCall
 
-Since unit 2.6, **Call** on the organization record, the lead slide-over and Today's Next up opens JustCall with the lead's number filled in, and the timeline says "Call started by <rep> through JustCall". The server decides first: do-not-call leads and leads paused by an open "Phone matches a do-not-call lead" Review item are refused, and the screens show no Call button for them. How it works: `docs/architecture.md`, "Click-to-call (unit 2.6)".
+Since unit 2.6, **Call** on the organization record, the lead slide-over and Today's Next up opens JustCall with the lead's number filled in (on a computer, since unit 3.33, always in the dialer dock inside the CRM page, never JustCall's own window: see "Always-on dock (unit 2.14)" below and `docs/architecture.md`, "Phone buttons always use the dock (unit 3.33)"), and the timeline says "Call started by <rep> through JustCall". The server decides first: do-not-call leads and leads paused by an open "Phone matches a do-not-call lead" Review item are refused, and the screens show no Call button for them. How it works: `docs/architecture.md`, "Click-to-call (unit 2.6)".
 
 **1. Nothing to set on `crm-app`.** No variable or key is used: JustCall's API can't start a call for a person, so the CRM opens JustCall in the rep's browser or phone instead. (`JUSTCALL_DIALER_URL` and `JUSTCALL_APP_CALL_URL` exist for the end-to-end tests only and are ignored by a deployed build.)
 
@@ -264,13 +285,13 @@ Since unit 2.6, **Call** on the organization record, the lead slide-over and Tod
 **3. What each rep needs in JustCall** (once per person and device):
 
 - **Same email.** Their JustCall login must be their CRM sign-in address (decisions.md, JustCall), so the call that comes back through the webhook is theirs.
-- **On a computer:** be signed in to JustCall in the same browser (https://app.justcall.io), with the microphone allowed for app.justcall.io. Call opens JustCall's web dialer in a small window with the number filled in; the rep presses the dial button there. If the browser blocks the window, the CRM says so and shows an "Open JustCall's dialer" link. Reps who use the JustCall desktop app can turn on "Open desktop apps via your CRM" (JustCall → Settings → My Dialer → Dialer Setting → Call Experience; needs the JustCall Chrome extension and desktop app 5 or later) so JustCall hands web-dialer calls to the desktop app; that is JustCall's setting and was not tried.
+- **On a computer:** be signed in to JustCall in the dialer dock at the bottom right of the CRM (since unit 2.6b; the dock's frame is https://app.justcall.io), with the microphone allowed for the CRM's address. Since unit 3.33 Call always hands the number to the dock and never opens a window; if the dock isn't ready yet the number waits in the open dock until it is (up to 3 minutes). The only way to JustCall's separate window on a computer is the dock's "Open JustCall in a window" link (for a browser where the dock can't work, e.g. the microphone blocked for the CRM). Reps who use the JustCall desktop app can turn on "Open desktop apps via your CRM" (JustCall → Settings → My Dialer → Dialer Setting → Call Experience; needs the JustCall Chrome extension and desktop app 5 or later) so JustCall hands web-dialer calls to the desktop app; that is JustCall's setting and was not tried.
 - **On a phone:** the JustCall app installed and signed in. Call opens it with `justcall://app/call?number=+1…`; if nothing opens, the "Open JustCall's dialer" link opens the web dialer instead.
 
 **4. Check it on staging** (with a number you own; it starts a real call only when you press dial in JustCall):
 
 1. Open a test organization's record whose phone is your own number. Its Contact section shows the number and **Call**.
-2. On a computer, press **Call**: "Starting call…", then "Calling through JustCall…", and a JustCall window with your number filled in (country +1, the US flag). The timeline says "Call started by <you> through JustCall".
+2. On a computer, press **Call**: the dialer dock opens with your number handed to JustCall's dialer in it (country +1, the US flag; since unit 3.33 no separate window opens). The timeline says "Call started by <you> through JustCall".
 3. Dial, answer, hang up and set a disposition in JustCall: the webhook moves the lead's status as before (done rule justcall-sync 1).
 4. On an Android phone and on an iPhone, press **Call** on the record and on Today's Next up: the JustCall app should open with the number. Note what happens on each (JustCall's team reported this link failing on iOS in one other app; the "Open JustCall's dialer" link is the fallback).
 5. Mark the test lead do not call: the Call button disappears, and the record shows the do-not-call banner.
@@ -506,7 +527,7 @@ The lead record and the slide-over get a **Follow-up** section showing the runni
 
 When a call ends with **Email requested** and JustCall's transcript of that call has arrived, the CRM asks the Claude API for the email, from the transcript and the lead's details, and the step's compose panel opens with that draft instead of the template. The rep edits it, or switches back to the template, and presses Send; nothing is sent automatically. The transcript, the call's date, the organization's name, the contact's first name and the rep's name and phone go to Anthropic only, for the draft. How it works: `docs/architecture.md`, "AI email draft (unit 3.7b)".
 
-**1. Variable (the user sets it).** `ANTHROPIC_API_KEY` on `crm-app`, per environment (Anthropic Console → API keys), with `railway variables --set` or the Railway dashboard, never in the repo or `.env` committed anywhere. Until it is set, the job's summary on Settings → **Scheduled jobs** says "Off: AI drafting isn't set up on this server (ANTHROPIC_API_KEY isn't set)." and the step says the email starts from the template. Nothing else to configure; the model is `claude-opus-5-5`.
+**1. Variable (the user sets it).** `ANTHROPIC_API_KEY` on `crm-app`, per environment (Anthropic Console → API keys), with `railway variables --set` or the Railway dashboard, never in the repo or `.env` committed anywhere. Until it is set, the job's summary on Settings → **Scheduled jobs** says "Off: AI drafting isn't set up on this server (ANTHROPIC_API_KEY isn't set)." and the step says the email starts from the template. Nothing else to configure; the model is `claude-opus-5-5` (today one model for every AI feature; see unit 3.37, `docs/done/ai-models.md`).
 
 **2. Migration.** `drizzle/0031_ai_email_drafts.sql`: one new table, `ai_email_drafts` (foreign keys to `leads` and `calls` `ON DELETE CASCADE`, to `tasks` and `users` `ON DELETE SET NULL`; a unique index on `call_id`; check constraints on status, a ready draft's text and attempts). Nothing existing is changed: safe in Railway's pre-deploy step. Rolling back the app leaves the table unused.
 
@@ -700,7 +721,7 @@ Railway redeploys the service. Settings → **Files** should now say "Files are 
 
 ### Google Sheets (unit 6.5)
 
-Three uses of Google Sheets (done rules `docs/done/google-sheets.md` 1–3): **Send to Google Sheet** beside every Download CSV (a new Sheet in the person's own Drive), **import from a Sheet link** on Organizations → Import, and a **live reporting Sheet** in social@properlypr.com's Drive with four tabs, refreshed every 15 minutes, that every approved admin and rep can edit. How it works: `docs/architecture.md`, "Google Sheets (unit 6.5)".
+Three uses of Google Sheets (done rules `docs/done/google-sheets.md` 1–3): **Send to Google Sheet** beside Download CSV on Organizations (and the bulk bar), Calls, Sales Analytics (both tables) and Forecast, and on Settings → Full export (a new Sheet in the person's own Drive; the audit log's Download CSV has none), **import from a Sheet link** on Organizations → Import, and a **live reporting Sheet** in social@properlypr.com's Drive with four tabs, refreshed every 15 minutes, that every approved admin and rep can edit. How it works: `docs/architecture.md`, "Google Sheets (unit 6.5)".
 
 **1. Google Cloud (the user's step, rule 5).** In the Google Cloud project of the CRM's OAuth client, the same one sign-in uses:
 
@@ -727,7 +748,7 @@ Three uses of Google Sheets (done rules `docs/done/google-sheets.md` 1–3): **S
 
 When JustCall's transcript of a call arrives, the CRM asks the Claude API for a short summary, the objections heard and which of the call script's qualifying questions were asked, works out how much of the call the rep spoke, and shows it on that call to the call's rep and admins (a **Coaching** block on the lead's Calls panel), with per-rep averages in a **Coaching** group on Sales Analytics. It never changes the lead.
 
-**1. Variable.** None new: it uses the same `ANTHROPIC_API_KEY` as the AI email drafts (unit 3.7b, step 1). Without it the job's summary on Settings → **Scheduled jobs** says "Off: call scoring isn't set up on this server (ANTHROPIC_API_KEY isn't set)." and calls with a transcript say coaching notes aren't set up. Same model as the AI drafts.
+**1. Variable.** None new: it uses the same `ANTHROPIC_API_KEY` as the AI email drafts (unit 3.7b, step 1). Without it the job's summary on Settings → **Scheduled jobs** says "Off: call scoring isn't set up on this server (ANTHROPIC_API_KEY isn't set)." and calls with a transcript say coaching notes aren't set up. Same model as the AI drafts today (`claude-opus-5-5`; see unit 3.37, `docs/done/ai-models.md`).
 
 **2. Migration.** `drizzle/0069_call_scores.sql` (numbered 0061 on the unit branch; renumbered 0069 at the batch-9 merge): one new empty table, `call_scores` (foreign key to `calls` `ON DELETE CASCADE`, to `leads` and `users` `ON DELETE SET NULL`; a unique index on `call_id`). No enum change, nothing else touched: safe in the pre-deploy step.
 
@@ -748,7 +769,7 @@ When JustCall's transcript of a call arrives, the CRM asks the Claude API for a 
 
 ## Known limits
 
-- Click-to-call (unit 2.6) opens JustCall; it can't tell whether the rep then dialled. "Call started by …" on the timeline means the CRM allowed the call and opened JustCall; the call itself appears on the Calls panel when JustCall's webhook reports it. The phone deep link (`justcall://app/call?number=`) comes from JustCall's team on a public forum, not JustCall's developer docs, and wasn't tried on a real phone.
+- Click-to-call (unit 2.6) hands the number to JustCall (on a computer the dialer dock, since unit 3.33 always; on a phone the JustCall app); it can't tell whether the rep then dialled. "Call started by …" on the timeline means the CRM allowed the call and handed the number over; the call itself appears on the Calls panel when JustCall's webhook reports it. The phone deep link (`justcall://app/call?number=`) comes from JustCall's team on a public forum, not JustCall's developer docs, and wasn't tried on a real phone.
 - Live updates sent by other instances while an instance is reconnecting to Postgres are missed by that instance's open screens; they catch up on their next change or refresh.
 - JustCall's signature covers the secret, the URL, the event type and the timestamp, not the body. A delivery is accepted only with the right secret and within 5 minutes of its timestamp, and each `request_id` is processed once, but someone who captured a signed delivery's headers could reuse them with another body of the same type within those 5 minutes. Deliveries travel over HTTPS, so that needs the headers to leak first.
 - The timestamp JustCall signs (`2024-03-21 17:08:22` in its docs) has no time zone; it is read as UTC. If real deliveries are all refused as stale, the log line shows by how many seconds, which reveals the zone; verify on staging with the first real delivery.
