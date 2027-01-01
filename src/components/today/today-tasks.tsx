@@ -93,7 +93,7 @@ export function TodayTasksSection({
   ].filter(Boolean);
 
   return (
-    <section aria-labelledby="today-tasks-title" className="mt-6 rounded-panel bg-sheet p-4 sm:p-5" data-today-tasks={data.scope}>
+    <section aria-labelledby="today-tasks-title" className="mt-6 rounded-panel bg-sheet p-4 sm:p-5" data-today-tasks={data.scope} data-tour="today-tasks">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
           <h2 id="today-tasks-title" className="text-lg font-bold wrap-break-word" data-today-tasks-owner={data.owner?.id}>

@@ -13,7 +13,7 @@ import { formatAverage, type OverviewGoal, type OverviewLeaderboard, type RepTea
  */
 export function GoalBlock({ goal, leaderboard }: { goal: OverviewGoal; leaderboard: OverviewLeaderboard }) {
   return (
-    <section aria-labelledby="goal-title" className="min-w-0 rounded-panel border border-ruling bg-sheet p-4" data-overview-block="goal">
+    <section aria-labelledby="goal-title" className="min-w-0 rounded-panel border border-ruling bg-sheet p-4" data-overview-block="goal" data-tour="overview-goal">
       <h2 id="goal-title" className="text-lg font-bold">
         Team goal and leaderboard
       </h2>

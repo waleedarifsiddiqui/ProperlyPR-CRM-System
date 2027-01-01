@@ -14,7 +14,7 @@ export function PeriodPicker({ period, basePath }: { period: AnalyticsPeriod; ba
     href: `${basePath}?${periodSearch({ kind, from: period.from, to: period.to })}`,
   }));
   return (
-    <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+    <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end" data-tour="period-picker">
       <nav aria-label="Period" className="flex flex-wrap gap-1.5">
         {fixed.map(({ kind, href }) => {
           const active = period.kind === kind;

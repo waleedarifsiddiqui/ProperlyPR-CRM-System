@@ -138,6 +138,7 @@ function ReadyRecord({
       <header
         key={flashKey}
         className={`mt-1 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between ${flashKey ? "animate-flash rounded-panel" : ""}`}
+        data-tour="record-header"
       >
         <div className="min-w-0">
           <h1 id="organization-title" className="text-2xl leading-tight font-bold break-words sm:text-3xl">
@@ -180,12 +181,12 @@ function ReadyRecord({
           <section aria-label="Status and work" className="rounded-panel bg-sheet p-4">
             {lead ? (
               <>
-                <div className="rounded-panel bg-pad p-4">
+                <div className="rounded-panel bg-pad p-4" data-tour="record-outcome">
                   <LeadStatusControl lead={lead} />
                   {/* Unit 3.11 (call-scripts.md 2): the call script with its tick boxes, for calls the dock can't see. */}
                   {lead.canEdit && !lead.mentionAccess ? <CallScriptDisclosure leadId={lead.id} className="mt-3" /> : null}
                 </div>
-                <div className="mt-3">
+                <div className="mt-3" data-tour="record-work">
                   <LeadWork
                     lead={lead}
                     heading={<h2 className="text-sm font-semibold text-copy">Work</h2>}
@@ -220,7 +221,7 @@ function ReadyRecord({
                   <DealFields lead={lead} heading={<h2 className="text-sm font-semibold text-copy">Deal</h2>} />
                 </section>
                 {/* Unit 3.7a-2: the lead's follow-up track (done rule follow-up.md 5), above its tasks. */}
-                <section aria-label="Follow-up" className="mt-5">
+                <section aria-label="Follow-up" className="mt-5" data-tour="record-follow-up">
                   <LeadFollowUp lead={lead} heading={<h2 className="text-sm font-semibold text-copy">Follow-up</h2>} />
                 </section>
                 {/* Unit 5.6: the lead's meetings and "Book a meeting" (done rules meetings.md 2–4). */}
@@ -315,7 +316,7 @@ function ReadyRecord({
             <>
               {/* Unit 3.5: no notes for a rep who sees the lead only through a mention (the server refuses them too). */}
               {lead.mentionAccess ? null : (
-                <section aria-label="Notes" className="rounded-panel bg-sheet p-4">
+                <section aria-label="Notes" className="rounded-panel bg-sheet p-4" data-tour="record-notes">
                   <LeadNoteForm lead={lead} />
                 </section>
               )}
@@ -323,7 +324,7 @@ function ReadyRecord({
               <section aria-label="Comments" className="rounded-panel bg-sheet p-4">
                 <LeadCommentComposer leadId={lead.id} choices={lead.mentionChoices} />
               </section>
-              <section aria-labelledby="record-timeline-title">
+              <section aria-labelledby="record-timeline-title" data-tour="record-timeline">
                 <LeadTimeline
                   entries={lead.timeline}
                   headingId="record-timeline-title"
@@ -349,7 +350,7 @@ function Details({ record, lead }: { record: Extract<OrganizationRecord, { state
   return (
     <>
       {lead ? (
-        <section aria-labelledby="contact-title">
+        <section aria-labelledby="contact-title" data-tour="record-contact">
           {/* Unit 3.15: the lead's local time beside US Eastern, before the number. */}
           <LeadClocks lead={lead} className="mb-2" />
           {/* Unit 3.10 (several-contacts.md 1-3): every contact, with its own Call and Email; the primary's

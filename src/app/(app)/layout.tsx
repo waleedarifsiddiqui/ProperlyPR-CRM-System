@@ -9,6 +9,8 @@ import { NotificationBell } from "@/components/shell/notification-bell";
 import { PageSkeleton } from "@/components/shell/page";
 import { SectionNav } from "@/components/shell/section-nav";
 import { DesktopTopBar, EasternClock, LiveSignal, SearchButton } from "@/components/shell/top-bar";
+import { TourHost } from "@/components/tours/tour-host";
+import { ToursCheck } from "@/components/tours/tours-check";
 import { WorkspaceProvider } from "@/components/workspace/workspace-provider";
 import { areTestRoutesEnabled } from "@/server/test-routes";
 
@@ -88,6 +90,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </main>
         </div>
       </div>
+      {/* Unit 3.35: the first-run tour of the screen on show, for signed-in people (it asks /api/tours). */}
+      <Suspense fallback={null}>
+        <TourHost />
+      </Suspense>
+      {/* Unit 3.35 (first-run-tours.md 8): renders nothing; checks every tour while the build prerenders the shell. */}
+      <ToursCheck />
     </WorkspaceProvider>
   );
 }

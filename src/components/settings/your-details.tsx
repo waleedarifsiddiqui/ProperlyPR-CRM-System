@@ -52,7 +52,7 @@ export function YourDetailsCard({ initial }: { initial: { name: string; phone: s
   }
 
   return (
-    <section aria-labelledby={`${id}-title`} className="min-w-0 rounded-panel bg-sheet px-5 py-4" data-your-details>
+    <section aria-labelledby={`${id}-title`} className="min-w-0 rounded-panel bg-sheet px-5 py-4" data-your-details data-tour="settings-your-details">
       <h2 id={`${id}-title`} className="text-lg font-bold">
         Your details
       </h2>

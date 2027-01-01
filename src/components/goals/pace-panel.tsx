@@ -35,7 +35,7 @@ function RepPace({ lines, streak, hasCallGoal }: { lines: MyGoalLine[]; streak: 
   // Reps with no goal set see nothing (reporting.md 12: the "No goal set" line is for admins).
   if (lines.length === 0 && !(streak && streak.days > 0)) return null;
   return (
-    <section aria-labelledby="pace-title" className="mt-4 rounded-panel bg-sheet px-4 py-3 sm:px-5" data-pace="rep">
+    <section aria-labelledby="pace-title" className="mt-4 rounded-panel bg-sheet px-4 py-3 sm:px-5" data-pace="rep" data-tour="today-pace">
       <h2 id="pace-title" className="text-base font-bold">
         Your pace
       </h2>
@@ -114,7 +114,7 @@ function Count({ text, href, strong = false }: { text: string; href: string | nu
 
 function TeamGoals({ lines, flags }: { lines: TeamGoalLine[]; flags: NeedsHelpFlag[] }) {
   return (
-    <section aria-labelledby="team-goals-title" className="mt-4 rounded-panel bg-sheet px-4 py-3 sm:px-5" data-pace="admin">
+    <section aria-labelledby="team-goals-title" className="mt-4 rounded-panel bg-sheet px-4 py-3 sm:px-5" data-pace="admin" data-tour="today-pace">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h2 id="team-goals-title" className="text-base font-bold">
           Team goals

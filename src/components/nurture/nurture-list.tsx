@@ -61,7 +61,7 @@ export function NurtureLeads({ data, team }: { data: NurtureList; team: TeamMemb
   const setOwner = (owner: string | null) => startTransition(() => router.replace(nurtureHref({ owner }), { scroll: false }));
 
   return (
-    <div className="mt-4" data-nurture={data.scope}>
+    <div className="mt-4" data-nurture={data.scope} data-tour="nurture-list">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="text-sm text-copy" aria-live="polite" data-nurture-summary>
           {data.total === 0

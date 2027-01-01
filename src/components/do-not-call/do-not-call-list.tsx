@@ -39,7 +39,7 @@ export function DoNotCallList({ page }: { page: DoNotCallPage }) {
 
   if (left <= 0) {
     return (
-      <div className="mt-6 rounded-panel border border-dashed border-ruling bg-sheet px-5 py-10 text-center">
+      <div className="mt-6 rounded-panel border border-dashed border-ruling bg-sheet px-5 py-10 text-center" data-tour="dnc-list">
         <p className="text-base font-semibold">No do-not-call leads</p>
         <p className="mt-1 text-sm text-copy">
           A lead lands here when someone marks it do not call, or an import says not to call it.
@@ -49,7 +49,7 @@ export function DoNotCallList({ page }: { page: DoNotCallPage }) {
   }
 
   return (
-    <div className="mt-6">
+    <div className="mt-6" data-tour="dnc-list">
       <p className="text-sm text-copy" aria-live="polite">
         {left.toLocaleString("en-US")} {left === 1 ? "lead is" : "leads are"} do not call. The CRM won&apos;t call, text,
         email or export them.

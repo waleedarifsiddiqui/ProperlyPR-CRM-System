@@ -70,7 +70,7 @@ export function InboxView({
   return (
     <div className="mt-4">
       <div className={emailOpen ? "max-lg:hidden" : ""}>
-        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center" data-tour="inbox-filters">
           <SearchBox value={query.q} onSearch={(q) => go({ q })} label="Search sender and subject" placeholder="Search sender, subject" />
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -124,7 +124,7 @@ export function InboxView({
         className={`mt-3 grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:items-start ${pending ? "opacity-70" : ""}`}
         aria-busy={pending}
       >
-        <section aria-label="Emails" className={`min-w-0 ${emailOpen ? "max-lg:hidden" : ""}`}>
+        <section aria-label="Emails" className={`min-w-0 ${emailOpen ? "max-lg:hidden" : ""}`} data-tour="inbox-emails">
           {inbox.emails.length === 0 ? (
             <EmptyInbox filtered={filtered} onClear={clear} />
           ) : (

@@ -85,7 +85,7 @@ export function SheetsConnectionCard({ initial }: { initial: SheetsConnectionVie
   const state = !view.connected ? "not-connected" : view.needsReconnect ? "reconnect" : "connected";
 
   return (
-    <section id="google-sheets" aria-labelledby="sheets-card" className="min-w-0 scroll-mt-20 rounded-panel bg-sheet px-5 py-4" data-sheets-connection={state}>
+    <section id="google-sheets" aria-labelledby="sheets-card" className="min-w-0 scroll-mt-20 rounded-panel bg-sheet px-5 py-4" data-sheets-connection={state} data-tour="settings-google-sheets">
       <h2 id="sheets-card" className="text-lg font-bold">
         Google Sheets
       </h2>

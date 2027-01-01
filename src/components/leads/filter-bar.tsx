@@ -101,7 +101,7 @@ export function FilterBar({
   const repName = (id: string) => (id === "unassigned" ? "Unassigned" : team.find((t) => t.id === id)?.name ?? "Someone");
 
   return (
-    <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+    <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center" data-tour="list-filters">
       <SearchBox value={query.q} onSearch={(q) => set({ q })} />
       <div className="flex flex-wrap items-center gap-2">
         {showStatus ? (

@@ -36,13 +36,13 @@ async function Content() {
   const hooks = await listWebhooks();
   return (
     <>
-      <nav aria-label="Breadcrumb" className="mb-2 text-sm text-copy">
+      <nav aria-label="Breadcrumb" className="mb-2 text-sm text-copy" data-tour="settings-breadcrumb">
         <Link href="/settings" className="underline-offset-2 hover:text-carbon hover:underline">
           Settings
         </Link>
       </nav>
       <PageHeader title="Webhooks" description={DESCRIPTION} />
-      <div className="mt-6">
+      <div className="mt-6" data-tour="webhooks-manager">
         <WebhooksManager webhooks={hooks} />
       </div>
     </>

@@ -165,6 +165,7 @@ export function HelpButton({ compact = false }: { compact?: boolean }) {
         aria-label={compact ? "Help" : undefined}
         title="Help for this screen"
         data-help-button
+        data-tour="help-button"
         className={
           compact
             ? "inline-flex size-11 shrink-0 items-center justify-center rounded-chip border border-ruling bg-sheet hover:bg-wash disabled:opacity-60"

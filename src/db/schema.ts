@@ -104,6 +104,20 @@ export const users = pgTable(
      * src/lib/board-layout.ts), which "Reset to default" goes back to.
      */
     boardPinnedStatuses: leadStatus("board_pinned_statuses").array(),
+    /**
+     * Unit 3.35 (migration 0070, docs/done/first-run-tours.md rules 3-4):
+     * whether the first-run tours start on their own for this person. "Turn
+     * off tours" on any step sets it false; the Tours switch on Settings sets
+     * it back. On for everyone until they turn it off.
+     */
+    toursEnabled: boolean("tours_enabled").notNull().default(true),
+    /**
+     * Unit 3.35: the screens whose tour this person has finished, skipped or
+     * closed, as `{ "<screen>": "<ISO time seen>" }` (screen keys from
+     * src/lib/tours.ts). Kept on the person's own row, so it follows them to
+     * every browser and phone; "Restart tours" empties it.
+     */
+    toursSeen: jsonb("tours_seen").$type<Record<string, string>>().notNull().default({}),
     ...timestamps,
   },
   (table) => [

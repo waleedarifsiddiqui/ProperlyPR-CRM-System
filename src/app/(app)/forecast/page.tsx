@@ -111,7 +111,7 @@ async function ForecastContent({ searchParams }: Pick<PageProps<"/forecast">, "s
       <ForecastCards view={view} />
 
       {admin && view.table ? (
-        <section className="mt-8" aria-labelledby="by-person">
+        <section className="mt-8" aria-labelledby="by-person" data-tour="forecast-by-person">
           <h2 id="by-person" className="text-lg font-bold">
             By person
           </h2>
@@ -161,7 +161,7 @@ async function ForecastContent({ searchParams }: Pick<PageProps<"/forecast">, "s
         </section>
       ) : null}
 
-      <section className="mt-8" aria-labelledby="undated" data-undated>
+      <section className="mt-8" aria-labelledby="undated" data-undated data-tour="forecast-undated">
         <h2 id="undated" className="text-lg font-bold">
           Undated: {leadsLabel(view.undated.total)}, {formatMoney(view.undated.value)}
         </h2>

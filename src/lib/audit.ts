@@ -198,6 +198,9 @@ export const AUDIT_ACTIONS = {
   "settings.sheets_disconnected": { group: "settings", label: "Disconnected Google Sheets" },
   "settings.live_sheet_connected": { group: "settings", label: "Connected the live reporting Sheet" },
   "settings.live_sheet_disconnected": { group: "settings", label: "Disconnected the live reporting Sheet" },
+  // Unit 3.35: the person's own first-run tours (the Tours switch, "Turn off tours", "Restart tours").
+  "settings.tours_changed": { group: "settings", label: "Turned their tours on or off" },
+  "settings.tours_restarted": { group: "settings", label: "Restarted their tours" },
   "settings.removal_retried": { group: "settings", label: "Retried a removal from outreach" },
   "settings.job_run": { group: "settings", label: "Ran a scheduled job" },
   "settings.goal_changed": { group: "settings", label: "Changed a goal" },

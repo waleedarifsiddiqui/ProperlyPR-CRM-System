@@ -55,7 +55,7 @@ async function MeetingsContent({ searchParams }: Pick<PageProps<"/meetings">, "s
             : "Meetings you booked and meetings with your leads, on the company meetings calendar (Hunza is the host), and agreed times still waiting for their invite, in US Eastern time (ET) with the lead's own time. Log how each went once it is over."
         }
       />
-      <div className="flex flex-wrap items-end gap-x-4">
+      <div className="flex flex-wrap items-end gap-x-4" data-tour="meetings-tabs">
         <MeetingsTabs tab={tab} organizer={organizer} />
         {admin ? <OrganizerFilter tab={tab} organizer={organizer} team={team} /> : null}
       </div>

@@ -43,6 +43,7 @@ async function UsersContent() {
       <p
         className="mt-4 rounded-chip bg-sheet px-4 py-2 text-sm leading-snug wrap-break-word"
         data-shared-mailbox={mailbox.connected ? "connected" : "not-connected"}
+        data-tour="users-mailbox"
       >
         {mailbox.connected ? (
           <>
@@ -56,7 +57,7 @@ async function UsersContent() {
           </>
         )}
       </p>
-      <div className="mt-6">
+      <div className="mt-6" data-tour="users-manager">
         <UsersManager overview={overview} />
       </div>
     </>
@@ -65,7 +66,7 @@ async function UsersContent() {
 
 function Breadcrumb() {
   return (
-    <nav aria-label="Breadcrumb" className="mb-2 text-sm text-copy">
+    <nav aria-label="Breadcrumb" className="mb-2 text-sm text-copy" data-tour="settings-breadcrumb">
       <Link href="/settings" className="underline-offset-2 hover:text-carbon hover:underline">
         Settings
       </Link>

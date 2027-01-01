@@ -171,6 +171,7 @@ export function NotificationBell({ className = "" }: { className?: string }) {
         aria-haspopup="dialog"
         aria-label={label}
         data-bell
+        data-tour="bell"
         className={`relative inline-flex size-11 shrink-0 items-center justify-center rounded-chip border border-ruling bg-sheet hover:bg-wash disabled:opacity-60 ${className}`}
       >
         <BellIcon />

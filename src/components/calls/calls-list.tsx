@@ -90,7 +90,7 @@ export function CallsList({ page, query, team, dispositions }: Props) {
   return (
     <div>
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
-        <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center" data-tour="calls-filters">
           <SearchBox
             value={query.q}
             onSearch={(q) => set({ q })}
@@ -181,7 +181,7 @@ export function CallsList({ page, query, team, dispositions }: Props) {
           : ""}
       </p>
 
-      <div className={`mt-3 transition-opacity ${isPending ? "opacity-60" : ""}`} aria-busy={isPending}>
+      <div className={`mt-3 transition-opacity ${isPending ? "opacity-60" : ""}`} aria-busy={isPending} data-tour="calls-rows">
         {page.rows.length === 0 ? (
           <EmptyState filtered={hasCallFilters(query)} onClear={clear} />
         ) : (
@@ -304,7 +304,7 @@ function CallRowView({ call }: { call: CallRow }) {
       </td>
       <td className={`${cell} max-md:col-span-2`} data-cell="has">
         {has.length ? (
-          <ul aria-label="From JustCall" className="flex flex-wrap gap-1.5">
+          <ul aria-label="From JustCall" className="flex flex-wrap gap-1.5" data-tour="calls-from-justcall">
             {has.map((label) => (
               <li key={label} data-has={label} className="rounded-chip border border-ruling px-2 py-0.5 text-sm">
                 {label}
