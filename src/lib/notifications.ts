@@ -23,9 +23,42 @@ import { formatShortDate } from "./time";
  *   theirs reached its due time (rule 9(a)); `overdue_digest`, for admins,
  *   once a day per rep with overdue follow-up steps (rule 9(b)). The digest
  *   has no lead (`digest` set) and opens Today filtered to that rep.
+ * - `celebration` (unit 4.5b, done rule reporting.md 16): a teammate moved a
+ *   lead to Meeting booked; every other active user gets one ("Sara booked a
+ *   meeting with Bayside PT"), opening the lead when they may see it.
  */
 
-export type LeadNotificationKind = "lead_assigned" | "review_item" | "email_reply" | "lead_overdue" | "step_due" | "overdue_digest";
+export type LeadNotificationKind =
+  | "lead_assigned"
+  | "review_item"
+  | "email_reply"
+  | "lead_overdue"
+  | "step_due"
+  | "overdue_digest"
+  | "celebration";
+
+/**
+ * Unit 4.5b (reporting.md 16): the statuses whose move, by a person, tells
+ * the whole team. Meeting booked now.
+ * 4.5b WON HOOK (open question 491): once 4.1's `WON_STATUSES`
+ * (src/lib/deal.ts) and 4.1b's Won status are on staging, add them here and
+ * give them their wording in `celebrationTitle` ("<rep> won <organization>").
+ */
+export const CELEBRATED_STATUSES: readonly string[] = ["meeting_booked"];
+
+/** Whether a person's move from `from` to `to` is celebrated (a new status, one of `CELEBRATED_STATUSES`). */
+export function isCelebratedMove(from: string | null, to: string | null): boolean {
+  return Boolean(to) && from !== to && CELEBRATED_STATUSES.includes(to as string);
+}
+
+/** "Sara booked a meeting with Bayside Physical Therapy". */
+export function celebrationTitle(repName: string | null, organization: string | null, celebrated: string | null | undefined): string {
+  const who = repName?.trim() || "A teammate";
+  const what = organization?.trim() || "a lead";
+  // 4.5b WON HOOK: the Won status reads "<rep> won <organization>".
+  if (celebrated === "meeting_booked" || !celebrated) return `${who} booked a meeting with ${what}`;
+  return `${who} moved ${what} forward`;
+}
 
 /** Unit 3.2b: an admin's digest line about one rep (rule 9(b)). */
 export interface DigestNotice {
@@ -43,7 +76,7 @@ export interface DigestNotice {
  * Why a notification doesn't open its lead (rule 2: it still shows, and says
  * so): the lead (or its organization) is in Trash, or it is now another rep's.
  */
-export type NotificationBlock = "trash" | "another_rep";
+export type NotificationBlock = "trash" | "another_rep" | "teammate";
 
 /** One notification, as the bell shows it. */
 export interface LeadNotification {
@@ -74,6 +107,8 @@ export interface LeadNotification {
   stepName?: string | null;
   /** Unit 3.2b, `overdue_digest`: the rep it is about; it opens Today filtered to them instead of a lead. */
   digest?: DigestNotice | null;
+  /** Unit 4.5b, `celebration`: the status the lead was moved to ("meeting_booked"). */
+  celebrated?: string | null;
 }
 
 /** The person's notifications for the bell. */
@@ -121,7 +156,7 @@ export function todayForRepHref(repId: string, you: boolean): string {
 }
 
 type TitleFields = Pick<LeadNotification, "kind" | "reviewReason"> &
-  Partial<Pick<LeadNotification, "actorName" | "stepName" | "digest">>;
+  Partial<Pick<LeadNotification, "actorName" | "stepName" | "digest" | "leadName" | "celebrated">>;
 
 /**
  * What happened, in a few words: "Lead assigned to you", "Review item: Email
@@ -130,6 +165,8 @@ type TitleFields = Pick<LeadNotification, "kind" | "reviewReason"> &
  */
 export function notificationTitle(n: TitleFields): string {
   if (n.kind === "lead_assigned") return "Lead assigned to you";
+  // Unit 4.5b (reporting.md 16): names the rep and the organization.
+  if (n.kind === "celebration") return celebrationTitle(n.actorName ?? null, n.leadName ?? null, n.celebrated);
   // Unit 5.4 (email-replies.md rule 4): the sender's name (or address).
   if (n.kind === "email_reply") return replyNotificationTitle(n.actorName ?? null);
   // Unit 3.2b (rule 1(c)): the lead is in the Overdue filter now; the row's second line names it.
@@ -159,6 +196,8 @@ export function notificationByline(
   if (n.kind === "lead_overdue") return n.dueDate ? `Was due ${formatShortDate(n.dueDate)} · ${when}` : when;
   if (n.kind === "overdue_digest") return `Daily digest · ${when}`;
   if (n.kind === "step_due") return when;
+  // Unit 4.5b: the rep is named in the title already.
+  if (n.kind === "celebration") return `Team celebration · ${when}`;
   return n.actorName ? `By ${n.actorName} · ${when}` : when;
 }
 
@@ -166,7 +205,11 @@ export function notificationByline(
  * The row's second line: the organization, the call ("Your call to (415)
  * 555-0100"), or (unit 3.2b) where a digest line opens ("Ali's tasks on Today").
  */
-export function notificationSubject(n: Pick<LeadNotification, "leadName" | "call"> & { digest?: DigestNotice | null }): string {
+export function notificationSubject(
+  n: Pick<LeadNotification, "leadName" | "call"> & { digest?: DigestNotice | null; kind?: LeadNotificationKind; celebrated?: string | null },
+): string {
+  // Unit 4.5b: the organization is in the title already; the second line says what happened (4.5b WON HOOK: "Won").
+  if (n.kind === "celebration") return !n.celebrated || n.celebrated === "meeting_booked" ? "Meeting booked" : "Team win";
   if (n.digest) return n.digest.you ? "Your tasks on Today" : `${n.digest.repName}'s tasks on Today`;
   return n.leadName ?? n.call?.label ?? "";
 }
@@ -188,5 +231,6 @@ export function reviewItemHref(reason: ReviewReason, itemId: string): string {
 
 /** Rule 2: what a notification that can't open its lead says instead. */
 export function notificationBlockedText(blocked: NotificationBlock): string {
+  if (blocked === "teammate") return "This is a teammate's lead, so you can't open it.";
   return blocked === "trash" ? "This lead is in Trash, so it can't be opened." : "This lead is now another rep's, so it can't be opened.";
 }

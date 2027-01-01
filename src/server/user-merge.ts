@@ -1,6 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
+  contestParticipants,
   instantlyCampaignReps,
   receivedEmailReads,
   userEmails,
@@ -26,7 +27,8 @@ import {
  * own). The tables that allow one row per person are settled first, so
  * nothing is duplicated: `instantly_campaign_reps` (one per campaign and
  * person), `received_email_reads` (one per email and person) and the
- * `notifications` overdue digests (one per admin, rep and day) drop the
+ * `notifications` overdue digests (one per admin, rep and day) and (unit
+ * 4.5b) `contest_participants` (one per contest and person) drop the
  * merged row's copy where the kept row already has one.
  * Then the kept row takes what it lacks from the merged one (name, picture,
  * phone, board pins), its latest sign-in becomes the later of the two, the
@@ -68,6 +70,12 @@ async function settleOnePerPerson(tx: Tx, keepId: string, mergeId: string): Prom
     delete from ${instantlyCampaignReps} m
     where m.user_id = ${mergeId}
       and exists (select 1 from ${instantlyCampaignReps} k where k.user_id = ${keepId} and k.campaign_id = m.campaign_id)
+  `);
+  // Unit 4.5b: both accounts in one contest stay one participant.
+  await tx.execute(sql`
+    delete from ${contestParticipants} m
+    where m.user_id = ${mergeId}
+      and exists (select 1 from ${contestParticipants} k where k.user_id = ${keepId} and k.contest_id = m.contest_id)
   `);
   await tx.execute(sql`
     delete from ${receivedEmailReads} m

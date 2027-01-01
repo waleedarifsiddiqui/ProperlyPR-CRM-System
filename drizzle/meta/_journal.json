@@ -330,6 +330,13 @@
       "when": 1798773718872,
       "tag": "0046_goals",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798775673887,
+      "tag": "0047_goals_part_b",
+      "breakpoints": true
     }
   ]
 }

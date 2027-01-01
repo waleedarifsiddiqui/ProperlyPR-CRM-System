@@ -27,4 +27,4 @@ Your admin can give you goals: calls per day, meetings booked per week, deals wo
 - A call you made isn't counted? It counts only after JustCall reports the finished call, and only calls made from your own JustCall login. Check [Calls](/calls).
 - A meeting isn't counted? Only changing a lead to Meeting booked yourself counts. A meeting set by a JustCall disposition, or logged again on a lead that was already Meeting booked, doesn't.
 - **Deals won** or **Revenue** says it needs something? The CRM can't count these yet. Your admin can tell you when they start.
-- Your goal looks wrong? Only admins set goals. Ask your admin.
+- Your goal looks wrong? Only admins set goals. Ask your admin. If it says **Ramp goal**, it is a lower goal for your first weeks; see [Contests, your scorecard and celebrations](contests-and-scorecard.md).

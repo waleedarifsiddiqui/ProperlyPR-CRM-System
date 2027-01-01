@@ -8,7 +8,7 @@ Unit notes in `docs/roadmap.md` stay the detailed record; this file is the index
 
 | Item | From | Where it goes |
 | --- | --- | --- |
-| Goals (4.5a): no contests, scorecard, needs-help flag, ramp goals or celebrations yet (reporting.md 14–16). | 4.5a | 4.5b |
+| Goals (4.5b): contests, scorecards and the needs-help flag on "Deals won" and "Revenue" count nothing until 4.1 (deal values) and 4.1b (the Won status) are on staging; celebrations fire only for Meeting booked until then (the marked "4.5b WON HOOK" in `src/lib/notifications.ts` and `src/server/leads.ts`). | 4.5b | merge worker, after 4.1 and 4.1b (open question 491) |
 | Goals (4.5a): "Deals won per month" counts nothing (the CRM has no Won status) and "Revenue per month" counts nothing until deal values exist (4.1, not on staging at 4.5a's base). Admins can already set both goals; Today, the team goal and the leaderboard say why instead of a number. | 4.5a | after 4.1 and a Won status (open questions 420–429) |
 | Goals (4.5a): meetings booked are the rep's own status changes to Meeting booked; a JustCall "Appointment Booked" disposition (no CRM author) isn't credited to anyone, and a Meeting booked later put back with the toast's Undo still counts. The Meetings link behind the number lists meetings on the company calendar, not exactly this week's bookings. Calls made link to Calls filtered to the rep and day, which also lists incoming calls. | 4.5a | open question |
 | Goals (4.5a): a goal change always applies from today (US Eastern); an admin can't date one in the past or the future, and two changes on one day leave the later one. Admins are on no board and have no goals of their own. Streaks look back at most 260 working days ("260+"). | 4.5a | if asked |
@@ -96,6 +96,12 @@ Same-instant races (two people acting on the same number within the same second)
 
 | Item | From |
 | --- | --- |
+| Contests close on the first read after the end date (Today, Settings or a scorecard, US Eastern); until someone opens one of them the `result` isn't written, though the same standings are computed. The stored result keeps names as they were when it closed. | 4.5b |
+| A contest participant who is later disabled stays in the contest's standings; a user deleted from the database leaves it. A merge of two accounts in one contest keeps one participant. | 4.5b |
+| Follow-up discipline on the scorecard is computed from `tasks` and the shared obligation with 4.3a's definitions (4.3a wasn't at 4.5b's base); "steps overdue now" counts open non-custom steps past due on leads outside Trash, which can differ slightly from Today's obligation-based Overdue count. | 4.5b |
+| The needs-help flag covers weekly and monthly goals only (a daily goal has no mid-period); today that means meetings booked, since deals won and revenue count nothing yet. Ramp goals lower the pace it is measured against. | 4.5b |
+| A bulk change of many leads to Meeting booked sends one celebration per lead to every active user. Celebrations about another rep's lead show in a rep's bell with "This is a teammate's lead, so you can't open it." | 4.5b |
+| The scorecard's not-found for a rep opening another person's card renders Next.js's not-found page inside the streamed page (HTTP 200 with `noindex`), as every runtime-data page under Cache Components; nothing about the person is read or sent. | 4.5b |
 | Two leads sharing a number marked do-not-call at the same moment can deadlock; a CSV import and a manual mark at the same moment can do the same. | 2.4b, 2.4d |
 | Notifications, part 2 (3.2b): a lead whose due date a person sets to a past date (or a CSV import brings with one) is told to its rep at the next Eastern midnight, not at once; it went into the Overdue filter without a rollover. A follow-up step on a lead in Trash, Closed for now or do not call waits unannounced, and is announced at once if the lead comes back while the step is still open and due. | 3.2b |
 | Notifications, part 2 (3.2b): migration 0035 marks every lead with a past Due date at go-live as handled, closed, do-not-call and Trash leads included; one of those reopened (or restored) later while still past its date never gets "Past its due date" ("once per lead"). The past-due job handles at most 50,000 leads a run; any more wait for the next midnight. The lead it handles is picked just before it is marked, so a Due date moved in that same instant can still be announced. Past-due and step-due notifications go to whoever the lead or step belongs to, whatever that account's approval status. An admin who becomes a rep keeps their earlier digest lines until the 30-day clean-up (the Today filter link then shows their own tasks). | 3.2b |
@@ -290,6 +296,7 @@ The full list to go through at the end of Phase 2 is `docs/open-questions-phase2
 
 | Item | Fixed in |
 | --- | --- |
+| Goals (4.5a): no contests, scorecard, needs-help flag, ramp goals or celebrations yet (reporting.md 14–16). | 4.5b |
 | Shared-phone gap: a lead sharing a number with a lead marked do-not-call later was not paused. | 2.4b |
 | A do-not-call lead given a shared number later did not pause the others. | 2.4d |
 | Vitest failing when started from a lowercase-drive working directory. | 2.4d (`scripts/vitest.mjs`) |

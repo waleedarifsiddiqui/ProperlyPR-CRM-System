@@ -1,4 +1,5 @@
 import type { GoalMetric, GoalScope } from "./goal-values";
+import type { NeedsHelpFlag, RampLabel } from "./goal-ramps";
 import { addDays } from "./time";
 
 export { GOAL_METRICS, GOAL_SCOPES, isGoalMetric, isGoalScope, type GoalMetric, type GoalScope } from "./goal-values";
@@ -374,6 +375,8 @@ export interface MyGoalLine {
   /** Null when unavailable. */
   pace: Pace | null;
   href: string | null;
+  /** Unit 4.5b: the goal is a ramp goal ("Ramp goal (week 2 of 6)"). */
+  ramp: RampLabel | null;
 }
 
 export interface TeamGoalLine {
@@ -388,12 +391,12 @@ export interface TeamGoalLine {
   total: number;
   href: string | null;
   /** Each active rep's count and share (of the team goal, or of the total when there is none). */
-  reps: { id: string; name: string; count: number; goal: number | null; href: string | null }[];
+  reps: { id: string; name: string; count: number; goal: number | null; href: string | null; ramp: RampLabel | null }[];
 }
 
 export type PaceView =
   | { kind: "rep"; today: string; lines: MyGoalLine[]; streak: Streak | null; callGoal: number | null }
-  | { kind: "admin"; today: string; lines: TeamGoalLine[] };
+  | { kind: "admin"; today: string; lines: TeamGoalLine[]; flags: NeedsHelpFlag[] };
 
 export interface LeaderboardEntry {
   rank: number;
@@ -401,6 +404,8 @@ export interface LeaderboardEntry {
   name: string;
   count: number;
   href: string | null;
+  /** Unit 4.5b: on a ramp for this metric today (the board still ranks raw counts). */
+  ramp: RampLabel | null;
 }
 
 export interface LeaderboardBase {
@@ -425,7 +430,7 @@ export interface LeaderboardBase {
  */
 export type LeaderboardView =
   | (LeaderboardBase & { kind: "admin"; entries: LeaderboardEntry[] })
-  | (LeaderboardBase & { kind: "rep"; me: { rank: number; count: number; href: string | null } | null });
+  | (LeaderboardBase & { kind: "rep"; me: { id: string; rank: number; count: number; href: string | null; ramp: RampLabel | null } | null });
 
 export interface GoalCellEntry {
   id: string;
@@ -450,10 +455,34 @@ export interface GoalsSettingsRow {
   userId: string | null;
   name: string;
   cells: Record<GoalMetric, GoalCellView>;
+  /** Unit 4.5b: the rep's ramps, newest first (empty for the team row). */
+  ramps: RampView[];
+  /** Unit 4.5b: the rep's approval date (Eastern), the ramp form's default start; null when not stored. */
+  approvedOn: string | null;
+}
+
+/** Unit 4.5b: one ramp goal row, as Settings lists it. */
+export interface RampView {
+  id: string;
+  metric: GoalMetric;
+  target: number;
+  startsOn: string;
+  /** Exclusive. */
+  endsOn: string;
+  weeks: number;
+  /** "current" while today is in it; "upcoming" before; "ended" after (or ended early). */
+  state: "current" | "upcoming" | "ended";
+  /** "Ramp goal (week 2 of 6)" while current. */
+  label: string | null;
+  setByName: string | null;
+  createdAt: string;
+  endedEarly: boolean;
 }
 
 export interface GoalsSettingsView {
   today: string;
   rows: GoalsSettingsRow[];
   leaderboardMetric: GoalMetric;
+  /** Unit 4.5b (reporting.md 16): the team's celebration notifications are on. */
+  celebrationsEnabled: boolean;
 }
