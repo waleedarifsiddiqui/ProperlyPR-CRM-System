@@ -11,6 +11,7 @@ import {
 import type { LeadSummary, TimelineEntry } from "@/lib/lead-types";
 import type { LeadZone } from "@/lib/lead-zone";
 import { stepNoteText } from "@/lib/step-note";
+import { blockedStepNote, noteNamesSendControl } from "@/lib/email-blockers";
 import {
   cancelledTaskLine,
   DO_NOT_CALL_TASK_MESSAGE,
@@ -40,6 +41,8 @@ import {
   type TaskView,
 } from "@/lib/tasks";
 import { EmailButton } from "@/components/email/email-button";
+import { EmailBlockNotice } from "@/components/email/email-block-notice";
+import { useTaskEmailBlock } from "./task-email-block";
 import { EasternDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
 import { useToast } from "@/components/workspace/toasts";
@@ -219,6 +222,8 @@ function OpenTask({
   const [busy, setBusy] = useState(false);
   const actions = useTaskActions(onChanged);
   const blocked = taskOutreachBlock(lead);
+  // --- Unit 8.3 (rep-workflow-fixes.md 3): a blocked send step's note doesn't point at a control that isn't there. ---
+  const emailBlock = useTaskEmailBlock(task, lead);
 
   if (mode === "edit") {
     return (
@@ -260,7 +265,11 @@ function OpenTask({
       {task.note ? (
         <p className="mt-1 rounded-chip bg-pad px-3 py-2 text-[0.9375rem] leading-relaxed break-words whitespace-pre-line" data-task-note>
           {/* Unit 3.26 (sales-small-fixes.md 6): a step's note stops saying "template" once its AI draft is ready. */}
-          {task.followUp ? stepNoteText(task.note, { aiDraftReady: task.aiDraftReady }) : task.note}
+          {task.followUp
+            ? emailBlock?.primary && noteNamesSendControl(task.note)
+              ? blockedStepNote(stepNoteText(task.note, { aiDraftReady: task.aiDraftReady }))
+              : stepNoteText(task.note, { aiDraftReady: task.aiDraftReady })
+            : task.note}
         </p>
       ) : null}
       {task.canManage ? (
@@ -382,6 +391,10 @@ export function TaskOutreach({
   /** Unit 3.7a-2: the task; a follow-up step that sends an email gets "Write email" (done rule follow-up.md 7; unit 3.26's label). */
   task?: Pick<TaskView, "id" | "title" | "step" | "aiDraftReady">;
 }) {
+  // Unit 8.3 (rep-workflow-fixes.md 3): a send step that can't go says why (the one derivation), in place of its button.
+  const emailBlock = useTaskEmailBlock(task, lead);
+  // A send step on a stopped contact (do not call, or paused): the same box as everywhere, with the way to lift it.
+  if (blocked && emailBlock?.primary?.code === "contact_stop") return <EmailBlockNotice block={emailBlock} lead={lead} className="basis-full" />;
   if (blocked) {
     return (
       <p className="mt-2 text-sm font-semibold text-stop" data-task-blocked>
@@ -390,10 +403,15 @@ export function TaskOutreach({
     );
   }
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden" data-task-outreach>
-      <CallButton lead={lead} onCalled={onCalled} />
-      <EmailButton lead={lead} step={withMeeting(stepEmail(task), lead)} aiDraftReady={task?.aiDraftReady} />
-    </div>
+    <>
+      {emailBlock?.primary ? <EmailBlockNotice block={emailBlock} lead={lead} className="basis-full" /> : null}
+      <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden" data-task-outreach>
+        <CallButton lead={lead} onCalled={onCalled} />
+        {!emailBlock || emailBlock.action === "compose" || emailBlock.action === "prepare_invite" ? (
+          <EmailButton lead={lead} step={withMeeting(stepEmail(task), lead)} aiDraftReady={task?.aiDraftReady} />
+        ) : null}
+      </div>
+    </>
   );
 }
 

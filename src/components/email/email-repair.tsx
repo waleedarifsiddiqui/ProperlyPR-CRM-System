@@ -35,7 +35,7 @@ import { useToast } from "@/components/workspace/toasts";
  */
 
 export type RepairLead = Pick<LeadSummary, "id" | "organizationName" | "workingEmail"> &
-  Partial<Pick<LeadSummary, "publishedEmailCandidate">> & { canEdit?: boolean };
+  Partial<Pick<LeadSummary, "publishedEmailCandidate" | "emailAllowed">> & { canEdit?: boolean };
 
 const DIALOG_CLASS = "m-auto w-[min(30rem,calc(100vw-2rem))] max-w-none rounded-panel bg-sheet p-0 text-carbon";
 const PRIMARY =
@@ -116,8 +116,17 @@ function AddEmailDialog({ lead, candidate, onClose }: { lead: RepairLead; candid
         <p className="mt-1 text-[0.9375rem] leading-relaxed text-copy wrap-break-word">
           {candidate
             ? `${lead.organizationName} has a published address that nobody has confirmed. Check it with them; it is used only once you confirm it. Or type the address they gave you.`
-            : `${lead.organizationName} has no working email. Add the address they gave you: it becomes the working email, and the email or invite can go.`}
+            : lead.emailAllowed === "no"
+              ? `${lead.organizationName} has no working email. Add the address they gave you: it becomes the working email.`
+              : `${lead.organizationName} has no working email. Add the address they gave you: it becomes the working email, and the email or invite can go.`}
         </p>
+        {/* Unit 8.3 (rep-workflow-fixes.md 3): adding an address never grants permission. */}
+        {lead.emailAllowed === "no" ? (
+          <p className="mt-1 text-[0.9375rem] leading-relaxed font-semibold wrap-break-word text-stop" data-add-email-permission>
+            Email allowed stays No: nothing is sent to this address until the lead&apos;s rep or an admin changes it, and only if the contact
+            agreed.
+          </p>
+        ) : null}
         <label htmlFor={`${id}-email`} className="mt-4 block text-sm font-semibold">
           Email address
         </label>
