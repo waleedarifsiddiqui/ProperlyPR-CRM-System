@@ -6,6 +6,8 @@ import { salesDayBounds, type ObligationKind } from "@/lib/obligation";
 import { arrangeTodayWork, FIRST_CALLS_SHOWN, todayRowsInOrder, type TodayWork, type TodayWorkItem, type TodayWorkKind } from "@/lib/today-work";
 import { RESTING_STATUSES } from "@/lib/statuses";
 import { easternDate } from "@/lib/time";
+// Unit 8.5: "now" defaults read the Phase 8 test clock (src/lib/clock.ts; the real time outside tests).
+import { now as clockNow } from "@/lib/clock";
 import { aiDraftReadySql } from "./ai-draft-ready";
 import { requireUser, type CurrentUser } from "./auth";
 import { notContactStopped } from "./contact-stop";
@@ -107,7 +109,7 @@ function todayKind(kind: ObligationKind): TodayWorkKind | null {
 export async function loadTodayWork(
   db: Database,
   user: CurrentUser,
-  { everyone = false, ownerId = null, now = new Date(), firstCalls = true }: TodayWorkOptions = {},
+  { everyone = false, ownerId = null, now = clockNow(), firstCalls = true }: TodayWorkOptions = {},
 ): Promise<TodayWork> {
   const scope = everyone && user.role === "admin" ? "everyone" : "mine";
   let owner: { id: string; name: string } | null = null;
@@ -277,7 +279,7 @@ async function collectWorkItems(
  * Overview shows a rep the team average of these, never another person's
  * count. Each section query stops at ROW_LIMIT rows, overdue ones first.
  */
-export async function overdueByOwner(db: Database, now: Date = new Date()): Promise<{ byOwner: Map<string, number>; total: number }> {
+export async function overdueByOwner(db: Database, now: Date = clockNow()): Promise<{ byOwner: Map<string, number>; total: number }> {
   const { items } = await collectWorkItems(db, {
     visible: and(isNull(leads.deletedAt), isNull(organizations.deletedAt))!,
     whose: null,

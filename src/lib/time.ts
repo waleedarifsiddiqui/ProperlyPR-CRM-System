@@ -6,6 +6,9 @@
  * Pure functions on Intl only, safe on the server and in the browser.
  */
 
+// Unit 8.5: "now" defaults read the Phase 8 test clock (src/lib/clock.ts; the real time outside tests).
+import { now as clockNow } from "./clock";
+
 export const EASTERN = "America/New_York";
 
 const partsFormatter = new Intl.DateTimeFormat("en-US", {
@@ -45,7 +48,7 @@ export function easternParts(instant: Date): EasternParts {
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** The Eastern calendar date of an instant, as YYYY-MM-DD. */
-export function easternDate(instant: Date = new Date()): string {
+export function easternDate(instant: Date = clockNow()): string {
   const p = easternParts(instant);
   return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
 }
@@ -126,7 +129,7 @@ export function zoneInstant(zone: string, date: string, hour = 0, minute = 0): D
 }
 
 /** Midnight at the start of the Eastern day containing `instant`. */
-export function startOfEasternDay(instant: Date = new Date()): Date {
+export function startOfEasternDay(instant: Date = clockNow()): Date {
   return easternInstant(easternDate(instant));
 }
 

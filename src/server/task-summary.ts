@@ -15,6 +15,8 @@ import {
 } from "@/lib/task-summary";
 import { RESTING_STATUSES } from "@/lib/statuses";
 import { easternDate, nextEasternMidnight } from "@/lib/time";
+// Unit 8.5: "now" defaults read the Phase 8 test clock (src/lib/clock.ts; the real time outside tests).
+import { now as clockNow } from "@/lib/clock";
 import { requireUser } from "@/server/auth";
 import { InvalidInputError } from "./errors";
 import { publishTasksSeen } from "./events";
@@ -86,7 +88,7 @@ const iso = (value: Date | string) => new Date(value).toISOString();
  * No session here (the live stream calls it for the person it serves); the
  * caller passes the signed-in viewer.
  */
-export async function loadNotificationSummary(reader: Reader, viewer: Viewer, now: Date = new Date()): Promise<NotificationSummary> {
+export async function loadNotificationSummary(reader: Reader, viewer: Viewer, now: Date = clockNow()): Promise<NotificationSummary> {
   const endOfToday = nextEasternMidnight(now);
   // Unit 5.5a (cadences.md 2): a step paused after a reply is listed ("Paused: <name> replied") but isn't due,
   // overdue or new, so no count (and so not the badge) includes it.
@@ -262,7 +264,7 @@ export async function markTasksSeen(taskIds: unknown): Promise<NotificationSumma
 export async function getTodayTasks({
   everyone = false,
   owner = null,
-  now = new Date(),
+  now = clockNow(),
 }: { everyone?: boolean; owner?: unknown; now?: Date } = {}): Promise<TodayTasks> {
   const user = await requireUser();
   const db = await getDb();

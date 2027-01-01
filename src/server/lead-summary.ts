@@ -6,6 +6,8 @@ import type { ChangeEntry, LeadCampaignView, LeadSummary } from "@/lib/lead-type
 import type { DialerCampaignView } from "@/lib/sales-dialer";
 import { outreachBlock } from "@/lib/outreach";
 import { readTagChips } from "@/lib/tags";
+// Unit 8.5: "now" defaults read the Phase 8 test clock (src/lib/clock.ts; the real time outside tests).
+import { now as clockNow } from "@/lib/clock";
 import { obligationColumns, obligationOwnerJoin, obligationOwners, obligationTask, obligationTaskJoin, toObligation, type ObligationRow } from "./obligation";
 
 /**
@@ -79,7 +81,7 @@ export const summaryColumns = {
  * and state (src/server/obligation.ts), as of `now`. The query must also join
  * `obligationTask` and `obligationOwners` (`summaryQuery` does).
  */
-export function leadSummaryColumns(now: Date = new Date()) {
+export function leadSummaryColumns(now: Date = clockNow()) {
   return { ...summaryColumns, ...obligationColumns(now) };
 }
 
@@ -135,7 +137,7 @@ export function toSummary(row: SummaryRow): LeadSummary {
 }
 
 /** Lead summaries with their obligation (Run 2): the joins `leadSummaryColumns` needs. */
-export function summaryQuery(db: Database, now: Date = new Date()) {
+export function summaryQuery(db: Database, now: Date = clockNow()) {
   return db
     .select(leadSummaryColumns(now))
     .from(leads)
