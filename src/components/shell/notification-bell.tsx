@@ -431,7 +431,9 @@ function BellList({
               {/* Unit 3.26 (done rule sales-small-fixes.md 4, "the bell can act"): like Today's rows, on a lead the
                   person can open: Call (click-to-call; none without a phone, or for a do-not-call or paused lead),
                   Write email for an email step (the bell closes for the compose panel), "No answer" and "They
-                  answered" on a call step (rule 1) or Complete on any other task, and Reschedule (unit 3.21). */}
+                  answered" on a call step (rule 1) or Complete on any other task, and Reschedule (unit 3.21).
+                  Run 3: the meeting's invite step offers Prepare invite, a lead with no working email Add email,
+                  and a step done only by sending has no Complete (R05). */}
               {item.canOpen ? (
                 <div className="flex flex-wrap items-center gap-2 px-1 pb-2.5" data-bell-actions>
                   {item.canEdit ? (
@@ -446,15 +448,20 @@ function BellList({
                         organizationName: item.leadName,
                         personName: item.emailStep.toName,
                         workingEmail: item.emailStep.toEmail,
+                        publishedEmailCandidate: item.emailStep.publishedEmailCandidate ?? null,
                         outreachBlock: null,
                         emailAllowed: "yes",
                         doNotEmail: false,
                       }}
-                      step={{ taskId: item.id, title: item.title }}
+                      step={{
+                        taskId: item.id,
+                        title: item.title,
+                        ...(item.emailStep.invite ? { invite: true, meetingAt: item.emailStep.meetingAt ?? null, now } : {}),
+                      }}
                       aiDraftReady={item.emailStep.aiDraftReady}
                     />
                   ) : null}
-                  {item.callStep && item.canEdit && item.leadStatus ? (
+                  {item.sendStep ? null : item.callStep && item.canEdit && item.leadStatus ? (
                     <CallStepChoices
                       lead={{ id: item.leadId, organizationName: item.leadName, status: item.leadStatus }}
                       answered="panel"

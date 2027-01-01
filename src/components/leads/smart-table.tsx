@@ -49,6 +49,8 @@ import { JustCallExportPanel, JustCallMark } from "./justcall-export";
 import { DialerAddPanel, DialerCampaignPicker } from "./sales-dialer";
 import { describeDialerAdd, type DialerAddResult } from "@/lib/sales-dialer";
 import { SavedViews } from "./saved-views";
+import { TagChipList } from "@/components/tags/tag-chip";
+import type { TagChip } from "@/lib/tags";
 import { DoNotCallMark, StatusTag } from "./status";
 import { useBulkRun, type BulkRunEnd } from "./use-bulk-run";
 
@@ -96,6 +98,8 @@ interface Props {
    * organization at a time, from its record or the slide-over.
    */
   canBulkTrash?: boolean;
+  /** Unit 3.4b: every tag, for the Tag filter (leave out to hide it). */
+  tags?: TagChip[];
 }
 
 const SORTABLE: { key: SortKey; label: string }[] = [
@@ -129,6 +133,7 @@ export function SmartTable({
   batches,
   workColumns = false,
   canBulkTrash = false,
+  tags,
 }: Props) {
   const { go: navigate, isPending } = useQueryNavigation(basePath);
   const toast = useToast();
@@ -255,6 +260,7 @@ export function SmartTable({
           team={team}
           statusOptions={statusOptions}
           batches={batches}
+          tags={tags}
         />
         <div className="mt-0 flex flex-wrap items-center gap-2 sm:mt-5">
           <SavedViews userId={userId} basePath={basePath} params={params} />
@@ -520,6 +526,8 @@ function LeadRow({
                 </span>
               ) : null}
             </p>
+            {/* Unit 3.4b (duplicates.md 6): the lead's tags as chips. */}
+            <TagChipList tags={lead.tags} className="mt-1" />
           </div>
           {/* Unit 3.26 (sales-small-fixes.md 5, "Call from any row"): below xl, where the Phone column is hidden,
               the Call icon sits beside the name on a phone's card and under it in the narrower table, so the

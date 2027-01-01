@@ -19,6 +19,7 @@ function NavList({ pathname, onNavigate }: NavListProps) {
   // Run 4 R09 (today-sections.md 2): the person's own overdue work, live, on Today.
   const overdue = useTodayOverdue();
   const badgeId = useId();
+  const helpActive = pathname !== null && (pathname === HELP_HREF || pathname.startsWith(`${HELP_HREF}/`));
   return (
     <ul className="px-2 pb-3">
       {SECTIONS.map((section, index) => {
@@ -77,9 +78,25 @@ function NavList({ pathname, onNavigate }: NavListProps) {
           </li>
         );
       })}
+      {/* Unit 3.12 (help.md rule 1): Help, after the sections, in the sidebar and the phone menu alike. */}
+      <li className="mt-3 border-t border-ruling pt-3">
+        <Link
+          href={HELP_HREF}
+          onNavigate={onNavigate}
+          aria-current={helpActive ? "page" : undefined}
+          className={[
+            "flex min-h-10 items-center rounded-chip px-3 py-2 text-[0.9375rem] leading-snug",
+            helpActive ? "bg-carbon font-semibold text-sheet" : "text-carbon hover:bg-wash",
+          ].join(" ")}
+        >
+          Help
+        </Link>
+      </li>
     </ul>
   );
 }
+
+const HELP_HREF = "/help";
 
 function ActiveNavList({ onNavigate }: { onNavigate?: () => void }) {
   return <NavList pathname={usePathname()} onNavigate={onNavigate} />;

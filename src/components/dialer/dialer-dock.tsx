@@ -15,6 +15,7 @@ import {
 import { createPortal } from "react-dom";
 import { CallOutcomePrompt, CallOutcomeResult } from "@/components/dock/call-outcome-prompt";
 import { DialEntry } from "@/components/dock/dial-entry";
+import { InboundCallCard } from "@/components/dock/inbound-call-card";
 import { isHandheld } from "@/lib/click-to-call";
 import {
   DIALER_FRAME,
@@ -77,6 +78,12 @@ import {
  * outcome prompt above the number field (src/components/dock/call-outcome-prompt.tsx;
  * `DockState.prompt`). It is part of the dock, never a modal: the page stays
  * usable. Phones have no JustCall frame and so no call events: no prompt there.
+ *
+ * Unit 3.9 (docs/done/inbound-calls.md): an incoming call opens the dock with
+ * the caller card (src/components/dock/inbound-call-card.tsx) above the
+ * prompt; once an answered incoming call has ended, the card offers the same
+ * outcome prompt for its lead (the `inbound-prompt` action). Phones: none
+ * (the JustCall app's calls don't reach the page; docs/known-limits.md).
  */
 
 const STORAGE_KEY = "ppcrm:dialer-dock";
@@ -309,7 +316,10 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
         if (!cancelled) dispatch({ type: "logged-out" });
       },
       onRinging: (data) => {
-        if (!cancelled) dispatch({ type: "ringing", data, at: Date.now() });
+        if (cancelled) return;
+        dispatch({ type: "ringing", data, at: Date.now() });
+        // Unit 3.9: an incoming call opens the dock, with the caller card.
+        if (data.direction === "inbound") setExpanded(true);
       },
       onAnswered: (data) => {
         if (!cancelled) dispatch({ type: "answered", data, at: Date.now() });
@@ -466,6 +476,19 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
     )
   ) : null;
 
+  // Unit 3.9: the caller card while an incoming call is on screen (ringing, answered, and for a while after it ended).
+  const inboundCall = state.call?.direction === "inbound" ? state.call : null;
+  const inboundNode = inboundCall ? (
+    <InboundCallCard
+      key={`${inboundCall.callSid}:${inboundCall.ringingAt}`}
+      call={inboundCall}
+      onPrompt={(input) => {
+        dispatch({ type: "inbound-prompt", ...input });
+        setExpanded(true);
+      }}
+    />
+  ) : null;
+
   return (
     <DockContext.Provider value={store}>
       <PillsContext.Provider value={slot}>
@@ -486,6 +509,7 @@ export function DialerDockProvider({ testDialer, children }: { testDialer: boole
               setAttempt((n) => n + 1);
             }}
             entry={<DialEntry mode="embedded" ready={usable} notReady={notReady} dial={dialFromField} focusKey={focusKey} />}
+            inbound={inboundNode}
             prompt={promptNode}
           />
         ) : null}
@@ -624,6 +648,7 @@ function Dock({
   onTurnOff,
   onRetry,
   entry,
+  inbound,
   prompt,
 }: {
   state: DockState;
@@ -635,6 +660,8 @@ function Dock({
   onRetry: () => void;
   /** Unit 2.14: the number field (src/components/dock/dial-entry.tsx). */
   entry: React.ReactNode;
+  /** Unit 3.9: the caller card during an incoming call, or null. */
+  inbound: React.ReactNode;
   /** Unit 3.25: the outcome prompt after a call made from the CRM (or what JustCall logged instead), or null. */
   prompt: React.ReactNode;
 }) {
@@ -691,6 +718,7 @@ function Dock({
       <p role="status" data-dialer-status className="border-b border-ruling px-3 py-2 text-sm leading-snug break-words">
         {dockStatusLine(state, now)}
       </p>
+      {inbound}
       {prompt}
       {entry}
       {state.availability === "unavailable" ? (
