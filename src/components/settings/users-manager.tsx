@@ -730,7 +730,8 @@ function EmailsDialog({
   }
 
   return (
-    <Modal label={title} onClose={onClose} className={DIALOG_CLASS} initialFocus={taken ? undefined : "#add-sign-in-email"}>
+    // A constant initialFocus: changing it re-runs Modal's effect, which closes and reopens the dialog (and replays its animation).
+    <Modal label={title} onClose={onClose} className={DIALOG_CLASS} initialFocus="#add-sign-in-email">
       <DialogFrame title={taken && confirming ? `Merge ${taken.name} into ${user.name}?` : title}>
         {taken && confirming ? (
           <MergeConfirm keep={user} other={taken} />
