@@ -172,7 +172,7 @@ export function todayForRepHref(repId: string, you: boolean): string {
 }
 
 type TitleFields = Pick<LeadNotification, "kind" | "reviewReason"> &
-  Partial<Pick<LeadNotification, "actorName" | "stepName" | "digest" | "leadName" | "celebrated" | "followUpPaused">>;
+  Partial<Pick<LeadNotification, "actorName" | "stepName" | "digest" | "leadName" | "followUpPaused" | "celebrated">>;
 
 /**
  * What happened, in a few words: "Lead assigned to you", "Review item: Email

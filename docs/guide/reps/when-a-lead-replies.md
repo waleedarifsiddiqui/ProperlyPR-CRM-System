@@ -21,7 +21,7 @@ When a lead answers one of your emails, the CRM pauses their follow-up steps so 
 - The timeline shows **Follow-up paused: Name replied** by **CRM (automatic)**. Resume and End the track add their own lines.
 - If the lead writes again while the follow-up is paused, the reply shows on the timeline, and there is no second bell.
 - Automatic replies don't pause anything: out-of-office messages, bounces ("Undeliverable", "Delivery Status Notification") and replies Instantly marks as automatic. They still show on the timeline.
-- Logging any outcome on the lead ends the pause the same way as **End the track**, wherever you log it: on the lead, on the board, or as the disposition in JustCall. **Interested**, **Closed for now** and **Do not call** stop the steps.
+- Logging an outcome that starts new steps ends the pause the same way as **End the track**, wherever you log it: on the lead, on the board, or as the disposition in JustCall. **Interested**, **Won**, **Closed for now** and **Do not call** stop the steps. An outcome that starts no steps (for example **Not connected**) leaves the follow-up paused.
 - Completing the paused step yourself (for example, you sent the email anyway) resumes the follow-up and moves it on.
 - A lead with no follow-up running gets the reply as usual, and nothing is paused.
 

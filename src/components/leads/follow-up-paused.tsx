@@ -71,7 +71,7 @@ export function FollowUpPaused({
 
   return (
     <div className="mt-2 rounded-panel border-2 border-slip bg-slip-wash px-3 py-3" data-follow-up-paused>
-      <p className="text-[0.9375rem] leading-snug font-semibold wrap-break-word" data-follow-up-paused-since>
+      <p className="text-[0.9375rem] leading-snug font-semibold wrap-anywhere" data-follow-up-paused-since>
         Paused since {formatEastern(pause.since)}: {name} replied
       </p>
       {step?.dueAt ? (
@@ -138,7 +138,7 @@ export function FollowUpPaused({
  */
 export function PausedStepChip({ by }: { by: string }) {
   return (
-    <span className="rounded-chip border border-slip bg-slip-wash px-2 py-0.5 text-xs font-bold wrap-break-word text-carbon" data-task-paused>
+    <span className="rounded-chip border border-slip bg-slip-wash px-2 py-0.5 text-xs font-bold wrap-anywhere text-carbon" data-task-paused>
       {pausedStepText(by)}
     </span>
   );

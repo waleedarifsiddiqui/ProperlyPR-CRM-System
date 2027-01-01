@@ -174,6 +174,8 @@ export const userEventAction = pgEnum("user_event_action", [
   "email_added",
   "email_removed",
   "merged",
+  // Unit 6.4: an admin made or downloaded a full export (the subject is that admin).
+  "data_export",
 ]);
 
 /**
@@ -1490,7 +1492,7 @@ export const receivedEmails = pgTable(
     /** Gmail's `sizeEstimate` of the whole message, in bytes. */
     rawSize: integer("raw_size"),
     /**
-     * Unit 5.5a (migration 0055; done rule cadences.md 2): why the message is
+     * Unit 5.5a (migration 0057; done rule cadences.md 2): why the message is
      * an automated one (an auto-reply, a bounce, bulk mail, a machine sender:
      * `pauseExemptReason` in src/lib/mailbox.ts), read from its headers and
      * subject when it arrived; null for a person's reply. Such a message never
@@ -1673,7 +1675,7 @@ export const tasks = pgTable(
      */
     dueNotifiedAt: timestamp("due_notified_at", { withTimezone: true }),
     /**
-     * Unit 5.5a (migration 0055; done rule cadences.md 2): set while the step's
+     * Unit 5.5a (migration 0057; done rule cadences.md 2): set while the step's
      * track is paused because the lead replied by email (`lead_tracks.paused_at`
      * is the same instant). The step stays `open` and keeps its due time, but it
      * is not due: Today, the bell, the step-due job, the overdue digest and the
@@ -1735,7 +1737,7 @@ export const tasks = pgTable(
  *   counted from it: a day step is due on Day N + `shiftDays` (at its default
  *   time), an "after N minutes" step `shiftMinutes` later. `dayOne` stays
  *   the real Day 1. Steps that go by the meeting time are not moved.
- * - Unit 5.5a (migration 0055; done rule cadences.md 2): `status` `paused`:
+ * - Unit 5.5a (migration 0057; done rule cadences.md 2): `status` `paused`:
  *   the lead replied by email while the track had an open step. It is still
  *   the lead's running track (the "one per lead" index covers it, and the
  *   engine applies outcomes, stops and rep changes to it), but its open step
@@ -1977,10 +1979,10 @@ export interface NotificationDetails {
   dueDate?: string;
   stepName?: string;
   count?: number;
-  /** Unit 4.5b, `celebration`: the status the lead was moved to ("meeting_booked" or a Won status, "won"). */
-  celebrated?: string;
   /** Unit 5.5a: an `email_reply` whose reply paused the lead's follow-up ("Jane Doe replied, follow-up paused"). */
   followUpPaused?: boolean;
+  /** Unit 4.5b, `celebration`: the status the lead was moved to ("meeting_booked" or a Won status, "won"). */
+  celebrated?: string;
 }
 
 /**
@@ -2687,6 +2689,55 @@ export const leadTags = pgTable(
 export type Tag = typeof tags.$inferSelect;
 export type LeadTag = typeof leadTags.$inferSelect;
 
+// --- Full export (unit 6.4; docs/architecture.md, "Full export (unit 6.4)") ---
+
+/**
+ * One full export: every table as CSV in a zip (done rule platform.md 8),
+ * built by the `exports.build` job (src/server/data-export.ts).
+ *
+ * - `status`: `requested` (waiting for the job), `running` (the job is
+ *   writing it; `lockedUntil` is its lease, renewed after every batch, so a
+ *   run that died is found and failed), `done` or `failed` (`error`).
+ * - Progress while it runs: `tablesDone` of `tableCount`, `currentTable`,
+ *   `rowCount` and `bytes` so far.
+ * - `storageKey`: `exports/<id>.zip`, on local disk under `.data/exports/` or
+ *   in the 3.6 bucket (the same choice as files). `expiresAt` is 7 days after
+ *   it finished; the `exports.purge` job deletes the zip then and sets
+ *   `purgedAt` (the row stays as history).
+ * - `publicUrl`: the CRM's address when it was asked for, so the job (which
+ *   has no request) can write absolute download links into files.csv.
+ * - At most one export is requested or running at a time: the partial unique
+ *   index `data_exports_one_active`.
+ */
+export const dataExports = pgTable(
+  "data_exports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    requestedById: uuid("requested_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    status: text("status").notNull().default("requested"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    tablesDone: integer("tables_done").notNull().default(0),
+    tableCount: integer("table_count").notNull().default(0),
+    currentTable: text("current_table"),
+    rowCount: bigint("row_count", { mode: "number" }).notNull().default(0),
+    bytes: bigint("bytes", { mode: "number" }).notNull().default(0),
+    error: text("error"),
+    storageKey: text("storage_key"),
+    publicUrl: text("public_url"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    purgedAt: timestamp("purged_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index("data_exports_created_idx").on(table.createdAt),
+    uniqueIndex("data_exports_one_active").on(sql`(true)`).where(sql`${table.status} IN ('requested', 'running')`),
+    check("data_exports_status_known", sql`${table.status} IN ('requested', 'running', 'done', 'failed')`),
+  ],
+);
+
+export type DataExport = typeof dataExports.$inferSelect;
 export type CompanyCalendar = typeof companyCalendar.$inferSelect;
 export type Meeting = typeof meetings.$inferSelect;
 export type ReceivedEmailRead = typeof receivedEmailReads.$inferSelect;
