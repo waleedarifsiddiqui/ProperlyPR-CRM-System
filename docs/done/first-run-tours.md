@@ -12,5 +12,6 @@ The user's words: "and do a tutorial for them when they first sign in for every 
 6. Works at 390 px: on a phone the steps show as a bottom sheet with the pointed-at part scrolled into view.
 7. The last step of each tour links to that screen's Help page. /help and the Help panel stay as they are.
 8. Tour text lives in the repo like the Help pages and is checked at build time, so a screen can't ship without one.
+9. (added by the user 2027-01-01 while 3.35 was being built: "have the first run reset for everyone so it starts fresh right now even if you are already logged in/have an account") When this ships, every person starts with nothing seen: existing accounts and people already signed in get the tours from the start on the next screen they open, without signing in again. No backfill marks anyone as having seen a tour.
 
 Order: built as 3.35, after 3.34 (Help for this page); the two share the top bar and the Help content.
