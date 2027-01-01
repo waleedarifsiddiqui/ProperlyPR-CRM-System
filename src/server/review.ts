@@ -341,7 +341,7 @@ export function parseReviewReason(value: unknown): ReviewReason | null {
  * (unit 1.7, the filter chips) only that group is loaded; `counts` always
  * has every reason's count, for the chips.
  */
-export async function listReviewItems(filter: { reason?: ReviewReason | null } = {}): Promise<{
+export async function listReviewItems(filter: { reason?: ReviewReason | null; item?: string | null } = {}): Promise<{
   groups: ReviewGroup[];
   total: number;
   counts: { reason: ReviewReason; label: string; total: number }[];
@@ -350,7 +350,22 @@ export async function listReviewItems(filter: { reason?: ReviewReason | null } =
   const user = await requireUser();
   const db = await getDb();
   const where = visibleTo(user);
-  const chosen = filter.reason && parseReviewReason(filter.reason);
+  let chosen = filter.reason && parseReviewReason(filter.reason);
+  // --- Unit 8.2 (rep-workflow-fixes.md section 2, 2E): one specific item (`?item=<id>`, "Open review item"
+  // from the decision list), under the same visibility; an item the person can't see lists nothing.
+  const itemId = isUuid(filter.item) ? filter.item : null;
+  if (itemId) {
+    const [found] = await db
+      .select({ reason: reviewItems.reason })
+      .from(reviewItems)
+      .leftJoin(leads, eq(reviewItems.leadId, leads.id))
+      .leftJoin(organizations, eq(organizations.id, itemOrganizationId))
+      .where(and(where, eq(reviewItems.id, itemId)))
+      .limit(1);
+    if (!found) return { groups: [], total: 0, counts: [], reason: null };
+    chosen = found.reason;
+  }
+  // --- end unit 8.2
 
   const totals = await db
     .select({ reason: reviewItems.reason, n: count() })
@@ -375,7 +390,7 @@ export async function listReviewItems(filter: { reason?: ReviewReason | null } =
           .leftJoin(leads, eq(reviewItems.leadId, leads.id))
           .leftJoin(organizations, eq(organizations.id, itemOrganizationId))
           .leftJoin(users, eq(leads.assignedRepId, users.id))
-          .where(and(where, eq(reviewItems.reason, t.reason)))
+          .where(and(where, eq(reviewItems.reason, t.reason), itemId ? eq(reviewItems.id, itemId) : undefined))
           .orderBy(desc(reviewItems.createdAt), sql`${organizations.name} asc nulls last`, desc(reviewItems.id))
           .limit(PER_REASON);
         // Calls with no single lead show the call itself (unit 2.2).
@@ -390,7 +405,7 @@ export async function listReviewItems(filter: { reason?: ReviewReason | null } =
         return {
           reason: t.reason,
           label: REVIEW_REASON_LABELS[t.reason],
-          total: t.n,
+          total: itemId ? rows.length : t.n,
           items: rows.map((r) => {
             const view = toView(user, r, matchViews.get(r.id), markViews.get(r.id), pairViews.get(r.id));
             if (r.reason === EMAIL_UNMATCHED) return { ...view, email: emailViews.get(r.id) ?? null };

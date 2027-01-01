@@ -43,6 +43,7 @@ import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
 import { useLeadChanges, usePendingUsers } from "@/components/workspace/live";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { LaterTasksSection, OverdueTasksSection, useHydrated } from "./today-tasks";
+import { MyLeadsNeedingDecision } from "@/components/decisions/my-decisions"; // Unit 8.2: "My leads needing a decision"
 
 /**
  * Today (Run 4, R09; done rules second-walkthrough-runs.md R09 and
@@ -345,6 +346,7 @@ export function TodayView({
 
       {overdueOnly ? null : (
         <>
+          <MyLeadsNeedingDecision everyone={everyone} />
           {/* Unit 5.6: the viewer's meetings today (done rule meetings.md 4). */}
           {meetings ? <TodayMeetings meetings={meetings} /> : null}
 

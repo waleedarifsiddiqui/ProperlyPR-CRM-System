@@ -8,6 +8,7 @@ import { PipelineBoard } from "@/components/leads/pipeline-board";
 import { SmartTable } from "@/components/leads/smart-table";
 import { ViewSwitch } from "@/components/leads/view-switch";
 import { AssignUnassignedButton } from "@/components/organizations/assign-unassigned";
+import { DecisionGroups } from "@/components/decisions/decision-groups";
 import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { BOARD_WIDTH_COOKIE, parseBoardWidth } from "@/lib/board-layout";
@@ -124,6 +125,8 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
   return (
     <PageBody wide>
       {header}
+      {/* Unit 8.2 (rep-workflow-fixes.md section 2): why the leads without a next step need a decision, counted. */}
+      {query.noNextStep || query.reason ? <DecisionGroups query={query} /> : null}
       <SmartTable
         page={page}
         query={query}

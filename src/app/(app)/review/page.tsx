@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { ReviewFilter } from "@/components/review/review-filter";
 import { ReviewList } from "@/components/review/review-list";
+import { DecisionReturnLink } from "@/components/decisions/decision-return-link";
 import { ListSkeleton, PageBody, PageHeader } from "@/components/shell/page";
 import { getSection } from "@/components/shell/sections";
 import { listReviewItems, parseReviewReason } from "@/server/review";
@@ -37,13 +38,17 @@ export default function ReviewPage({ searchParams }: PageProps<"/review">) {
 
 async function ReviewContent({ searchParams }: Pick<PageProps<"/review">, "searchParams">) {
   const params = await searchParams;
-  const { groups, total, counts, reason } = await listReviewItems({ reason: parseReviewReason(params.reason) });
+  // Unit 8.2: `?item=` lists one specific item (opened from "Leads needing a decision").
+  const item = typeof params.item === "string" ? params.item : null;
+  const { groups, total, counts, reason } = await listReviewItems({ reason: parseReviewReason(params.reason), item });
   return (
     <>
       <PageHeader title={section.label} description={DESCRIPTION} />
+      {/* Unit 8.2: opened from "Leads needing a decision" (?from=), the way back to that list. */}
+      <DecisionReturnLink from={params.from} item={item} />
       <ReviewFilter counts={counts} reason={reason} />
       {/* A new list per filter, so items resolved under one filter don't linger in another. */}
-      <ReviewList key={reason ?? "all"} groups={groups} total={total} />
+      <ReviewList key={`${reason ?? "all"}:${item ?? ""}`} groups={groups} total={total} />
     </>
   );
 }
