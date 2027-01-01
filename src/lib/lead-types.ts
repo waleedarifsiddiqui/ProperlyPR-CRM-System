@@ -1,6 +1,7 @@
 import type { CommentView, MentionChoice } from "./comments";
 import type { FollowUpView } from "./follow-up-view";
 import type { LeadMeetingsView } from "./meetings";
+import type { LeadObligation } from "./obligation";
 import type { ContactStop, OutreachBlock } from "./outreach";
 import type { OutreachRemovals } from "./outreach-removals";
 import type { DialerCampaignView } from "./sales-dialer";
@@ -70,6 +71,15 @@ export interface LeadSummary {
   version: number;
   /** ISO instant. */
   updatedAt: string;
+  /**
+   * Run 2, the shared rule: what the lead owes next (type, task, due time,
+   * owner) and its one state, derived by src/server/obligation.ts. Every
+   * screen reads next step, due time, owner and list membership from it,
+   * not from `nextStep` / `dueDate` / `workTab` (stored history). Read it
+   * through `obligationOf` (src/lib/obligation.ts): summaries built outside
+   * the server's lead queries have none.
+   */
+  obligation?: LeadObligation;
 }
 
 /**

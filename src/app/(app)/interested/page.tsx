@@ -8,7 +8,7 @@ import { INTERESTED_STATUSES } from "@/lib/statuses";
 import { easternDate } from "@/lib/time";
 import { requireUser } from "@/server/auth";
 import { canAssignReps } from "@/server/lead-access";
-import { listLeads, listWorkTabs } from "@/server/leads";
+import { listLeads } from "@/server/leads";
 import { listTeam } from "@/server/team";
 
 const section = getSection("interested");
@@ -19,7 +19,7 @@ export const metadata: Metadata = {
 };
 
 const DESCRIPTION =
-  "Warm leads: interested, asked for an email, or with a meeting booked, with their next step, due date and agreed time. Search, filter, sort and download them like Organizations.";
+  "Warm leads: interested, or owed an email, a callback or a meeting, with what is next, when it is due (US Eastern) and the agreed time. Search, filter, sort and download them like Organizations.";
 
 export default function InterestedLeadsPage({ searchParams }: PageProps<"/interested">) {
   return (
@@ -34,16 +34,14 @@ export default function InterestedLeadsPage({ searchParams }: PageProps<"/intere
 async function InterestedContent({ searchParams }: Pick<PageProps<"/interested">, "searchParams">) {
   const user = await requireUser();
   const parsed = parseLeadQuery(await searchParams);
-  // Only the statuses in INTERESTED_STATUSES (the four warm outcomes),
-  // whatever the URL asks for. Visibility is the leads' rule (listLeads):
-  // reps see their own and unassigned leads, admins all.
+  // Run 2 (R01, the shared rule): the warm leads are those with a warm status
+  // (INTERESTED_STATUSES) or a warm open obligation (an email request, a
+  // callback or a meeting), so a promised email reset to New stays here. The
+  // status filter narrows within the warm statuses only. Visibility is the
+  // leads' rule (listLeads): reps see their own and unassigned leads, admins all.
   const chosen = parsed.statuses.filter((s) => INTERESTED_STATUSES.includes(s));
   const query = { ...parsed, statuses: chosen };
-  const [page, workTabs, team] = await Promise.all([
-    listLeads({ ...query, statuses: chosen.length ? chosen : [...INTERESTED_STATUSES] }),
-    listWorkTabs(),
-    listTeam(),
-  ]);
+  const [page, team] = await Promise.all([listLeads(query, { warm: true }), listTeam()]);
   return (
     <>
       <PageHeader title={section.label} description={DESCRIPTION} />
@@ -52,12 +50,11 @@ async function InterestedContent({ searchParams }: Pick<PageProps<"/interested">
         query={query}
         today={easternDate()}
         basePath="/interested"
-        workTabs={workTabs}
         team={team}
         canAssign={canAssignReps(user)}
         userId={user.id}
         statusOptions={INTERESTED_STATUSES}
-        lockedStatuses={INTERESTED_STATUSES}
+        warmStatuses={INTERESTED_STATUSES}
         workColumns
         canBulkTrash={user.role === "admin"}
       />

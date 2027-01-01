@@ -33,6 +33,8 @@ import { DoNotEmailValue } from "./do-not-email";
 import { InstantlyCampaignValue } from "./instantly-campaign";
 import { JustCallValue } from "./justcall-export";
 import { LeadWork } from "./lead-work";
+import { StateTag } from "./obligation-parts";
+import { obligationOf } from "@/lib/obligation";
 import { OutreachBanner, StoppedAction } from "./outreach-banner";
 import { PublishedEmailValue } from "./promote-email";
 import { commentTimelineItems, LeadCommentComposer, MentionAccessBanner } from "./lead-comments";
@@ -270,7 +272,8 @@ function LeadRecord({
   // Unit 3.1a: the header's "New task" opens the form in the Tasks section.
   const [taskFormOpen, setTaskFormOpen] = useState(false);
   // Run 4 (slide-over.md rule 1): the full record's "Edit details", here too.
-  const [editing, setEditing] = useState(false);
+  // Run 2 (R01): "email" when Add email opened it, so the cursor goes to the working email.
+  const [editing, setEditing] = useState<boolean | "email">(false);
 
   return (
     <article aria-labelledby="lead-title" className="pb-10">
@@ -295,6 +298,8 @@ function LeadRecord({
                 "No contact name yet"
               )}
             </p>
+            {/* Run 2 (lead-states.md 2): the lead's one state, from the shared rule. */}
+            <StateTag state={obligationOf(lead).state} className="mt-1" />
           </div>
           <NewTaskButton lead={lead} onClick={() => setTaskFormOpen(true)} />
         </div>
@@ -349,6 +354,7 @@ function LeadRecord({
           <OrganizationEditForm
             organization={organizationOf(lead)}
             lead={lead}
+            focusField={editing === "email" ? "workingEmail" : undefined}
             onDone={() => {
               setEditing(false);
               onChanged();
@@ -410,6 +416,7 @@ function LeadRecord({
             </Row>
           }
           onSaved={onChanged}
+          onAddEmail={lead.canEdit ? () => setEditing("email") : undefined}
         />
       </section>
 
@@ -502,6 +509,8 @@ function LeadRecord({
           {lead.mission ? <Row term="Mission">{sentenceCase(lead.mission)}</Row> : null}
           {lead.researchNotes ? <Row term="Research notes">{lead.researchNotes}</Row> : null}
           {lead.importedStatus ? <Row term="Status in CSV">{lead.importedStatus}</Row> : null}
+          {/* Run 2 (lead-states.md 4): the imported work tab, read-only; the lead's state replaced it. */}
+          {lead.workTab ? <Row term="Work tab (imported)">{lead.workTab}</Row> : null}
         </dl>
       </section>
 
