@@ -3,7 +3,8 @@ import { io } from "next/cache";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import { getDb } from "@/db/client";
-import type { User } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { userEmails, type User } from "@/db/schema";
 import { buildAuthConfig } from "./auth-config";
 import { ForbiddenError } from "./errors";
 import { decideAccess, type UserRole } from "./sign-in-policy";
@@ -24,7 +25,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth(buildAuthConfig());
 export type CurrentUser = Pick<
   User,
   "id" | "email" | "name" | "image" | "role" | "status" | "canAssignReps"
->;
+> & {
+  /**
+   * Unit 3.31: every sign-in email of the person, lower case, the primary
+   * (`email`) first, then the extra ones from `user_emails`. Filled by
+   * `getSessionState`; where it is absent, only `email` is known (read it with
+   * `signInEmailsOf` in src/lib/user-emails.ts).
+   */
+  emails?: readonly string[];
+};
 
 export interface SessionState {
   hasSession: boolean;
@@ -51,10 +60,18 @@ export const getSessionState = cache(async (): Promise<SessionState> => {
   const session = await auth();
   const id = session?.user?.id;
   if (!id) return { hasSession: false, user: null };
-  const row = await findUserById(await getDb(), id);
+  const db = await getDb();
+  const [row, extra] = await Promise.all([
+    findUserById(db, id),
+    // Session ids are uuids (findUserById checks); anything else has no extra emails.
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+      ? db.select({ email: userEmails.email }).from(userEmails).where(eq(userEmails.userId, id)).orderBy(userEmails.email)
+      : Promise.resolve([]),
+  ]);
   if (!row) return { hasSession: true, user: null };
   const { email, name, image, role, status, canAssignReps } = row;
-  return { hasSession: true, user: { id: row.id, email, name, image, role, status, canAssignReps } };
+  const emails = [email, ...extra.map((e) => e.email)];
+  return { hasSession: true, user: { id: row.id, email, name, image, role, status, canAssignReps, emails } };
 });
 
 /** The current user whatever their status, or null when signed out. */

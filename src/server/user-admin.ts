@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import {
@@ -7,19 +7,29 @@ import {
   leads,
   organizations,
   reviewItems,
+  userEmails,
   userEvents,
   users,
   type User,
 } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
-import type { AdminUserRow, UserEventEntry, UsersOverview, UserRole } from "@/lib/user-types";
+import type {
+  AddEmailResult,
+  AdminUserRow,
+  MergeCandidate,
+  MergeOutcome,
+  UserEventEntry,
+  UsersOverview,
+  UserRole,
+} from "@/lib/user-types";
 import { requireAdmin, type CurrentUser } from "@/server/auth";
 import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishUsersChanged } from "./events";
 import { displayName } from "./leads";
 import { DOMAIN_REFUSED_MESSAGE, isAllowedEmail, normaliseEmail } from "./sign-in-policy";
+import { mergeUserRowsInTx, ownedBy } from "./user-merge";
 import { cleanReason, refuseUserChange, type UserChange } from "./user-rules";
-import { countPendingUsers } from "./users";
+import { countPendingUsers, findUserByAnyEmail } from "./users";
 
 /**
  * Settings → Users (unit 1.3): approve or reject sign-ups, add people ahead of
@@ -55,10 +65,11 @@ function nameOf(user: { name: string | null; email: string }): string {
   return displayName(user) ?? user.email;
 }
 
-function toRow(user: User, viewerId: string): AdminUserRow {
+function toRow(user: User, viewerId: string, extraEmails: string[] = []): AdminUserRow {
   return {
     id: user.id,
     email: user.email,
+    extraEmails,
     name: nameOf(user),
     image: user.image,
     role: user.role,
@@ -69,6 +80,24 @@ function toRow(user: User, viewerId: string): AdminUserRow {
     disabledReason: user.disabledReason,
     isYou: user.id === viewerId,
   };
+}
+
+/** Each person's extra sign-in emails, A–Z (unit 3.31). */
+async function extraEmailsOf(db: Database | Tx, userIds: string[]): Promise<Map<string, string[]>> {
+  const byUser = new Map<string, string[]>();
+  if (userIds.length === 0) return byUser;
+  const rows = await db
+    .select({ userId: userEmails.userId, email: userEmails.email })
+    .from(userEmails)
+    .where(inArray(userEmails.userId, userIds))
+    .orderBy(asc(userEmails.email));
+  for (const row of rows) byUser.set(row.userId, [...(byUser.get(row.userId) ?? []), row.email]);
+  return byUser;
+}
+
+/** One person's row for the page, with their extra emails as they are now. */
+async function rowOf(db: Database | Tx, user: User, viewerId: string): Promise<AdminUserRow> {
+  return toRow(user, viewerId, (await extraEmailsOf(db, [user.id])).get(user.id) ?? []);
 }
 
 const actors = alias(users, "actors");
@@ -98,13 +127,15 @@ export async function getUsersOverview(): Promise<UsersOverview> {
       .limit(HISTORY_LIMIT),
   ]);
 
+  const extras = await extraEmailsOf(db, all.map((u) => u.id));
+  const row = (u: User) => toRow(u, viewer.id, extras.get(u.id) ?? []);
   return {
     // Oldest sign-up first: whoever has waited longest is at the top.
     pending: all
       .filter((u) => u.status === "pending")
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-      .map((u) => toRow(u, viewer.id)),
-    team: all.filter((u) => u.status !== "pending").map((u) => toRow(u, viewer.id)),
+      .map(row),
+    team: all.filter((u) => u.status !== "pending").map(row),
     history: history.map(
       (h): UserEventEntry => ({
         id: h.id,
@@ -207,7 +238,7 @@ export async function approveUser(userId: string, role: UserRole): Promise<Admin
       .where(eq(users.id, subject.id))
       .returning();
     await record(tx, actor, subject, "approved", { role });
-    return toRow(updated, actor.id);
+    return rowOf(tx, updated, actor.id);
   });
 }
 
@@ -231,7 +262,7 @@ export async function rejectUser(userId: string, reason?: string | null): Promis
       .where(eq(users.id, subject.id))
       .returning();
     await record(tx, actor, subject, "rejected", why ? { reason: why } : null);
-    return toRow(updated, actor.id);
+    return rowOf(tx, updated, actor.id);
   });
 }
 
@@ -244,7 +275,7 @@ export async function changeUserRole(userId: string, role: UserRole): Promise<Ad
     if (subject.status === "pending") {
       throw new InvalidInputError(`Approve ${nameOf(subject)} first; you can choose their role there.`);
     }
-    if (subject.role === role) return toRow(subject, actor.id);
+    if (subject.role === role) return rowOf(tx, subject, actor.id);
     // Promoting can't hit a rail (an admin is never a rep); demoting can.
     if (role === "rep") guard(actor, locked, "demote");
     const [updated] = await tx
@@ -253,7 +284,7 @@ export async function changeUserRole(userId: string, role: UserRole): Promise<Ad
       .where(eq(users.id, subject.id))
       .returning();
     await record(tx, actor, subject, "role_changed", { from: subject.role, to: role });
-    return toRow(updated, actor.id);
+    return rowOf(tx, updated, actor.id);
   });
 }
 
@@ -262,14 +293,14 @@ export async function setCanAssignReps(userId: string, allowed: boolean): Promis
   const actor = await requireAdmin();
   if (typeof allowed !== "boolean") throw new InvalidInputError("Choose whether they may assign reps.");
   return changeUser(actor, userId, async (tx, { subject }) => {
-    if (subject.canAssignReps === allowed) return toRow(subject, actor.id);
+    if (subject.canAssignReps === allowed) return rowOf(tx, subject, actor.id);
     const [updated] = await tx
       .update(users)
       .set({ canAssignReps: allowed, updatedAt: new Date() })
       .where(eq(users.id, subject.id))
       .returning();
     await record(tx, actor, subject, "permission_changed", { canAssignReps: allowed });
-    return toRow(updated, actor.id);
+    return rowOf(tx, updated, actor.id);
   });
 }
 
@@ -286,7 +317,7 @@ export async function disableUser(userId: string, reason?: string | null): Promi
     if (subject.status === "pending") {
       throw new InvalidInputError(`${nameOf(subject)} is waiting for approval; use Reject instead.`);
     }
-    if (subject.status === "disabled") return toRow(subject, actor.id);
+    if (subject.status === "disabled") return rowOf(tx, subject, actor.id);
     guard(actor, locked, "disable");
     const [updated] = await tx
       .update(users)
@@ -294,7 +325,7 @@ export async function disableUser(userId: string, reason?: string | null): Promi
       .where(eq(users.id, subject.id))
       .returning();
     await record(tx, actor, subject, "disabled", why ? { reason: why } : null);
-    return toRow(updated, actor.id);
+    return rowOf(tx, updated, actor.id);
   });
 }
 
@@ -302,7 +333,7 @@ export async function disableUser(userId: string, reason?: string | null): Promi
 export async function enableUser(userId: string): Promise<AdminUserRow> {
   const actor = await requireAdmin();
   return changeUser(actor, userId, async (tx, { subject }) => {
-    if (subject.status !== "disabled") return toRow(subject, actor.id);
+    if (subject.status !== "disabled") return rowOf(tx, subject, actor.id);
     const now = new Date();
     const [updated] = await tx
       .update(users)
@@ -317,7 +348,7 @@ export async function enableUser(userId: string): Promise<AdminUserRow> {
       .where(eq(users.id, subject.id))
       .returning();
     await record(tx, actor, subject, "enabled");
-    return toRow(updated, actor.id);
+    return rowOf(tx, updated, actor.id);
   });
 }
 
@@ -377,7 +408,11 @@ export async function addUser(email: string, role: UserRole): Promise<AdminUserR
   if (!isAllowedEmail(address)) throw new InvalidInputError(DOMAIN_REFUSED_MESSAGE);
 
   const db = await getDb();
-  const [existing] = await db.select({ id: users.id, status: users.status }).from(users).where(eq(users.email, address)).limit(1);
+  // Unit 3.31: an address that is someone's extra sign-in email already has their access.
+  const existing = await findUserByAnyEmail(db, address);
+  if (existing && existing.email !== address) {
+    throw new InvalidInputError(`${address} is already one of ${nameOf(existing)}'s sign-in emails.`);
+  }
   if (existing?.status === "pending") return approveUser(existing.id, role);
   if (existing?.status === "approved") throw new InvalidInputError(`${address} already has access.`);
   if (existing?.status === "disabled") {
@@ -400,8 +435,160 @@ export async function addUser(email: string, role: UserRole): Promise<AdminUserR
       .returning();
     if (!created) throw new InvalidInputError(`${address} was just added by someone else.`);
     await record(tx, actor, created, "added", { role });
-    return toRow(created, actor.id);
+    return rowOf(tx, created, actor.id);
   });
   await announce(db, result.id);
   return result;
+}
+
+// --- Unit 3.31: extra sign-in emails and merging accounts ---------------------
+//
+// Done rules docs/done/user-emails.md. An admin adds or removes a person's
+// extra @properlypr.com sign-in emails on Settings → Users; nobody changes
+// their own (rule 3: "a person cannot add one for themselves", and the same
+// rail as every other change here: "Another admin can change your account").
+// When the address being added already has its own account, the admin is
+// offered "Merge that account into this one" (`mergeUserInto`).
+
+function cleanEmail(email: unknown): string {
+  const address = normaliseEmail(email);
+  if (!address) throw new InvalidInputError("Enter a properlypr.com email address.");
+  // Done rule 1: the same check sign-in uses; the database CHECK refuses anything else too.
+  if (!isAllowedEmail(address)) throw new InvalidInputError(DOMAIN_REFUSED_MESSAGE);
+  return address;
+}
+
+function notYourself(actor: CurrentUser, subject: Pick<User, "id">) {
+  if (subject.id === actor.id) {
+    throw new InvalidInputError("You can't change your own sign-in emails. Ask another admin.");
+  }
+}
+
+async function candidateOf(db: Database | Tx, other: User): Promise<MergeCandidate> {
+  const [extras, owns] = await Promise.all([extraEmailsOf(db, [other.id]), ownedBy(db, other.id)]);
+  return {
+    id: other.id,
+    name: nameOf(other),
+    email: other.email,
+    extraEmails: extras.get(other.id) ?? [],
+    role: other.role,
+    status: other.status,
+    owns,
+  };
+}
+
+/**
+ * Adds an extra sign-in email to a person on the team. When the address is
+ * already another account's (its primary or extra email), nothing is added
+ * and that account comes back (`kind: "taken"`) so the page can offer the merge.
+ */
+export async function addUserEmail(userId: string, email: string): Promise<AddEmailResult> {
+  const actor = await requireAdmin();
+  const address = cleanEmail(email);
+  const result = await changeUser(actor, userId, async (tx, { subject }): Promise<{ added: AdminUserRow } | { owner: User }> => {
+    notYourself(actor, subject);
+    if (subject.status === "pending") {
+      throw new InvalidInputError(`Approve ${nameOf(subject)} first; then you can add their other emails.`);
+    }
+    // One lock for every change to who owns which address, so two admins can't hand one address to two people.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('properlypr:user-emails'))`);
+    const owner = await findUserByAnyEmail(tx, address);
+    if (owner?.id === subject.id) {
+      throw new InvalidInputError(`${address} is already one of ${nameOf(subject)}'s sign-in emails.`);
+    }
+    // Your own address: the merge would be refused (nobody merges their own account), so don't offer it.
+    if (owner?.id === actor.id) {
+      throw new InvalidInputError(`${address} is your own sign-in email, so it can't be added to ${nameOf(subject)}.`);
+    }
+    if (owner) return { owner };
+    await tx.insert(userEmails).values({ userId: subject.id, email: address, addedById: actor.id });
+    await record(tx, actor, subject, "email_added", { email: address });
+    return { added: await rowOf(tx, subject, actor.id) };
+  });
+  if ("added" in result) return { kind: "added", user: result.added, email: address };
+  return { kind: "taken", email: address, other: await candidateOf(await getDb(), result.owner) };
+}
+
+/** Removes one of a person's extra sign-in emails. Never their primary email, never their last. */
+export async function removeUserEmail(userId: string, email: string): Promise<AdminUserRow> {
+  const actor = await requireAdmin();
+  const address = normaliseEmail(email);
+  if (!address) throw new InvalidInputError("Choose the email to remove.");
+  return changeUser(actor, userId, async (tx, { subject }) => {
+    notYourself(actor, subject);
+    if (address === subject.email) {
+      throw new InvalidInputError(`${address} is ${nameOf(subject)}'s main email, so it stays. Only extra emails can be removed.`);
+    }
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('properlypr:user-emails'))`);
+    const extras = (await extraEmailsOf(tx, [subject.id])).get(subject.id) ?? [];
+    if (!extras.includes(address)) {
+      throw new InvalidInputError(`${address} isn't one of ${nameOf(subject)}'s sign-in emails any more. Reload the page to see the latest.`);
+    }
+    // Their primary email always stays (refused above), so removing an extra one never leaves them without one.
+    await tx.delete(userEmails).where(and(eq(userEmails.userId, subject.id), eq(userEmails.email, address)));
+    await record(tx, actor, subject, "email_removed", { email: address });
+    return rowOf(tx, subject, actor.id);
+  });
+}
+
+/**
+ * Merges the account `mergeId` into `keepId` (done rule user-emails.md 1):
+ * everything the merged account owns moves to the kept one (every reference
+ * to it in the database, src/server/user-merge.ts), the kept account keeps its
+ * role, status and permissions, the merged account's emails become the kept
+ * account's extra sign-in emails, the history records it, and the empty
+ * account is deleted. Its open sessions end on their next request (the row is
+ * gone); signing in again with its email lands on the kept account.
+ *
+ * Refused for the admin's own account on either side (another admin does it),
+ * and for the same account twice.
+ */
+export async function mergeUserInto(keepId: string, mergeId: string): Promise<MergeOutcome> {
+  const actor = await requireAdmin();
+  if (typeof keepId !== "string" || !isUuid(keepId) || typeof mergeId !== "string" || !isUuid(mergeId)) {
+    throw new NotFoundError(GONE);
+  }
+  if (keepId === mergeId) throw new InvalidInputError("That is the same account.");
+  if (keepId === actor.id || mergeId === actor.id) {
+    throw new InvalidInputError("You can't merge your own account. Ask another admin to do it.");
+  }
+  const db = await getDb();
+  const outcome = await db.transaction(async (tx) => {
+    const admins = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.role, "admin"), eq(users.status, "approved")))
+      .orderBy(asc(users.id))
+      .for("update");
+    if (!admins.some((a) => a.id === actor.id)) throw new ForbiddenError();
+    // Both rows, in id order like the admins above, so two merges can't deadlock.
+    const both = await tx
+      .select()
+      .from(users)
+      .where(inArray(users.id, [keepId, mergeId]))
+      .orderBy(asc(users.id))
+      .for("update");
+    const keep = both.find((u) => u.id === keepId);
+    const merge = both.find((u) => u.id === mergeId);
+    if (!keep || !merge) throw new NotFoundError(GONE);
+    if (keep.status === "pending") {
+      throw new InvalidInputError(`Approve ${nameOf(keep)} first, or merge the other way round.`);
+    }
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('properlypr:user-emails'))`);
+    const result = await mergeUserRowsInTx(tx, { keep, merge, actorId: actor.id });
+    await record(tx, actor, keep, "merged", {
+      mergedEmail: merge.email,
+      mergedName: merge.name,
+      mergedRole: merge.role,
+      mergedStatus: merge.status,
+      addedEmails: result.addedEmails,
+      moved: result.moved,
+    });
+    const [updated] = await tx.select().from(users).where(eq(users.id, keep.id)).limit(1);
+    return { user: await rowOf(tx, updated, actor.id), mergedEmail: merge.email, addedEmails: result.addedEmails };
+  });
+  // The merged account's open screens hear that it changed (it is gone: they sign out).
+  await announce(db, mergeId);
+  await announce(db, keepId);
+  return outcome;
 }
