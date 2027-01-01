@@ -133,6 +133,8 @@ test("5A: an email request survives a status change to New and a transfer A → 
     await expect(todayRow.getByRole("button", { name: "Add email" })).toBeVisible();
     await expect(b.locator(`[data-today-section="first_calls"] [data-lead-row="${s.leadId}"]`)).toHaveCount(0);
     await expect(b.locator("[data-today-overdue-count]")).toHaveAttribute("data-today-overdue-count", "1");
+    // Not listed a second time under Today's tasks (the work row above already shows it).
+    await expect(b.locator(`[data-task-id="${s.taskId}"]`)).toHaveCount(0);
 
     // Sales inbox → Emails due: one row, the request, blocked, Add email, owner B, 96 minutes late.
     await b.goto("/sales-inbox?tab=due");
@@ -197,6 +199,7 @@ test("5A: an email request survives a status change to New and a transfer A → 
     await waitForLive(a);
     await expect(a.locator("[data-today-row]")).toHaveCount(0);
     await expect(a.locator("[data-today-overdue-count]")).toHaveAttribute("data-today-overdue-count", "0");
+    await expect(a.locator(`[data-task-id="${s.taskId}"]`)).toHaveCount(0);
     await a.goto("/sales-inbox?tab=due");
     await expect(a.locator("[data-emails-due]")).toBeVisible();
     await expect(a.locator("[data-due-step]")).toHaveCount(0);
