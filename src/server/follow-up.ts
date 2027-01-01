@@ -606,6 +606,17 @@ export async function meetingAtAgreedTime(tx: Tx, lead: Pick<LeadRow, "id" | "ag
   return rows.length ? "cancelled" : null;
 }
 
+/**
+ * R04: whether the lead's agreed time is the meeting time of its Meeting booked
+ * follow-up: it was still ahead when the follow-up started. A time already
+ * past then was left from something else (a callback's time kept when Meeting
+ * booked was logged without a time, before Run 3 cleared it in
+ * `changeStatusAs`), so it is no meeting's time.
+ */
+export function agreedTimeIsTracks(agreedTime: Date | null, track: Pick<TrackRow, "createdAt">): boolean {
+  return agreedTime !== null && agreedTime.getTime() > track.createdAt.getTime();
+}
+
 /** Why an open invite step whose meeting was booked at the agreed time closes as sent (`meetingAtAgreedTime`). */
 export function bookedInviteWhy(state: "scheduled" | "cancelled"): string {
   return state === "scheduled"
@@ -627,6 +638,10 @@ export async function recordMissedInvitationInTx(tx: Tx, leadId: string, now: Da
   if (!lead || lead.deletedAt || !lead.agreedTime || lead.agreedTime.getTime() > now.getTime()) return null;
   const track = await activeTrack(tx, lead.id);
   if (!track || track.kind !== "meeting" || track.stepIndex !== 0) return null;
+  // The agreed time is this meeting's only if it was still ahead when the Meeting booked follow-up started. One
+  // already past then was left from before (a callback's time, on a lead moved to Meeting booked with no time
+  // before Run 3 cleared such times): no meeting time is known, so no invitation can have been missed.
+  if (!agreedTimeIsTracks(lead.agreedTime, track)) return null;
   const step = await openStep(tx, track.id);
   if (!step || step.trackStep !== 0) return null;
   // A meeting was booked at that time (still on the calendar, or cancelled since): its invite went when it was

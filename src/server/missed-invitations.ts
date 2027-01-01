@@ -1,7 +1,7 @@
-import { and, asc, eq, inArray, isNull, lte } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lte } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { leads, leadTracks, meetings, organizations, tasks } from "@/db/schema";
-import { bookedInviteWhy, followUpInviteSentInTx, meetingAtAgreedTime, publishFollowUp, recordMissedInvitationInTx, type FollowUpResult } from "./follow-up";
+import { agreedTimeIsTracks, bookedInviteWhy, followUpInviteSentInTx, meetingAtAgreedTime, publishFollowUp, recordMissedInvitationInTx, type FollowUpResult } from "./follow-up";
 
 /**
  * R04 (Run 3): a meeting whose start has come while its invite step is still
@@ -46,15 +46,32 @@ export async function recordMissedInvitations({
     .innerJoin(leadTracks, eq(tasks.trackId, leadTracks.id))
     .innerJoin(leads, eq(tasks.leadId, leads.id))
     .innerJoin(meetings, and(eq(meetings.leadId, leads.id), inArray(meetings.status, ["scheduled", "cancelled"]), eq(meetings.startsAt, leads.agreedTime)))
-    .where(and(eq(tasks.status, "open"), eq(tasks.trackStep, 0), eq(leadTracks.kind, "meeting"), eq(leadTracks.status, "active"), isNull(leads.deletedAt)))
+    .where(
+      and(
+        eq(tasks.status, "open"),
+        eq(tasks.trackStep, 0),
+        eq(leadTracks.kind, "meeting"),
+        eq(leadTracks.status, "active"),
+        // The agreed time is this follow-up's meeting time (`agreedTimeIsTracks`), not one left from before.
+        gt(leads.agreedTime, leadTracks.createdAt),
+        isNull(leads.deletedAt),
+      ),
+    )
     .orderBy(asc(tasks.leadId))
     .limit(BATCH);
   let alreadySent = 0;
   for (const { leadId } of booked) {
     const result = await db.transaction(async (tx) => {
       const [lead] = await tx.select({ id: leads.id, agreedTime: leads.agreedTime }).from(leads).where(eq(leads.id, leadId)).for("update").limit(1);
-      const booked = lead ? await meetingAtAgreedTime(tx, lead) : null;
-      if (!lead || !booked) return null;
+      if (!lead) return null;
+      const [track] = await tx
+        .select({ createdAt: leadTracks.createdAt })
+        .from(leadTracks)
+        .where(and(eq(leadTracks.leadId, leadId), eq(leadTracks.status, "active"), eq(leadTracks.kind, "meeting")))
+        .limit(1);
+      if (!track || !agreedTimeIsTracks(lead.agreedTime, track)) return null;
+      const booked = await meetingAtAgreedTime(tx, lead);
+      if (!booked) return null;
       return followUpInviteSentInTx(tx, { leadId, by: null, why: bookedInviteWhy(booked) });
     });
     if (!result) continue;
@@ -75,6 +92,9 @@ export async function recordMissedInvitations({
         eq(leadTracks.kind, "meeting"),
         eq(leadTracks.status, "active"),
         lte(leads.agreedTime, now),
+        // Only a meeting time still ahead when the follow-up started (`agreedTimeIsTracks`): a time left from before
+        // (a callback's) is no meeting's, so no invitation was missed.
+        gt(leads.agreedTime, leadTracks.createdAt),
         isNull(leads.deletedAt),
         isNull(organizations.deletedAt),
       ),

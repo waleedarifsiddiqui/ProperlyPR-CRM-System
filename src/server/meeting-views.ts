@@ -178,9 +178,13 @@ const inviteDueAt = sql<Date | null>`(select t.due_at from tasks t join lead_tra
  * An agreed meeting time with no meeting at that time: pending until its invite is sent. A meeting at the
  * agreed time that was cancelled (in Google, or in the CRM answered "keep") is not pending either: its
  * invite went out and the lead was told it is off, so the CRM must not offer to invite them again
- * (`cancelledAtAgreedTime` in src/server/meetings.ts refuses the send too).
+ * (`assertNotCancelledAtAgreed` in src/server/meetings.ts refuses the send too). An agreed time already past
+ * when the lead's latest Meeting booked follow-up started was left from before (a callback's), so it is no
+ * meeting's time and no slot (`agreedTimeIsTracks` in src/server/follow-up.ts; a lead with no such follow-up,
+ * imported in Meeting booked, say, keeps its slot).
  */
 const pendingSlot = sql`(${leads.status} = 'meeting_booked' and ${leads.agreedTime} is not null
+  and ${leads.agreedTime} > coalesce((select max(pt.created_at) from lead_tracks pt where pt.lead_id = ${leads.id} and pt.kind = 'meeting'), '-infinity'::timestamptz)
   and not exists (select 1 from meetings pm where pm.lead_id = ${leads.id} and pm.status in ('scheduled', 'cancelled') and pm.starts_at = ${leads.agreedTime}))`;
 /** Missed invitations stay on Upcoming this long after the start, to verify or reschedule. */
 const MISSED_SHOWN_MS = 14 * 24 * 60 * 60_000;
@@ -252,7 +256,10 @@ function toPending(row: PendingRow, viewer: Pick<CurrentUser, "id" | "role">, no
 
 /** The lead's pending slot (the record's Meetings section), any age, or null. */
 async function leadPendingSlot(db: Database, viewer: Pick<CurrentUser, "id" | "role">, leadId: string, now: Date): Promise<PendingSlotView | null> {
-  const [row] = await pendingQuery(db).where(and(eq(leads.id, leadId), pendingSlot)).limit(1);
+  // A lead in Trash has no pending slot (nothing can be sent to it), as on the Meetings page.
+  const [row] = await pendingQuery(db)
+    .where(and(eq(leads.id, leadId), pendingSlot, isNull(leads.deletedAt), isNull(organizations.deletedAt)))
+    .limit(1);
   return row ? toPending(row, viewer, now) : null;
 }
 
