@@ -579,7 +579,6 @@ export async function mergeUserInto(keepId: string, mergeId: string): Promise<Me
       mergedRole: merge.role,
       mergedStatus: merge.status,
       addedEmails: result.addedEmails,
-      calendar: result.calendar,
       moved: result.moved,
     });
     const [updated] = await tx.select().from(users).where(eq(users.id, keep.id)).limit(1);

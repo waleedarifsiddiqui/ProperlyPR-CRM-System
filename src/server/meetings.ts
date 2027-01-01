@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
-import { calendarConnections, leads, meetings, organizations } from "@/db/schema";
+import { leads, meetings, organizations } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
 import {
   bookingDays,
@@ -25,7 +25,7 @@ import { isChoosableStatus, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { dateIn, easternDate, easternInstant, addDays, zoneInstant } from "@/lib/time";
 import { requireUser, type CurrentUser } from "./auth";
-import { withCalendar } from "./calendar-connect";
+import { companyCalendarEmail, withCalendar } from "./calendar-connect";
 import { loadCompanyPhone } from "./company-settings";
 import {
   AddressUnsubscribedError,
@@ -45,15 +45,21 @@ import { assertAddressEmailable, assertAddressNotUnsubscribed, assertEmailAllowe
 import { crmPublicUrl } from "./public-url";
 
 /**
- * Meetings booked from the CRM on the rep's own Google Calendar (unit 5.6;
- * done rules docs/done/meetings.md 2–4 and all-features.md 2).
+ * Meetings booked from the CRM (unit 5.6; done rules docs/done/meetings.md
+ * 2–4 and all-features.md 2), since unit 3.19a all on the company meetings
+ * calendar (docs/done/company-calendar.md 1, 3 and 4; it wins where the two
+ * differ): every meeting, from any rep's lead, is created on that one
+ * calendar (Hunza's, src/server/calendar-connect.ts) with its account as
+ * organizer; the invite goes to the lead and any guest typed, not to the rep.
+ * The meeting's row keeps who booked it (`organizerId`, the booking credit)
+ * so the record, Today and Meetings show it to them, and its lead's rep.
  *
- * - **Booking (rule 2).** `getBookingSlots` reads the rep's busy times
- *   (`freebusy.query` on their primary calendar) and offers free slots on the
+ * - **Booking (rule 2).** `getBookingSlots` reads the company calendar's busy
+ *   times (`freebusy.query` on its primary calendar) and offers free slots on the
  *   lead's next ten working days, 9 AM to 5 PM in the lead's zone (Eastern
  *   when the lead's zone isn't known, said so on screen); the screen shows
  *   each in US Eastern and the lead's time. `bookMeeting` checks the pick is still
- *   free, creates the event on the rep's calendar (the lead's person as guest,
+ *   free, creates the event on the company calendar (the lead's person as guest,
  *   any extra guests, a Google Meet link, the organization in the title, the
  *   CRM link in the description) and lets Google send the invite
  *   (`sendUpdates=all`; the CRM sends no email of its own, so the shared
@@ -68,16 +74,23 @@ import { crmPublicUrl } from "./public-url";
  *   rep's lead, do not call, paused by a do-not-call phone, do not email,
  *   "Email allowed" No, an unsubscribed address; and each extra guest's
  *   address through the dock's address check (`assertAddressEmailable`).
- * - **Changes (rule 3).** Reschedule (the organizer, before it ends) moves
- *   the Google event (Google tells the guests) and logs Meeting booked again
+ * - **Changes (rule 3).** Reschedule (the lead's rep or an admin, before it
+ *   ends) moves the Google event (Google tells the guests) and logs Meeting booked again
  *   with the new time (the follow-up restarts with it, as 3.7c does). Cancel
  *   deletes the event and logs what the rep chose: Missed meeting, another
  *   status, or nothing (a `meeting` row). A cancel for a lead that may no
  *   longer be emailed sends no cancellation (`sendUpdates=none`). Changes made
  *   in Google Calendar come back through the meetings job
  *   (src/server/meetings-sync.ts).
- * - **Outcome (rule 4).** Held, no-show or rescheduled, by the organizer or an
- *   admin once the meeting has started; a no-show can log Missed meeting too.
+ * - **No longer synced (company-calendar.md 4).** A meeting booked before
+ *   3.19a on a rep's own calendar (`calendar` 'rep'), or on a company
+ *   calendar account since replaced, is never sent to Google again: it can't
+ *   be moved; Cancel only marks it cancelled in the CRM (its event is left as
+ *   it is, and the note says so); its outcome is logged as for any meeting.
+ *   Every Google request on a meeting also checks, with the token in hand,
+ *   that the meeting is on the calendar that token is for.
+ * - **Outcome (rule 4).** Held, no-show or rescheduled, by the lead's rep or
+ *   an admin once the meeting has started; a no-show can log Missed meeting too.
  *
  * Every exported function starts with `requireUser()`.
  */
@@ -88,7 +101,6 @@ interface Deps {
   calendar?: CalendarClient | null;
 }
 
-const NOT_YOURS = "Only the person who booked this meeting can change it: it is on their Google Calendar.";
 const NOT_FOUND = "That meeting no longer exists, or its lead isn't yours to see.";
 
 type Reader = Database | Tx;
@@ -219,22 +231,36 @@ function busyWindow(days: string[], zone: string, now: Date): { timeMin: string;
   return { timeMin: now.toISOString(), timeMax: zoneInstant(zone, addDays(last, 1), 0, 0).toISOString() };
 }
 
+/** The meeting's event is on another calendar than the company calendar now connected (`email`). */
+function otherCalendarError(meeting: { organizerEmail: string }): ConflictError {
+  return new ConflictError(
+    `This meeting is on ${meeting.organizerEmail}'s Google Calendar, which is no longer the company meetings calendar, so the CRM can't change it there. Change it in that calendar, or cancel it here and book again.`,
+  );
+}
+
+/** Throws unless the meeting's event is on the calendar the token in hand is for. */
+function assertOnCalendar(meeting: { organizerEmail: string }, email: string): void {
+  if (meeting.organizerEmail.toLowerCase() !== email.toLowerCase()) throw otherCalendarError(meeting);
+}
+
 async function slotsFor(
   db: Database,
-  user: CurrentUser,
   lead: { mailingAddress: string | null; phone: string | null },
   durationMinutes: number,
   now: Date,
   deps: Deps,
-  { onlyDate, ignore }: { onlyDate?: string; ignore?: { start: Date; end: Date } } = {},
+  { onlyDate, ignore, meeting }: { onlyDate?: string; ignore?: { start: Date; end: Date }; meeting?: { organizerEmail: string } } = {},
 ): Promise<BookingSlots> {
   const { zone, known } = meetingZone(lead);
   const days = onlyDate ? [onlyDate] : bookingDays(now, zone);
   const window = busyWindow(days, zone, now);
+  // Company-calendar.md 1–2: the company calendar's busy times, whoever books.
   const { busy, email } = await withCalendar(
     db,
-    user.id,
-    async (token, calendar, organizer) => ({ busy: await calendar.freeBusy(token, window), email: organizer }),
+    async (token, calendar, organizer) => {
+      if (meeting) assertOnCalendar(meeting, organizer);
+      return { busy: await calendar.freeBusy(token, window), email: organizer };
+    },
     deps,
   );
   // Rescheduling: the meeting's own time isn't "busy" for itself.
@@ -271,25 +297,25 @@ export async function getBookingSlots(
   const now = new Date((deps.now ?? Date.now)());
   const lead = await inviteTarget(db, user, leadId);
   if (input.meetingId) {
-    const meeting = await ownMeeting(db, user, input.meetingId, now);
+    const meeting = await changeableMeeting(db, user, input.meetingId, now);
     if (meeting.leadId !== lead.id) throw new NotFoundError(NOT_FOUND);
+    assertMovable(meeting);
     const minutes = Math.round((meeting.endsAt.getTime() - meeting.startsAt.getTime()) / 60_000);
-    return slotsFor(db, user, lead, minutes, now, deps, { ignore: { start: meeting.startsAt, end: meeting.endsAt } });
+    return slotsFor(db, lead, minutes, now, deps, { ignore: { start: meeting.startsAt, end: meeting.endsAt }, meeting });
   }
   await assertNoUpcoming(db, lead.id, now);
-  return slotsFor(db, user, lead, durationOf(input.durationMinutes), now, deps);
+  return slotsFor(db, lead, durationOf(input.durationMinutes), now, deps);
 }
 
 /** The pick must be one of the free slots now (still free, inside the lead's working day, not too soon). */
 async function checkPick(
   db: Database,
-  user: CurrentUser,
   lead: InviteTarget,
   start: unknown,
   durationMinutes: number,
   now: Date,
   deps: Deps,
-  ignore?: { start: Date; end: Date },
+  moving?: { ignore: { start: Date; end: Date }; meeting: { organizerEmail: string } },
 ): Promise<{ start: Date; end: Date; zone: string }> {
   const ms = typeof start === "string" ? Date.parse(start) : NaN;
   if (!Number.isFinite(ms)) throw new InvalidInputError("Pick one of the free times.");
@@ -300,7 +326,7 @@ async function checkPick(
   if (!bookingDays(now, zone).includes(date)) {
     throw new ConflictError("That time isn't free any more, or is outside the lead's working day. Pick another time.");
   }
-  const slots = await slotsFor(db, user, lead, durationMinutes, now, deps, { onlyDate: date, ignore });
+  const slots = await slotsFor(db, lead, durationMinutes, now, deps, { onlyDate: date, ...moving });
   const slot = isOfferedSlot(slots.days, iso);
   if (!slot) throw new ConflictError("That time isn't free any more, or is outside the lead's working day. Pick another time.");
   return { start: new Date(slot.start), end: new Date(slot.end), zone };
@@ -336,19 +362,21 @@ export async function bookMeeting(
   const durationMinutes = durationOf(input.durationMinutes);
   const lead = await inviteTarget(db, user, leadId);
   await assertNoUpcoming(db, lead.id, now);
-  const parsed = parseGuests(input.guests ?? [], { leadEmail: lead.leadEmail, organizerEmail: await organizerAddress(db, user) });
+  // The company calendar's own account is the organizer, so it is never a guest too.
+  // The rep who books is not added: the invite goes to the lead and the guests typed (company-calendar.md 1).
+  const parsed = parseGuests(input.guests ?? [], { leadEmail: lead.leadEmail, organizerEmail: await companyCalendarEmail(db) });
   if (!parsed.ok) throw new InvalidInputError(parsed.error);
   const guests = parsed.guests;
   await assertGuestsEmailable(db, guests);
-  const pick = await checkPick(db, user, lead, input.start, durationMinutes, now, deps);
+  const pick = await checkPick(db, lead, input.start, durationMinutes, now, deps);
 
   const organizationId = await organizationOf(db, lead.id);
   const companyPhone = await loadCompanyPhone(db);
   const title = meetingTitle(lead.organizationName);
-  const event = await withCalendar(
+  const { event, organizerEmail } = await withCalendar(
     db,
-    user.id,
-    async (token, calendar) => ({
+    async (token, calendar, organizer) => ({
+      organizerEmail: organizer,
       event: await calendar.insertEvent(token, {
         summary: title,
         description: meetingDescription({
@@ -364,13 +392,12 @@ export async function bookMeeting(
       }),
     }),
     deps,
-  ).then((r) => r.event);
+  );
 
-  const organizerEmail = await organizerAddress(db, user);
   const meetingId = randomUUID();
   const when = meetingWhenText(pick.start, lead);
   const note = [
-    `Meeting booked for ${when} on ${organizerEmail}'s Google Calendar, with a Google Meet link.`,
+    `Meeting booked for ${when} on the company calendar (${organizerEmail}), with a Google Meet link.`,
     `Invite sent by Google Calendar to ${guestsText(lead.leadEmail, guests)}.`,
   ].join("\n");
   try {
@@ -384,8 +411,10 @@ export async function bookMeeting(
         await tx.insert(meetings).values({
           id: meetingId,
           leadId: lead.id,
+          // Who booked it (the booking credit); the event's organizer is the company calendar's account.
           organizerId: user.id,
           organizerEmail,
+          calendar: "company",
           calendarEventId: event.id,
           meetLink: event.meetLink,
           htmlLink: event.htmlLink,
@@ -405,7 +434,7 @@ export async function bookMeeting(
     // Nothing was saved: take the event off the calendar again. A lead that may no longer be emailed gets no cancellation.
     // (ForbiddenError: a guest's address is now a Trash lead's, or the lead is another rep's now; nobody is told then either.)
     const blocked = isEmailRefusal(error) || error instanceof ForbiddenError;
-    await removeEventQuietly(db, user.id, event.id, blocked ? "none" : "all", deps);
+    await removeEventQuietly(db, { organizerEmail }, event.id, blocked ? "none" : "all", deps);
     throw error;
   }
   const view = await queryMeeting(db, user, visibleTo(user), meetingId, { now });
@@ -413,22 +442,26 @@ export async function bookMeeting(
   return view;
 }
 
-async function organizerAddress(db: Database, user: CurrentUser): Promise<string> {
-  const [row] = await db
-    .select({ email: calendarConnections.googleEmail })
-    .from(calendarConnections)
-    .where(eq(calendarConnections.userId, user.id))
-    .limit(1);
-  return (row?.email ?? user.email).toLowerCase();
-}
-
 function leadResponseOf(event: CalendarEvent, leadEmail: string): string | null {
   return event.attendees.find((a) => a.email === leadEmail)?.responseStatus ?? null;
 }
 
-async function removeEventQuietly(db: Database, userId: string, eventId: string, sendUpdates: SendUpdates, deps: Deps): Promise<void> {
+async function removeEventQuietly(
+  db: Database,
+  meeting: { organizerEmail: string },
+  eventId: string,
+  sendUpdates: SendUpdates,
+  deps: Deps,
+): Promise<void> {
   try {
-    await withCalendar(db, userId, (token, calendar) => calendar.deleteEvent(token, eventId, { sendUpdates }), deps);
+    await withCalendar(
+      db,
+      (token, calendar, email) => {
+        assertOnCalendar(meeting, email);
+        return calendar.deleteEvent(token, eventId, { sendUpdates });
+      },
+      deps,
+    );
   } catch (error) {
     console.error("Meetings: an event whose booking failed couldn't be removed from the calendar", error instanceof GoogleApiError ? error.kind : "error");
   }
@@ -450,27 +483,37 @@ async function visibleMeeting(db: Database, user: CurrentUser, meetingId: string
   return { ...row.meeting, assignedRepId: row.assignedRepId };
 }
 
-/** A meeting the person booked, still scheduled and not over: theirs to move or cancel. */
-async function ownMeeting(db: Database, user: CurrentUser, meetingId: string, now: Date) {
+/**
+ * A meeting the person may move or cancel: its lead is theirs to change (the
+ * lead's rep or an admin; since 3.19a the event is on the company calendar,
+ * not the booker's), still scheduled and not over.
+ */
+async function changeableMeeting(db: Database, user: CurrentUser, meetingId: string, now: Date) {
   const meeting = await visibleMeeting(db, user, meetingId);
-  if (meeting.organizerId !== user.id) throw new ForbiddenError(NOT_YOURS);
-  if (!canEditLead(user, meeting.assignedRepId)) throw new ForbiddenError("This lead is assigned to another rep now.");
+  if (!canEditLead(user, meeting.assignedRepId)) {
+    throw new ForbiddenError("This lead is assigned to another rep. Only they or an admin can change its meetings.");
+  }
   if (meeting.status !== "scheduled") throw new ConflictError("This meeting was cancelled already.");
   if (meeting.endsAt.getTime() <= now.getTime()) throw new ConflictError("This meeting is over. Log how it went instead.");
-  // Unit 3.31: a person with several sign-in emails (or two merged accounts)
-  // may have meetings on a calendar other than the one connected now; never
-  // move or delete an event on the wrong calendar.
-  const [connection] = await db
-    .select({ email: calendarConnections.googleEmail })
-    .from(calendarConnections)
-    .where(eq(calendarConnections.userId, user.id))
-    .limit(1);
-  if (connection && connection.email.toLowerCase() !== meeting.organizerEmail.toLowerCase()) {
+  return meeting;
+}
+
+/** Company-calendar.md 4: a meeting booked on a rep's own calendar before 3.19a is no longer changed in Google. */
+function assertMovable(meeting: { calendar: string; organizerEmail: string }): void {
+  if (meeting.calendar !== "company") {
     throw new ConflictError(
-      `This meeting is on ${meeting.organizerEmail}'s Google Calendar, but the calendar connected now is ${connection.email}'s. Connect ${meeting.organizerEmail}'s calendar on Settings to change it, or change it in Google Calendar.`,
+      `This meeting is on ${meeting.organizerEmail}'s own Google Calendar, from before every meeting went on the company calendar. The CRM no longer changes it there, so it can't be moved from here: cancel it here and book again on the company calendar.`,
     );
   }
-  return meeting;
+}
+
+/**
+ * Whether the meeting is one the CRM still reads and changes in Google: on
+ * the company calendar, and on the account connected now (or none is
+ * connected, in which case asking Google says so).
+ */
+function isSynced(meeting: { calendar: string; organizerEmail: string }, currentEmail: string | null): boolean {
+  return meeting.calendar === "company" && (currentEmail === null || currentEmail.toLowerCase() === meeting.organizerEmail.toLowerCase());
 }
 
 /** Rule 3: moves the meeting to another free slot; Google tells the guests; the lead logs Meeting booked again with the new time. */
@@ -478,19 +521,26 @@ export async function rescheduleMeeting(meetingId: string, input: { start?: unkn
   const user = await requireUser();
   const db = await getDb();
   const now = new Date((deps.now ?? Date.now)());
-  const meeting = await ownMeeting(db, user, meetingId, now);
+  const meeting = await changeableMeeting(db, user, meetingId, now);
+  assertMovable(meeting);
   const lead = await inviteTarget(db, user, meeting.leadId);
   await assertBookedGuestsEmailable(db, invitedOf(meeting));
   const minutes = Math.round((meeting.endsAt.getTime() - meeting.startsAt.getTime()) / 60_000);
   const old = { start: meeting.startsAt, end: meeting.endsAt };
-  const pick = await checkPick(db, user, lead, input.start, minutes, now, deps, old);
+  const pick = await checkPick(db, lead, input.start, minutes, now, deps, { ignore: old, meeting });
   if (pick.start.getTime() === old.start.getTime()) throw new InvalidInputError("That is the meeting's time already. Pick another time.");
 
   const event = await withCalendar(
     db,
-    user.id,
-    (token, calendar) =>
-      calendar.patchEvent(token, meeting.calendarEventId, { start: pick.start.toISOString(), end: pick.end.toISOString(), timeZone: pick.zone }, { sendUpdates: "all" }),
+    (token, calendar, email) => {
+      assertOnCalendar(meeting, email);
+      return calendar.patchEvent(
+        token,
+        meeting.calendarEventId,
+        { start: pick.start.toISOString(), end: pick.end.toISOString(), timeZone: pick.zone },
+        { sendUpdates: "all" },
+      );
+    },
     deps,
   );
   const note = `Meeting moved from ${meetingWhenText(old.start, lead)} to ${meetingWhenText(pick.start, lead)}. Google Calendar told the guests.`;
@@ -510,9 +560,15 @@ export async function rescheduleMeeting(meetingId: string, input: { start?: unkn
     try {
       await withCalendar(
         db,
-        user.id,
-        (token, calendar) =>
-          calendar.patchEvent(token, meeting.calendarEventId, { start: old.start.toISOString(), end: old.end.toISOString(), timeZone: pick.zone }, { sendUpdates: "none" }),
+        (token, calendar, email) => {
+          assertOnCalendar(meeting, email);
+          return calendar.patchEvent(
+            token,
+            meeting.calendarEventId,
+            { start: old.start.toISOString(), end: old.end.toISOString(), timeZone: pick.zone },
+            { sendUpdates: "none" },
+          );
+        },
         deps,
       );
     } catch {
@@ -563,27 +619,44 @@ function answerLine(answer: CancelAnswer, current: LeadStatus): string {
 }
 
 /**
- * Rule 3: cancels the meeting from the CRM. Google deletes the event and
- * tells the guests (nobody, when the lead or any extra guest may no longer be
- * emailed); then the rep's answer is logged.
+ * Rule 3: cancels the meeting from the CRM. Google deletes the event on the
+ * company calendar and tells the guests (nobody, when the lead or any extra
+ * guest may no longer be emailed); then the rep's answer is logged. A meeting
+ * no longer synced (company-calendar.md 4) is only marked cancelled in the
+ * CRM: its event is left untouched and nobody is told, as the note says.
  */
 export async function cancelMeeting(meetingId: string, input: { answer?: unknown; note?: unknown }, deps: Deps = {}): Promise<void> {
   const user = await requireUser();
   const db = await getDb();
   const now = new Date((deps.now ?? Date.now)());
-  const meeting = await ownMeeting(db, user, meetingId, now);
+  const meeting = await changeableMeeting(db, user, meetingId, now);
   const answer = parseAnswer(input.answer);
   const extra = cleanExtra(input.note);
-  const emailable = await mayEmailEveryone(db, user, meeting.leadId, invitedOf(meeting));
-  await withCalendar(db, user.id, (token, calendar) => calendar.deleteEvent(token, meeting.calendarEventId, { sendUpdates: emailable ? "all" : "none" }), deps);
+  const synced = isSynced(meeting, await companyCalendarEmail(db));
+  const emailable = synced && (await mayEmailEveryone(db, user, meeting.leadId, invitedOf(meeting)));
+  if (synced) {
+    await withCalendar(
+      db,
+      (token, calendar, email) => {
+        assertOnCalendar(meeting, email);
+        return calendar.deleteEvent(token, meeting.calendarEventId, { sendUpdates: emailable ? "all" : "none" });
+      },
+      deps,
+    );
+  }
   const [lead] = await db
     .select({ status: leads.status, mailingAddress: organizations.mailingAddress, phone: leads.phone })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
     .where(eq(leads.id, meeting.leadId))
     .limit(1);
+  const how = !synced
+    ? ` It was on ${meeting.organizerEmail}'s Google Calendar, which the CRM no longer changes: the event there was left as it is and nobody was told. Remove it in that calendar if it is still there.`
+    : emailable
+      ? " Google Calendar told the guests."
+      : " Google Calendar sent no cancellation: the lead or a guest may not be emailed.";
   const note = [
-    `Meeting on ${meetingWhenText(meeting.startsAt, lead)} cancelled in the CRM.${emailable ? " Google Calendar told the guests." : " Google Calendar sent no cancellation: the lead or a guest may not be emailed."}`,
+    `Meeting on ${meetingWhenText(meeting.startsAt, lead)} cancelled in the CRM.${how}`,
     answerLine(answer, lead.status as LeadStatus),
     extra,
   ]
@@ -637,9 +710,9 @@ export async function answerCancelledMeeting(meetingId: string, input: { answer?
 }
 
 /**
- * Rule 4: how the meeting went (held, no-show, rescheduled), by the person
- * who booked it or an admin, once it has started. `missedMeeting` with a
- * no-show also logs Missed meeting (its follow-up starts).
+ * Rule 4: how the meeting went (held, no-show, rescheduled), by anyone who
+ * may change the lead (its rep or an admin), once it has started.
+ * `missedMeeting` with a no-show also logs Missed meeting (its follow-up starts).
  */
 export async function logMeetingOutcome(
   meetingId: string,
@@ -650,10 +723,9 @@ export async function logMeetingOutcome(
   const db = await getDb();
   const now = new Date((deps.now ?? Date.now)());
   const meeting = await visibleMeeting(db, user, meetingId);
-  if (meeting.organizerId !== user.id && user.role !== "admin") {
-    throw new ForbiddenError("Only the person who booked this meeting, or an admin, can log how it went.");
+  if (!canEditLead(user, meeting.assignedRepId)) {
+    throw new ForbiddenError("This lead is assigned to another rep. Only they or an admin can log how its meeting went.");
   }
-  if (!canEditLead(user, meeting.assignedRepId)) throw new ForbiddenError("This lead is assigned to another rep now.");
   if (meeting.status !== "scheduled") throw new ConflictError("This meeting was cancelled.");
   if (meeting.startsAt.getTime() > now.getTime()) throw new ConflictError("This meeting hasn't started yet.");
   if (!isMeetingOutcome(input.outcome)) throw new InvalidInputError("Choose Held, No-show or Rescheduled.");
@@ -685,7 +757,7 @@ export async function listMeetings(query: MeetingsQuery): Promise<MeetingView[]>
   return queryMeetings(db, user, visibleTo(user), query);
 }
 
-/** Today's "Your meetings" (rule 4): the person's meetings on today's US Eastern day, and cancellations awaiting an answer. */
+/** Today's "Your meetings" (rule 4): the meetings the person booked or whose lead is theirs, on today's US Eastern day, and cancellations awaiting an answer. */
 export async function getTodayMeetings({ now = new Date() }: { now?: Date } = {}): Promise<MeetingView[]> {
   const user = await requireUser();
   const db = await getDb();

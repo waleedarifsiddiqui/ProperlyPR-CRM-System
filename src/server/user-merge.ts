@@ -1,15 +1,12 @@
 import { eq, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
-  calendarConnections,
   instantlyCampaignReps,
   receivedEmailReads,
   userEmails,
   users,
   type User,
 } from "@/db/schema";
-import { calendarTokenContext } from "./calendar-connect";
-import { decryptToken, encryptToken } from "./token-crypto";
 
 /**
  * Unit 3.31 (docs/done/user-emails.md rule 1): merging one user row into
@@ -24,15 +21,13 @@ import { decryptToken, encryptToken } from "./token-crypto";
  * tasks, meetings, notifications, timeline rows, calls, emails sent, imports,
  * settings changed, the user history, extra sign-in emails, …). The columns
  * are read from Postgres's own catalog at merge time, so a table added later
- * is covered without changing this file. Three tables allow one row per
- * person and are settled first, so nothing is duplicated:
- *  - `instantly_campaign_reps` (one per campaign and person) and
- *    `received_email_reads` (one per email and person): the merged row's copy
- *    is dropped where the kept row already has one;
- *  - `notifications` overdue digests (one per admin, rep and day): the same;
- *  - `calendar_connections` (one per person): the kept row's connection wins;
- *    when only the merged row had one, its tokens are re-encrypted for the
- *    kept row (they are bound to the person's id) and it moves.
+ * is covered without changing this file (the company meetings calendar's
+ * `connected_by_id` included; since unit 3.19a nobody has a calendar of their
+ * own). The tables that allow one row per person are settled first, so
+ * nothing is duplicated: `instantly_campaign_reps` (one per campaign and
+ * person), `received_email_reads` (one per email and person) and the
+ * `notifications` overdue digests (one per admin, rep and day) drop the
+ * merged row's copy where the kept row already has one.
  * Then the kept row takes what it lacks from the merged one (name, picture,
  * phone, board pins), its latest sign-in becomes the later of the two, the
  * merged row is deleted, and its email becomes one of the kept row's extra
@@ -49,8 +44,6 @@ export interface MergeResult {
   /** The emails that now sign in as the kept row too (the merged row's primary and extra emails). */
   addedEmails: string[];
   moved: MergeCounts;
-  /** What happened to a calendar connection the merged row had. */
-  calendar: "none" | "moved" | "dropped";
 }
 
 /** Every column that references `users.id`, from the catalog (schema `public`). */
@@ -105,34 +98,6 @@ async function settleOnePerPerson(tx: Tx, keepId: string, mergeId: string): Prom
   `);
 }
 
-/** The merged row's calendar connection: moved (re-encrypted) when the kept row has none, else dropped. */
-async function settleCalendar(tx: Tx, keepId: string, mergeId: string): Promise<MergeResult["calendar"]> {
-  const [theirs] = await tx.select().from(calendarConnections).where(eq(calendarConnections.userId, mergeId)).limit(1);
-  if (!theirs) return "none";
-  const [ours] = await tx
-    .select({ id: calendarConnections.id })
-    .from(calendarConnections)
-    .where(eq(calendarConnections.userId, keepId))
-    .limit(1);
-  if (!ours) {
-    try {
-      const from = calendarTokenContext(mergeId);
-      const to = calendarTokenContext(keepId);
-      const refresh = encryptToken(decryptToken(theirs.refreshTokenEnc, from), to);
-      const access = theirs.accessTokenEnc ? encryptToken(decryptToken(theirs.accessTokenEnc, from), to) : null;
-      await tx
-        .update(calendarConnections)
-        .set({ userId: keepId, refreshTokenEnc: refresh, accessTokenEnc: access, updatedAt: new Date() })
-        .where(eq(calendarConnections.id, theirs.id));
-      return "moved";
-    } catch {
-      // The server's key can't read it any more: the person connects again on Settings.
-    }
-  }
-  await tx.delete(calendarConnections).where(eq(calendarConnections.id, theirs.id));
-  return "dropped";
-}
-
 /**
  * Moves everything `merge` owns to `keep` and deletes `merge`. Both rows must
  * already be locked by the caller's transaction. `actorId` is recorded as
@@ -146,7 +111,6 @@ export async function mergeUserRowsInTx(
   const theirExtra = await tx.select({ email: userEmails.email }).from(userEmails).where(eq(userEmails.userId, merge.id));
 
   await settleOnePerPerson(tx, keep.id, merge.id);
-  const calendar = await settleCalendar(tx, keep.id, merge.id);
 
   const moved: MergeCounts = {};
   for (const ref of await userReferences(tx)) {
@@ -184,7 +148,7 @@ export async function mergeUserRowsInTx(
   // emails already moved with the `user_emails.user_id` references above.
   await tx.insert(userEmails).values({ userId: keep.id, email: merge.email, addedById: actorId });
 
-  return { addedEmails: [merge.email, ...theirExtra.map((e) => e.email).sort()], moved, calendar };
+  return { addedEmails: [merge.email, ...theirExtra.map((e) => e.email).sort()], moved };
 }
 
 /** What the confirmation says the merged row owns. */

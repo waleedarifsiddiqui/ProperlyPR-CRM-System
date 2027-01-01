@@ -208,6 +208,31 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 175. **320px screens (3.23, pre-existing):** on an iPhone SE the app shell's header is 340px wide, so every screen (the compose panel included) is 20px wider than the screen. Predates this unit. Should a unit fix it?
 176. **Leading spaces in signature lines (3.23 merge):** kept when saved; they make no difference to sent emails. Should the editor strip them?
 177. **Local databases that ran the branch-numbered migration (3.23 merge):** any dev PGlite that applied the branch's original `0040_sender_signature` (the CRM-323 worktree) must be reset before running staging's migrations. Orchestrator note, no decision needed.
+220. **Imported next-step text and Never called (Run 2):** a New lead with imported next-step text only ("Cold call 3", "Send case studies") and an empty or future due date is Never called. Should imported text count as an attempt, or send the lead to Review?
+221. **Review volume (Run 2):** many imported leads that are unassigned or carry past due dates will show state Review (no owner, stale step). Is that volume expected?
+222. **Do not email alone (Run 2):** is not a contact stop for calls; only do-not-call and a dnc_phone match are. Confirm.
+223. **Warm lead with a contact stop (Run 2):** stays on Interested with state Do not call. Leave this to R06's reading (see 230–238)?
+224. **A later follow-up step outranks a rep's own task (Run 2):** the lead then leaves the Due today and Overdue list filters (the task still shows in Today's other tasks). Acceptable?
+225. **Reassignment and rep-added tasks (Run 2):** reassignment moves only follow-up steps; tasks reps added stay with the old rep (existing behaviour). Change it?
+226. **Emails due / bell day (Run 2):** the bell and Emails due now count the Eastern day after the merge with 3.15; the overdue notification (rule 1(c)) still uses the imported due date. Should it switch to the obligation? (Same as 321.)
+227. **Passed meeting (Run 2):** a booked meeting whose time has passed stays a missed agreed time until the status changes. R04's (Run 3) to decide?
+228. **Meeting lead twice on Today (Run 2):** the meeting row plus its preparation-step row. OK?
+229. **Custom tasks (Run 2):** never count toward the obligation or block a first call. Confirm.
+320. **Closed for now and the due filters (Run 2 merge):** Organizations and Interested's due filters now leave out Closed-for-now leads (matching Today), even when a rep's own task is open on one. Right, or should such a task put the lead on Today instead?
+321. **Lead overdue notification (Run 2 merge):** still uses the imported due date while every screen uses the obligation. Switch it to the obligation's Overdue?
+322. **One obligation per lead on Today (Run 2 merge):** a do-not-email lead whose current step is an email is off Today even with a later call pending. Acceptable?
+323. **Shared-rule SQL cost (Run 2 merge):** a `DISTINCT ON` over all open tasks plus per-row subqueries; not measured at production size (~50–100 ms per list query at 6,000 leads on PGlite). Measure before release?
+324. **Board card for a DNC lead (Run 2 merge):** shows the Do not call mark instead of the state chip. Fine?
+325. **State chip on the Do Not Call, Trash and Review lists (Run 2 merge):** lead-states.md 2 says "every list"; these three don't show it. Add it?
+326. **Old `?tab=` links (Run 2 merge):** now show the unfiltered list silently. Show a notice, or map to a state?
+270. **Company calendar account (3.19a):** any properlypr.com account can be connected, with the chooser opened on Hunza's. Rule 1 says "Hunza's". Lock it to hunza.k@properlypr.com, as the shared mailbox is, so an admin can't connect their own calendar by mistake?
+271. **Hunza's pre-release meetings (3.19a):** meetings booked on hunza.k's calendar under 5.6 are now marked "No longer synced" even though they sit on the calendar the company account uses. Adopt `'rep'` meetings whose organizer equals the connected company account so they keep syncing?
+272. **Who may connect (3.19a):** can any admin with Hunza's Google sign-in connect the calendar, or only Hunza signed in as hunza.k@, as with the shared mailbox?
+273. **Reps and admin-booked meetings (3.19a):** reps now see and can change meetings on their leads even when an admin booked them (Today, Meetings, Reschedule, Cancel, outcome). Is that the intended reading of "the CRM still shows the meeting to the rep"?
+274. **Reconnecting with a different account (3.19a):** leaves upcoming meetings on the old account unsynced without a warning. Should Connect refuse a different account while upcoming company meetings exist?
+275. **Shared Google grant (3.19a merge):** when the company calendar is hunza.k@, it shares one Google grant with the shared mailbox; disconnecting the mailbox (only hunza.k can) revokes that grant and booking stops for everyone until an admin reconnects the calendar. Should mailbox Disconnect skip the revoke while the company calendar is hunza.k@, or warn first? (Recorded in `docs/known-limits.md`.)
+276. **Release note on Settings (3.19a merge):** rule 4's note is shown to admins only; reps whose calendars were disconnected see nothing. Should reps get a one-line note too, or does rule 1 ("reps see no calendar connection") win?
+277. **Who may change a meeting (3.19a merge):** Reschedule, Cancel and Log outcome now follow `canEditLead` (the lead's rep, an admin, or any rep when the lead is unassigned); before, only the booker could. Is the wider access on unassigned leads intended?
 
 ## C. Real-world checks (staging or production)
 

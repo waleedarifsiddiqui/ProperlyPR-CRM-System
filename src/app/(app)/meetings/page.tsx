@@ -17,9 +17,10 @@ export const metadata: Metadata = {
 
 /**
  * Meetings (unit 5.6; done rule docs/done/meetings.md 4): upcoming and past
- * meetings booked from the CRM on the reps' own Google Calendars, with the
- * outcome logged afterwards. Reps see the meetings they booked; admins see
- * everyone's, or one person's. `listMeetings` runs `requireUser()` and the
+ * meetings booked from the CRM, since unit 3.19a all on the company meetings
+ * calendar (docs/done/company-calendar.md 1), with the outcome logged
+ * afterwards. Reps see the meetings they booked and those of their leads;
+ * admins see everyone's, or the ones one person booked. `listMeetings` runs `requireUser()` and the
  * lead visibility rule; the page refreshes on live lead changes.
  */
 export default function MeetingsPage({ searchParams }: PageProps<"/meetings">) {
@@ -45,8 +46,8 @@ async function MeetingsContent({ searchParams }: Pick<PageProps<"/meetings">, "s
         title={section.label}
         description={
           admin
-            ? "Meetings booked from the CRM on each person's Google Calendar, in US Eastern time (ET) with the lead's own time. Log how each went once it is over."
-            : "Meetings you booked from the CRM on your Google Calendar, in US Eastern time (ET) with the lead's own time. Log how each went once it is over."
+            ? "Meetings booked from the CRM on the company meetings calendar, in US Eastern time (ET) with the lead's own time. Log how each went once it is over."
+            : "Meetings you booked and meetings with your leads, on the company meetings calendar, in US Eastern time (ET) with the lead's own time. Log how each went once it is over."
         }
       />
       <div className="flex flex-wrap items-end gap-x-4">
