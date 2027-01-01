@@ -373,3 +373,5 @@ By 13:00 PKT on 2027-01-01 every unit with done rules that could be built withou
 - 2027-01-01 3.37b: the note beside an AI draft must not name the AI model (user: "i dont want this: The note beside an AI draft now reads 'Drafted by Claude Opus 5.5 from …'"). Rule 3 of docs/done/ai-models.md amended; the admin Scheduled jobs descriptions keep the model name.
 
 - 2027-01-01 3.37 (OQ 924): a model-id override with a typo is not validated and does not fall back; left as built (user: "1"). Revisit if the models are ever switched from Railway.
+
+- 2027-01-01 3.35b: the admin digest on the bell (notifications.md rule 9b) stays; the first-run tour tells admins what it is (user, on seeing Hunza's digest line as Waleed: "keep it but notify in the tours guide"). Rule 10 of docs/done/first-run-tours.md.
