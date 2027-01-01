@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { ContestSettingsCard } from "@/components/goals/contest-settings";
 import { GoalsCard } from "@/components/goals/goals-card";
+import { CallScriptsCard } from "@/components/settings/call-scripts-card";
 import { CompanyCalendarCard } from "@/components/settings/calendar-connection";
 import { CompanyPhoneCard } from "@/components/settings/company-phone";
 import { EmailSignatureCard } from "@/components/settings/email-signature";
@@ -21,6 +22,7 @@ import { getSection } from "@/components/shell/sections";
 import { ROLE_LABEL } from "@/lib/user-types";
 import { requireUser } from "@/server/auth";
 import { getCompanyCalendar } from "@/server/calendar-connect";
+import { listCallScripts } from "@/server/call-scripts";
 import { getCompanyPhone, getEmailSignature } from "@/server/company-settings";
 import { getProbabilityCard } from "@/server/deal";
 import { getMyDetails, listFollowUpTemplates } from "@/server/email-templates";
@@ -57,7 +59,7 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature, rotation, tagList, probabilities, goals, contests] =
+  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature, rotation, tagList, probabilities, goals, contests, callScripts] =
     await Promise.all([
     admin ? getPendingUserCount() : Promise.resolve(null),
     getSharedMailbox(),
@@ -77,6 +79,8 @@ async function SettingsIndex() {
     admin ? getGoalsSettings() : Promise.resolve(null),
     // Unit 4.5b: contests (admins).
     admin ? getContestsSettings() : Promise.resolve(null),
+    // Unit 3.11: call scripts (admins).
+    admin ? listCallScripts() : Promise.resolve(null),
   ]);
 
   return (
@@ -214,6 +218,9 @@ async function SettingsIndex() {
 
       {/* Unit 3.7a-2: the follow-up email templates, subject and body per step (admins). */}
       {templates ? <FollowUpTemplatesCard initial={templates} /> : null}
+
+      {/* Unit 3.11 (call-scripts.md 1 and 3): the call scripts reps see beside the dialer (admins write them). */}
+      {callScripts ? <CallScriptsCard initial={callScripts} /> : null}
 
       {/* Unit 2.14: the dock's calls and emails that matched no lead. */}
       <Link

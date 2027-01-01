@@ -2654,6 +2654,84 @@ export const leadTags = pgTable(
   (table) => [primaryKey({ columns: [table.leadId, table.tagId] }), index("lead_tags_tag_idx").on(table.tagId)],
 );
 
+/**
+ * Unit 3.11 (migration `0057_call_scripts`; docs/done/call-scripts.md): the
+ * call scripts admins write on Settings. Each applies to the default for
+ * first calls (`applies_to = 'first_call'`, at most one) or to one follow-up
+ * step that involves a call (`applies_to = 'step'`, `track_kind` and
+ * `step_key`, unique per pair). `step_key` is the 0-based step index as text,
+ * or Nurture's bucket "30" / "60" / "90" (`scriptStepKey`, src/lib/call-scripts.ts).
+ * `questions` keep their ids when edited, so a sheet's ticks keep pointing at them.
+ */
+export const callScripts = pgTable(
+  "call_scripts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    appliesTo: text("applies_to").$type<"first_call" | "step">().notNull(),
+    trackKind: text("track_kind").$type<(typeof LEAD_TRACK_KINDS)[number]>(),
+    stepKey: text("step_key"),
+    opener: text("opener").notNull().default(""),
+    questions: jsonb("questions").$type<{ id: string; text: string }[]>().notNull().default([]),
+    objections: jsonb("objections").$type<{ objection: string; answer: string }[]>().notNull().default([]),
+    position: integer("position").notNull().default(0),
+    createdById: uuid("created_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    updatedById: uuid("updated_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("call_scripts_one_default").on(table.appliesTo).where(sql`${table.appliesTo} = 'first_call'`),
+    uniqueIndex("call_scripts_step_unique").on(table.trackKind, table.stepKey).where(sql`${table.appliesTo} = 'step'`),
+    index("call_scripts_position_idx").on(table.position),
+    check("call_scripts_name_length", sql`char_length(btrim(${table.name})) between 1 and 80`),
+    check(
+      "call_scripts_applies_to_known",
+      sql`(${table.appliesTo} = 'first_call' AND ${table.trackKind} IS NULL AND ${table.stepKey} IS NULL) OR (${table.appliesTo} = 'step' AND ${table.trackKind} IN ('no_answer', 'callback', 'email', 'nurture', 'meeting', 'missed_meeting') AND ${table.stepKey} IS NOT NULL)`,
+    ),
+  ],
+);
+
+/**
+ * Unit 3.11: a rep's tick sheet for one call: which of the script's questions
+ * they asked. No `calls` row exists during a call (only JustCall's webhook
+ * makes one, after it), so the sheet is kept by lead, person and the
+ * dialer's call id (`call_sid`; null when ticked on the record, for a call
+ * the CRM can't see live) and attached to the call (`call_id`) when the
+ * webhook lands or the next tick after it: by call id, else by time (the
+ * 2-minute slack, src/server/call-scripts.ts). `script_snapshot` is the
+ * script as it was shown (name, step, the questions' text), since admins
+ * edit scripts later; `ticked` holds question ids from that snapshot.
+ */
+export const callScriptSheets = pgTable(
+  "call_script_sheets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    callSid: text("call_sid"),
+    callId: uuid("call_id").references((): AnyPgColumn => calls.id, { onDelete: "set null" }),
+    scriptId: uuid("script_id").references((): AnyPgColumn => callScripts.id, { onDelete: "set null" }),
+    scriptSnapshot: jsonb("script_snapshot")
+      .$type<{ scriptName: string; stepLabel: string; questions: { id: string; text: string }[] }>()
+      .notNull(),
+    ticked: jsonb("ticked").$type<string[]>().notNull().default([]),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    ...timestamps,
+  },
+  (table) => [
+    index("call_script_sheets_lead_idx").on(table.leadId, table.startedAt),
+    index("call_script_sheets_call_sid_idx").on(table.callSid),
+    index("call_script_sheets_call_idx").on(table.callId),
+  ],
+);
+
+export type CallScript = typeof callScripts.$inferSelect;
+export type CallScriptSheet = typeof callScriptSheets.$inferSelect;
+
 export type Tag = typeof tags.$inferSelect;
 export type LeadTag = typeof leadTags.$inferSelect;
 

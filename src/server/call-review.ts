@@ -9,6 +9,7 @@ import { formatEasternMoment } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { ConflictError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { agentLabel, applyCallToLead, type AppliedCallChange, type CallLeadWork } from "./justcall";
+import { attachScriptSheetInTx } from "./call-scripts";
 import { canViewLead } from "./lead-access";
 import { displayName } from "./lead-summary";
 import { applyLeadChangeInTx, publishAppliedChange, type Tx } from "./leads";
@@ -413,6 +414,8 @@ async function attachLocked(
     .update(calls)
     .set({ leadId, matchStatus: "matched", resolution, ...work.set, updatedAt: new Date() })
     .where(eq(calls.id, call.id));
+  // Unit 3.11: a call-script tick sheet made on this call (same call id, else by time) goes on it too.
+  await attachScriptSheetInTx(tx, attached);
   await resolveItem(tx, user, item.id);
   return { applied: work.applied, organizationName: target.organizationName };
 }

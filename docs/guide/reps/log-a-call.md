@@ -28,6 +28,7 @@ Every call ends with one click that tells the CRM what happened. That click deci
 - A message at the bottom of the screen says what comes next. It often has an **Undo**.
 - If you picked **Email requested**, the CRM drafts the email with AI once JustCall has sent the call's transcript. That usually takes a few minutes. You read it, change it and send it. The CRM never sends anything on its own.
 - If JustCall also sends a disposition for the same call, the outcome you logged wins.
+- The questions you ticked on the call's **Script** are saved on the call, under **Calls** on the lead. See [Use the call script](call-script.md).
 
 ## If something went wrong
 

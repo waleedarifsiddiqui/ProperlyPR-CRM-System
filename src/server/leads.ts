@@ -72,6 +72,7 @@ import type { LeadStatus } from "@/lib/status-values";
 import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
 import { clearStaleAgreedTime } from "@/lib/meetings";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { loadTimelineSheets } from "./call-scripts";
 import { checkLeadForDuplicates } from "./duplicates";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange, publishNotificationsChanged } from "./events";
@@ -471,12 +472,19 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
       actorName: actors.name,
       actorEmail: actors.email,
       actorLabel: leadStatusHistory.actorLabel,
+      changedById: leadStatusHistory.changedById,
     })
     .from(leadStatusHistory)
     .leftJoin(actors, eq(leadStatusHistory.changedById, actors.id))
     .where(eq(leadStatusHistory.leadId, leadId))
     .orderBy(desc(leadStatusHistory.createdAt), desc(leadStatusHistory.id))
     .limit(200);
+  // Unit 3.11: call-script tick sheets not (yet) on a call, under their "Call started" row.
+  const scriptSheets = await loadTimelineSheets(
+    db,
+    leadId,
+    history.filter((h) => h.kind === "justcall_call").map((h) => ({ id: h.id, changedById: h.changedById, at: h.createdAt })),
+  );
   // Unit 5.4: the emails behind `email_received` rows (their text is shown folded under the row).
   const emails = await loadTimelineEmails(
     db,
@@ -510,6 +518,7 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     importedStatus: row.importedStatus,
     timeline: history.map((h) => {
       const entry = toTimeline(h);
+      if (h.kind === "justcall_call" && scriptSheets.has(h.id)) return { ...entry, scriptSheets: scriptSheets.get(h.id) };
       return h.kind === "email_received" ? { ...entry, email: emails.get(h.id) ?? null } : entry;
     }),
     canEdit: canEditLead(user, row.assignedRepId),

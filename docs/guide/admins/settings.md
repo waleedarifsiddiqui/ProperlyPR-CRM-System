@@ -18,6 +18,7 @@ screens: /settings
    - **Sending email** and **Company meetings calendar**: see [Connect the shared mailbox and the company calendar](mailbox-and-calendar.md).
    - **Scheduled jobs** and **Daily digest**: see [The daily digest and the scheduled jobs](digest-and-jobs.md).
    - **Follow-up times** and **Follow-up email templates**: see [Change the follow-up times and email templates](follow-up-settings.md).
+   - **Call scripts**: what reps see beside the dialer during a call. See [Write the call scripts](call-scripts.md).
    - **Company phone** and **Email signature**: see [Set the email signature and company phone](signature-and-phone.md).
    - **Your details**: your own phone number.
    - **Calls and emails from the dock**: everyone's calls and emails from the dock to numbers and addresses that are on no lead.

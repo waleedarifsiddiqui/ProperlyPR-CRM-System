@@ -20,6 +20,7 @@ The dock is the two buttons at the bottom right of every page: **JustCall** and 
 - A call or email to a number or address that is on no lead is saved to **My calls and emails** instead.
 - Email from the dock goes out from Hunza Khan, hunza.k@properlypr.com, with his signature, like every email from the CRM.
 - A draft you minimise stays in the dock until you send or close it.
+- During a call to a lead, the dock shows that lead's **Script** beside it, when an admin wrote one. See [Use the call script](call-script.md).
 
 ## If something went wrong
 

@@ -24,6 +24,7 @@ import { EXPORT_LIMIT, isUuid, phoneSearchDigits } from "@/lib/lead-query";
 import { addDays, easternInstant, formatEasternCsv } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { loadLoggedOutcomes } from "./call-outcome";
+import { loadCallSheets } from "./call-scripts";
 import { NotFoundError } from "./errors";
 import { canViewLead } from "./lead-access";
 import { canReadLead } from "./comment-reads";
@@ -186,6 +187,15 @@ const rowColumns = {
   recordingUrl: calls.recordingUrl,
   aiSummary: calls.aiSummary,
   hasTranscript: sql<boolean>`${calls.aiTranscript} is not null`,
+  // Unit 3.11: the call's script tick sheet as asked / total questions (null when none).
+  scriptCounts: sql<{ asked: number; total: number } | null>`(
+    select json_build_object(
+      'asked', (select count(*) from jsonb_array_elements(css.script_snapshot -> 'questions') q where css.ticked @> jsonb_build_array(q ->> 'id')),
+      'total', jsonb_array_length(coalesce(css.script_snapshot -> 'questions', '[]'::jsonb))
+    )
+    from call_script_sheets css where css.call_id = ${calls.id}
+    order by css.updated_at desc limit 1
+  )`,
   leadId: leads.id,
   leadRepId: leads.assignedRepId,
   personName: leads.personName,
@@ -282,7 +292,17 @@ function toRow(user: CurrentUser, row: Row): CallRow {
     hasRecording: safeRecordingUrl(row.recordingUrl) !== null,
     hasTranscript: Boolean(row.hasTranscript),
     hasAiNotes: Boolean(row.aiSummary),
+    script: scriptCountsOf(row.scriptCounts),
   };
+}
+
+/** Unit 3.11: the subquery's JSON (a string on some drivers) as numbers, or null. */
+function scriptCountsOf(value: unknown): { asked: number; total: number } | null {
+  const v = typeof value === "string" ? (JSON.parse(value) as unknown) : value;
+  if (!v || typeof v !== "object") return null;
+  const asked = Number((v as { asked?: unknown }).asked);
+  const total = Number((v as { total?: unknown }).total);
+  return Number.isFinite(asked) && Number.isFinite(total) && total > 0 ? { asked, total } : null;
 }
 
 /** A page of calls for the Calls section, newest first. */
@@ -473,6 +493,11 @@ export async function loadLeadCalls(db: Database, user: CurrentUser, leadId: str
   }));
   const since = forOutcome.reduce<Date | null>((min, c) => (min === null || c.at < min ? c.at : min), null);
   const { outcomes, loggable } = assignCallOutcomes(forOutcome, since ? await loadLoggedOutcomes(db, leadId, since) : []);
+  // Unit 3.11: the rep's script tick sheet on each call.
+  const sheets = await loadCallSheets(
+    db,
+    listed.map(({ call }) => call.id),
+  );
 
   const list: LeadCall[] = listed.map(({ call, agentUserName, agentUserEmail }) => {
     const insights = call.aiInsights ?? { moments: [], tags: [], actionItems: [] };
@@ -503,6 +528,7 @@ export async function loadLeadCalls(db: Database, user: CurrentUser, leadId: str
       outcome: outcomes.get(call.id) ?? null,
       outcomeAsked: callAsksOutcome(call),
       outcomeLoggable: call.id === loggable,
+      script: sheets.get(call.id) ?? null,
     };
   });
   return { leadId: lead.id, doNotCall: lead.doNotCall, calls: list, more: rows.length > LEAD_CALLS_LIMIT };

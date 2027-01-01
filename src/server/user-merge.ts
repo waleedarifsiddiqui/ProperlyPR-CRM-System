@@ -179,6 +179,8 @@ async function settleOnePerPerson(tx: Tx, keepId: string, mergeId: string): Prom
       and d.user_id <> o.user_id and d.phone = o.phone
       and (d.picked_at, d.id) < (o.picked_at, o.id)
   `);
+  // Unit 3.11: `call_script_sheets.user_id` (and `call_scripts.created_by_id` / `updated_by_id`) have no
+  // one-per-person rule, so nothing is settled here; the catalog loop in `mergeUserRowsInTx` moves them.
 }
 
 /**

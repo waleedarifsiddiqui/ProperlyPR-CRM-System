@@ -23,6 +23,7 @@ import type { LeadStatus } from "@/lib/status-values";
 import { formatEasternMoment } from "@/lib/time";
 import { loadCallChange } from "./call-audience";
 import { attachPickedInboundCallInTx } from "./caller-lookup";
+import { attachScriptSheetInTx } from "./call-scripts";
 import { NotFoundError } from "./errors";
 import { publishCallChanged, publishNotificationsChanged } from "./events";
 import { displayName } from "./lead-summary";
@@ -724,6 +725,12 @@ async function applyCallEvent(
     }
   } else if (call.matchStatus === "pending") {
     notes.push("waiting for the call-completed event to match the number");
+  }
+
+  // Unit 3.11: the rep's call-script tick sheet for this call goes on it (by call id, else by time), whichever came first.
+  if (call.matchStatus === "matched" && call.leadId) {
+    const sheet = await attachScriptSheetInTx(tx, call);
+    if (sheet) notes.push(`call script sheet ${sheet} attached`);
   }
 
   await tx
