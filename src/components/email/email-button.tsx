@@ -87,7 +87,9 @@ export function EmailButton({
     <button
       ref={ref}
       type="button"
-      data-email-compose={lead.id}
+      // A contact's own Email is marked by the contact, so the lead's Email stays the one `data-email-compose` names.
+      aria-label={contact ? `Email ${contact.name?.trim() || contact.email?.trim() || "this contact"}` : undefined}
+      data-email-compose={contact ? undefined : lead.id}
       data-email-compose-contact={contact?.id}
       data-email-compose-step={step?.taskId}
       onClick={() => {

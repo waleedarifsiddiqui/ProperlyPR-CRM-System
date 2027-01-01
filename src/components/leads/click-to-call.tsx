@@ -250,7 +250,10 @@ export function CallButton({
         onClick={() => (choices.length > 1 ? setPicking((p) => !p) : call())}
         disabled={status.state === "pending"}
         aria-expanded={choices.length > 1 ? picking : undefined}
-        data-click-to-call={lead.id}
+        // A contact's own Call (the Contacts list) is marked by the contact, so the lead's Call stays the one
+        // `data-click-to-call` names.
+        aria-label={contact ? `Call ${contact.name?.trim() || "this contact"}` : undefined}
+        data-click-to-call={contact ? undefined : lead.id}
         data-click-to-call-contact={contact?.id}
         className={`inline-flex min-h-11 items-center rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet hover:bg-focus disabled:opacity-60 ${className}`}
       >
