@@ -225,6 +225,14 @@ Kept by the orchestrator, the same way as `docs/open-questions-phase2.md`. Every
 324. **Board card for a DNC lead (Run 2 merge):** shows the Do not call mark instead of the state chip. Fine?
 325. **State chip on the Do Not Call, Trash and Review lists (Run 2 merge):** lead-states.md 2 says "every list"; these three don't show it. Add it?
 326. **Old `?tab=` links (Run 2 merge):** now show the unfiltered list silently. Show a notice, or map to a state?
+270. **Company calendar account (3.19a):** any properlypr.com account can be connected, with the chooser opened on Hunza's. Rule 1 says "Hunza's". Lock it to hunza.k@properlypr.com, as the shared mailbox is, so an admin can't connect their own calendar by mistake?
+271. **Hunza's pre-release meetings (3.19a):** meetings booked on hunza.k's calendar under 5.6 are now marked "No longer synced" even though they sit on the calendar the company account uses. Adopt `'rep'` meetings whose organizer equals the connected company account so they keep syncing?
+272. **Who may connect (3.19a):** can any admin with Hunza's Google sign-in connect the calendar, or only Hunza signed in as hunza.k@, as with the shared mailbox?
+273. **Reps and admin-booked meetings (3.19a):** reps now see and can change meetings on their leads even when an admin booked them (Today, Meetings, Reschedule, Cancel, outcome). Is that the intended reading of "the CRM still shows the meeting to the rep"?
+274. **Reconnecting with a different account (3.19a):** leaves upcoming meetings on the old account unsynced without a warning. Should Connect refuse a different account while upcoming company meetings exist?
+275. **Shared Google grant (3.19a merge):** when the company calendar is hunza.k@, it shares one Google grant with the shared mailbox; disconnecting the mailbox (only hunza.k can) revokes that grant and booking stops for everyone until an admin reconnects the calendar. Should mailbox Disconnect skip the revoke while the company calendar is hunza.k@, or warn first? (Recorded in `docs/known-limits.md`.)
+276. **Release note on Settings (3.19a merge):** rule 4's note is shown to admins only; reps whose calendars were disconnected see nothing. Should reps get a one-line note too, or does rule 1 ("reps see no calendar connection") win?
+277. **Who may change a meeting (3.19a merge):** Reschedule, Cancel and Log outcome now follow `canEditLead` (the lead's rep, an admin, or any rep when the lead is unassigned); before, only the booker could. Is the wider access on unassigned leads intended?
 
 ## C. Real-world checks (staging or production)
 
