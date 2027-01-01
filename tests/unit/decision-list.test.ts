@@ -3,7 +3,6 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { leadDialerCampaigns, leadStatusHistory, leadTracks, leads, outreachLog, reviewItems, tasks } from "@/db/schema";
 import { DECISION_PAGE_SIZE, EMPTY_DECISION_QUERY, nextAfter, parseDecisionQuery, type DecisionQuery } from "@/lib/decision-list";
 import { EMPTY_QUERY, leadQueryToParams, matchesQuery, parseLeadQuery, type LeadQuery } from "@/lib/lead-query";
-import { clockOverride, now as clockNow, setClockOverride } from "@/lib/clock";
 import { ConflictError } from "@/server/errors";
 import {
   closeDecision,
@@ -245,17 +244,6 @@ describe("attempts are counted once per interaction", () => {
     expect(nextAfter(["a", "b", "c"], "c", new Set(["c"]))).toBe("b");
     expect(nextAfter(["a", "b", "c"], "c", new Set(["c"]), "d")).toBe("d");
     expect(nextAfter(["a"], "a", new Set(["a"]))).toBeNull();
-  });
-});
-
-describe("the clock (Working rules: a fixed default test clock)", () => {
-  it("is the real time until set, the override while set, and the real time again once cleared", () => {
-    expect(clockOverride()).toBeNull();
-    expect(setClockOverride("2027-01-01T16:50:00.000Z")).toBe(true);
-    expect(clockNow().toISOString()).toBe("2027-01-01T16:50:00.000Z");
-    expect(setClockOverride("not a time")).toBe(false);
-    expect(setClockOverride(null)).toBe(true);
-    expect(clockOverride()).toBeNull();
   });
 });
 

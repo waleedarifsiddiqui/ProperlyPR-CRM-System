@@ -17,6 +17,8 @@ import { AgreedPreview } from "@/components/time/agreed-preview";
 import { TwoZoneTime, useLeadZone } from "@/components/time/two-zone";
 import { DetailRow as Row } from "./lead-record-parts";
 import { AppointmentLine, ObligationDue, StateDetail, StateTag } from "./obligation-parts";
+import { EmailBlockNotice } from "@/components/email/email-block-notice";
+import { useLeadEmailBlock } from "./lead-email-block";
 import { useLeadActions } from "./use-lead-actions";
 
 /**
@@ -57,7 +59,9 @@ type WorkLead = Pick<
   | "obligation"
   | "assignedRepId"
 > &
-  Partial<Pick<LeadSummary, "outreachBlock">> & { canEditWork: boolean };
+  Partial<Pick<LeadSummary, "outreachBlock">> &
+  // Unit 8.3: what the blocked-email row reads (src/lib/email-blockers.ts).
+  Partial<Pick<LeadSummary, "emailAllowed" | "doNotEmail" | "workingEmail" | "publishedEmailCandidate">> & { canEditWork: boolean; canEdit?: boolean };
 
 export function LeadWork({
   lead,
@@ -78,6 +82,8 @@ export function LeadWork({
 }) {
   const [editing, setEditing] = useState(false);
   const obligation = obligationOf(lead);
+  // --- Unit 8.3 (rep-workflow-fixes.md 3): the owed email or invite, from the one derivation every screen uses. ---
+  const emailBlock = useLeadEmailBlock(lead);
   // Unit 3.15: the agreed time in US Eastern first, then the lead's own time.
   const zone = useLeadZone(lead);
   // R06: on a stopped contact (do not call, or paused) the stored next step and due date (an imported
@@ -147,23 +153,13 @@ export function LeadWork({
                 <span data-work="owner">{obligation.ownerName ?? "Someone no longer here"}</span>
               </Row>
             ) : null}
-            {obligation.blocker ? (
+            {/* --- Unit 8.3 (rep-workflow-fixes.md 3): the strongest restriction first, then the address, sender or
+                calendar, each with who can resolve it; Review Email allowed opens Edit details here. --- */}
+            {emailBlock?.primary ? (
               <Row term="Email">
-                <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-work="blocker">
-                  <span className="font-semibold text-stop">
-                    {obligation.blocker === "no_email" ? "No working email yet" : "Do not email"}
-                  </span>
-                  {obligation.blocker === "no_email" && onAddEmail ? (
-                    <button
-                      type="button"
-                      onClick={onAddEmail}
-                      className="min-h-10 rounded-chip border border-ruling bg-sheet px-3 text-sm font-semibold hover:border-copy"
-                      data-work-add-email
-                    >
-                      Add email
-                    </button>
-                  ) : null}
-                </span>
+                <div data-work="blocker">
+                  <EmailBlockNotice block={emailBlock} lead={{ ...lead, workingEmail: lead.workingEmail ?? null }} onLead={{ editDetails: onAddEmail }} className="mt-0" />
+                </div>
               </Row>
             ) : null}
             <Row term="Agreed time">

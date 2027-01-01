@@ -1,20 +1,30 @@
 import { connection } from "next/server";
-import { clockOverride, setClockOverride } from "@/lib/clock";
+import { setTestNow, testNowOverride } from "@/lib/clock";
 import { areTestRoutesEnabled, testRouteNotFound } from "@/server/test-routes";
 
 /**
  * End-to-end tests only (see src/server/test-routes.ts).
  *
- * POST /api/test/clock `{ "now": "<ISO instant>" }` freezes the server's
- * clock (src/lib/clock.ts) at that instant; `{ "now": null }` goes back to
- * the real time. Answers `{ now }`, the override now in force (null: real time).
+ * POST /api/test/clock { now: ISO instant | null } freezes the server's
+ * "now" (`now()` in src/lib/clock.ts) at that instant, or clears it (null) so
+ * the real time is used again. GET answers { now } (the override, or null).
+ * tests/e2e/helpers/clock.ts sets the browser's clock to the same instant.
  */
 export async function POST(request: Request) {
   await connection();
   if (!areTestRoutesEnabled()) return testRouteNotFound();
-  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-  const value = body.now;
-  if (value !== null && typeof value !== "string") return Response.json({ error: "now must be an ISO instant or null" }, { status: 400 });
-  if (!setClockOverride(value)) return Response.json({ error: "now must be an ISO instant or null" }, { status: 400 });
-  return Response.json({ now: clockOverride() });
+  const body = (await request.json().catch(() => ({}))) as { now?: unknown };
+  let instant: Date | null = null;
+  if (body.now !== null && body.now !== undefined) {
+    instant = typeof body.now === "string" ? new Date(body.now) : new Date(NaN);
+    if (Number.isNaN(instant.getTime())) return Response.json({ error: "now must be an ISO instant or null" }, { status: 400 });
+  }
+  setTestNow(instant);
+  return Response.json({ now: testNowOverride()?.toISOString() ?? null });
+}
+
+export async function GET() {
+  await connection();
+  if (!areTestRoutesEnabled()) return testRouteNotFound();
+  return Response.json({ now: testNowOverride()?.toISOString() ?? null });
 }

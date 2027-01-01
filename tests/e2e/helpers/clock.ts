@@ -1,20 +1,28 @@
-import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { DEFAULT_TEST_NOW } from "../../../src/lib/clock";
 
-/** The Working rules' default test clock: January 1, 2027, 11:50 AM ET (src/lib/clock.ts). */
-export const DEFAULT_TEST_NOW = "2027-01-01T16:50:00.000Z";
+export { DEFAULT_TEST_NOW };
 
-function requestOf(target: Page | APIRequestContext): APIRequestContext {
-  return "request" in target ? target.request : target;
+/**
+ * The fixed test clock (Phase 8 Working rules: January 1, 2027, 11:50 AM ET
+ * by default, overridden explicitly for deadline tests). Sets the server's
+ * "now" (POST /api/test/clock, read by `now()` in src/lib/clock.ts) and the
+ * browser's (`page.clock.setFixedTime`: Date is frozen at that instant, timers
+ * keep running, so the live stream and refreshes still work) to the same
+ * instant. Call before `page.goto` for the first render to use it; call again
+ * to move both clocks.
+ *
+ * The server's override is shared by the whole test server, so the specs that
+ * use it run in their own isolated, serial project (playwright.config.ts,
+ * `E2E_REP_WORKFLOW=1`).
+ */
+export async function setClock(page: Page, iso: string = DEFAULT_TEST_NOW): Promise<void> {
+  const response = await page.request.post("/api/test/clock", { data: { now: iso } });
+  expect(response.ok(), "the test clock route answered").toBe(true);
+  await page.clock.setFixedTime(new Date(iso));
 }
 
-/** Freezes the e2e server's clock at `iso` (POST /api/test/clock). */
-export async function setClock(target: Page | APIRequestContext, iso: string = DEFAULT_TEST_NOW): Promise<void> {
-  const response = await requestOf(target).post("/api/test/clock", { data: { now: iso } });
-  expect(response.ok(), await response.text()).toBeTruthy();
-}
-
-/** Puts the e2e server back on the real time. */
-export async function resetClock(target: Page | APIRequestContext): Promise<void> {
-  const response = await requestOf(target).post("/api/test/clock", { data: { now: null } });
-  expect(response.ok(), await response.text()).toBeTruthy();
+/** Clears the server's override (the real time again). The browser's clock ends with its page. */
+export async function resetClock(page: Page): Promise<void> {
+  await page.request.post("/api/test/clock", { data: { now: null } });
 }

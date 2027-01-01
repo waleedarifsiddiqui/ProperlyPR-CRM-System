@@ -116,6 +116,7 @@ export function CallOutcomePrompt({
     <section
       aria-labelledby={titleId}
       data-call-outcome-prompt={leadId}
+      data-tour="dock-outcome"
       className="max-h-[60dvh] shrink-0 overflow-y-auto border-b border-ruling bg-pad px-3 py-3"
     >
       <div className="flex min-w-0 items-start gap-2">

@@ -22,12 +22,20 @@ Read by cloud workers A, B, C, F, G and H. Each lane's own brief (`docs/cloud-br
 
 All run at once, so merges will collide unless everyone keeps to these habits:
 
-- **Base** your branch on `origin/staging` at **eff18ea or newer**. Before opening the PR, `git fetch` and merge `origin/staging` into your branch; resolve, re-run the gate, then push.
+- **Base** your branch on `origin/staging` at **49f7063 or newer** (the first run of these lanes stopped on 2027-01-02 before anything was pushed; start fresh from the new staging, which now has unit 8.1's Today rewrite and the shared clock). Before opening the PR, `git fetch` and merge `origin/staging` into your branch; resolve, re-run the gate, then push.
 - **New files first.** Put new logic in new modules (`src/lib/<topic>.ts`, `src/server/<topic>.ts`, `src/components/<area>/<topic>.tsx`) and wire them in with the smallest possible edit to the shared file. Do not reformat, reorder or "tidy" code you did not need to change.
 - **Shared hot spots** (several lanes will touch them; edit in a clearly commented block, one per lane, and never rewrite): `src/components/today/today-view.tsx` and `today-tasks.tsx` (8.1 is reworking the header and sections right now: add a component, do not restructure), `src/components/leads/lead-slide-over.tsx` and `lead-work.tsx` (the lead panel), `src/components/sales-inbox/emails-due.tsx`, `src/components/meetings/*`, `src/lib/obligation.ts`, `src/server/follow-up.ts`, `src/server/today-work.ts`, `src/lib/follow-up-view.ts`, `src/server/test-routes.ts` and the seed route under `src/app/api/test/seed`.
 - **Fixtures:** add your section's fixture as its own seed scenario (a new file under the test fixtures, or a new named scenario in the seed route) rather than changing the default seed that every other spec relies on.
 - **No migration unless the section cannot be met without one.** If you need one, say so in the PR title; the orchestrator renumbers at merge. Any `ALTER TYPE … ADD VALUE` goes in its own migration.
 - **Docs:** Help pages under `docs/guide/reps` / `docs/guide/admins` for anything a rep sees; `docs/architecture.md` (grep for the section you touch, never read it whole); `docs/known-limits.md` only for what you leave unmet.
+
+## Push early, push often (added 2027-01-02)
+
+The first run of lanes A, C, G and H was cut off after two and a half hours with one to two hours of reviewed work never pushed, and the sandboxes were gone with it. So:
+
+- Push `unit/8.<n>` to origin **as soon as the first tests pass**, and again after every review verdict and every fix. A push is cheap; a lost sandbox is not. Commit messages `8.<n>: <what>`.
+- Keep a running `REPORT.md` in your branch root (it is deleted before the merge) with the four report items filled in as you go; push it with the rest. If the session stops, the orchestrator can finish from it.
+- Units 8.3 and 8.5 are landing on `origin/staging` while you run (blocked-email explanation on Today, Emails due, lead panel, tasks; the email-reset case on a fixed clock with `src/server/email-reset-scenario.ts`). Merge `origin/staging` before the PR as above.
 
 ## The fixed clock
 
@@ -37,7 +45,7 @@ The Working rules freeze the default test clock at **January 1, 2027, 11:50 AM E
 - `POST /api/test/clock { "now": "<ISO>" }` sets the override, `{ "now": null }` clears it; served only when `E2E_TEST_ROUTES=1`, like the other test routes.
 - `tests/e2e/helpers/clock.ts` exporting `setClock(page|request, iso)` and `resetClock(...)`.
 
-If `src/lib/clock.ts` already exists on `origin/staging` when you start, use it as is. If not, create exactly that and expect a trivial merge. Do not invent a second mechanism.
+`src/lib/clock.ts`, `src/app/api/test/clock/route.ts` and `tests/e2e/helpers/clock.ts` **already exist on staging** (unit 8.1, merged 6666b4a); use them as they are, never recreate them. If not, create exactly that and expect a trivial merge. Do not invent a second mechanism.
 
 ## How to run things in the cloud sandbox (learned 2026-12-31 and 2027-01-01)
 
@@ -45,7 +53,7 @@ If `src/lib/clock.ts` already exists on `origin/staging` when you start, use it 
 - **Browser:** `npx playwright install` is refused (the proxy blocks `cdn.playwright.dev`). The sandbox has Chromium build 1243 at `/opt/pw-browsers/chromium-1243`. This works: `ln -s /opt/pw-browsers/chromium-1243 /opt/pw-browsers/chromium-1260 && ln -s /opt/pw-browsers/chromium_headless_shell-1243 /opt/pw-browsers/chromium_headless_shell-1260` then `PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers npx playwright test <files>`. Do not edit `playwright.config.ts` to point at a binary.
 - **Memory:** one `next dev` serving the whole e2e suite gets killed about 160 tests in. Run the full suite in batches of spec files with a fresh server each (the config's `webServer` starts one per `playwright test` invocation); your own section's specs can run alone.
 - **Baselines:** the suites are stale from units built under the tests waiver. On eff18ea expect roughly **204 unit failures of 1,856** and **210 e2e failures of 354** before you change anything (see `docs/test-runs/2027-01-01-4ab4199.md` for the list by reading). Also, the three e2e setup projects (`mailbox`, `mailbox-off`, `company`) fail on 3.23 wording, so run the `phone`/`desktop` projects directly against a seeded server, as that report did. Record the baseline on your base commit, then report only the difference you caused. Fix a stale test only when it covers your section. A first-run tour card (`role="dialog"`, unit 3.35) appears on every screen for a fresh user; dismiss it in your helpers rather than changing tours.
-- **Review gate:** spawn a fresh `review-gate` agent with the Agent tool as `.claude/agents/feature-worker.md` says. If the Agent tool is missing in the sandbox, run `claude -p --agent review-gate --allowedTools "Read" "Glob" "Grep" "WebFetch" "WebSearch" "Bash(git diff:*)" "Bash(git status:*)" "Bash(npm run lint:*)" "Bash(npm run typecheck:*)" "Bash(npm run build:*)" < review-request.md` with your summary and diff in the file. Fresh process per review; two FAILs in a row → stop, report BLOCKED in the PR with both verdicts and what you tried between them.
+- **Review gate:** spawn a fresh `review-gate` agent with the Agent tool as `.claude/agents/feature-worker.md` says. If the Agent tool is missing in the sandbox, run `claude -p --agent review-gate --allowedTools "Read" "Glob" "Grep" "WebFetch" "WebSearch" "Bash(git diff:*)" "Bash(git status:*)" "Bash(npm run lint:*)" "Bash(npm run typecheck:*)" "Bash(npm run build:*)" < review-request.md` with your summary and diff in the file. Give the reviewer `timeout 2400`; if it produces no verdict file in 40 minutes, kill it and start one fresh process (one lane lost two hours to a hung reviewer). Fresh process per review; two FAILs in a row → stop, report BLOCKED in the PR with both verdicts and what you tried between them.
 - **Unreachable:** `developer.justcall.io`, `help.justcall.io`, `glama.ai`. The real Anthropic, JustCall, Gmail and Calendar services are out of scope: the sandbox has no keys, must not be given any, and "Keep deployment and provider traffic outside this task" is a Working rule. Use the fakes (`E2E_TEST_ROUTES=1`, the fake base-URL variables in `playwright.config.ts`).
 - If `origin/staging` moves while you run, merge it before the PR as above; if a merge is ugly, say so in the PR instead of guessing.
 

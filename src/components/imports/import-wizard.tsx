@@ -178,7 +178,7 @@ export function ImportWizard({ isAdmin = true }: { isAdmin?: boolean }) {
 
   return (
     <div className="min-w-0">
-      <ol aria-label="Import steps" className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+      <ol aria-label="Import steps" className="flex flex-wrap gap-x-5 gap-y-1 text-sm" data-tour="import-steps">
         {STEPS.map((label, i) => (
           <li
             key={label}
@@ -217,11 +217,13 @@ export function ImportWizard({ isAdmin = true }: { isAdmin?: boolean }) {
             // Until the page is interactive a chosen file would go nowhere.
             disabled={!hydrated || step.name === "previewing"}
             onChange={(event) => void choose(event.target.files?.[0])}
+            data-tour="import-file"
             className="mt-1 block w-full max-w-full min-w-0 text-sm file:mr-3 file:min-h-11 file:rounded-chip file:border-0 file:bg-carbon file:px-4 file:font-semibold file:text-sheet disabled:opacity-60"
           />
           {/* Unit 6.5 (done rule google-sheets.md 2): the same import from a Google Sheet link. */}
           <form
             className="mt-5 border-t border-ruling pt-4"
+            data-tour="import-sheet"
             onSubmit={(event) => {
               event.preventDefault();
               void previewSheet(sheetUrl, null);
@@ -491,7 +493,7 @@ function PreviewPanel({
 
 function ColumnReport({ columns }: { columns: ImportPreview["columns"] }) {
   return (
-    <section aria-label="Columns" className="min-w-0 text-[0.9375rem]">
+    <section aria-label="Columns" className="min-w-0 text-[0.9375rem]" data-tour="import-columns">
       <h3 className="text-sm font-semibold text-copy">Columns</h3>
       <p className="mt-2">
         {columns.matched.length} of 24 columns found.
@@ -641,7 +643,7 @@ function ResultPanel({
       : null,
   ].filter(Boolean);
   return (
-    <section aria-labelledby="result-heading" className="mt-4 rounded-panel bg-sheet p-4 sm:p-5">
+    <section aria-labelledby="result-heading" className="mt-4 rounded-panel bg-sheet p-4 sm:p-5" data-tour="import-result">
       <h2 id="result-heading" className="text-lg font-bold" tabIndex={-1}>
         Import finished
       </h2>

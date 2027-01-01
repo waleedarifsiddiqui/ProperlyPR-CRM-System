@@ -32,6 +32,7 @@ import { useMailboxChanges } from "@/components/workspace/live";
 import { useToast } from "@/components/workspace/toasts";
 import { PopupBlockedNotice, useGoogleConnect } from "@/components/google/use-google-connect";
 import { popupAllowed } from "@/lib/google-popup";
+import { OverlayTour } from "@/components/tours/overlay-tour";
 
 /**
  * Email from the CRM (unit 2.10; docs/done/email.md, rule 7: "create a cool
@@ -943,6 +944,7 @@ function StepStrip({
         className="border-b border-ruling bg-pad px-3 py-2 text-sm"
         data-email-step={step.taskId}
         data-email-step-source={requested ? "requested" : onDraft ? "ai_draft" : "template"}
+        data-tour="composer-template"
       >
         <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
           <span className="rounded-chip border border-ruling bg-sheet px-2 py-0.5 text-xs font-semibold">Follow-up step</span>
@@ -1026,7 +1028,7 @@ function StepStrip({
   }
   if (target.step && info.stepNotice) {
     return (
-      <p className="border-b border-ruling bg-pad px-3 py-2 text-sm text-copy" data-email-step-notice>
+      <p className="border-b border-ruling bg-pad px-3 py-2 text-sm text-copy" data-email-step-notice data-tour="composer-template">
         {info.stepNotice}
       </p>
     );
@@ -1035,7 +1037,7 @@ function StepStrip({
   if (!target.step && info.stepOffer && !dirty && !busy && !compose.ai.drafting) {
     const offer = info.stepOffer;
     return (
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-ruling bg-pad px-3 py-2 text-sm" data-email-step-offer={offer.taskId}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-ruling bg-pad px-3 py-2 text-sm" data-email-step-offer={offer.taskId} data-tour="composer-template">
         <span className="min-w-0 flex-1 wrap-break-word">
           This lead&apos;s follow-up step is an email: <span className="font-semibold">{offer.title}</span>
         </span>
@@ -1106,7 +1108,7 @@ function AiDraftStrip({
 
   if (ai.open) {
     return (
-      <div className="border-b border-ruling bg-pad px-3 py-2 text-sm" data-email-ai="open">
+      <div className="border-b border-ruling bg-pad px-3 py-2 text-sm" data-email-ai="open" data-tour="composer-ai">
         {ai.error ? (
           <p role="alert" className="mb-1 font-semibold wrap-break-word text-stop" data-email-ai-error>
             {ai.error}
@@ -1166,6 +1168,7 @@ function AiDraftStrip({
     <div
       className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-ruling px-3 py-2 text-sm"
       data-email-ai={ai.note ? "ready" : ai.error ? "failed" : "idle"}
+      data-tour="composer-ai"
     >
       {ai.error ? (
         <p role="alert" className="min-w-0 basis-full font-semibold wrap-break-word text-stop" data-email-ai-error>
@@ -1247,6 +1250,8 @@ function ComposePanel({
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const pillRef = useRef<HTMLButtonElement>(null);
   const toRef = useRef<HTMLInputElement>(null);
+  // Unit 3.35e: the panel's element, for its first-run tour (which looks for its parts only inside it).
+  const [panelElement, setPanelElement] = useState<HTMLElement | null>(null);
   const { target, info, replyInfo, phase, minimised } = compose;
   const reply = target.reply ?? null;
   const busy = phase.kind === "sending" || phase.kind === "connecting";
@@ -1323,6 +1328,7 @@ function ComposePanel({
   return (
     <>
       <section
+        ref={setPanelElement}
         role="dialog"
         aria-modal="false"
         aria-labelledby={titleId}
@@ -1369,6 +1375,7 @@ function ComposePanel({
         <div
           role={line.tone === "bad" ? "alert" : "status"}
           data-email-status={line.tone}
+          data-tour="composer-status"
           className={`flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-ruling px-3 py-2 text-sm leading-snug break-words ${
             line.tone === "bad" ? "bg-stop-wash font-semibold text-stop" : line.tone === "good" ? "bg-wash font-semibold" : "text-copy"
           }`}
@@ -1433,7 +1440,7 @@ function ComposePanel({
               </div>
               {freeTo ? (
                 // Unit 2.14: any address, or a lead picked from the suggestions.
-                <div className="flex min-w-0 items-center gap-3 px-3">
+                <div className="flex min-w-0 items-center gap-3 px-3" data-tour="composer-to">
                   <dt className="w-14 shrink-0 text-sm text-copy">To</dt>
                   <dd className="flex min-w-0 flex-1" data-email-to>
                     <DockSearchField
@@ -1462,7 +1469,7 @@ function ComposePanel({
                   </dd>
                 </div>
               ) : (
-                <div className="flex min-w-0 items-baseline gap-3 px-3 py-2">
+                <div className="flex min-w-0 items-baseline gap-3 px-3 py-2" data-tour="composer-to">
                   <dt className="w-14 shrink-0 text-sm text-copy">To</dt>
                   <dd className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2" data-email-to>
                     {contactChoices.length > 1 ? (
@@ -1529,40 +1536,43 @@ function ComposePanel({
               <AiDraftStrip compose={compose} busy={busy} onChange={onChange} onDraft={onAiDraft} onCancel={onAiCancel} onUndo={onAiUndo} />
             ) : null}
 
-            <label className="flex min-w-0 items-center gap-3 border-b border-ruling px-3">
-              <span className="w-14 shrink-0 text-sm text-copy">Subject</span>
-              <input
-                ref={subjectRef}
-                value={compose.subject}
-                onChange={(event) => onChange({ subject: event.target.value, phase: phase.kind === "error" && phase.refusal === "error" ? { kind: "ready" } : phase })}
-                maxLength={SUBJECT_MAX}
-                readOnly={busy || drafting}
-                disabled={loading || blocked}
-                autoComplete="off"
-                className="min-h-11 min-w-0 flex-1 bg-transparent py-2 text-base font-semibold outline-none placeholder:font-normal placeholder:text-copy disabled:opacity-60"
-                placeholder="What it's about"
-              />
-            </label>
+            {/* Unit 3.35e: Subject and the message together, for the composer's tour (the same column as before). */}
+            <div className="flex flex-1 flex-col" data-tour="composer-message">
+              <label className="flex min-w-0 items-center gap-3 border-b border-ruling px-3">
+                <span className="w-14 shrink-0 text-sm text-copy">Subject</span>
+                <input
+                  ref={subjectRef}
+                  value={compose.subject}
+                  onChange={(event) => onChange({ subject: event.target.value, phase: phase.kind === "error" && phase.refusal === "error" ? { kind: "ready" } : phase })}
+                  maxLength={SUBJECT_MAX}
+                  readOnly={busy || drafting}
+                  disabled={loading || blocked}
+                  autoComplete="off"
+                  className="min-h-11 min-w-0 flex-1 bg-transparent py-2 text-base font-semibold outline-none placeholder:font-normal placeholder:text-copy disabled:opacity-60"
+                  placeholder="What it's about"
+                />
+              </label>
 
-            <label className="flex flex-1 flex-col">
-              <span className="sr-only">Message</span>
-              <textarea
-                ref={bodyRef}
-                value={compose.body}
-                onChange={(event) => onChange({ body: event.target.value, phase: phase.kind === "error" && phase.refusal === "error" ? { kind: "ready" } : phase })}
-                maxLength={BODY_MAX}
-                readOnly={busy || drafting}
-                disabled={loading || blocked}
-                rows={10}
-                className="min-h-48 w-full flex-1 resize-none bg-transparent px-3 py-3 text-base leading-relaxed outline-none placeholder:text-copy disabled:opacity-60 sm:min-h-56"
-                placeholder={`Hi${toLabel ? ` ${toLabel.split(" ")[0]}` : ""},`}
-              />
-            </label>
+              <label className="flex flex-1 flex-col">
+                <span className="sr-only">Message</span>
+                <textarea
+                  ref={bodyRef}
+                  value={compose.body}
+                  onChange={(event) => onChange({ body: event.target.value, phase: phase.kind === "error" && phase.refusal === "error" ? { kind: "ready" } : phase })}
+                  maxLength={BODY_MAX}
+                  readOnly={busy || drafting}
+                  disabled={loading || blocked}
+                  rows={10}
+                  className="min-h-48 w-full flex-1 resize-none bg-transparent px-3 py-3 text-base leading-relaxed outline-none placeholder:text-copy disabled:opacity-60 sm:min-h-56"
+                  placeholder={`Hi${toLabel ? ` ${toLabel.split(" ")[0]}` : ""},`}
+                />
+              </label>
+            </div>
 
             {/* Unit 3.23 (done rule sender-identity.md 2): Hunza Khan's signature, which the server appends under the
                 message on Send. Read-only here, so the rep sees what goes out. Not for an Instantly reply (unit 2.9). */}
             {!reply && info?.signature ? (
-              <div className="shrink-0 border-t border-dashed border-ruling px-3 py-2" data-email-signature>
+              <div className="shrink-0 border-t border-dashed border-ruling px-3 py-2" data-email-signature data-tour="composer-signature">
                 <p className="text-xs text-copy">Signature, added under your message when it&apos;s sent:</p>
                 <p className="mt-0.5 max-h-28 overflow-y-auto text-sm leading-relaxed wrap-break-word whitespace-pre-line text-copy">
                   {info.signature}
@@ -1583,7 +1593,10 @@ function ComposePanel({
             </div>
           ) : null}
 
-          <div className="flex flex-wrap items-center gap-2 border-t border-ruling px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+          <div
+            className="flex flex-wrap items-center gap-2 border-t border-ruling px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+            data-tour="composer-send"
+          >
             <span className="hidden min-w-0 flex-1 text-xs text-copy sm:block">
               {canConnect ? "Your draft is kept while Google asks." : needsGoogle ? "Your draft stays here until you close it." : "Ctrl+Enter to send · Esc to minimise"}
               {target.dock ? (
@@ -1642,6 +1655,10 @@ function ComposePanel({
           </div>
         </form>
       </section>
+
+      {/* Unit 3.35e (first-run-tours.md rule 12): the composer's first-run tour, once the panel has loaded. Beside the
+          panel, not in it, so Esc in the tour's card never minimises the panel. */}
+      <OverlayTour screen="email-composer" open={!minimised} ready={!loading} overlay={panelElement} />
 
       {/* Minimised: a pill in the dock's row (unit 2.14), next to the JustCall pill. */}
       {minimised && pills

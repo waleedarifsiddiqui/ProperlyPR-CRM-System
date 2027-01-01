@@ -1,5 +1,6 @@
 import { isInviteStep } from "@/lib/follow-up";
-import { and, asc, eq, inArray, lt, notInArray, or, sql } from "drizzle-orm";
+import { now as clockNow } from "@/lib/clock";
+import { and, asc, eq, inArray, lt, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { leadTracks, leads, organizations, tasks, users } from "@/db/schema";
@@ -7,6 +8,7 @@ import { isUuid } from "@/lib/lead-query";
 import { outreachBlock } from "@/lib/outreach";
 import {
   NOTIFICATION_ITEM_LIMIT,
+  TODAY_DUE_TASK_LIMIT,
   TODAY_TASK_LIMIT,
   type NotificationItem,
   type NotificationSummary,
@@ -86,7 +88,7 @@ const iso = (value: Date | string) => new Date(value).toISOString();
  * No session here (the live stream calls it for the person it serves); the
  * caller passes the signed-in viewer.
  */
-export async function loadNotificationSummary(reader: Reader, viewer: Viewer, now: Date = new Date()): Promise<NotificationSummary> {
+export async function loadNotificationSummary(reader: Reader, viewer: Viewer, now: Date = clockNow()): Promise<NotificationSummary> {
   const endOfToday = nextEasternMidnight(now);
   // Unit 5.5a (cadences.md 2): a step paused after a reply is listed ("Paused: <name> replied") but isn't due,
   // overdue or new, so no count (and so not the badge) includes it.
@@ -258,21 +260,52 @@ export async function markTasksSeen(taskIds: unknown): Promise<NotificationSumma
  * Unit 3.2b (done rule notifications.md 9(b)): an admin's everyone view can
  * be filtered to one person (`owner`, a user id; the admin digest opens it).
  * Ignored for reps, and for an id that isn't a user.
+ *
+ * Phase 8 (rep-workflow-fixes.md 1, "Explain each count through its rows,
+ * including any work outside the visible page"): every task due by the end of
+ * the Eastern day (so every overdue one, and every one that can turn overdue
+ * today without a reload) is loaded, up to `TODAY_DUE_TASK_LIMIT`; only the
+ * later ones stop at `TODAY_TASK_LIMIT`. So the overdue count and its rows are
+ * never cut short by the page's limit.
  */
 export async function getTodayTasks({
   everyone = false,
   owner = null,
-  now = new Date(),
+  now = clockNow(),
 }: { everyone?: boolean; owner?: unknown; now?: Date } = {}): Promise<TodayTasks> {
   const user = await requireUser();
-  const db = await getDb();
+  return loadTodayTasks(await getDb(), user, { everyone, owner, now });
+}
+
+/**
+ * `getTodayTasks` for a person already signed in. `limit`, `dueLimit`: tests only. `overdueOnly` (the sidebar's
+ * Today badge, which only counts): just the tasks already past their due time and not paused, nothing later.
+ */
+export async function loadTodayTasks(
+  db: Database,
+  user: Viewer,
+  {
+    everyone = false,
+    owner = null,
+    now = clockNow(),
+    limit = TODAY_TASK_LIMIT,
+    dueLimit = TODAY_DUE_TASK_LIMIT,
+    overdueOnly = false,
+  }: { everyone?: boolean; owner?: unknown; now?: Date; limit?: number; dueLimit?: number; overdueOnly?: boolean } = {},
+): Promise<TodayTasks> {
   const scope = everyone && user.role === "admin" ? "everyone" : "mine";
   let ownerFilter: { id: string; name: string } | null = null;
   if (scope === "everyone" && typeof owner === "string" && isUuid(owner)) {
     const [found] = await db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(eq(users.id, owner)).limit(1);
     if (found) ownerFilter = { id: found.id, name: displayName({ name: found.name, email: found.email }) ?? found.email };
   }
-  const rows = await db
+  const endOfToday = nextEasternMidnight(now);
+  // Due by the end of the Eastern day (late or not), or paused (listed, never due): all of them, up to dueLimit.
+  const dueSoon = overdueOnly
+    ? and(lt(tasks.dueAt, now), sql`${tasks.pausedAt} is null`)!
+    : or(lt(tasks.dueAt, endOfToday), sql`${tasks.pausedAt} is not null`)!;
+  const base = () =>
+    db
     .select({
       ...taskColumns,
       lead: {
@@ -304,20 +337,24 @@ export async function getTodayTasks({
     .leftJoin(creators, eq(tasks.createdById, creators.id))
     .leftJoin(completers, eq(tasks.completedById, completers.id))
     // Unit 3.7a-2: the step's track, for its name and email template.
-    .leftJoin(leadTracks, eq(tasks.trackId, leadTracks.id))
-    .where(
-      and(
-        eq(tasks.status, "open"),
-        notResting,
-        // R06: no call or email work on a stopped contact (its custom tasks stay).
-        taskNotStopped(),
-        scope === "mine" ? eq(tasks.ownerId, user.id) : ownerFilter ? eq(tasks.ownerId, ownerFilter.id) : undefined,
-      ),
-    )
-    .orderBy(asc(tasks.dueAt), asc(tasks.createdAt), asc(tasks.id))
-    .limit(TODAY_TASK_LIMIT + 1);
+    .leftJoin(leadTracks, eq(tasks.trackId, leadTracks.id));
+  const open = (when: SQL) =>
+    and(
+      eq(tasks.status, "open"),
+      notResting,
+      // R06: no call or email work on a stopped contact (its custom tasks stay).
+      taskNotStopped(),
+      scope === "mine" ? eq(tasks.ownerId, user.id) : ownerFilter ? eq(tasks.ownerId, ownerFilter.id) : undefined,
+      when,
+    );
+  const order = [asc(tasks.dueAt), asc(tasks.createdAt), asc(tasks.id)] as const;
+  const [due, later] = await Promise.all([
+    base().where(open(dueSoon)).orderBy(...order).limit(dueLimit + 1),
+    overdueOnly ? [] : base().where(open(sql`not (${dueSoon})`)).orderBy(...order).limit(limit + 1),
+  ]);
+  const rows = [...due.slice(0, dueLimit), ...later.slice(0, limit)];
 
-  const list: TodayTask[] = rows.slice(0, TODAY_TASK_LIMIT).map((row) => {
+  const list: TodayTask[] = rows.map((row) => {
     const l = row.lead;
     const inTrash = Boolean(l.deletedAt || l.orgDeletedAt);
     // A lead the viewer may no longer see (since given to another rep): only
@@ -352,7 +389,8 @@ export async function getTodayTasks({
     scope,
     now: now.toISOString(),
     tasks: list,
-    truncated: rows.length > TODAY_TASK_LIMIT,
+    truncated: later.length > limit,
+    dueTruncated: due.length > dueLimit,
     canSeeEveryone: user.role === "admin",
     owner: ownerFilter,
   };

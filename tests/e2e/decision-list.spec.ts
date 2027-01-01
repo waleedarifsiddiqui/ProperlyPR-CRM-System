@@ -1,12 +1,14 @@
 import { expect, test, type Browser, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { expectNoHorizontalOverflow, signInAs } from "./helpers/auth";
-import { DEFAULT_TEST_NOW, setClock } from "./helpers/clock";
+import { formatEastern } from "../../src/lib/tasks";
+import { addDays, easternDate, easternInstant } from "../../src/lib/time";
 
 /**
  * Unit 8.2 (docs/done/rep-workflow-fixes.md section 2): the rep walkthrough
  * of the 38 previously called leads with nothing scheduled, in the browser,
- * on a phone and on a desktop, at the Working rules' clock (Jan 1, 2027,
- * 11:50 AM ET).
+ * on a phone and on a desktop, in the usual projects (the shared server, its
+ * real clock; the exact team-wide walkthrough at the fixed clock is
+ * tests/e2e/rep-workflow/decision-list.spec.ts).
  *
  * Each test seeds its own copy of the "decision-list" scenario (49 leads
  * without a next step plus 13 controls, a manager, rep A and rep B; POST
@@ -14,13 +16,13 @@ import { DEFAULT_TEST_NOW, setClock } from "./helpers/clock";
  * team-wide figures on Overview and Organizations include other tests' leads:
  * the manager's walkthrough clicks through Overview's real link, then narrows
  * to the scenario's import batch to check the exact 49 / 38. The exact
- * unscoped figures are asserted on a database holding only the scenario in
- * tests/unit/decision-list.test.ts.
+ * unscoped figures are asserted in the rep-workflow spec (isolated server)
+ * and on a database holding only the scenario in tests/unit/decision-list.test.ts.
  *
  * - 2A: manager Overview → No next step → Previously called → 38 distinct ids;
  *   rep A's list from Today is 20, rep B's 18; search; sort by last contact;
  *   a previously contacted lead still New; the Review queue is reachable.
- * - 2B: rep A schedules Jan 2, 11 AM ET with Save and next (20 → 19; team
+ * - 2B: rep A schedules tomorrow, 11 AM ET with Save and next (20 → 19; team
  *   38 → 37, No next step 49 → 48), the lead is future work after a reload,
  *   closes a second with a reason (37 → 36), and cancels a third (no write).
  * - 2C: someone else decides first in another session: the live refresh
@@ -55,8 +57,16 @@ async function seed(page: Page, testInfo: TestInfo, extra: Record<string, unknow
   return (await response.json()) as Scenario;
 }
 
+/**
+ * These run with the usual projects, on the shared server, so they never freeze its clock (the rep-workflow
+ * project does, tests/e2e/rep-workflow/decision-list.spec.ts): the follow-ups they schedule are for tomorrow
+ * and the day after, US Eastern, whatever today is.
+ */
+const DAY1 = addDays(easternDate(new Date()), 1);
+const DAY3 = addDays(easternDate(new Date()), 3);
+const at = (day: string, hh: number, mm = 0) => formatEastern(easternInstant(day, hh, mm));
+
 async function signIn(page: Page, email: string) {
-  await setClock(page, DEFAULT_TEST_NOW);
   await signInAs(page, email);
   await expect(page).toHaveURL(/\/today/);
 }
@@ -128,24 +138,6 @@ test.describe("2A: the 38 previously called leads", () => {
     await expect(page.getByRole("heading", { name: "Review", level: 1 })).toBeVisible();
   });
 
-  test("on a database holding only the scenario, Overview's team number is exactly 49 and Previously called exactly 38", async ({ page }, testInfo) => {
-    // Run alone on a fresh server without the mock data:
-    // DECISION_ISOLATED=1 npx playwright test tests/e2e/decision-list.spec.ts --project=desktop --no-deps -g "only the scenario"
-    test.skip(process.env.DECISION_ISOLATED !== "1", "needs a server holding only this scenario (DECISION_ISOLATED=1, --no-deps)");
-    const sc = await seed(page, testInfo);
-    await signIn(page, sc.manager.email);
-    await page.goto("/overview");
-    const link = page.locator('tr[data-row="team"]').getByRole("link", { name: /^Leads without a next step, whole team/ });
-    await expect(link).toHaveAttribute("data-follow-up-number", "49");
-    await link.click();
-    await expect(page.getByText(/^49 leads/)).toBeVisible();
-    await page.locator('[data-decision-groups] a[data-decision-reason="attempted"]').click();
-    await expect(page).toHaveURL(/next=none&reason=attempted/);
-    await expect(page.getByText(/^38 leads/)).toBeVisible();
-    const expected = [...sc.groups.attemptedA, ...sc.groups.attemptedB].map((l) => sc.leads[l]).sort();
-    await expect.poll(async () => (await tableIds(page)).sort()).toEqual(expected);
-  });
-
   test("rep A reaches their own 20 from Today; search and sort by last contact; a called lead still New shows its history", async ({ page }, testInfo) => {
     const sc = await seed(page, testInfo);
     await signIn(page, sc.repA.email);
@@ -201,7 +193,7 @@ test.describe("2A: the 38 previously called leads", () => {
 });
 
 test.describe("2B: working the list", () => {
-  test("rep A schedules one for Jan 2, 11 AM ET with Save and next, closes one with a reason, cancels one", async ({ page, browser }, testInfo) => {
+  test("rep A schedules one for tomorrow, 11 AM ET with Save and next, closes one with a reason, cancels one", async ({ page, browser }, testInfo) => {
     const sc = await seed(page, testInfo);
     await signIn(page, sc.repA.email);
     await page.goto("/organizations/decisions?owner=me&reason=attempted&sort=organization");
@@ -210,13 +202,13 @@ test.describe("2B: working the list", () => {
     const [first, second, third, fourth] = order;
     const names = Object.fromEntries(Object.entries(sc.leads).map(([label, id]) => [id, sc.names[label]]));
 
-    // Schedule the first: Call, Jan 2, 11:00 AM ET, Save and next.
+    // Schedule the first: Call, tomorrow 11:00 AM ET, Save and next.
     await row(page, first).locator('[data-decision-action="schedule"]').click();
     const form = row(page, first).locator('[data-decision-form="schedule"]');
     await form.locator('[data-decision-channel="call"]').check();
-    await form.locator("[data-decision-date]").fill("2027-01-02");
+    await form.locator("[data-decision-date]").fill(DAY1);
     await form.locator("[data-decision-time]").fill("11:00");
-    await expect(form.locator("[data-decision-preview-line]")).toContainText("due Jan 2, 2027, 11:00 AM ET");
+    await expect(form.locator("[data-decision-preview-line]")).toContainText(`due ${at(DAY1, 11)}`);
     await form.locator("[data-decision-save-next]").click();
     await expect(row(page, first)).toHaveCount(0);
     // The next eligible row in the original order is focused, with its form open.
@@ -275,7 +267,7 @@ test.describe("2C and 2E: conflicts and the other reasons", () => {
     await page.goto(`/organizations/decisions?owner=me&reason=attempted&q=${encodeURIComponent(sc.names["ATT-B01"])}`);
     await row(page, target).locator('[data-decision-action="schedule"]').click();
     const form = row(page, target).locator('[data-decision-form="schedule"]');
-    await form.locator("[data-decision-date]").fill("2027-01-04");
+    await form.locator("[data-decision-date]").fill(DAY3);
     await form.locator("[data-decision-time]").fill("09:30");
     await form.locator("[data-decision-note]").fill("Ask about the spring program");
 
@@ -283,7 +275,7 @@ test.describe("2C and 2E: conflicts and the other reasons", () => {
     const manager = await otherSession(browser, page, sc.manager.email);
     await manager.goto(`/organizations/decisions?owner=all&reason=attempted&q=${encodeURIComponent(sc.names["ATT-B01"])}`);
     await row(manager, target).locator('[data-decision-action="schedule"]').click();
-    await row(manager, target).locator("[data-decision-date]").fill("2027-01-02");
+    await row(manager, target).locator("[data-decision-date]").fill(DAY1);
     await row(manager, target).locator("[data-decision-time]").fill("11:00");
     await row(manager, target).locator("[data-decision-save]").click();
     await expect(row(manager, target)).toHaveCount(0);
@@ -294,11 +286,11 @@ test.describe("2C and 2E: conflicts and the other reasons", () => {
     await expect(form.locator("[data-decision-note]")).toHaveValue("Ask about the spring program");
     await form.locator("[data-decision-save]").click();
     const error = row(page, target).locator("[data-decision-error]");
-    await expect(error).toContainText("now has “Follow-up call” due Jan 2, 2027, 11:00 AM ET, owned by");
+    await expect(error).toContainText(`now has “Follow-up call” due ${at(DAY1, 11)}, owned by`);
     await expect(error).toContainText("nothing was saved");
     // The draft and the row stay where they were.
     await expect(form.locator("[data-decision-note]")).toHaveValue("Ask about the spring program");
-    await expect(form.locator("[data-decision-date]")).toHaveValue("2027-01-04");
+    await expect(form.locator("[data-decision-date]")).toHaveValue(DAY3);
   });
 
   test("2D: a contact stop made in a second session wins over the open draft; nothing is scheduled", async ({ page, browser }, testInfo) => {
@@ -308,7 +300,7 @@ test.describe("2C and 2E: conflicts and the other reasons", () => {
     await page.goto(`/organizations/decisions?owner=me&reason=attempted&q=${encodeURIComponent(sc.names["ATT-A09"])}`);
     await row(page, target).locator('[data-decision-action="schedule"]').click();
     const form = row(page, target).locator('[data-decision-form="schedule"]');
-    await form.locator("[data-decision-date]").fill("2027-01-02");
+    await form.locator("[data-decision-date]").fill(DAY1);
     await form.locator("[data-decision-time]").fill("11:00");
 
     // The same rep, in a second session, marks the lead do not call from its panel.
@@ -323,7 +315,7 @@ test.describe("2C and 2E: conflicts and the other reasons", () => {
     // The stale draft is refused with the stop; the draft stays; nothing was scheduled.
     await form.locator("[data-decision-save]").click();
     await expect(row(page, target).locator("[data-decision-error]")).toContainText("do not call");
-    await expect(form.locator("[data-decision-date]")).toHaveValue("2027-01-02");
+    await expect(form.locator("[data-decision-date]")).toHaveValue(DAY1);
     await page.goto(`/organizations?q=${encodeURIComponent(sc.names["ATT-A09"])}`);
     await expect(page.locator(`tr[data-lead-row="${target}"]`)).not.toContainText("Follow-up call");
   });
@@ -365,7 +357,7 @@ test.describe("2C and 2E: conflicts and the other reasons", () => {
     const nextPageFirst = (await rowIds(page))[0];
     await page.goto("/organizations/decisions?owner=me&reason=attempted&sort=organization");
     await row(page, last).locator('[data-decision-action="schedule"]').click();
-    await row(page, last).locator("[data-decision-date]").fill("2027-01-02");
+    await row(page, last).locator("[data-decision-date]").fill(DAY1);
     await row(page, last).locator("[data-decision-time]").fill("11:00");
     await row(page, last).locator("[data-decision-save-next]").click();
     await expect(row(page, last)).toHaveCount(0);
@@ -396,7 +388,7 @@ test.describe("2C and 2E: conflicts and the other reasons", () => {
     const sa1 = row(page, sc.leads.SA1);
     await expect(sa1).toContainText("nothing says it happened");
     await sa1.locator('[data-decision-action="schedule"]').click();
-    await sa1.locator("[data-decision-date]").fill("2027-01-02");
+    await sa1.locator("[data-decision-date]").fill(DAY1);
     await sa1.locator("[data-decision-time]").fill("10:00");
     await sa1.locator("[data-decision-save-next]").click();
     await expect(page.locator("[data-decision-empty]")).toBeVisible();
