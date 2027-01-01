@@ -21,7 +21,9 @@ export async function GET(request: NextRequest) {
   const auth = await apiUser();
   if ("response" in auth) return auth.response;
   const query = parseLeadQuery(request.nextUrl.searchParams);
-  const { csv, rowCount, matchingRows, truncated, leftOutDoNotCall } = await exportLeadsCsv(query);
+  // Run 2 (R01): Interested's download is its list: a warm status or a warm open obligation (?list=interested).
+  const warm = request.nextUrl.searchParams.get("list") === "interested";
+  const { csv, rowCount, matchingRows, truncated, leftOutDoNotCall } = await exportLeadsCsv(query, { warm });
   return new Response(csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",

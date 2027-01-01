@@ -17,7 +17,7 @@ import { requireUser } from "@/server/auth";
 import { getMyBoardPins } from "@/server/board-pins";
 import { listImportBatches } from "@/server/imports";
 import { canAssignReps } from "@/server/lead-access";
-import { listBoardLeads, listLeads, listWorkTabs } from "@/server/leads";
+import { listBoardLeads, listLeads } from "@/server/leads";
 import { listTeam } from "@/server/team";
 
 const section = getSection("organizations");
@@ -28,7 +28,7 @@ export const metadata: Metadata = {
 };
 
 const DESCRIPTION =
-  "Every organization and its lead. Search, filter by work tab, rep and due date, switch to the board to move leads between statuses, and download what you see as a CSV.";
+  "Every organization and its lead. Search, filter by state, rep and due time, switch to the board to move leads between statuses, and download what you see as a CSV.";
 
 export default function OrganizationsPage({ searchParams }: PageProps<"/organizations">) {
   return (
@@ -60,8 +60,7 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
   const query = parseLeadQuery(params);
   const view = params.view === "board" ? "board" : "table";
   const today = easternDate();
-  const [workTabs, team, batches] = await Promise.all([
-    listWorkTabs(),
+  const [team, batches] = await Promise.all([
     listTeam(),
     // The import filter: every import for admins, a rep's own imports for a rep.
     listImportBatches(query.batch),
@@ -101,7 +100,7 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
       <PageBody wide="full">
         {header}
         <BoardPinsProvider initialPins={pins}>
-          <BoardFilterBar query={query} workTabs={workTabs} team={team} batches={batches} trailing={<ColumnsMenu />} />
+          <BoardFilterBar query={query} team={team} batches={batches} trailing={<ColumnsMenu />} />
           <PipelineBoard
             leads={board.rows}
             query={query}
@@ -123,7 +122,6 @@ async function OrganizationsContent({ searchParams }: Pick<PageProps<"/organizat
         query={query}
         today={today}
         basePath="/organizations"
-        workTabs={workTabs}
         team={team}
         canAssign={canAssignReps(user)}
         userId={user.id}

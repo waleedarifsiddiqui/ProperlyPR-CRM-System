@@ -3,10 +3,13 @@ import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { calls, leadEmailMessages, leadEmails, leadStatusHistory, leadTracks, leads, organizations, receivedEmails, tasks, users } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
+import { isLeadState } from "@/lib/obligation";
+import { easternDate } from "@/lib/time";
 import { newestContact, NURTURE_PAGE_SIZE, NURTURE_UNASSIGNED, type NurtureList, type NurtureQuery, type NurtureRow } from "@/lib/nurture";
 import { requireUser, type CurrentUser } from "./auth";
 import { notContactStopped } from "./contact-stop";
 import { displayName } from "./lead-summary";
+import { leadStateSql, obligationTask, obligationTaskJoin } from "./obligation";
 import { visibleTo } from "./leads";
 
 /**
@@ -70,6 +73,8 @@ export async function loadNurture(
       mailingAddress: organizations.mailingAddress,
       doNotCall: leads.doNotCall,
       assignedRepId: leads.assignedRepId,
+      // Run 2 (lead-states.md 2): the lead's one state, as on every list.
+      state: leadStateSql(easternDate(now)),
       repName: reps.name,
       repEmail: reps.email,
       nextTaskId: nextCheckIn.taskId,
@@ -110,6 +115,7 @@ export async function loadNurture(
     .leftJoin(reps, eq(leads.assignedRepId, reps.id))
     .leftJoinLateral(nextCheckIn, sql`true`)
     .leftJoin(stepOwners, eq(nextCheckIn.ownerId, stepOwners.id))
+    .leftJoin(obligationTask, obligationTaskJoin)
     .where(
       and(
         eq(leads.status, "nurture"),
@@ -138,6 +144,7 @@ export async function loadNurture(
       doNotCall: Boolean(r.doNotCall),
       assignedRepId: r.assignedRepId,
       ownerName: r.repEmail ? displayName({ name: r.repName, email: r.repEmail }) : null,
+      state: isLeadState(r.state) ? r.state : undefined,
     },
     lastContact: newestContact({
       call: timeOrNull(r.lastCall),

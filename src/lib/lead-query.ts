@@ -1,17 +1,25 @@
 import type { LeadSummary } from "./lead-types";
+import { DUE_FILTERS, dueMatches, isLeadState, obligationOf, type DueFilter, type LeadState } from "./obligation";
 import { isChoosableStatus } from "./statuses";
 import type { LeadStatus } from "./status-values";
 
 /**
- * The list filters, as they live in the URL (?q=&status=&tab=&rep=&due=&batch=&sort=&dir=&page=).
+ * The list filters, as they live in the URL (?q=&status=&state=&rep=&due=&batch=&sort=&dir=&page=).
  * Pure: parsed on the server for the query and in the browser for the filter
  * chips, so a link or a saved view reproduces the same list.
  */
 
-export const DUE_FILTERS = ["overdue", "today", "week", "none"] as const;
-export type DueFilter = (typeof DUE_FILTERS)[number];
+/**
+ * Run 2 (R02): the due filters read the lead's obligation (src/lib/obligation.ts):
+ * Overdue, Due today (late work included), Due today or overdue, Due this week, No due date.
+ */
+export { DUE_FILTERS, type DueFilter };
 
-export const SORT_KEYS = ["organization", "status", "rep", "tab", "due", "agreed", "updated"] as const;
+/**
+ * Run 2 (lead-states.md 4): "state" (the lead's derived state) replaced the
+ * imported work tab as a sort key; "due" sorts by the obligation's due time.
+ */
+export const SORT_KEYS = ["organization", "status", "rep", "state", "due", "agreed", "updated"] as const;
 export type SortKey = (typeof SORT_KEYS)[number];
 
 export const PAGE_SIZE = 50;
@@ -31,7 +39,13 @@ export function downloadLabel(downloadable: number, limit: number = EXPORT_LIMIT
 export interface LeadQuery {
   q: string;
   statuses: LeadStatus[];
-  workTabs: string[];
+  /** Run 2 (lead-states.md 2): the lead's derived state (`?state=never_called,review`). */
+  states: LeadState[];
+  /**
+   * Run 2 (lead-states.md 4): the work tab is no longer a filter. Kept only
+   * so older callers still type-check; it is never read or written to the URL.
+   */
+  workTabs?: string[];
   /** User ids, or "unassigned". */
   reps: string[];
   due: DueFilter | null;
@@ -45,7 +59,7 @@ export interface LeadQuery {
 export const EMPTY_QUERY: LeadQuery = {
   q: "",
   statuses: [],
-  workTabs: [],
+  states: [],
   reps: [],
   due: null,
   batch: null,
@@ -79,7 +93,7 @@ export function isUuid(value: unknown): value is string {
 export function parseLeadQuery(source: ParamSource): LeadQuery {
   const q = (getAll(source, "q")[0] ?? "").trim().slice(0, 100);
   const statuses = [...new Set(splitValues(getAll(source, "status")).filter(isChoosableStatus))];
-  const workTabs = [...new Set(splitValues(getAll(source, "tab")).map((t) => t.slice(0, 80)))].slice(0, 20);
+  const states = [...new Set(splitValues(getAll(source, "state")).filter(isLeadState))];
   const reps = [
     ...new Set(splitValues(getAll(source, "rep")).filter((r) => r === "unassigned" || isUuid(r))),
   ].slice(0, 20);
@@ -94,7 +108,7 @@ export function parseLeadQuery(source: ParamSource): LeadQuery {
   const dir = getAll(source, "dir")[0] === "desc" ? "desc" : "asc";
   const pageNumber = Number.parseInt(getAll(source, "page")[0] ?? "1", 10);
   const page = Number.isFinite(pageNumber) && pageNumber > 0 ? Math.min(pageNumber, 10_000) : 1;
-  return { q, statuses, workTabs, reps, due, batch, sort, dir, page };
+  return { q, statuses, states, reps, due, batch, sort, dir, page };
 }
 
 /** The URL form of a query; defaults are left out so URLs stay short. */
@@ -102,7 +116,7 @@ export function leadQueryToParams(query: Partial<LeadQuery>): URLSearchParams {
   const params = new URLSearchParams();
   if (query.q) params.set("q", query.q);
   if (query.statuses?.length) params.set("status", query.statuses.join(","));
-  if (query.workTabs?.length) params.set("tab", query.workTabs.join(","));
+  if (query.states?.length) params.set("state", query.states.join(","));
   if (query.reps?.length) params.set("rep", query.reps.join(","));
   if (query.due) params.set("due", query.due);
   if (query.batch) params.set("batch", query.batch);
@@ -141,22 +155,25 @@ export function matchesQuery(
     | "organizationName"
     | "personName"
     | "workingEmail"
-    | "workTab"
     | "phone"
     | "status"
     | "assignedRepId"
-    | "dueDate"
     | "importBatchId"
     | "doNotCall"
+    | "obligation"
+    // Not read since Run 2 (the obligation's due time is): accepted so callers passing a whole summary still fit.
+    | "dueDate"
   > &
     Partial<Pick<LeadSummary, "outreachBlock">>,
   query: LeadQuery,
   today: string,
+  /** R02: Overdue compares the obligation's deadline with this instant (the device's date never matters). */
+  now: Date = new Date(),
 ): boolean {
   if (query.q) {
     const needle = query.q.toLowerCase();
     const digits = phoneSearchDigits(query.q);
-    const hay = [lead.organizationName, lead.personName, lead.workingEmail, lead.workTab]
+    const hay = [lead.organizationName, lead.personName, lead.workingEmail]
       .filter(Boolean)
       .map((s) => s!.toLowerCase());
     const textHit = hay.some((s) => s.includes(needle));
@@ -165,41 +182,23 @@ export function matchesQuery(
   }
   if (query.statuses.length && !query.statuses.includes(lead.status)) return false;
   if (query.batch && lead.importBatchId !== query.batch) return false;
-  if (query.workTabs.length && !query.workTabs.includes(lead.workTab ?? "")) return false;
+  const obligation = obligationOf(lead);
+  if (query.states.length && !query.states.includes(obligation.state)) return false;
   if (query.reps.length) {
     const ok = lead.assignedRepId ? query.reps.includes(lead.assignedRepId) : query.reps.includes("unassigned");
     if (!ok) return false;
   }
-  // R06: a stopped contact (do not call, or paused) is in no due filter, whatever its status.
+  // R06: a stopped contact (do not call, or paused) is in no due filter, whatever its status (its
+  // obligation is `contact_stop`, with nothing due; checked here too, as the server's filter does).
   const stopped = lead.doNotCall || Boolean(lead.outreachBlock);
-  switch (query.due) {
-    case "overdue":
-      // Like Today: closed and do-not-call leads aren't follow-ups, whatever their status.
-      return Boolean(
-        lead.dueDate &&
-          lead.dueDate < today &&
-          !stopped &&
-          lead.status !== "not_interested" &&
-          lead.status !== "do_not_call",
-      );
-    case "today":
-      return lead.dueDate === today && !stopped;
-    case "week": {
-      if (!lead.dueDate || lead.dueDate < today || stopped) return false;
-      const [y, m, d] = today.split("-").map(Number);
-      const end = new Date(Date.UTC(y, m - 1, d + 6)).toISOString().slice(0, 10);
-      return lead.dueDate <= end;
-    }
-    case "none":
-      return lead.dueDate === null;
-    default:
-      return true;
-  }
+  if (stopped && query.due && query.due !== "none") return false;
+  // Closed for now is in no due filter either, as on Today (the server's `filtersFor`).
+  if (lead.status === "closed_for_now" && query.due && query.due !== "none") return false;
+  // Run 2 (R02): the obligation's due time, as the server's `dueWhere` (src/server/obligation.ts).
+  return query.due ? dueMatches(query.due, obligation.dueAt, today, now) : true;
 }
 
 /** Whether any filter (not sort or page) is set. */
 export function hasFilters(query: LeadQuery): boolean {
-  return Boolean(
-    query.q || query.statuses.length || query.workTabs.length || query.reps.length || query.due || query.batch,
-  );
+  return Boolean(query.q || query.statuses.length || query.states.length || query.reps.length || query.due || query.batch);
 }
