@@ -295,16 +295,12 @@ export async function loadFollowUpStepAiDraft(
     // Unit 3.13: a meeting email's note also names the meeting it was written for (ET) and, for the
     // morning-of email, whether the draft carries the Meet link.
     const meetingKey = isMeetingDraftKey(step.key) ? step.key : null;
-    // Unit 3.37 (ai-models.md rule 3): the note names the model that wrote it.
-    const sourcesNote = followUpReadyNote(
-      {
-        calls: sources?.calls.length ?? 0,
-        sent: sources?.sent.length ?? 0,
-        replies: sources?.replies.length ?? 0,
-        newestAt: newestSourceAt(sources),
-      },
-      ready.model ?? AI_MODEL_DRAFTS,
-    );
+    const sourcesNote = followUpReadyNote({
+      calls: sources?.calls.length ?? 0,
+      sent: sources?.sent.length ?? 0,
+      replies: sources?.replies.length ?? 0,
+      newestAt: newestSourceAt(sources),
+    });
     const base = meetingKey ? `${sourcesNote} ${meetingDraftNote(meetingKey, sources?.meeting, ready.body)}` : sourcesNote;
     return {
       state: "ready",

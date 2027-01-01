@@ -245,9 +245,7 @@ export async function draftLeadEmail(leadId: unknown, input: unknown, deps: Deps
         // Unit 3.23 (done rule sender-identity.md 2): Send appends Hunza Khan's signature; a sign-off the
         // model wrote anyway is taken off, so there is never a second one.
         const body = withoutSignOff(read.draft.body, signature);
-        // Unit 3.37 (ai-models.md rule 3): the note names the model that wrote it.
-        const note = anyEmailReadyNote(sources, parsed.instruction !== null, answer.model ?? AI_MODEL_DRAFTS);
-        return { ok: true, ...read.draft, body, note, sources };
+        return { ok: true, ...read.draft, body, note: anyEmailReadyNote(sources, parsed.instruction !== null), sources };
       }
       failure = read.failure;
       log.warn(`AI draft (asked for): no usable draft for lead ${leadId} (${failure}, stop reason ${answer.stop_reason ?? "none"}).`);

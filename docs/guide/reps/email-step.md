@@ -11,7 +11,7 @@ An email step is a follow-up email the CRM set for you, such as "Email requested
 1. Find the step on [Today](/today) under **Emails to send**, or on the **Emails due** tab of the [Sales inbox](/sales-inbox). Each row on Emails due says what is owed, for example **Email request**, **Meeting reminder** or **Nurture check-in**, with its owner and its due time in US Eastern.
 2. Press **Write email**. If the row also shows **AI draft ready**, the AI has already written the email.
 3. The email opens at the bottom of the screen with **Subject** and **Message** filled in:
-   - With an **AI draft** tag, the AI wrote it from the call's transcript and the lead's history. The line next to the tag names the AI model that wrote it, for example "Drafted by Claude Opus 5.5". Read every word. Fix anything that is wrong.
+   - With an **AI draft** tag, the AI wrote it from the call's transcript and the lead's history. Read every word. Fix anything that is wrong.
    - For the meeting emails (the confirmation the day before, the link the morning of, and the two emails after a missed meeting) the AI also uses the meeting's time. The morning-of email carries the Google Meet link. The line next to the tag says which meeting it was written for, in US Eastern, and whether the link is in it.
    - Prefer the standard text? Press **Use the template instead**. **Use the AI draft again** brings the draft back.
 4. If a red line says **Replace** followed by something in curly brackets, for example `{meeting_link}`, put the real text in its place. The CRM fills the meeting link by itself when the meeting is on the company calendar.
