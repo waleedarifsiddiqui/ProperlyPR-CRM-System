@@ -159,27 +159,30 @@ export function AddOrganizationForm({
         </p>
       ) : null}
 
-      {ORGANIZATION_FORM_GROUPS.map((group) => (
-        <fieldset key={group.legend} className="min-w-0">
-          <legend className="text-base font-bold">{group.legend}</legend>
-          {group.hint ? <p className="mt-0.5 text-sm text-copy">{group.hint}</p> : null}
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            {group.fields.map((field) => (
-              <OrganizationFormField
-                key={field}
-                id={`${formId}-${field}`}
-                field={field}
-                value={values[field]}
-                invalid={error?.field === field}
-                onChange={(value) => set(field, value)}
-              />
-            ))}
-          </div>
-        </fieldset>
-      ))}
+      {/* Unit 3.35d: one wrapper (same spacing as the form's) so the tour can point at the organization and contact fields. */}
+      <div className="space-y-6" data-tour="add-org-fields">
+        {ORGANIZATION_FORM_GROUPS.map((group) => (
+          <fieldset key={group.legend} className="min-w-0">
+            <legend className="text-base font-bold">{group.legend}</legend>
+            {group.hint ? <p className="mt-0.5 text-sm text-copy">{group.hint}</p> : null}
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {group.fields.map((field) => (
+                <OrganizationFormField
+                  key={field}
+                  id={`${formId}-${field}`}
+                  field={field}
+                  value={values[field]}
+                  invalid={error?.field === field}
+                  onChange={(value) => set(field, value)}
+                />
+              ))}
+            </div>
+          </fieldset>
+        ))}
+      </div>
 
       {/* Unit 4.3b (lead-source.md 2): where the lead came from; the CRM records it as the lead's source. */}
-      <fieldset className="min-w-0" data-how-came>
+      <fieldset className="min-w-0" data-how-came data-tour="add-org-source">
         <legend className="text-base font-bold">How did this lead come to us?</legend>
         <div className="mt-3 flex flex-col gap-1 sm:flex-row sm:gap-5">
           <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[0.9375rem]">
@@ -232,7 +235,7 @@ export function AddOrganizationForm({
         </p>
       </fieldset>
 
-      <fieldset className="min-w-0">
+      <fieldset className="min-w-0" data-tour="add-org-rep">
         <legend className="text-base font-bold">Rep</legend>
         <div className="mt-3 sm:max-w-sm">
           <label htmlFor={`${formId}-rep`} className="text-sm font-semibold">
@@ -266,7 +269,7 @@ export function AddOrganizationForm({
 
       {duplicates ? <DuplicateWarning duplicates={duplicates} /> : null}
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2" data-tour="add-org-save">
         {duplicates ? (
           <>
             <button

@@ -19,6 +19,7 @@ Pressing a lead anywhere in the CRM opens its panel on the right, over the page 
 - The panel updates by itself when anyone changes the lead, including JustCall and the CRM's own follow-up.
 - **Lead's time** and **US Eastern** clocks show the time where the lead is and the CRM's time, so you know if it's a good moment to call.
 - On a phone, the panel fills the whole screen.
+- The first time you open a lead's panel, a short tour points out its parts, top to bottom. Skip it whenever you like. See [Follow the tour on each screen, or turn tours off](tours.md).
 
 ## If something went wrong
 
