@@ -7,6 +7,7 @@ import type { BookingSlots, CompanyCalendarView, MeetingView } from "@/lib/meeti
 import { disconnectCompanyCalendar, getCompanyCalendar } from "@/server/calendar-connect";
 import { isExpectedError } from "@/server/errors";
 import { GoogleApiError } from "@/server/google-api";
+import { CalendarUncertainError } from "@/server/meeting-calendar-write";
 import {
   answerCancelledMeeting,
   bookMeeting,
@@ -31,6 +32,8 @@ async function run<T>(work: () => Promise<T>, failed: string, { refreshPage = tr
     return { ok: true, data };
   } catch (error) {
     unstable_rethrow(error);
+    // Unit 8.4: Google didn't confirm the write: the screens show the meeting as Needs verification now.
+    if (error instanceof CalendarUncertainError) refresh();
     if (isExpectedError(error)) return { ok: false, error: error.message };
     if (error instanceof GoogleApiError) return { ok: false, error: error.message };
     console.error("Meetings action failed", error instanceof Error ? error.name : "error");

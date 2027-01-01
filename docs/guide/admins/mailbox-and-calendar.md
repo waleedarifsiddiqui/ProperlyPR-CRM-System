@@ -21,6 +21,8 @@ On a phone, Google's page opens in the same tab instead, and brings you back to 
 - The CRM reads the inbox about once a minute. Replies go on their leads; mail from unknown addresses goes to Review for admins.
 - Every meeting goes on the company calendar with a Google Meet link, and Google sends the invite. Reps connect nothing.
 - The CRM checks the calendar every 2 minutes for moved or cancelled meetings.
+- While the calendar isn't connected, a meeting a rep agrees reads **Time agreed · Invite pending** and its box of blockers says the company calendar isn't connected (or needs connecting again), on Today, Meetings, Emails due and the lead. Reps are told an admin connects it; you see **Connect the company calendar**. Once you connect, the rep presses **Prepare invite** and the meeting becomes **Confirmed**.
+- If Google doesn't answer while a meeting is being put on the calendar, the meeting reads **Needs verification** instead of pending or missed. Pressing **Check the calendar** (or **Prepare invite** again) looks for that exact meeting on the calendar first, so nothing is ever created or sent twice. Each such case is on [Audit](/audit) as "Calendar invite: result unknown", and the check that settled it as "Calendar invite: checked with Google Calendar".
 - The CRM never sees the password, and doesn't read what other calendar events are about.
 
 ## If something went wrong

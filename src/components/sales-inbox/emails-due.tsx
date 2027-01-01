@@ -18,6 +18,9 @@ import { EasternDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
 import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
+// Unit 8.4 (rep-workflow-fixes.md 4): an invitation's meeting state.
+import { CheckCalendarButton, MeetingStateBadge } from "@/components/meetings/meeting-state-badge";
+import { meetingStateOf } from "@/lib/meeting-state";
 
 /**
  * "Emails due" (unit 5.1; done rule inbox-templates.md 3): the follow-up
@@ -142,6 +145,8 @@ function DueRow({ item, now, hydrated }: { item: DueItem; now: Date; hydrated: b
   const block = useEmailBlock({ lead, promise: item.promise, appointmentAt: item.appointmentAt, now })!;
   const blocker = block.primary?.code ?? null;
   const action = block.action;
+  // Unit 8.4: an invitation's meeting state (src/lib/meeting-state.ts); its blockers are 8.3's, above.
+  const meetingState = item.promise === "invitation" ? meetingStateOf({ status: lead.status, agreedTime: item.appointmentAt, slot: item.meetingSlot ?? null, now }) : null;
   const emailLead = {
     id: lead.id,
     organizationName: lead.organizationName,
@@ -185,6 +190,7 @@ function DueRow({ item, now, hydrated }: { item: DueItem; now: Date; hydrated: b
         <span className="rounded-chip border border-ruling bg-pad px-2 py-0.5 text-xs font-semibold" data-due-promise-label>
           {DUE_PROMISE_LABELS[item.promise]}
         </span>
+        {meetingState ? <MeetingStateBadge state={meetingState} /> : null}
       </div>
       <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.9375rem]">
         <span className="wrap-break-word" data-due-title>
@@ -212,6 +218,12 @@ function DueRow({ item, now, hydrated }: { item: DueItem; now: Date; hydrated: b
         <p className="mt-2 text-sm font-semibold text-stop" data-due-blocked>
           {item.blocked}
         </p>
+      ) : null}
+      {/* Unit 8.4: a create request Google didn't confirm can be checked with the calendar. */}
+      {meetingState === "needs_verification" && lead.canEdit ? (
+        <div className="mt-2">
+          <CheckCalendarButton leadId={lead.id} />
+        </div>
       ) : null}
       {/* Run 3 (R05): the one valid next action; no generic Complete (only the matching send counts).
           Unit 3.26 (sales-small-fixes.md 6): the email button reads "Write email", with the AI draft chip. */}

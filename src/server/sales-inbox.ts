@@ -1,3 +1,6 @@
+// Unit 8.4: the fixed clock and the calendar's evidence for a meeting slot.
+import { now as clockNow } from "@/lib/clock";
+import { slotCalendarSql } from "./meeting-state";
 import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
@@ -412,7 +415,7 @@ export async function markInboxEmailUnread(emailId: unknown): Promise<void> {
  * AI draft when one is ready: `getEmailComposeInfo`'s step), so sending it
  * completes the step as from the record.
  */
-export async function listEmailsDue({ owner = null, now = new Date() }: { owner?: unknown; now?: Date } = {}): Promise<EmailsDue> {
+export async function listEmailsDue({ owner = null, now = clockNow() }: { owner?: unknown; now?: Date } = {}): Promise<EmailsDue> {
   const user = await requireUser();
   const db = await getDb();
   return loadEmailsDue(db, user, { owner, now });
@@ -421,7 +424,7 @@ export async function listEmailsDue({ owner = null, now = new Date() }: { owner?
 export async function loadEmailsDue(
   db: Database,
   user: Pick<CurrentUser, "id" | "role">,
-  { owner = null, now = new Date() }: { owner?: unknown; now?: Date },
+  { owner = null, now = clockNow() }: { owner?: unknown; now?: Date },
 ): Promise<EmailsDue> {
   const scope = user.role === "admin" ? "everyone" : "mine";
   let ownerFilter: { id: string; name: string } | null = null;
@@ -469,6 +472,8 @@ export async function loadEmailsDue(
       assignedRepId: leads.assignedRepId,
       // Unit 3.26 (done rule sales-small-fixes.md 6): the "AI draft ready" chip, for the obligation's task.
       aiDraftReady: aiDraftReadySql(T.id, leads.id),
+      // Unit 8.4: the agreed slot's calendar evidence (an invitation's meeting state).
+      meetingSlot: slotCalendarSql,
     })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
@@ -548,7 +553,15 @@ export async function loadEmailsDue(
       action: dueAction(promise, blocker),
       appointmentAt,
       aiDraftReady: Boolean(r.aiDraftReady),
+      // Unit 8.4: the meeting's state for an invitation.
+      meetingSlot: promise === "invitation" ? r.meetingSlot : null,
     });
   }
-  return { scope, owner: ownerFilter, now: now.toISOString(), items, truncated: rows.length > EMAILS_DUE_LIMIT };
+  return {
+    scope,
+    owner: ownerFilter,
+    now: now.toISOString(),
+    items,
+    truncated: rows.length > EMAILS_DUE_LIMIT,
+  };
 }

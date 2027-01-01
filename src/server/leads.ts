@@ -120,6 +120,8 @@ import { dealValueInput, NOT_COUNTED_STATUSES, WON_STATUSES } from "@/lib/deal";
 import { webhookLeadChangedInTx } from "./webhooks";
 import { runWorkflowRulesInTx } from "./workflow-rules";
 import { isReopen } from "@/lib/workflow-rules";
+// Unit 8.4: the fixed clock.
+import { now as clockNow } from "@/lib/clock";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -1605,7 +1607,8 @@ async function changeStatusAs(
   // person's status change logs the outcome, note or not, so the follow-up
   // engine starts, advances, replaces or stops the lead's track. Integrations,
   // imports and the CRM's own moves never come through here.
-  const outcome: OutcomeLog | undefined = how === "undo" ? undefined : { at: new Date(), byUserId: user.id };
+  // Unit 8.4: on the fixed clock (src/lib/clock.ts): the real time outside tests.
+  const outcome: OutcomeLog | undefined = how === "undo" ? undefined : { at: clockNow(), byUserId: user.id };
   // Callback requested carries the agreed time (rule 8); unit 3.7c: Meeting booked carries the meeting time.
   const withTime = carriesAgreedTime(toStatus) && agreedTime ? { agreedTime } : {};
   // R08: the address given with the outcome becomes the working email when the lead has none.

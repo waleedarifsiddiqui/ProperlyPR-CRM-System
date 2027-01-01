@@ -7,6 +7,7 @@ import type { FollowUpView } from "./follow-up-view";
 import type { LeadMeetingsView } from "./meetings";
 import type { LeadSource } from "./lead-source";
 import type { LeadObligation } from "./obligation";
+import type { SlotCalendar } from "./meeting-state";
 import type { ContactStop, OutreachBlock } from "./outreach";
 import type { OutreachRemovals } from "./outreach-removals";
 import type { DialerCampaignView } from "./sales-dialer";
@@ -92,6 +93,13 @@ export interface LeadSummary {
    * the server's lead queries have none.
    */
   obligation?: LeadObligation;
+  /**
+   * Unit 8.4 (rep-workflow-fixes.md 4): what the company calendar says about the
+   * agreed meeting slot (`slotCalendarSql`, src/server/meeting-state.ts), for the
+   * meeting's state beside Meeting booked (`meetingStateOf`, src/lib/meeting-state.ts).
+   * Null when the lead isn't Meeting booked with a time; absent outside the server's lead queries.
+   */
+  meetingSlot?: SlotCalendar | null;
   /**
    * Unit 4.1 (done rule reporting.md 1): the deal's value in US cents and its
    * expected close date (YYYY-MM-DD), or null when not entered. Optional only

@@ -1,0 +1,354 @@
+ai-draft-any.spec.ts:197	desktop	unexpected	Draft with AI from the dock: a lead picked in To, no instruction, the natural next email
+ai-draft-any.spec.ts:197	phone	unexpected	Draft with AI from the dock: a lead picked in To, no instruction, the natural next email
+ai-draft-any.spec.ts:243	desktop	expected	the server refuses a draft before anything goes to Claude: do not call, do not email, another rep's lead, another site, signed out
+ai-draft-any.spec.ts:243	phone	expected	the server refuses a draft before anything goes to Claude: do not call, do not email, another rep's lead, another site, signed out
+ai-draft-any.spec.ts:90	desktop	unexpected	Draft with AI on the record: the rep says what the email is for, checks the draft, can undo it, and sends it
+ai-draft-any.spec.ts:90	phone	unexpected	Draft with AI on the record: the rep says what the email is for, checks the draft, can undo it, and sends it
+ai-draft-follow-up.spec.ts:215	desktop	unexpected	a nurture check-in on a lead with no call transcript says so and starts from the template
+ai-draft-follow-up.spec.ts:215	phone	unexpected	a nurture check-in on a lead with no call transcript says so and starts from the template
+ai-draft-follow-up.spec.ts:93	desktop	unexpected	a nurture check-in due today is drafted from the lead's call: the rep checks it, can go back to the template, and sends it
+ai-draft-follow-up.spec.ts:93	phone	unexpected	a nurture check-in due today is drafted from the lead's call: the rep checks it, can go back to the template, and sends it
+ai-draft.spec.ts:252	desktop	unexpected	an outcome logged with no JustCall call has nothing to draft from: the step and the compose panel say so, with the template
+ai-draft.spec.ts:252	phone	unexpected	an outcome logged with no JustCall call has nothing to draft from: the step and the compose panel say so, with the template
+ai-draft.spec.ts:98	desktop	unexpected	a call's transcript becomes the step's email draft: the rep checks it, can go back to the template, and sends it
+ai-draft.spec.ts:98	phone	unexpected	a call's transcript becomes the step's email draft: the rep checks it, can go back to the template, and sends it
+auth.spec.ts:24	desktop	expected	/today sends a visitor to /sign-in, which fits the screen
+auth.spec.ts:24	phone	expected	/today sends a visitor to /sign-in, which fits the screen
+auth.spec.ts:33	desktop	expected	/ and other sections also send a visitor to /sign-in
+auth.spec.ts:33	phone	expected	/ and other sections also send a visitor to /sign-in
+auth.spec.ts:40	desktop	expected	/pending without a session sends a visitor to /sign-in
+auth.spec.ts:40	phone	expected	/pending without a session sends a visitor to /sign-in
+auth.spec.ts:47	desktop	expected	a gmail.com account is refused at sign-in with a clear message
+auth.spec.ts:47	phone	expected	a gmail.com account is refused at sign-in with a clear message
+auth.spec.ts:58	desktop	expected	a look-alike domain is refused
+auth.spec.ts:58	phone	expected	a look-alike domain is refused
+auth.spec.ts:66	desktop	expected	a new properlypr.com user waits on /pending and cannot reach the app
+auth.spec.ts:66	phone	expected	a new properlypr.com user waits on /pending and cannot reach the app
+auth.spec.ts:99	desktop	expected	lands on Today with the admin shown in the account area, and can sign out
+auth.spec.ts:99	phone	expected	lands on Today with the admin shown in the account area, and can sign out
+board-layout.spec.ts:132	desktop	unexpected	at 1366 px the pins that fit are columns and the rest fold into the rail; a wider window brings them back; never the list or a sideways scroll
+board-layout.spec.ts:132	phone	skipped	at 1366 px the pins that fit are columns and the rest fold into the rail; a wider window brings them back; never the list or a sideways scroll
+board-layout.spec.ts:202	desktop	unexpected	a full load starts from the board's width last time; a first visit corrects the 1366 px guess on hydrating
+board-layout.spec.ts:202	phone	skipped	a full load starts from the board's width last time; a first visit corrects the 1366 px guess on hydrating
+board-layout.spec.ts:226	desktop	unexpected	opening a parked status folds one more pin while it's open; a folded pin opens too; never the list
+board-layout.spec.ts:226	phone	skipped	opening a parked status folds one more pin while it's open; a folded pin opens too; never the list
+board-layout.spec.ts:302	desktop	unexpected	dropping a card on a folded or a parked rail row moves the lead there without opening the row; counts follow the search
+board-layout.spec.ts:302	phone	skipped	dropping a card on a folded or a parked rail row moves the lead there without opening the row; counts follow the search
+board-layout.spec.ts:365	desktop	unexpected	Columns: pins are each person's own, kept across a fresh sign-in, with Reset to default
+board-layout.spec.ts:365	phone	skipped	Columns: pins are each person's own, kept across a fresh sign-in, with Reset to default
+board-layout.spec.ts:453	desktop	skipped	the board is still the single-column list, with no rail and no Columns control
+board-layout.spec.ts:453	phone	expected	the board is still the single-column list, with no rail and no Columns control
+call-assignment.spec.ts:110	desktop	unexpected	a rep's Call on an unassigned lead claims it: the record shows the rep at once and on an admin's open record live
+call-assignment.spec.ts:110	phone	unexpected	a rep's Call on an unassigned lead claims it: the record shows the rep at once and on an admin's open record live
+call-assignment.spec.ts:164	desktop	expected	an admin unassigns from the record and the slide-over; a rep has no Unassign
+call-assignment.spec.ts:164	phone	expected	an admin unassigns from the record and the slide-over; a rep has no Unassign
+call-assignment.spec.ts:231	desktop	expected	a JustCall call to a do-not-call lead is on Review for an admin and not for the lead's rep
+call-assignment.spec.ts:231	phone	expected	a JustCall call to a do-not-call lead is on Review for an admin and not for the lead's rep
+call-review.spec.ts:114	desktop	expected	an unmatched call is on Review for an admin and the agent's rep only; attaching it changes the lead on another open screen
+call-review.spec.ts:114	phone	unexpected	an unmatched call is on Review for an admin and the agent's rep only; attaching it changes the lead on another open screen
+call-review.spec.ts:205	desktop	expected	a call matching several organizations hides another rep's; an admin marks it a wrong number and the rep is told it's done
+call-review.spec.ts:205	phone	expected	a call matching several organizations hides another rep's; an admin marks it a wrong number and the rep is told it's done
+call-review.spec.ts:258	desktop	unexpected	Add organization from a call fills in the number, creates the organization and attaches the call
+call-review.spec.ts:258	phone	unexpected	Add organization from a call fills in the number, creates the organization and attaches the call
+calls.spec.ts:110	desktop	unexpected	a call and its AI report show on Calls and on the record for the admin and the lead's rep, not another rep
+calls.spec.ts:110	phone	unexpected	a call and its AI report show on Calls and on the record for the admin and the lead's rep, not another rep
+calls.spec.ts:199	desktop	expected	the record and the slide-over show a new AI report without a reload
+calls.spec.ts:199	phone	expected	the record and the slide-over show a new AI report without a reload
+calls.spec.ts:250	desktop	expected	Calls fits the screen: empty, with filters open, and with a do-not-call lead's call
+calls.spec.ts:250	phone	unexpected	Calls fits the screen: empty, with filters open, and with a do-not-call lead's call
+campaign-import.spec.ts:103	desktop	expected	an admin imports a Sales Dialer campaign: new numbers become New leads, a known one is only recorded, and a waiting call goes to its new lead
+campaign-import.spec.ts:103	phone	unexpected	an admin imports a Sales Dialer campaign: new numbers become New leads, a known one is only recorded, and a waiting call goes to its new lead
+campaign-import.spec.ts:194	desktop	unexpected	the rep who made a call that matched nothing creates a lead from it on Review; another rep doesn't see the call
+campaign-import.spec.ts:194	phone	unexpected	the rep who made a call that matched nothing creates a lead from it on Review; another rep doesn't see the call
+click-to-call.spec.ts:174	desktop	unexpected	Call on Today's Next up, the record and the slide-over hands JustCall the number and is on the timeline
+click-to-call.spec.ts:174	phone	unexpected	Call on Today's Next up, the record and the slide-over hands JustCall the number and is on the timeline
+click-to-call.spec.ts:297	desktop	unexpected	do-not-call and paused leads have no Call button anywhere, and nothing is dialled or opened for them
+click-to-call.spec.ts:297	phone	unexpected	do-not-call and paused leads have no Call button anywhere, and nothing is dialled or opened for them
+click-to-call.spec.ts:380	desktop	unexpected	a lead marked do not call while its page is open: Call is refused by the server and nothing is dialled or opened
+click-to-call.spec.ts:380	phone	unexpected	a lead marked do not call while its page is open: Call is refused by the server and nothing is dialled or opened
+click-to-call.spec.ts:456	desktop	unexpected	the dialer fails to load
+click-to-call.spec.ts:456	phone	skipped	the dialer fails to load
+click-to-call.spec.ts:467	desktop	unexpected	JustCall's frame never answers
+click-to-call.spec.ts:467	phone	skipped	JustCall's frame never answers
+click-to-call.spec.ts:476	desktop	unexpected	not signed in to JustCall in the dock, then signing in there
+click-to-call.spec.ts:476	phone	skipped	not signed in to JustCall in the dock, then signing in there
+click-to-call.spec.ts:492	desktop	unexpected	turned off, it stays off across a reload until turned back on
+click-to-call.spec.ts:492	phone	skipped	turned off, it stays off across a reload until turned back on
+dock.spec.ts:123	desktop	expected	from Today, call a lead picked by part of its name, then a number no lead has
+dock.spec.ts:123	phone	unexpected	from Today, call a lead picked by part of its name, then a number no lead has
+dock.spec.ts:190	desktop	expected	refused numbers: a do-not-call lead's number typed by hand, and its marked suggestion can't be picked
+dock.spec.ts:190	phone	unexpected	refused numbers: a do-not-call lead's number typed by hand, and its marked suggestion can't be picked
+dock.spec.ts:225	desktop	unexpected	email from the dock: a picked lead, an address no lead has, and a do-not-call lead's address refused
+dock.spec.ts:225	phone	unexpected	email from the dock: a picked lead, an address no lead has, and a do-not-call lead's address refused
+dock.spec.ts:336	desktop	expected	both pills are on every page, cover nothing at the end of a page, and nothing scrolls sideways
+dock.spec.ts:336	phone	unexpected	both pills are on every page, cover nothing at the end of a page, and nothing scrolls sideways
+dock.spec.ts:363	desktop	expected	the suggestions route answers only people who are signed in and approved
+dock.spec.ts:363	phone	expected	the suggestions route answers only people who are signed in and approved
+dock.spec.ts:390	desktop	unexpected	at 1366 px: dialer and email open together, both usable; c and e open them
+dock.spec.ts:390	desktop	unexpected	at 800 px: dialer and email open together, both usable; c and e open them
+dock.spec.ts:390	phone	skipped	at 1366 px: dialer and email open together, both usable; c and e open them
+dock.spec.ts:390	phone	skipped	at 800 px: dialer and email open together, both usable; c and e open them
+dock.spec.ts:433	desktop	skipped	on a phone, the dialer and the email each fill the screen and their buttons are usable
+dock.spec.ts:433	phone	unexpected	on a phone, the dialer and the email each fill the screen and their buttons are usable
+email-replies.spec.ts:164	desktop	unexpected	an email from an address on no lead is on Review for admins; attaching it puts it on the lead; Settings shows the inbox checks
+email-replies.spec.ts:164	phone	unexpected	an email from an address on no lead is on Review for admins; attaching it puts it on the lead; Settings shows the inbox checks
+email-replies.spec.ts:84	desktop	unexpected	a reply to a CRM email is on the timeline live, the rep's bell counts it, and Reply goes into the same thread
+email-replies.spec.ts:84	phone	unexpected	a reply to a CRM email is on the timeline live, the rep's bell counts it, and Reply goes into the same thread
+email.spec.ts:195	desktop	unexpected	the server refuses a lead marked do not call while the email is open; do-not-email has no button
+email.spec.ts:195	phone	unexpected	the server refuses a lead marked do not call while the email is open; do-not-email has no button
+email.spec.ts:93	desktop	unexpected	a rep emails a lead from the record and the slide-over, and it goes from ProperlyPR <hunza.k@properlypr.com>
+email.spec.ts:93	phone	unexpected	a rep emails a lead from the record and the slide-over, and it goes from ProperlyPR <hunza.k@properlypr.com>
+follow-up-meeting.spec.ts:140	desktop	unexpected	Missed meeting starts its five steps; Email from template on “Email new times” opens its filled template
+follow-up-meeting.spec.ts:140	phone	unexpected	Missed meeting starts its five steps; Email from template on “Email new times” opens its filled template
+follow-up-meeting.spec.ts:90	desktop	unexpected	Meeting booked asks for the meeting time; the panel shows the meeting and its three steps with their days
+follow-up-meeting.spec.ts:90	phone	unexpected	Meeting booked asks for the meeting time; the panel shows the meeting and its three steps with their days
+follow-up-status-log.spec.ts:108	desktop	unexpected	on the record: No answer with no note starts its follow-up; Meeting booked asks for the meeting time and replaces it
+follow-up-status-log.spec.ts:108	phone	unexpected	on the record: No answer with no note starts its follow-up; Meeting booked asks for the meeting time and replaces it
+follow-up-status-log.spec.ts:149	desktop	unexpected	the board's Move to with no note and a list's bulk change start and replace follow-ups without a box; Interested stops them
+follow-up-status-log.spec.ts:149	phone	unexpected	the board's Move to with no note and a list's bulk change start and replace follow-ups without a box; Interested stops them
+follow-up-status-log.spec.ts:49	desktop	unexpected	the slide-over's Status select opens the note box with that status; Cancel changes nothing; Save with no note starts Nurture
+follow-up-status-log.spec.ts:49	phone	unexpected	the slide-over's Status select opens the note box with that status; Cancel changes nothing; Save with no note starts Nurture
+follow-up-surfaces.spec.ts:100	desktop	unexpected	the record and slide-over show the follow-up; Email from template on its panel sends and moves the track on
+follow-up-surfaces.spec.ts:100	phone	unexpected	the record and slide-over show the follow-up; Email from template on its panel sends and moves the track on
+follow-up-surfaces.spec.ts:194	desktop	unexpected	Email from template on Today, in the bell and in the record's Tasks; Use its template on a plain Email
+follow-up-surfaces.spec.ts:194	phone	unexpected	Email from template on Today, in the bell and in the record's Tasks; Use its template on a plain Email
+follow-up-surfaces.spec.ts:268	desktop	unexpected	Settings: an admin edits a follow-up template beside its placeholders and puts back the default
+follow-up-surfaces.spec.ts:268	phone	unexpected	Settings: an admin edits a follow-up template beside its placeholders and puts back the default
+follow-up.spec.ts:124	desktop	unexpected	a step that is due shows in Today's Your tasks, named for its track
+follow-up.spec.ts:124	phone	unexpected	a step that is due shows in Today's Your tasks, named for its track
+follow-up.spec.ts:140	desktop	unexpected	Not interested moves the lead to Nurture with a 90-day check-in, and the toast says so
+follow-up.spec.ts:140	phone	unexpected	Not interested moves the lead to Nurture with a 90-day check-in, and the toast says so
+follow-up.spec.ts:154	desktop	expected	Settings: admins set the two follow-up times, an hour apart at least
+follow-up.spec.ts:154	phone	expected	Settings: admins set the two follow-up times, an hour apart at least
+follow-up.spec.ts:188	desktop	expected	Settings: a rep doesn't get the follow-up times
+follow-up.spec.ts:188	phone	expected	Settings: a rep doesn't get the follow-up times
+follow-up.spec.ts:62	desktop	unexpected	No answer with a note starts the follow-up: the CRM's row, the Day 3 step, and No answer can be logged again
+follow-up.spec.ts:62	phone	unexpected	No answer with a note starts the follow-up: the CRM's row, the Day 3 step, and No answer can be logged again
+follow-up.spec.ts:98	desktop	unexpected	Callback requested asks for the agreed time and sets the call for it
+follow-up.spec.ts:98	phone	unexpected	Callback requested asks for the agreed time and sets the call for it
+followups.spec.ts:137	desktop	unexpected	Use as working email in the slide-over
+followups.spec.ts:137	phone	unexpected	Use as working email in the slide-over
+followups.spec.ts:182	desktop	unexpected	the Status field's actions are buttons like the rest of the site, on the record and in the slide-over
+followups.spec.ts:182	phone	unexpected	the Status field's actions are buttons like the rest of the site, on the record and in the slide-over
+followups.spec.ts:59	desktop	expected	Check Instantly: a second press within 30 s shows the wait, and it counts down
+followups.spec.ts:59	phone	expected	Check Instantly: a second press within 30 s shows the wait, and it counts down
+followups.spec.ts:96	desktop	expected	Use as working email on the record: asks first, then the Email and campaign buttons appear
+followups.spec.ts:96	phone	expected	Use as working email on the record: asks first, then the Email and campaign buttons appear
+health.spec.ts:5	desktop	expected	the health check reaches the database
+health.spec.ts:5	phone	expected	the health check reaches the database
+hydration.spec.ts:127	desktop	unexpected	the board hydrates without a mismatch when a teammate's change arrives first
+hydration.spec.ts:127	phone	unexpected	the board hydrates without a mismatch when a teammate's change arrives first
+hydration.spec.ts:153	desktop	expected	Search can't be tapped before the workspace is hydrated, and works once it is
+hydration.spec.ts:153	phone	expected	Search can't be tapped before the workspace is hydrated, and works once it is
+hydration.spec.ts:173	desktop	expected	Today and the board load with no hydration errors in the console
+hydration.spec.ts:173	phone	expected	Today and the board load with no hydration errors in the console
+hydration.spec.ts:97	desktop	unexpected	Today hydrates without a mismatch when a teammate's change arrives first
+hydration.spec.ts:97	phone	unexpected	Today hydrates without a mismatch when a teammate's change arrives first
+import.spec.ts:146	desktop	expected	the sample file as it is: all six are already in the CRM, so only empty fields would be filled in
+import.spec.ts:146	phone	expected	the sample file as it is: all six are already in the CRM, so only empty fields would be filled in
+import.spec.ts:164	desktop	expected	a file without an Organization column, and one over 10 MB, are refused with a clear message
+import.spec.ts:164	phone	expected	a file without an Organization column, and one over 10 MB, are refused with a clear message
+import.spec.ts:191	desktop	unexpected	a rep imports a file (unit 1.6): rows for other reps leave her lists, another rep's organization is only marked do not call
+import.spec.ts:191	phone	unexpected	a rep imports a file (unit 1.6): rows for other reps leave her lists, another rep's organization is only marked do not call
+import.spec.ts:61	desktop	expected	an admin previews and imports a file; the table, the batch filter, Review and another open board follow
+import.spec.ts:61	phone	expected	an admin previews and imports a file; the table, the batch filter, Review and another open board follow
+instantly-campaigns.spec.ts:211	desktop	expected	a rep with no campaign assigned is told so in the picker
+instantly-campaigns.spec.ts:211	phone	expected	a rep with no campaign assigned is told so in the picker
+instantly-campaigns.spec.ts:60	desktop	unexpected	an admin assigns a campaign; the rep adds leads from the record and the bulk bar; a do-not-email lead is refused
+instantly-campaigns.spec.ts:60	phone	unexpected	an admin assigns a campaign; the rep adds leads from the record and the bulk bar; a do-not-email lead is refused
+instantly-replies.spec.ts:118	desktop	expected	a reply shows live on the record; the rep replies through Instantly; a do-not-email lead can't be replied to
+instantly-replies.spec.ts:118	phone	unexpected	a reply shows live on the record; the rep replies through Instantly; a do-not-email lead can't be replied to
+instantly.spec.ts:163	desktop	expected	a rep sees Admins only on Settings → Instantly
+instantly.spec.ts:163	phone	expected	a rep sees Admins only on Settings → Instantly
+instantly.spec.ts:52	desktop	expected	an admin connects Instantly; a reply and an unsubscribe land live on the open record
+instantly.spec.ts:52	phone	expected	an admin connects Instantly; a reply and an unsubscribe land live on the open record
+justcall-export.spec.ts:167	desktop	expected	the record and the slide-over export one lead and show 'In JustCall since'; no button for do-not-call or paused leads
+justcall-export.spec.ts:167	phone	unexpected	the record and the slide-over export one lead and show 'In JustCall since'; no button for do-not-call or paused leads
+justcall-export.spec.ts:88	desktop	expected	bulk export sends the rep's leads and refuses do-not-call and paused ones; an open table shows it live
+justcall-export.spec.ts:88	phone	unexpected	bulk export sends the rep's leads and refuses do-not-call and paused ones; an open table shows it live
+justcall.spec.ts:37	desktop	unexpected	a disposition set in JustCall changes the lead's status on an open table without a reload
+justcall.spec.ts:37	phone	unexpected	a disposition set in JustCall changes the lead's status on an open table without a reload
+justcall.spec.ts:98	desktop	expected	the webhook refuses unsigned and wrongly signed deliveries
+justcall.spec.ts:98	phone	expected	the webhook refuses unsigned and wrongly signed deliveries
+lead-record.spec.ts:124	desktop	unexpected	the record page edits and clears the working fields; a rep gets the form on their own and unassigned leads
+lead-record.spec.ts:124	phone	unexpected	the record page edits and clears the working fields; a rep gets the form on their own and unassigned leads
+lead-record.spec.ts:188	desktop	expected	Assign to me: a rep takes an unassigned lead from the slide-over and the record; another rep's screen drops it
+lead-record.spec.ts:188	phone	expected	Assign to me: a rep takes an unassigned lead from the slide-over and the record; another rep's screen drops it
+lead-record.spec.ts:254	desktop	unexpected	a status change with a note is one timeline entry
+lead-record.spec.ts:254	phone	unexpected	a status change with a note is one timeline entry
+lead-record.spec.ts:288	desktop	unexpected	Move to on the board saves the status with a note
+lead-record.spec.ts:288	phone	unexpected	Move to on the board saves the status with a note
+lead-record.spec.ts:307	desktop	unexpected	Mark do not call asks first, flags the lead, and Undo keeps the flag
+lead-record.spec.ts:307	phone	unexpected	Mark do not call asks first, flags the lead, and Undo keeps the flag
+lead-record.spec.ts:351	desktop	unexpected	Interested leads lists next step, due date and agreed time, opens the lead and the record, and downloads the list
+lead-record.spec.ts:351	phone	unexpected	Interested leads lists next step, due date and agreed time, opens the lead and the record, and downloads the list
+lead-record.spec.ts:61	desktop	unexpected	the slide-over edits the working fields, writes the timeline, and an open record updates without reloading
+lead-record.spec.ts:61	phone	unexpected	the slide-over edits the working fields, writes the timeline, and an open record updates without reloading
+lead-time.spec.ts:172	desktop	unexpected	no state and no known area code: 'Lead's time unknown', the viewer's time still shows, and the agreed time stays Eastern
+lead-time.spec.ts:172	phone	unexpected	no state and no known area code: 'Lead's time unknown', the viewer's time still shows, and the agreed time stays Eastern
+lead-time.spec.ts:237	desktop	unexpected	no usable address: the area code gives the zone, and a browser elsewhere shows its own time
+lead-time.spec.ts:237	phone	unexpected	no usable address: the area code gives the zone, and a browser elsewhere shows its own time
+lead-time.spec.ts:62	desktop	unexpected	a Texas lead: both clocks tick on the record and the slide-over, and the agreed time shows in both zones everywhere
+lead-time.spec.ts:62	phone	unexpected	a Texas lead: both clocks tick on the record and the slide-over, and the agreed time shows in both zones everywhere
+meetings.spec.ts:139	desktop	unexpected	a rep connects their own calendar, books from the record with Hunza as a guest, reschedules and cancels
+meetings.spec.ts:139	phone	unexpected	a rep connects their own calendar, books from the record with Hunza as a guest, reschedules and cancels
+meetings.spec.ts:228	desktop	unexpected	changes made in Google Calendar come back through the meetings job; Today, the Meetings page and the outcome
+meetings.spec.ts:228	phone	unexpected	changes made in Google Calendar come back through the meetings job; Today, the Meetings page and the outcome
+meetings.spec.ts:329	desktop	unexpected	a do-not-call lead has no Book a meeting; the reason is said
+meetings.spec.ts:329	phone	unexpected	a do-not-call lead has no Book a meeting; the reason is said
+missed-calls.spec.ts:167	desktop	expected	"Wrong / Bad Number" moves the lead to Not connected live and puts the number on Review for the rep to resolve
+missed-calls.spec.ts:167	phone	expected	"Wrong / Bad Number" moves the lead to Not connected live and puts the number on Review for the rep to resolve
+missed-calls.spec.ts:96	desktop	unexpected	missed incoming calls: listed on Calls under Missed (not on Review); on a lead's timeline when the number is a lead's
+missed-calls.spec.ts:96	phone	unexpected	missed incoming calls: listed on Calls under Missed (not on Review); on a lead's timeline when the number is a lead's
+n8n.spec.ts:112	desktop	expected	a rep can't open the N8N key screen
+n8n.spec.ts:112	phone	expected	a rep can't open the N8N key screen
+n8n.spec.ts:28	desktop	expected	an admin creates a key, N8N's push lands on the timeline as N8N (workflow), and a revoked key is refused
+n8n.spec.ts:28	phone	expected	an admin creates a key, N8N's push lands on the timeline as N8N (workflow), and a revoked key is refused
+notification-jobs.spec.ts:125	desktop	unexpected	a lead past its due date tells its rep once, live, and the row opens the lead
+notification-jobs.spec.ts:125	phone	unexpected	a lead past its due date tells its rep once, live, and the row opens the lead
+notification-jobs.spec.ts:157	desktop	unexpected	the admin digest: a line for a rep with overdue follow-ups opens Today filtered to that rep
+notification-jobs.spec.ts:157	phone	unexpected	the admin digest: a line for a rep with overdue follow-ups opens Today filtered to that rep
+notification-jobs.spec.ts:210	desktop	unexpected	Settings: the four notification jobs with Run now, and the Daily digest time
+notification-jobs.spec.ts:210	phone	unexpected	Settings: the four notification jobs with Run now, and the Daily digest time
+notification-jobs.spec.ts:82	desktop	unexpected	a follow-up step reaching its due time rings the rep's bell live, naming the step and the lead, and opens the lead
+notification-jobs.spec.ts:82	phone	unexpected	a follow-up step reaching its due time rings the rep's bell live, naming the step and the lead, and opens the lead
+notifications.spec.ts:123	desktop	unexpected	an admin gives a rep a lead: the rep's bell counts it live, says who and when, and the row opens the lead
+notifications.spec.ts:123	phone	unexpected	an admin gives a rep a lead: the rep's bell counts it live, says who and when, and the row opens the lead
+notifications.spec.ts:185	desktop	unexpected	a Review item on a rep's lead notifies them; once the lead is another rep's the row says so; Mark all read clears both screens
+notifications.spec.ts:185	phone	unexpected	a Review item on a rep's lead notifies them; once the lead is another rep's the row says so; Mark all read clears both screens
+notifications.spec.ts:255	desktop	unexpected	a call the rep made that matched no lead notifies them live and opens the call on Review
+notifications.spec.ts:255	phone	unexpected	a call the rep made that matched no lead notifies them live and opens the call on Review
+nurture.spec.ts:183	desktop	expected	an admin sees everyone's leads in Nurture and filters by owner
+nurture.spec.ts:183	phone	unexpected	an admin sees everyone's leads in Nurture and filters by owner
+nurture.spec.ts:70	desktop	unexpected	a rep's Nurture page: their leads soonest check-in first, overdue in red, check-ins done, a new one live, a row opens the lead, nothing changes here
+nurture.spec.ts:70	phone	unexpected	a rep's Nurture page: their leads soonest check-in first, overdue in red, check-ins done, a new one live, a row opens the lead, nothing changes here
+organization.spec.ts:105	desktop	unexpected	a status change on the record saves with its history, and a change made elsewhere shows without reloading
+organization.spec.ts:105	phone	unexpected	a status change on the record saves with its history, and a change made elsewhere shows without reloading
+organization.spec.ts:140	desktop	unexpected	an admin edits the details; bad values are refused with a message; the edit is on the timeline
+organization.spec.ts:140	phone	unexpected	an admin edits the details; bad values are refused with a message; the edit is on the timeline
+organization.spec.ts:172	desktop	unexpected	reps: their own and unassigned organizations are editable (unit 1.6), another rep's is not found
+organization.spec.ts:172	phone	unexpected	reps: their own and unassigned organizations are editable (unit 1.6), another rep's is not found
+organization.spec.ts:213	desktop	unexpected	a do-not-call record has no call or email links; a deleted one shows it is in Trash
+organization.spec.ts:213	phone	unexpected	a do-not-call record has no call or email links; a deleted one shows it is in Trash
+organization.spec.ts:235	desktop	expected	the rep filter lists approved people only
+organization.spec.ts:235	phone	expected	the rep filter lists approved people only
+organization.spec.ts:257	desktop	expected	a bulk assign removes the lead from the old viewer's table and record without reloading
+organization.spec.ts:257	phone	expected	a bulk assign removes the lead from the old viewer's table and record without reloading
+organization.spec.ts:309	desktop	unexpected	a CSV import that assigns an existing lead removes it from another rep's open board without reloading
+organization.spec.ts:309	phone	unexpected	a CSV import that assigns an existing lead removes it from another rep's open board without reloading
+organization.spec.ts:58	desktop	unexpected	the record opens from the table, the board and the slide-over, shows the CSV fields and fits the screen
+organization.spec.ts:58	phone	unexpected	the record opens from the table, the board and the slide-over, shows the CSV fields and fits the screen
+outreach-removals.spec.ts:133	desktop	unexpected	a removal JustCall refuses shows as failed, goes on Review for an admin, and Retry takes it out
+outreach-removals.spec.ts:133	phone	unexpected	a removal JustCall refuses shows as failed, goes on Review for an admin, and Retry takes it out
+outreach-removals.spec.ts:87	desktop	unexpected	marking a lead do not call takes it out of JustCall and its Instantly campaign, live
+outreach-removals.spec.ts:87	phone	unexpected	marking a lead do not call takes it out of JustCall and its Instantly campaign, live
+outreach.spec.ts:153	desktop	expected	'Mark do not call' on the Review item settles it in one click
+outreach.spec.ts:153	phone	expected	'Mark do not call' on the Review item settles it in one click
+outreach.spec.ts:178	desktop	unexpected	marking a lead do not call pauses another rep's lead with the same number, live and on Review (unit 2.4b)
+outreach.spec.ts:178	phone	unexpected	marking a lead do not call pauses another rep's lead with the same number, live and on Review (unit 2.4b)
+outreach.spec.ts:260	desktop	unexpected	giving a do-not-call lead another rep's lead's number pauses that lead, live and on Review (unit 2.4d)
+outreach.spec.ts:260	phone	unexpected	giving a do-not-call lead another rep's lead's number pauses that lead, live and on Review (unit 2.4d)
+outreach.spec.ts:356	desktop	unexpected	clearing do not call gives the lead the status it had before
+outreach.spec.ts:356	phone	unexpected	clearing do not call gives the lead the status it had before
+outreach.spec.ts:73	desktop	unexpected	a hand-added organization with a do-not-call lead's number is paused until it is resolved on Review
+outreach.spec.ts:73	phone	unexpected	a hand-added organization with a do-not-call lead's number is paused until it is resolved on Review
+records.spec.ts:103	desktop	unexpected	a rep moves an organization to Trash, another open list drops it live, and only they restore it
+records.spec.ts:103	phone	unexpected	a rep moves an organization to Trash, another open list drops it live, and only they restore it
+records.spec.ts:185	desktop	unexpected	an admin moves several organizations to Trash from the table and Undo brings them back; a board card's sheet moves one
+records.spec.ts:185	phone	unexpected	an admin moves several organizations to Trash from the table and Undo brings them back; a board card's sheet moves one
+records.spec.ts:228	desktop	unexpected	Do Not Call lists who marked each lead and why with plain-text contacts; only an admin clears it, with a reason
+records.spec.ts:228	phone	unexpected	Do Not Call lists who marked each lead and why with plain-text contacts; only an admin clears it, with a reason
+records.spec.ts:316	desktop	unexpected	a rep adds an organization, unassigned by default, and is warned about a duplicate without being told another rep's organization
+records.spec.ts:316	phone	unexpected	a rep adds an organization, unassigned by default, and is warned about a duplicate without being told another rep's organization
+records.spec.ts:377	desktop	unexpected	an admin adds an organization for nobody, warned about a same-EIN organization with a link to it
+records.spec.ts:377	phone	unexpected	an admin adds an organization for nobody, warned about a same-EIN organization with a link to it
+records.spec.ts:401	desktop	expected	Review filters by reason, never shows a rep another rep's organization, and drops items moved to Trash
+records.spec.ts:401	phone	expected	Review filters by reason, never shows a rep another rep's organization, and drops items moved to Trash
+sales-dialer-page.spec.ts:110	desktop	unexpected	an admin sees each campaign's counts, opens one, and opens a lead from it
+sales-dialer-page.spec.ts:110	phone	unexpected	an admin sees each campaign's counts, opens one, and opens a lead from it
+sales-dialer-page.spec.ts:173	desktop	expected	a rep sees only campaigns holding their own leads, and only their own leads inside
+sales-dialer-page.spec.ts:173	phone	expected	a rep sees only campaigns holding their own leads, and only their own leads inside
+sales-dialer-page.spec.ts:208	desktop	expected	a rep with no lead in any campaign is told how leads get there
+sales-dialer-page.spec.ts:208	phone	expected	a rep with no lead in any campaign is told how leads get there
+sales-dialer.spec.ts:114	desktop	expected	a rep adds a lead from the slide-over: exported first, then in the campaign, live on an admin's record
+sales-dialer.spec.ts:114	phone	expected	a rep adds a lead from the slide-over: exported first, then in the campaign, live on an admin's record
+sales-dialer.spec.ts:202	desktop	expected	a rep with no campaign assigned in JustCall is told so in the picker
+sales-dialer.spec.ts:202	phone	expected	a rep with no campaign assigned in JustCall is told so in the picker
+sales-dialer.spec.ts:217	desktop	expected	an admin adds three leads from Interested's bulk bar; the do-not-call one is skipped and never sent
+sales-dialer.spec.ts:217	phone	unexpected	an admin adds three leads from Interested's bulk bar; the do-not-call one is skipped and never sent
+sales-dialer.spec.ts:261	desktop	unexpected	marking a lead do not call takes it out of its Sales Dialer campaign, live
+sales-dialer.spec.ts:261	phone	unexpected	marking a lead do not call takes it out of its Sales Dialer campaign, live
+sales-dialer.spec.ts:309	desktop	expected	a Sales Dialer call (signed sd.call_completed) lands on the record of the lead the CRM added, matched by phone
+sales-dialer.spec.ts:309	phone	expected	a Sales Dialer call (signed sd.call_completed) lands on the record of the lead the CRM added, matched by phone
+sales-inbox.spec.ts:103	desktop	unexpected	a rep's inbox: a reply arrives live, opening marks it read, Mark unread, Reply answers it in its thread, filters and Open the lead
+sales-inbox.spec.ts:103	phone	unexpected	a rep's inbox: a reply arrives live, opening marks it read, Mark unread, Reply answers it in its thread, filters and Open the lead
+sales-inbox.spec.ts:222	desktop	unexpected	an admin sees every lead's email and filters by rep; mail on no lead stays on Review; Emails due shows a rep's overdue step
+sales-inbox.spec.ts:222	phone	unexpected	an admin sees every lead's email and filters by rep; mail on no lead stays on Review; Emails due shows a rep's overdue step
+sales-inbox.spec.ts:287	desktop	unexpected	Emails due for a rep: the step opens the compose panel with its template, and sending it takes it off the list
+sales-inbox.spec.ts:287	phone	unexpected	Emails due for a rep: the step opens the compose panel with its template, and sending it takes it off the list
+shell.spec.ts:123	desktop	skipped	the phone drawer closes with Escape
+shell.spec.ts:123	phone	expected	the phone drawer closes with Escape
+shell.spec.ts:25	desktop	expected	/ lands on Today and the navigation reaches Organizations without sideways scrolling
+shell.spec.ts:25	phone	expected	/ lands on Today and the navigation reaches Organizations without sideways scrolling
+shell.spec.ts:53	desktop	unexpected	the navigation lists every section in order
+shell.spec.ts:53	phone	unexpected	the navigation lists every section in order
+shell.spec.ts:78	desktop	expected	Emails due is not in the navigation; /emails-due opens the Sales inbox's Emails due tab with Sales inbox marked
+shell.spec.ts:78	phone	expected	Emails due is not in the navigation; /emails-due opens the Sales inbox's Emails due tab with Sales inbox marked
+shell.spec.ts:96	desktop	expected	every section page fits the screen without sideways scrolling
+shell.spec.ts:96	phone	expected	every section page fits the screen without sideways scrolling
+task-bell.spec.ts:224	desktop	unexpected	an admin lists everyone's open tasks by owner; a task on a lead in Trash is marked and offers no call
+task-bell.spec.ts:224	phone	unexpected	an admin lists everyone's open tasks by owner; a task on a lead in Trash is marked and offers no call
+task-bell.spec.ts:88	desktop	unexpected	a rep's open tasks on Today (overdue first) and the bell, live on a phone and a desktop
+task-bell.spec.ts:88	phone	unexpected	a rep's open tasks on Today (overdue first) and the bell, live on a phone and a desktop
+tasks.spec.ts:138	desktop	unexpected	another rep sees an admin's task but can only complete, edit or delete their own
+tasks.spec.ts:138	phone	unexpected	another rep sees an admin's task but can only complete, edit or delete their own
+tasks.spec.ts:215	desktop	unexpected	one click adds a task with a note, or from a JustCall row, and the status stays
+tasks.spec.ts:215	phone	unexpected	one click adds a task with a note, or from a JustCall row, and the status stays
+tasks.spec.ts:255	desktop	unexpected	marking a lead do not call cancels its Call back task, and the Custom task left offers no call or email
+tasks.spec.ts:255	phone	unexpected	marking a lead do not call cancels its Call back task, and the Custom task left offers no call or email
+tasks.spec.ts:68	desktop	unexpected	a task is added with its due time in PKT, completed, and the timeline says who completed it
+tasks.spec.ts:68	phone	unexpected	a task is added with its due time in PKT, completed, and the timeline says who completed it
+users.spec.ts:130	desktop	expected	a new sign-up appears on an admin's open Users page and badge without a reload
+users.spec.ts:130	phone	expected	a new sign-up appears on an admin's open Users page and badge without a reload
+users.spec.ts:156	desktop	expected	a rep who opens Settings → Users gets the admins-only page
+users.spec.ts:156	phone	expected	a rep who opens Settings → Users gets the admins-only page
+users.spec.ts:177	desktop	expected	their open screen signs out at once, and the app stays closed to them
+users.spec.ts:177	phone	expected	their open screen signs out at once, and the app stays closed to them
+users.spec.ts:209	desktop	expected	someone disabled while away lands on /sign-in with the message on their next navigation
+users.spec.ts:209	phone	expected	someone disabled while away lands on /sign-in with the message on their next navigation
+users.spec.ts:241	desktop	expected	a disabled person's leftover session is cleared when they open /sign-in
+users.spec.ts:241	phone	expected	a disabled person's leftover session is cleared when they open /sign-in
+users.spec.ts:262	desktop	expected	refuses a gmail.com address with a visible error; a properlypr.com address gets straight in
+users.spec.ts:262	phone	expected	refuses a gmail.com address with a visible error; a properlypr.com address gets straight in
+users.spec.ts:295	desktop	expected	letting a rep assign reps shows them the Assign rep action
+users.spec.ts:295	phone	expected	letting a rep assign reps shows them the Assign rep action
+users.spec.ts:321	desktop	expected	/settings and /settings/users don't scroll sideways, even with a row menu open
+users.spec.ts:321	phone	expected	/settings and /settings/users don't scroll sideways, even with a row menu open
+users.spec.ts:80	desktop	expected	the person moves on to Today by themselves, and admins' pending counts drop live
+users.spec.ts:80	phone	expected	the person moves on to Today by themselves, and admins' pending counts drop live
+workspace.spec.ts:115	desktop	unexpected	a move on the board shows on an open board in another window
+workspace.spec.ts:115	phone	unexpected	a move on the board shows on an open board in another window
+workspace.spec.ts:150	desktop	unexpected	dragging a card to another column saves the status and its history
+workspace.spec.ts:150	phone	skipped	dragging a card to another column saves the status and its history
+workspace.spec.ts:181	desktop	skipped	Move to saves the status on a phone-sized board
+workspace.spec.ts:181	phone	unexpected	Move to saves the status on a phone-sized board
+workspace.spec.ts:208	desktop	unexpected	the slide-over changes the status, adds a note and keeps both after a reload
+workspace.spec.ts:208	phone	unexpected	the slide-over changes the status, adds a note and keeps both after a reload
+workspace.spec.ts:243	desktop	unexpected	Undo in the toast puts the status back
+workspace.spec.ts:243	phone	unexpected	Undo in the toast puts the status back
+workspace.spec.ts:258	desktop	expected	the command palette finds an organization and opens it
+workspace.spec.ts:258	phone	expected	the command palette finds an organization and opens it
+workspace.spec.ts:279	desktop	expected	keyboard shortcuts move between sections and list themselves
+workspace.spec.ts:279	phone	skipped	keyboard shortcuts move between sections and list themselves
+workspace.spec.ts:308	desktop	expected	dark mode stays on after a reload
+workspace.spec.ts:308	phone	expected	dark mode stays on after a reload
+workspace.spec.ts:332	desktop	unexpected	a do-not-call lead has no call or email links and is left out of downloads
+workspace.spec.ts:332	phone	unexpected	a do-not-call lead has no call or email links and is left out of downloads
+workspace.spec.ts:365	desktop	unexpected	a rep sees their own and unassigned leads, not another rep's
+workspace.spec.ts:365	phone	expected	a rep sees their own and unassigned leads, not another rep's
+workspace.spec.ts:398	desktop	expected	the live stream refuses visitors who are not signed in
+workspace.spec.ts:398	phone	expected	the live stream refuses visitors who are not signed in
+workspace.spec.ts:410	desktop	expected	the workspace views fit the screen without sideways scrolling
+workspace.spec.ts:410	phone	expected	the workspace views fit the screen without sideways scrolling
+workspace.spec.ts:68	desktop	unexpected	a change in one window appears in another person's table and Today without reloading
+workspace.spec.ts:68	phone	unexpected	a change in one window appears in another person's table and Today without reloading

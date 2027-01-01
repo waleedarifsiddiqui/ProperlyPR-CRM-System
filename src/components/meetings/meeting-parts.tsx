@@ -16,6 +16,7 @@ import {
 } from "@/lib/meetings";
 import { ALL_STATUSES, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
+import { MeetingStateBadge } from "./meeting-state-badge";
 import { EASTERN } from "@/lib/time";
 
 /**
@@ -56,22 +57,27 @@ export function MeetingState({ meeting }: { meeting: MeetingView }) {
       </span>
     );
   }
+  // Unit 8.4 (rep-workflow-fixes.md 4): the calendar confirmation (the shared "Confirmed" chip) and the
+  // attendance outcome are shown apart.
   if (meeting.outcome) {
     return (
-      <span className="text-sm font-semibold" data-meeting-state={meeting.outcome}>
-        {MEETING_OUTCOME_LABELS[meeting.outcome]}
-        <span className="font-normal text-copy">{meeting.outcomeByName ? `, logged by ${meeting.outcomeByName}` : ""}</span>
+      <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+        <MeetingStateBadge state="confirmed" />
+        <span className="text-sm font-semibold" data-meeting-state={meeting.outcome}>
+          Attendance: {MEETING_OUTCOME_LABELS[meeting.outcome]}
+          <span className="font-normal text-copy">{meeting.outcomeByName ? `, logged by ${meeting.outcomeByName}` : ""}</span>
+        </span>
       </span>
     );
   }
   const response = meeting.leadResponse ? LEAD_RESPONSE_LABELS[meeting.leadResponse] : null;
   return (
-    <span className="text-sm text-copy" data-meeting-state="scheduled">
+    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-copy" data-meeting-state="scheduled">
       {/* Run 3 (R04): a meeting on the company calendar is confirmed (its invite went); an agreed time without one is pending. */}
-      <span className="font-semibold text-carbon" data-meeting-confirmed>
-        Confirmed:
-      </span>{" "}
-      {response ? `invite sent; the lead ${response}.` : "invite sent."}
+      <span data-meeting-confirmed>
+        <MeetingStateBadge state="confirmed" />
+      </span>
+      <span>{response ? `Invite sent; the lead ${response}.` : "Invite sent."} Attendance: not logged yet.</span>
     </span>
   );
 }

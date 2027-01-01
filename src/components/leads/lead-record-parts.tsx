@@ -19,6 +19,7 @@ import { AlsoAddTask, checkTaskValues } from "./lead-tasks";
 import { OutcomeButtons } from "./outcome-buttons";
 import type { ContactView } from "@/lib/contacts";
 import { StatusTag } from "./status";
+import { LeadMeetingState } from "@/components/meetings/meeting-state-badge";
 import { useLeadActions } from "./use-lead-actions";
 import { isSourceChangedNote } from "@/lib/lead-source";
 
@@ -33,7 +34,7 @@ type StatusLead = Pick<LeadSummary, "id" | "organizationName" | "status" | "vers
   canEdit: boolean;
   /** Unit 3.10: the lead's contacts (Do not call's "Who asked?", Not connected's "Who decides?"). */
   contacts?: ContactView[];
-} & Partial<Pick<LeadSummary, "doNotCall" | "mailingAddress" | "phone" | "workingEmail" | "publishedEmailCandidate">>;
+} & Partial<Pick<LeadSummary, "doNotCall" | "mailingAddress" | "phone" | "workingEmail" | "publishedEmailCandidate" | "agreedTime" | "meetingSlot">>;
 
 /** What "Also add a task" needs of the lead (unit 3.1a). */
 type TaskRowLead = Partial<Pick<LeadSummary, "doNotCall" | "mailingAddress" | "phone">> & { canAddTask?: boolean };
@@ -69,6 +70,8 @@ export function LeadStatusControl({ lead, onChanged }: { lead: StatusLead; onCha
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
         <span className="font-semibold">Status</span>
         <StatusTag status={confirmed} className="font-semibold" />
+        {/* Unit 8.4 (rep-workflow-fixes.md 4): the meeting's state beside Meeting booked. */}
+        <LeadMeetingState lead={{ status: confirmed, agreedTime: lead.agreedTime ?? null, meetingSlot: lead.meetingSlot }} />
       </p>
       <div className="mt-2">
         <OutcomeButtons

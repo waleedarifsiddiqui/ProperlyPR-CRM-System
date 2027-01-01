@@ -13,6 +13,7 @@ import {
   type EmailBlockerCode,
   type EmailPromise,
 } from "./email-blockers";
+import type { SlotCalendar } from "./meeting-state";
 import { addDays, EASTERN, easternInstant, formatDayIn, formatTimeIn } from "./time";
 
 /**
@@ -275,6 +276,8 @@ export interface DueItem {
   appointmentAt: string | null;
   /** Unit 3.26 (done rule sales-small-fixes.md 6): the step's AI draft is ready (the "AI draft ready" chip). */
   aiDraftReady?: boolean;
+  /** Unit 8.4 (rep-workflow-fixes.md 4): an invitation's slot as the company calendar has it (the meeting's state). */
+  meetingSlot?: SlotCalendar | null;
 }
 
 export interface EmailsDue {

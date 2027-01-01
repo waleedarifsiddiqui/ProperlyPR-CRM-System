@@ -1,0 +1,11 @@
+
+Running 5 tests using 2 workers
+
+  ✓  1 [seed] › tests/e2e/seed.setup.ts:3:1 › load the mock data (201ms)
+  -  2 [phone] › tests/e2e/rep-workflow/meeting-state-84.spec.ts:150:1 › 4A: a 3:30 PM slot with no email and no calendar shows the same pending state and both blockers everywhere; repaired and confirmed, it reads Confirmed everywhere
+  -  4 [phone] › tests/e2e/rep-workflow/meeting-state-84.spec.ts:289:1 › 4B: logged at 2:30 PM for 2:35 PM; dispatch at 2:34 PM sends, at 2:35 and 2:36 PM it can't; at 3:27 PM Today and Meetings offer Verify outcome and Reschedule
+  ✓  3 [desktop] › tests/e2e/rep-workflow/meeting-state-84.spec.ts:150:1 › 4A: a 3:30 PM slot with no email and no calendar shows the same pending state and both blockers everywhere; repaired and confirmed, it reads Confirmed everywhere (1.8m)
+  ✓  5 [desktop] › tests/e2e/rep-workflow/meeting-state-84.spec.ts:289:1 › 4B: logged at 2:30 PM for 2:35 PM; dispatch at 2:34 PM sends, at 2:35 and 2:36 PM it can't; at 3:27 PM Today and Meetings offer Verify outcome and Reschedule (1.2m)
+
+  2 skipped
+  3 passed (3.2m)

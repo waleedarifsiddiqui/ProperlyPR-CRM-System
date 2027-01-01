@@ -10,6 +10,10 @@ import type { CurrentUser } from "./auth";
 import { companyCalendarEmail, companyCalendarState } from "./calendar-connect";
 import { canEditLead } from "./lead-access";
 import { displayName, summaryColumns } from "./lead-summary";
+// Unit 8.4: the meeting's state (calendar evidence, the policy deadline).
+import { inviteDeadlines } from "@/lib/follow-up";
+import { slotCalendarSql } from "./meeting-state";
+import { now as clockNow } from "@/lib/clock";
 
 /**
  * Reading meetings for the screens (unit 5.6; done rule meetings.md 4): the
@@ -186,6 +190,8 @@ const inviteDueAt = sql<Date | null>`(select t.due_at from tasks t join lead_tra
 const pendingSlot = sql`(${leads.status} = 'meeting_booked' and ${leads.agreedTime} is not null
   and ${leads.agreedTime} > coalesce((select max(pt.created_at) from lead_tracks pt where pt.lead_id = ${leads.id} and pt.kind = 'meeting'), '-infinity'::timestamptz)
   and not exists (select 1 from meetings pm where pm.lead_id = ${leads.id} and pm.status in ('scheduled', 'cancelled') and pm.starts_at = ${leads.agreedTime}))`;
+/** Unit 8.4: when the lead's latest Meeting booked follow-up started (its invite's 15-minute policy deadline runs from there). */
+const trackStartedAt = sql<Date | null>`(select lt.created_at from lead_tracks lt where lt.lead_id = ${leads.id} and lt.kind = 'meeting' order by lt.created_at desc limit 1)`;
 /** Missed invitations stay on Upcoming this long after the start, to verify or reschedule. */
 const MISSED_SHOWN_MS = 14 * 24 * 60 * 60_000;
 
@@ -212,6 +218,9 @@ function pendingQuery(db: Database) {
       agreedByName: pendingAgreedBy.name,
       agreedByEmail: pendingAgreedBy.email,
       inviteDueAt: inviteDueAt.mapWith((v: unknown) => (v == null ? null : new Date(v as string))),
+      // Unit 8.4: the calendar's evidence for the slot, and when the Meeting booked follow-up started (the policy deadline).
+      slot: slotCalendarSql,
+      trackStartedAt: trackStartedAt.mapWith((v: unknown) => (v == null ? null : new Date(v as string))),
     })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
@@ -221,9 +230,22 @@ function pendingQuery(db: Database) {
 
 type PendingRow = Awaited<ReturnType<ReturnType<typeof pendingQuery>["limit"]>>[number];
 
-function toPending(row: PendingRow, viewer: Pick<CurrentUser, "id" | "role">, now: Date): PendingSlotView {
+/** Unit 8.4: what every pending slot of one read shares (the company calendar's account, the configured host). */
+interface PendingContext {
+  hostEmail: string | null;
+}
+
+async function pendingContext(db: Database): Promise<PendingContext> {
+  return { hostEmail: await companyCalendarEmail(db) };
+}
+
+function toPending(row: PendingRow, viewer: Pick<CurrentUser, "id" | "role">, now: Date, context: PendingContext): PendingSlotView {
   const canEdit = canEditLead(viewer, row.assignedRepId);
   return {
+    // Unit 8.4: the meeting's state and its deadlines, blockers and host (src/lib/meeting-state.ts).
+    slot: row.slot === "uncertain" ? "uncertain" : "none",
+    policyDueAt: row.trackStartedAt && row.agreedTime ? inviteDeadlines(row.agreedTime, row.trackStartedAt).policy.toISOString() : null,
+    hostEmail: context.hostEmail,
     started: row.agreedTime!.getTime() <= now.getTime(),
     leadId: row.leadId,
     organizationName: row.organizationName,
@@ -260,7 +282,7 @@ async function leadPendingSlot(db: Database, viewer: Pick<CurrentUser, "id" | "r
   const [row] = await pendingQuery(db)
     .where(and(eq(leads.id, leadId), pendingSlot, isNull(leads.deletedAt), isNull(organizations.deletedAt)))
     .limit(1);
-  return row ? toPending(row, viewer, now) : null;
+  return row ? toPending(row, viewer, now, await pendingContext(db)) : null;
 }
 
 /**
@@ -274,7 +296,7 @@ export async function queryPendingSlots(
   db: Database,
   viewer: Pick<CurrentUser, "id" | "role">,
   visible: SQL,
-  { organizer = null, now = new Date() }: { organizer?: string | null; now?: Date } = {},
+  { organizer = null, now = clockNow() }: { organizer?: string | null; now?: Date } = {},
 ): Promise<PendingSlotView[]> {
   const conditions: (SQL | undefined)[] = [
     visible,
@@ -289,7 +311,8 @@ export async function queryPendingSlots(
     .where(and(...conditions))
     .orderBy(asc(leads.agreedTime))
     .limit(MEETINGS_LIMIT);
-  return rows.map((r) => toPending(r, viewer, now));
+  const context = await pendingContext(db);
+  return rows.map((r) => toPending(r, viewer, now, context));
 }
 
 /** The record's Meetings section (newest first, at most 20). */
@@ -297,7 +320,7 @@ export async function loadLeadMeetings(
   db: Database,
   viewer: Pick<CurrentUser, "id" | "role">,
   lead: LeadForMeetings,
-  { now = new Date() }: { now?: Date } = {},
+  { now = clockNow() }: { now?: Date } = {},
 ): Promise<LeadMeetingsView> {
   const viewerIsAdmin = viewer.role === "admin";
   if (!isUuid(lead.id)) return { meetings: [], bookBlock: null, calendar: "not_configured", viewerIsAdmin };
@@ -346,7 +369,7 @@ export async function queryMeetings(
   viewer: Pick<CurrentUser, "id" | "role">,
   visible: SQL,
   query: MeetingsQuery,
-  { now = new Date() }: { now?: Date } = {},
+  { now = clockNow() }: { now?: Date } = {},
 ): Promise<MeetingView[]> {
   const conditions: (SQL | undefined)[] = [visible];
   if (viewer.role !== "admin") conditions.push(mineOrMyLeads(viewer));
@@ -385,7 +408,7 @@ export async function queryTodayMeetings(
   db: Database,
   viewer: Pick<CurrentUser, "id" | "role">,
   visible: SQL,
-  { dayStart, dayEnd, now = new Date() }: { dayStart: Date; dayEnd: Date; now?: Date },
+  { dayStart, dayEnd, now = clockNow() }: { dayStart: Date; dayEnd: Date; now?: Date },
 ): Promise<MeetingView[]> {
   const rows = await baseQuery(db)
     .where(
@@ -410,7 +433,7 @@ export async function queryMeeting(
   viewer: Pick<CurrentUser, "id" | "role">,
   visible: SQL,
   meetingId: string,
-  { now = new Date() }: { now?: Date } = {},
+  { now = clockNow() }: { now?: Date } = {},
 ): Promise<MeetingView | null> {
   if (!isUuid(meetingId)) return null;
   const [row] = await baseQuery(db).where(and(eq(meetings.id, meetingId), visible)).limit(1);

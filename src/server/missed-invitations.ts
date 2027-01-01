@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, inArray, isNull, lte } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { leads, leadTracks, meetings, organizations, tasks } from "@/db/schema";
+import { isCalendarUncertain } from "./meeting-state";
 import { agreedTimeIsTracks, bookedInviteWhy, followUpInviteSentInTx, meetingAtAgreedTime, publishFollowUp, recordMissedInvitationInTx, type FollowUpResult } from "./follow-up";
 
 /**
@@ -109,7 +110,15 @@ export async function recordMissedInvitations({
     .limit(BATCH);
   let recorded = 0;
   for (const { leadId } of rows) {
-    const result = await db.transaction((tx) => recordMissedInvitationInTx(tx, leadId, now)).catch((error: unknown) => {
+    const result = await db
+      .transaction(async (tx) => {
+        // Unit 8.4 (rep-workflow-fixes.md 4): a slot whose calendar write got no clear answer isn't a missed
+        // invitation: the invite may have gone. It stays "Needs verification" until someone checks it.
+        const [slot] = await tx.select({ agreedTime: leads.agreedTime }).from(leads).where(eq(leads.id, leadId)).limit(1);
+        if (slot?.agreedTime && (await isCalendarUncertain(tx, leadId, slot.agreedTime))) return null;
+        return recordMissedInvitationInTx(tx, leadId, now);
+      })
+      .catch((error: unknown) => {
       failed += 1;
       console.error(`Missed invitations: recording lead ${leadId}'s missed invitation failed`, error);
       return null;

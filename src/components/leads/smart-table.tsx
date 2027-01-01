@@ -57,6 +57,7 @@ import { SavedViews } from "./saved-views";
 import { TagChipList } from "@/components/tags/tag-chip";
 import type { TagChip } from "@/lib/tags";
 import { DoNotCallMark, StatusTag } from "./status";
+import { LeadMeetingState } from "@/components/meetings/meeting-state-badge";
 import { useBulkRun, type BulkRunEnd } from "./use-bulk-run";
 
 /**
@@ -557,6 +558,10 @@ function LeadRow({
       <td className={`${cell} whitespace-nowrap`} data-cell="status">
         {/* Unit 3.32: on a phone's card the tag truncates rather than run under a long rep name beside it. */}
         <StatusTag status={lead.status} className="max-md:max-w-full" />
+        {/* Unit 8.4 (rep-workflow-fixes.md 4): the meeting's state under Meeting booked (Organizations, Interested Leads). */}
+        <span className="mt-1 block whitespace-normal empty:hidden">
+          <LeadMeetingState lead={lead} />
+        </span>
       </td>
       {/* Unit 3.32: a display name with no spaces wraps instead of widening the row; on a phone's card it wraps within
           8rem, so the Status beside it keeps its room. */}

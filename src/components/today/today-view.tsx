@@ -43,6 +43,10 @@ import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
 import { useLeadChanges, usePendingUsers } from "@/components/workspace/live";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { LaterTasksSection, OverdueTasksSection, useHydrated } from "./today-tasks";
+// Unit 8.4 (rep-workflow-fixes.md 4): the meeting's state and recovery on a Today row (its blockers are 8.3's notice).
+import { CheckCalendarButton, LeadMeetingState } from "@/components/meetings/meeting-state-badge";
+import { MissedInviteActions } from "@/components/meetings/pending-slot";
+import { meetingStateOf, needsRecovery } from "@/lib/meeting-state";
 
 /**
  * Today (Run 4, R09; done rules second-walkthrough-runs.md R09 and
@@ -346,7 +350,8 @@ export function TodayView({
       {overdueOnly ? null : (
         <>
           {/* Unit 5.6: the viewer's meetings today (done rule meetings.md 4). */}
-          {meetings ? <TodayMeetings meetings={meetings} /> : null}
+          {/* Unit 8.4: its scope is labelled beside the team's work. */}
+          {meetings ? <TodayMeetings meetings={meetings} scope={work.scope} /> : null}
 
           {/* Unit 3.1b: open tasks neither overdue nor listed above (due later, and paused steps). */}
           {tasks ? (
@@ -625,6 +630,10 @@ function TodayRow({
   const forLead = row.dueAt ? leadHalfText(row.dueAt, zone, false) : null;
   // --- Unit 8.3 (rep-workflow-fixes.md 3): the row's email or invite, blocked or not, from the one derivation. ---
   const emailBlock = useTodayEmailBlock(row, now);
+  // Unit 8.4: a Meeting booked lead's meeting state (one derivation, src/lib/meeting-state.ts), and whether its
+  // start has passed unconfirmed (then Verify outcome / Reschedule replace the call outcomes).
+  const meetingState = meetingStateOf({ status: lead.status, agreedTime: lead.agreedTime, slot: lead.meetingSlot, now });
+  const meetingRecovery = needsRecovery(meetingState, lead.agreedTime, now);
   return (
     <li className="py-3" data-today-row={row.key} data-lead-row={lead.id} data-overdue={row.overdue ? "true" : undefined}>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
@@ -655,6 +664,8 @@ function TodayRow({
             {row.followUp ? <FollowUpChip /> : null}
             <StatusTag status={lead.status} className="text-sm text-copy" />
             {lead.obligation ? <StateTag state={lead.obligation.state} /> : null}
+            {/* Unit 8.4: the meeting's state beside Meeting booked. */}
+            <LeadMeetingState lead={lead} now={now} />
           </p>
           <p className="mt-0.5 text-[0.9375rem]" data-today-due>
             {due ? (
@@ -715,12 +726,25 @@ function TodayRow({
         </div>
       </div>
       <div className="mt-2">
-        <OutcomeButtons
-          lead={{ ...lead, canEdit: true }}
-          noteField="toggle"
-          label={`Log the outcome for ${lead.organizationName}`}
-          onLogged={() => onLogged(row)}
-        />
+        {/* Unit 8.4: an unconfirmed meeting whose start has passed offers Verify outcome and Reschedule, not the
+            generic call outcomes; one waiting for verification can be checked with the calendar. */}
+        {meetingState === "needs_verification" ? (
+          <div className="mb-2">
+            <CheckCalendarButton leadId={lead.id} />
+          </div>
+        ) : null}
+        {meetingRecovery ? (
+          <div data-today-recovery>
+            <MissedInviteActions lead={{ ...lead, canEdit: true }} />
+          </div>
+        ) : (
+          <OutcomeButtons
+            lead={{ ...lead, canEdit: true }}
+            noteField="toggle"
+            label={`Log the outcome for ${lead.organizationName}`}
+            onLogged={() => onLogged(row)}
+          />
+        )}
       </div>
     </li>
   );
