@@ -172,6 +172,8 @@ export const userEventAction = pgEnum("user_event_action", [
   "email_added",
   "email_removed",
   "merged",
+  // Unit 6.4: an admin made or downloaded a full export (the subject is that admin).
+  "data_export",
 ]);
 
 /**
@@ -2352,6 +2354,56 @@ export const leadFiles = pgTable(
 );
 
 export type LeadFile = typeof leadFiles.$inferSelect;
+
+// --- Full export (unit 6.4; docs/architecture.md, "Full export (unit 6.4)") ---
+
+/**
+ * One full export: every table as CSV in a zip (done rule platform.md 8),
+ * built by the `exports.build` job (src/server/data-export.ts).
+ *
+ * - `status`: `requested` (waiting for the job), `running` (the job is
+ *   writing it; `lockedUntil` is its lease, renewed after every batch, so a
+ *   run that died is found and failed), `done` or `failed` (`error`).
+ * - Progress while it runs: `tablesDone` of `tableCount`, `currentTable`,
+ *   `rowCount` and `bytes` so far.
+ * - `storageKey`: `exports/<id>.zip`, on local disk under `.data/exports/` or
+ *   in the 3.6 bucket (the same choice as files). `expiresAt` is 7 days after
+ *   it finished; the `exports.purge` job deletes the zip then and sets
+ *   `purgedAt` (the row stays as history).
+ * - `publicUrl`: the CRM's address when it was asked for, so the job (which
+ *   has no request) can write absolute download links into files.csv.
+ * - At most one export is requested or running at a time: the partial unique
+ *   index `data_exports_one_active`.
+ */
+export const dataExports = pgTable(
+  "data_exports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    requestedById: uuid("requested_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    status: text("status").notNull().default("requested"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    tablesDone: integer("tables_done").notNull().default(0),
+    tableCount: integer("table_count").notNull().default(0),
+    currentTable: text("current_table"),
+    rowCount: bigint("row_count", { mode: "number" }).notNull().default(0),
+    bytes: bigint("bytes", { mode: "number" }).notNull().default(0),
+    error: text("error"),
+    storageKey: text("storage_key"),
+    publicUrl: text("public_url"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    purgedAt: timestamp("purged_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index("data_exports_created_idx").on(table.createdAt),
+    uniqueIndex("data_exports_one_active").on(sql`(true)`).where(sql`${table.status} IN ('requested', 'running')`),
+    check("data_exports_status_known", sql`${table.status} IN ('requested', 'running', 'done', 'failed')`),
+  ],
+);
+
+export type DataExport = typeof dataExports.$inferSelect;
 export type CompanyCalendar = typeof companyCalendar.$inferSelect;
 export type Meeting = typeof meetings.$inferSelect;
 export type ReceivedEmailRead = typeof receivedEmailReads.$inferSelect;

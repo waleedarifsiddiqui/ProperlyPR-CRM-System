@@ -6,6 +6,7 @@ import { CompanyPhoneCard } from "@/components/settings/company-phone";
 import { EmailSignatureCard } from "@/components/settings/email-signature";
 import { FollowUpTemplatesCard } from "@/components/settings/follow-up-templates";
 import { FollowUpTimesCard } from "@/components/settings/follow-up-times";
+import { FullExportCard } from "@/components/settings/full-export";
 import { LeadRotationCard } from "@/components/settings/lead-rotation";
 import { SharedMailboxCard } from "@/components/settings/gmail-connection";
 import { NotificationDigestCard } from "@/components/settings/notification-digest";
@@ -18,6 +19,7 @@ import { ROLE_LABEL } from "@/lib/user-types";
 import { requireUser } from "@/server/auth";
 import { getCompanyCalendar } from "@/server/calendar-connect";
 import { getCompanyPhone, getEmailSignature } from "@/server/company-settings";
+import { listDataExports } from "@/server/data-export";
 import { getMyDetails, listFollowUpTemplates } from "@/server/email-templates";
 import { getFollowUpTimes } from "@/server/follow-up";
 import { describeFileStorage } from "@/server/file-storage";
@@ -49,7 +51,7 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature, rotation] = await Promise.all([
+  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature, rotation, exports] = await Promise.all([
     admin ? getPendingUserCount() : Promise.resolve(null),
     getSharedMailbox(),
     admin ? listScheduledJobs() : Promise.resolve(null),
@@ -61,6 +63,7 @@ async function SettingsIndex() {
     admin ? getCompanyCalendar() : Promise.resolve(null),
     admin ? getEmailSignature() : Promise.resolve(null),
     admin ? getLeadRotation() : Promise.resolve(null),
+    admin ? listDataExports() : Promise.resolve(null),
   ]);
 
   return (
@@ -165,6 +168,9 @@ async function SettingsIndex() {
 
       {/* Unit 5.4: the in-app timer's jobs, their last run and error, and Run now (admins). */}
       {jobs ? <ScheduledJobsCard jobs={jobs} /> : null}
+
+      {/* Unit 6.4: every table as CSV in a zip, its progress and the last 10 exports (admins). */}
+      {exports ? <FullExportCard initial={exports} /> : null}
 
       {/* Unit 3.7a-1: the times of day follow-up steps are due at (admins). */}
       {followUpTimes ? <FollowUpTimesCard initial={followUpTimes} /> : null}
