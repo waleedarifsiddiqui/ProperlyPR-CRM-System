@@ -16,6 +16,7 @@ import {
 import { callAsksOutcome } from "@/lib/call-outcome";
 import { isMissedIncomingCall, missedCallLabel } from "@/lib/calls";
 import { dispositionRule, normalizeDisposition } from "@/lib/justcall-dispositions";
+import { clearStaleAgreedTime } from "@/lib/meetings";
 import { formatPhone, normalizePhone } from "@/lib/phone";
 import { statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
@@ -1094,16 +1095,18 @@ async function applyDisposition(
         };
       }
       notes.push(`status ${lead.status} -> ${status}`);
+      // Run 3 (R04): a disposition carries no meeting time, so an agreed time left from before isn't the meeting's.
+      const stale = clearStaleAgreedTime(status, lead.agreedTime);
       return {
         // Sticky: a disposition can set do-not-call, never clear it
         // (applyLeadChangeInTx keeps the flag whatever is set here).
-        set: { status, doNotCall: lead.doNotCall || status === "do_not_call" },
+        set: { status, doNotCall: lead.doNotCall || status === "do_not_call", ...stale.set },
         history: {
           kind: "status_change",
           fromStatus: lead.status,
           toStatus: status,
           source: "justcall",
-          note: withNotes(`JustCall disposition '${disposition}' set${by}.${onReview}`),
+          note: withNotes(`JustCall disposition '${disposition}' set${by}.${onReview}${stale.line ? ` ${stale.line}` : ""}`),
         },
       };
     };

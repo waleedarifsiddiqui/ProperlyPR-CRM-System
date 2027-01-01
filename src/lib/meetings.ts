@@ -1,7 +1,7 @@
 import { leadZone, zoneLabel, type LeadZone } from "./lead-zone";
 import { SHARED_SENDER_EMAIL } from "./shared-sender";
 import type { LeadStatus } from "./status-values";
-import { addDays, dateIn, EASTERN, formatDayIn, formatTimeIn, formatWeekdayIn, zoneInstant } from "./time";
+import { addDays, dateIn, EASTERN, formatDayIn, formatEasternMoment, formatTimeIn, formatWeekdayIn, zoneInstant } from "./time";
 
 /**
  * Meetings (unit 5.6; done rules docs/done/meetings.md 1–6; since unit 3.19a
@@ -407,3 +407,20 @@ export function meetingWhenText(instant: string | Date, lead: { mailingAddress: 
 
 /** The statuses the cancellation question offers besides Missed meeting (rule 3; "Cancelled" isn't a status). */
 export const CANCEL_KEEP = "keep" as const;
+
+/**
+ * Run 3 (R04): a lead moved to Meeting booked with no meeting time (the
+ * board's Move to, a bulk change, a JustCall disposition, an Instantly
+ * event). An agreed time left from before (a callback's) isn't this
+ * meeting's time: it is cleared, and the status row says so, so Meetings,
+ * Today, Emails due and the meetings job never read it as the meeting (a
+ * pending slot, an invite for the wrong time, a missed invitation).
+ * `set` goes into the change; `line` is added to the row's note, or null.
+ */
+export function clearStaleAgreedTime(toStatus: LeadStatus, agreedTime: Date | null): { set: { agreedTime?: null }; line: string | null } {
+  if (toStatus !== "meeting_booked" || !agreedTime) return { set: {}, line: null };
+  return {
+    set: { agreedTime: null },
+    line: `The agreed time saved before (${formatEasternMoment(agreedTime)}) was cleared: Meeting booked was logged without a meeting time.`,
+  };
+}

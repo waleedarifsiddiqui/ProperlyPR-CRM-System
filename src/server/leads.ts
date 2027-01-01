@@ -57,7 +57,8 @@ import { REPEATABLE_OUTCOMES } from "@/lib/follow-up";
 import { CLOSED_STATUSES, EMAIL_REQUESTED_NEEDS_ADDRESS, INTERESTED_STATUSES, isChoosableStatus, isLeadStatus, PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
 import { parseOrganizationEdit } from "@/lib/organization-record";
 import type { LeadStatus } from "@/lib/status-values";
-import { addDays, easternDate, easternInstant, formatEasternCsv, formatEasternMoment } from "@/lib/time";
+import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
+import { clearStaleAgreedTime } from "@/lib/meetings";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange, publishNotificationsChanged } from "./events";
@@ -1429,20 +1430,15 @@ async function changeStatusAs(
       // means no meeting time is known. An agreed time left from before (a callback's, say) isn't this meeting's
       // time, so it is cleared, and said so on the same row; otherwise Meetings, Today and the meetings job would
       // read it as the meeting (a pending slot, or a missed invitation when it has passed). Undo keeps it.
-      const staleTime =
-        toStatus === "meeting_booked" && how !== "undo" && !agreedTime && lead.agreedTime ? lead.agreedTime : null;
-      const rowNote = staleTime
-        ? [note, `The agreed time saved before (${formatEasternMoment(staleTime)}) was cleared: Meeting booked was logged without a meeting time.`]
-            .filter(Boolean)
-            .join("\n")
-        : note;
+      const stale = how !== "undo" && !agreedTime ? clearStaleAgreedTime(toStatus, lead.agreedTime) : { set: {}, line: null };
+      const rowNote = stale.line ? [note, stale.line].filter(Boolean).join("\n") : note;
       return {
         set: {
           status: toStatus,
           // Sticky: once do-not-call, always do-not-call (docs/architecture.md).
           doNotCall: lead.doNotCall || toStatus === "do_not_call",
           ...withTime,
-          ...(staleTime ? { agreedTime: null } : {}),
+          ...stale.set,
           ...emailChange,
         },
         history: { kind: "status_change", fromStatus: lead.status, toStatus, note: rowNote, source: "manual" },

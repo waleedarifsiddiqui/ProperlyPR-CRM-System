@@ -1124,6 +1124,13 @@ export async function changeStatusWithMeeting(
   const result = await changeLeadStatusReporting(leadId, toStatus, note, task, agreedTime, options);
   if (toStatus !== "meeting_booked" || options?.undo || result.duplicate || !agreedTime?.trim()) return result;
   if (result.lead.status !== "meeting_booked" || !result.lead.agreedTime) return result;
+  // A time already past when it was logged: no invite can go, and it is no slot (`pendingSlot` leaves it out).
+  if (Date.parse(result.lead.agreedTime) <= Date.now()) {
+    return {
+      ...result,
+      meeting: { state: "pending", message: "No invite went out: that meeting time has already passed. Log how it went, or log Meeting booked with a new time." },
+    };
+  }
   const user = await requireUser();
   const db = await getDb();
   try {

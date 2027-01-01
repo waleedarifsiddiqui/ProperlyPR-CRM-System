@@ -180,6 +180,14 @@ export function PrepareInviteButton({
     );
   }
   if (!lead.workingEmail?.trim()) return <AddEmailButton lead={lead} className={className} />;
+  // Meeting booked was logged without a time (the board's Move to, a JustCall disposition): nothing to invite to yet.
+  if (!meetingAt) {
+    return (
+      <p className="text-sm font-semibold wrap-break-word" data-invite-no-time>
+        No meeting time saved yet: log Meeting booked with the date and time, then the invite can go.
+      </p>
+    );
+  }
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} data-prepare-invite={lead.id} className={`${OPEN_BUTTON} ${className}`}>
