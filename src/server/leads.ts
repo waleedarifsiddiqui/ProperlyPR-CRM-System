@@ -72,6 +72,8 @@ import type { LeadStatus } from "@/lib/status-values";
 import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
 import { clearStaleAgreedTime } from "@/lib/meetings";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { audit, auditFilter } from "./audit";
+import { auditLeadChangeInTx } from "./audit-lead";
 import { checkLeadForDuplicates } from "./duplicates";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange, publishNotificationsChanged } from "./events";
@@ -109,6 +111,8 @@ import { leadHasAnyTag } from "./tag-query";
 import { loadStatusProbabilities } from "./deal";
 import { dealValueInput, NOT_COUNTED_STATUSES, WON_STATUSES } from "@/lib/deal";
 import { webhookLeadChangedInTx } from "./webhooks";
+import { runWorkflowRulesInTx } from "./workflow-rules";
+import { isReopen } from "@/lib/workflow-rules";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -889,6 +893,13 @@ export interface AppliedLeadChange {
   followUp?: FollowUpResult;
   /** Run 4, R08-C: the same click (`requestKey`) was already saved; nothing was changed. */
   duplicate?: boolean;
+  /**
+   * Unit 6.1 (done rules platform.md 1-3): owners of tasks the workflow rules
+   * created for this change (src/server/workflow-rules.ts).
+   * `publishAppliedChange` publishes `task.changed` for them; the people the
+   * rules notified are in `notified` with the rest.
+   */
+  workflowTaskOwnerIds?: string[];
 }
 
 /**
@@ -1107,6 +1118,15 @@ export async function applyLeadChangeInTx(
       ...(options.requestKey ? { requestKey: options.requestKey } : {}),
     })
     .returning();
+  // Unit 6.3 (done rule platform.md 7): the audit row of this change, in this transaction.
+  await auditLeadChangeInTx(tx, system ? { system: user.system, label: systemActorLabel(user) } : user, {
+    triggeredById: system && user.system === "rules" ? user.triggeredById : null,
+    before: lead,
+    after: { ...lead, ...set, ...keepFirstMark, doNotCall, doNotEmail },
+    row,
+    organizationName: current.orgName,
+    organizationRepChanged: organizationRep !== undefined,
+  });
   // Unit 6.2 (done rule platform.md 6): the webhooks' delivery rows, in this
   // transaction, with the lead as it is now (before the follow-up engine
   // below, whose own status moves announce themselves in `moveStatus`).
@@ -1143,7 +1163,6 @@ export async function applyLeadChangeInTx(
       ? await notifyCelebrationInTx(tx, { leadId, actorId: user.id, celebrated: row.toStatus })
       : [];
   const notified = [...new Set([...assignedNotified, ...celebrated])];
-  const told = notified.length ? { notified } : {};
   // Unit 3.7a-1 (done rules follow-up.md 1 and 3): the follow-up engine, under
   // this lock and in this transaction, before do not call cancels the lead's
   // other outreach tasks below (so the track's own row names its step).
@@ -1181,6 +1200,33 @@ export async function applyLeadChangeInTx(
     });
   }
   const cancelled = tasksCancelled ? { tasksCancelled } : {};
+  // Unit 6.1 (done rules platform.md 1-3): the workflow rules this change triggers (a status entered, a new
+  // rep, a reopen), in this transaction and under this lock, after the change, its row and the follow-up
+  // engine's move. Their actions (bell, task, tag) never come back here, so they can't trigger a rule.
+  const statusAfterChange = set.status ?? lead.status;
+  const moveRow = followUp?.moveRow ?? null;
+  const statusFinal = moveRow ? moveRow.toStatus : statusAfterChange;
+  // Statuses the lead entered that it wasn't in before the change (No answer logged on a Closed for now lead that the
+  // follow-up puts straight back in Closed for now entered No answer only).
+  const statusesEntered: LeadStatus[] = [];
+  if (statusAfterChange !== lead.status) statusesEntered.push(statusAfterChange);
+  if (moveRow && moveRow.fromStatus !== moveRow.toStatus && moveRow.toStatus !== lead.status && !statusesEntered.includes(moveRow.toStatus)) {
+    statusesEntered.push(moveRow.toStatus);
+  }
+  const workflow = await runWorkflowRulesInTx(tx, {
+    leadId,
+    historyId: row.id,
+    at: row.createdAt,
+    facts: {
+      statusesEntered,
+      repBefore: lead.assignedRepId,
+      repAfter: assignment.repId,
+      reopened: isReopen(lead.status, statusFinal),
+    },
+  });
+  if (workflow?.notified.length) notified.push(...workflow.notified);
+  const told = notified.length ? { notified: [...new Set(notified)] } : {};
+  const ruled = workflow?.taskOwnerIds.length ? { workflowTaskOwnerIds: workflow.taskOwnerIds } : {};
   // Unit 2.4d (user decision 2026-12-20, option "b"): a lead that was already
   // do not call and stays so, given a new phone by any path (the record's
   // Edit, a CSV import or N8N filling an empty phone). Its own open
@@ -1215,12 +1261,12 @@ export async function applyLeadChangeInTx(
     });
     const removals = await queueRemovalsForChange(tx, user, lead, set, markedNow);
     if (paused.length) {
-      return { previousAssignedRepId: lead.assignedRepId, row, paused, ...(removals ? { removals } : {}), ...cancelled, ...told, ...followed };
+      return { previousAssignedRepId: lead.assignedRepId, row, paused, ...(removals ? { removals } : {}), ...cancelled, ...told, ...followed, ...ruled };
     }
-    return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}), ...cancelled, ...told, ...followed };
+    return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}), ...cancelled, ...told, ...followed, ...ruled };
   }
   const removals = await queueRemovalsForChange(tx, user, lead, set, markedNow);
-  return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}), ...cancelled, ...told, ...followed };
+  return { previousAssignedRepId: lead.assignedRepId, row, ...(removals ? { removals } : {}), ...cancelled, ...told, ...followed, ...ruled };
 }
 
 /**
@@ -1400,6 +1446,10 @@ async function publishLeadEvents(
   // Unit 3.1a: the change made the lead do not call and cancelled its open outreach tasks.
   if (outcome.tasksCancelled) {
     publishTaskChange({ leadId, leadAssignedRepId: summary.assignedRepId, ownerIds: outcome.tasksCancelled.ownerIds });
+  }
+  // Unit 6.1: tasks the workflow rules created for this change.
+  if (outcome.workflowTaskOwnerIds?.length) {
+    publishTaskChange({ leadId, leadAssignedRepId: summary.assignedRepId, ownerIds: outcome.workflowTaskOwnerIds });
   }
   // Unit 3.7a-1: steps the follow-up engine added, finished, cancelled or moved, and the engine's own row
   // when it moved the lead (the lead's own event, above, already carries the status; this brings the
@@ -2253,6 +2303,18 @@ export async function exportLeadsCsv(
       dealValueInput(r.dealValueCents),
       r.expectedCloseDate ?? "",
     ];
+  });
+  // Unit 6.3 (done rule platform.md 7, "exports"): who downloaded what. The filter, not the rows.
+  await audit(db, {
+    actor: user,
+    action: "export.leads_csv",
+    target: { type: "export", label: options.warm ? "Interested leads" : "Organizations" },
+    details: {
+      filter: selected ? { selectedLeads: selected.length } : auditFilter({ ...query, ...(options.warm ? { list: "interested" } : {}) }),
+      rows: rows.length,
+      truncated: matchingRows > EXPORT_LIMIT,
+      leftOutDoNotCall: dnc,
+    },
   });
   return {
     csv: toCsv([...ORGANIZATION_CSV_COLUMNS, ...LEAD_STATE_CSV_COLUMNS, ...DEAL_CSV_COLUMNS], body),

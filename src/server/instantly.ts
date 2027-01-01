@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, asc, eq, isNull, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
 import {
   instantlyWebhookEvents,
@@ -22,6 +22,7 @@ import {
 import { clearStaleAgreedTime } from "@/lib/meetings";
 import { statusLabel } from "@/lib/statuses";
 import { formatEasternMoment } from "@/lib/time";
+import { audit } from "./audit";
 import { instantlyClientFromEnv, type InstantlyClient, type InstantlyLead } from "./instantly-api";
 import { queueRemovalsForAddress, readRepliesBeforeLeaving, recordCampaignsLeft } from "./outreach-removals";
 import { fetchThreadForDelivery, type ThreadRequest, type WebhookReply } from "./instantly-replies";
@@ -697,7 +698,7 @@ async function markLeadsDoNotEmailDirectly(
         which,
       ),
     )
-    .returning({ id: leads.id, status: leads.status });
+    .returning({ id: leads.id, status: leads.status, organizationId: leads.organizationId });
   if (!marked.length) return [];
   const why =
     "trash" in scope
@@ -714,6 +715,23 @@ async function markLeadsDoNotEmailDirectly(
       actorLabel: "Instantly",
       changedById: null,
       note,
+    })),
+  );
+  // Unit 6.3 (done rule platform.md 7): one row per lead marked, by `system:instantly`.
+  const names = await tx
+    .select({ id: organizations.id, name: organizations.name })
+    .from(organizations)
+    .where(inArray(organizations.id, [...new Set(marked.map((m) => m.organizationId))]));
+  await audit(
+    tx,
+    marked.map((m) => ({
+      actor: { system: "instantly" },
+      action: "lead.do_not_email_marked" as const,
+      target: { type: "lead" as const, id: m.id, label: names.find((n) => n.id === m.organizationId)?.name ?? "" },
+      before: { doNotEmail: false },
+      after: { doNotEmail: true, doNotEmailReason: reason },
+      // Not the timeline note: it quotes the reply (an email body is never stored in the log).
+      details: { organizationId: m.organizationId, event: event.eventType ?? null },
     })),
   );
   return marked.map((m) => m.id);

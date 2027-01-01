@@ -11,6 +11,7 @@ import {
   type WebhookView,
 } from "@/lib/public-api-types";
 import { requireAdmin } from "@/server/auth";
+import { audit, auditDiff } from "./audit";
 import { ConflictError, InvalidInputError, NotFoundError } from "./errors";
 import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
@@ -514,16 +515,44 @@ export async function createWebhook(input: WebhookInput): Promise<{ webhook: Web
   const id = randomUUID();
   const secretEncrypted = encryptToken(secret, secretContext(id));
   const db = await getDb();
-  await db.insert(webhooks).values({
-    id,
-    url,
-    events,
-    secretEncrypted,
-    secretPrefix: secret.slice(0, SECRET_PREFIX_LENGTH),
-    active: true,
-    createdById: admin.id,
+  await db.transaction(async (tx) => {
+    await tx.insert(webhooks).values({
+      id,
+      url,
+      events,
+      secretEncrypted,
+      secretPrefix: secret.slice(0, SECRET_PREFIX_LENGTH),
+      active: true,
+      createdById: admin.id,
+    });
+    // Batch 6 merge (done rule platform.md 7): an audit row in the same transaction; never the secret.
+    await audit(tx, {
+      actor: admin,
+      action: "webhook.created",
+      target: { type: "webhook", id, label: webhookAuditLabel(url) },
+      after: { url: webhookAuditLabel(url), events, active: true },
+      // Not named "secret…": the audit writer drops any key that looks like a secret.
+      details: { signingKeyMadeByCrm: !typed },
+    });
   });
   return { webhook: await loadOne(db, id), secret: typed ? null : secret };
+}
+
+/**
+ * Batch 6 merge: how the audit log names a webhook: its scheme and host only,
+ * then "/…" when the address goes on. The path, the query string and the
+ * credentials can each carry a receiver's token (Slack and Zapier put theirs
+ * in the path), and audit rows are kept forever. The row's id still says which
+ * webhook it was.
+ */
+function webhookAuditLabel(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const more = (parsed.pathname !== "" && parsed.pathname !== "/") || parsed.search !== "" || parsed.hash !== "" ? "/…" : "";
+    return `${parsed.protocol}//${parsed.host}${more}`;
+  } catch {
+    return "(an address that could not be read)";
+  }
 }
 
 function readId(id: unknown): string {
@@ -533,37 +562,84 @@ function readId(id: unknown): string {
 
 /** Changes a webhook's URL and events (the secret stays). */
 export async function updateWebhook(webhookId: string, input: { url: string; events: string[] }): Promise<WebhookView> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   const id = readId(webhookId);
   const url = readWebhookUrl(input?.url);
   const events = readEvents(input?.events);
   const db = await getDb();
-  const [row] = await db.update(webhooks).set({ url, events, updatedAt: new Date() }).where(eq(webhooks.id, id)).returning({ id: webhooks.id });
+  const row = await db.transaction(async (tx) => {
+    const [before] = await tx.select({ url: webhooks.url, events: webhooks.events }).from(webhooks).where(eq(webhooks.id, id)).for("update").limit(1);
+    if (!before) return null;
+    const [updated] = await tx.update(webhooks).set({ url, events, updatedAt: new Date() }).where(eq(webhooks.id, id)).returning({ id: webhooks.id });
+    // Batch 6 merge (done rule platform.md 7): what changed, in the same transaction.
+    const changes = auditDiff(
+      { url: webhookAuditLabel(before.url), events: before.events },
+      { url: webhookAuditLabel(url), events },
+    );
+    if (changes || before.url !== url) {
+      await audit(tx, {
+        actor: admin,
+        action: "webhook.edited",
+        target: { type: "webhook", id, label: webhookAuditLabel(url) },
+        ...(changes ?? { before: null, after: null }),
+        // The label hides the path and query string, so say when only those changed.
+        details: before.url !== url && !changes?.after.url ? { fullAddressChanged: true } : null,
+      });
+    }
+    return updated;
+  });
   if (!row) throw new NotFoundError("That webhook no longer exists.");
   return loadOne(db, id);
 }
 
 /** Pauses (no new events; pending ones wait) or resumes a webhook. */
 export async function setWebhookActive(webhookId: string, active: boolean): Promise<WebhookView> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   const id = readId(webhookId);
   const db = await getDb();
-  const [row] = await db
-    .update(webhooks)
-    .set({ active: active === true, updatedAt: new Date() })
-    .where(eq(webhooks.id, id))
-    .returning({ id: webhooks.id });
+  const row = await db.transaction(async (tx) => {
+    const [before] = await tx.select({ url: webhooks.url, active: webhooks.active }).from(webhooks).where(eq(webhooks.id, id)).for("update").limit(1);
+    if (!before) return null;
+    const [updated] = await tx
+      .update(webhooks)
+      .set({ active: active === true, updatedAt: new Date() })
+      .where(eq(webhooks.id, id))
+      .returning({ id: webhooks.id });
+    // Batch 6 merge (done rule platform.md 7).
+    if (before.active !== (active === true)) {
+      await audit(tx, {
+        actor: admin,
+        action: active === true ? "webhook.resumed" : "webhook.paused",
+        target: { type: "webhook", id, label: webhookAuditLabel(before.url) },
+        before: { active: before.active },
+        after: { active: active === true },
+      });
+    }
+    return updated;
+  });
   if (!row) throw new NotFoundError("That webhook no longer exists.");
   return loadOne(db, id);
 }
 
 /** Deletes a webhook and its delivery log. */
 export async function deleteWebhook(webhookId: string): Promise<void> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   const id = readId(webhookId);
   const db = await getDb();
-  const [row] = await db.delete(webhooks).where(eq(webhooks.id, id)).returning({ id: webhooks.id });
-  if (!row) throw new NotFoundError("That webhook no longer exists.");
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .delete(webhooks)
+      .where(eq(webhooks.id, id))
+      .returning({ id: webhooks.id, url: webhooks.url, events: webhooks.events, active: webhooks.active });
+    if (!row) throw new NotFoundError("That webhook no longer exists.");
+    // Batch 6 merge (done rule platform.md 7, "deletions").
+    await audit(tx, {
+      actor: admin,
+      action: "webhook.deleted",
+      target: { type: "webhook", id, label: webhookAuditLabel(row.url) },
+      before: { url: webhookAuditLabel(row.url), events: row.events, active: row.active },
+    });
+  });
 }
 
 /** Send test: a `webhook.test` delivery, posted at once (paused or not), tried once. */
@@ -571,43 +647,61 @@ export async function sendWebhookTest(webhookId: string): Promise<WebhookView> {
   const admin = await requireAdmin();
   const id = readId(webhookId);
   const db = await getDb();
-  const [hook] = await db.select({ id: webhooks.id }).from(webhooks).where(eq(webhooks.id, id)).limit(1);
+  const [hook] = await db.select({ id: webhooks.id, url: webhooks.url }).from(webhooks).where(eq(webhooks.id, id)).limit(1);
   if (!hook) throw new NotFoundError("That webhook no longer exists.");
   const now = new Date();
   const eventId = randomUUID();
-  const [row] = await db
-    .insert(webhookDeliveries)
-    .values({
-      webhookId: id,
-      eventId,
-      event: TEST_EVENT,
-      test: true,
-      payload: {
-        id: eventId,
+  const row = await db.transaction(async (tx) => {
+    const [inserted] = await tx
+      .insert(webhookDeliveries)
+      .values({
+        webhookId: id,
+        eventId,
         event: TEST_EVENT,
-        created_at: now.toISOString(),
-        data: { message: "A test from the ProperlyPR CRM.", webhook_id: id, sent_by: displayName(admin) },
-      },
-      nextAt: now,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .returning({ id: webhookDeliveries.id });
+        test: true,
+        payload: {
+          id: eventId,
+          event: TEST_EVENT,
+          created_at: now.toISOString(),
+          data: { message: "A test from the ProperlyPR CRM.", webhook_id: id, sent_by: displayName(admin) },
+        },
+        nextAt: now,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning({ id: webhookDeliveries.id });
+    // Batch 6 merge (done rule platform.md 7): Send test is an admin's action; the answer stays in the delivery log.
+    await audit(tx, {
+      actor: admin,
+      action: "webhook.test_sent",
+      target: { type: "webhook", id, label: webhookAuditLabel(hook.url) },
+      details: { deliveryId: inserted.id, eventId },
+    });
+    return inserted;
+  });
   await sendNow(db, row.id);
   return loadOne(db, id);
 }
 
 /** Retry now: posts a pending or failed delivery at once. */
 export async function retryWebhookDelivery(deliveryId: string): Promise<WebhookView> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   if (typeof deliveryId !== "string" || !isUuid(deliveryId)) throw new NotFoundError("That delivery no longer exists.");
   const db = await getDb();
   const [row] = await db
-    .select({ webhookId: webhookDeliveries.webhookId })
+    .select({ webhookId: webhookDeliveries.webhookId, event: webhookDeliveries.event, status: webhookDeliveries.status, url: webhooks.url })
     .from(webhookDeliveries)
+    .innerJoin(webhooks, eq(webhookDeliveries.webhookId, webhooks.id))
     .where(eq(webhookDeliveries.id, deliveryId))
     .limit(1);
   if (!row) throw new NotFoundError("That delivery no longer exists.");
+  // Batch 6 merge (done rule platform.md 7): Retry now is an admin's action (the outcome is in the delivery log).
+  await audit(db, {
+    actor: admin,
+    action: "webhook.delivery_retried",
+    target: { type: "webhook", id: row.webhookId, label: webhookAuditLabel(row.url) },
+    details: { deliveryId, event: row.event, statusBefore: row.status },
+  });
   await sendNow(db, deliveryId);
   return loadOne(db, row.webhookId);
 }

@@ -13,6 +13,7 @@ import type {
 import { isUuid } from "@/lib/lead-query";
 import { statusLabel } from "@/lib/statuses";
 import { requireAdmin } from "@/server/auth";
+import { audit } from "./audit";
 import { ConflictError, NotConfiguredError, NotFoundError } from "./errors";
 import { hashInstantlySecret } from "./instantly";
 import {
@@ -270,6 +271,14 @@ export async function connectInstantlyWebhooks(): Promise<InstantlyConnectionVie
           createdById: admin.id,
         })
         .returning({ id: instantlyWebhooks.id });
+      // Unit 6.3: never the secret or its hash.
+      await audit(tx, {
+        actor: admin,
+        action: "settings.instantly_connected",
+        target: { type: "settings", id: "instantly_webhooks", label: "Instantly webhooks" },
+        after: { eventType: EVENT_TYPE, targetUrl },
+        details: { connectionId: row.id, replacedGone: active.length },
+      });
       return row.id;
     });
   } catch (error) {
@@ -305,8 +314,18 @@ export async function removeInstantlyWebhook(connectionId: string): Promise<void
   if (!row || row.removedAt) throw new NotFoundError("That connection no longer exists.");
   await client.deleteWebhook(row.instantlyId);
   const now = new Date();
-  await db
-    .update(instantlyWebhooks)
-    .set({ removedAt: now, removedById: admin.id, updatedAt: now })
-    .where(eq(instantlyWebhooks.id, connectionId));
+  await db.transaction(async (tx) => {
+    await tx
+      .update(instantlyWebhooks)
+      .set({ removedAt: now, removedById: admin.id, updatedAt: now })
+      .where(eq(instantlyWebhooks.id, connectionId));
+    await audit(tx, {
+      actor: admin,
+      action: "settings.instantly_webhook_removed",
+      target: { type: "settings", id: "instantly_webhooks", label: "Instantly webhooks" },
+      before: { removedAt: null },
+      after: { removedAt: now },
+      details: { connectionId },
+    });
+  });
 }

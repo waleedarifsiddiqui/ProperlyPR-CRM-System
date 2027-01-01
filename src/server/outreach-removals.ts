@@ -28,6 +28,7 @@ import {
   type RemovalTarget,
 } from "@/lib/outreach-removals";
 import { requireAdmin } from "@/server/auth";
+import { audit, auditDiff } from "./audit";
 import { ConflictError, NotFoundError } from "./errors";
 import { publishNotificationsChanged } from "./events";
 import { deleteAddressFromInstantlyCampaigns } from "./instantly";
@@ -369,6 +370,10 @@ async function writeRemovalRow(
       assignedRepId: leads.assignedRepId,
       deletedAt: leads.deletedAt,
       orgDeletedAt: organizations.deletedAt,
+      organizationId: leads.organizationId,
+      organizationName: organizations.name,
+      justcallContactId: leads.justcallContactId,
+      justcallExportedAt: leads.justcallExportedAt,
     })
     .from(leads)
     .innerJoin(organizations, eq(leads.organizationId, organizations.id))
@@ -393,6 +398,16 @@ async function writeRemovalRow(
       changedById: null,
     })
     .returning();
+  // Unit 6.3 (done rule platform.md 7): the CRM's own removal, by `system:crm`.
+  const changes = auditDiff(lead as unknown as Record<string, unknown>, set as Record<string, unknown>);
+  await audit(tx, {
+    actor: { system: "crm" },
+    action: kind === "dialer_campaign_removed" ? "lead.removed_from_dialer_campaign" : "lead.removed_from_outreach",
+    target: { type: "lead", id: leadId, label: lead.organizationName },
+    before: changes?.before ?? null,
+    after: changes?.after ?? null,
+    details: { organizationId: lead.organizationId, timelineEntryId: row.id, note },
+  });
   return { leadId, previousAssignedRepId: lead.assignedRepId, row, inTrash: Boolean(lead.deletedAt || lead.orgDeletedAt) };
 }
 
@@ -949,6 +964,21 @@ export async function retryOutreachRemoval(removalId: string): Promise<void> {
         updatedAt: new Date(),
       })
       .where(eq(outreachRemovals.id, removalId));
+    // Unit 6.3: an admin's Retry.
+    const [lead] = await tx
+      .select({ name: organizations.name, organizationId: organizations.id })
+      .from(leads)
+      .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+      .where(eq(leads.id, row.leadId))
+      .limit(1);
+    await audit(tx, {
+      actor: admin,
+      action: "settings.removal_retried",
+      target: { type: "lead", id: row.leadId, label: lead?.name ?? "" },
+      before: { status: "failed", lastError: row.lastError },
+      after: { status: "queued" },
+      details: { removalId, target: row.target, organizationId: lead?.organizationId ?? null },
+    });
   });
   kickOutreachRemovals();
 }

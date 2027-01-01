@@ -6,6 +6,7 @@ import { apiKeys, apiRequests, users } from "@/db/schema";
 import { isUuid } from "@/lib/lead-query";
 import type { ApiKeyView, ApiRequestView } from "@/lib/public-api-types";
 import { requireAdmin } from "@/server/auth";
+import { audit } from "./audit";
 import { InvalidInputError, NotFoundError } from "./errors";
 import { displayName } from "./lead-summary";
 
@@ -146,10 +147,20 @@ export async function createApiKey(name: string): Promise<{ key: ApiKeyView; sec
   if (clean.length > NAME_MAX) throw new InvalidInputError(`Key names can be up to ${NAME_MAX} characters.`);
   const db = await getDb();
   const secret = `ppr_${randomBytes(32).toString("base64url")}`;
-  const [row] = await db
-    .insert(apiKeys)
-    .values({ name: clean, keyHash: hashApiKey(secret), keyPrefix: secret.slice(0, PREFIX_LENGTH), createdById: admin.id })
-    .returning({ id: apiKeys.id });
+  const row = await db.transaction(async (tx) => {
+    const [inserted] = await tx
+      .insert(apiKeys)
+      .values({ name: clean, keyHash: hashApiKey(secret), keyPrefix: secret.slice(0, PREFIX_LENGTH), createdById: admin.id })
+      .returning({ id: apiKeys.id });
+    // Batch 6 merge (done rule platform.md 7, "keys"): an audit row in the same transaction, never the key or its hash.
+    await audit(tx, {
+      actor: admin,
+      action: "api_key.created",
+      target: { type: "api_key", id: inserted.id, label: clean },
+      after: { name: clean, keyPrefix: secret.slice(0, PREFIX_LENGTH) },
+    });
+    return inserted;
+  });
   const [key] = await loadKeys(db, row.id);
   return { key, secret };
 }
@@ -160,15 +171,36 @@ export async function revokeApiKey(keyId: string): Promise<ApiKeyView> {
   if (typeof keyId !== "string" || !isUuid(keyId)) throw new NotFoundError("That key no longer exists.");
   const db = await getDb();
   const now = new Date();
-  const [row] = await db
-    .update(apiKeys)
-    .set({
-      revokedAt: sql`coalesce(${apiKeys.revokedAt}, ${now.toISOString()}::timestamptz)`,
-      revokedById: sql`coalesce(${apiKeys.revokedById}, ${admin.id}::uuid)`,
-      updatedAt: now,
-    })
-    .where(eq(apiKeys.id, keyId))
-    .returning({ id: apiKeys.id });
+  const row = await db.transaction(async (tx) => {
+    const [before] = await tx
+      .select({ name: apiKeys.name, keyPrefix: apiKeys.keyPrefix, revokedAt: apiKeys.revokedAt })
+      .from(apiKeys)
+      .where(eq(apiKeys.id, keyId))
+      .for("update")
+      .limit(1);
+    if (!before) return null;
+    const [updated] = await tx
+      .update(apiKeys)
+      .set({
+        revokedAt: sql`coalesce(${apiKeys.revokedAt}, ${now.toISOString()}::timestamptz)`,
+        revokedById: sql`coalesce(${apiKeys.revokedById}, ${admin.id}::uuid)`,
+        updatedAt: now,
+      })
+      .where(eq(apiKeys.id, keyId))
+      .returning({ id: apiKeys.id });
+    // Batch 6 merge (done rule platform.md 7): the first revoke is an audit row; revoking again changes nothing.
+    if (before.revokedAt === null) {
+      await audit(tx, {
+        actor: admin,
+        action: "api_key.revoked",
+        target: { type: "api_key", id: keyId, label: before.name },
+        before: { revokedAt: null },
+        after: { revokedAt: now },
+        details: { keyPrefix: before.keyPrefix },
+      });
+    }
+    return updated;
+  });
   if (!row) throw new NotFoundError("That key no longer exists.");
   const [key] = await loadKeys(db, keyId);
   return key;

@@ -18,6 +18,7 @@ import { FILE_LINK_TTL_MS, formatFileSize } from "@/lib/files";
 import { isUuid } from "@/lib/lead-query";
 import { formatEastern } from "@/lib/tasks";
 import { easternParts } from "@/lib/time";
+import { audit } from "./audit";
 import { requireAdmin, type CurrentUser } from "./auth";
 import { ConflictError, ForbiddenError, NotFoundError } from "./errors";
 import { exportKeyFor, getExportStorage, type ExportStorage } from "./export-storage";
@@ -672,11 +673,23 @@ export async function startDataExport({ publicUrl }: { publicUrl: string | null 
   const db = await getDb();
   const now = new Date();
   await failStaleExports(db, now);
-  const inserted = await db
-    .insert(dataExports)
-    .values({ requestedById: user.id, status: "requested", publicUrl })
-    .onConflictDoNothing()
-    .returning({ id: dataExports.id });
+  const inserted = await db.transaction(async (tx) => {
+    const rows = await tx
+      .insert(dataExports)
+      .values({ requestedById: user.id, status: "requested", publicUrl })
+      .onConflictDoNothing()
+      .returning({ id: dataExports.id });
+    // Batch 6 merge (done rules platform.md 7 and 8): the audit row that an export was asked for, and by whom.
+    if (rows.length) {
+      await audit(tx, {
+        actor: user,
+        action: "export.full_started",
+        target: { type: "export", id: rows[0].id, label: "Full export (every table, zip)" },
+        details: { exportId: rows[0].id },
+      });
+    }
+    return rows;
+  });
   if (!inserted.length) throw new ConflictError("An export is already running. Wait for it to finish, then start another.");
   return loadOverview(db, now);
 }
@@ -716,12 +729,21 @@ export async function openExportDownload(
   if (row.purgedAt || (row.expiresAt && row.expiresAt <= now)) throw new ExportExpiredError();
   const object = await storage.get(row.storageKey);
   if (!object) throw new NotFoundError("This export's zip is missing from storage. Start a new one.");
-  await db.insert(userEvents).values({
-    actorId: user.id,
-    subjectId: user.id,
-    subjectEmail: user.email,
-    action: "data_export",
-    details: { exportId: row.id, step: "downloaded", madeAt: row.finishedAt?.toISOString() ?? null },
+  await db.transaction(async (tx) => {
+    await tx.insert(userEvents).values({
+      actorId: user.id,
+      subjectId: user.id,
+      subjectEmail: user.email,
+      action: "data_export",
+      details: { exportId: row.id, step: "downloaded", madeAt: row.finishedAt?.toISOString() ?? null },
+    });
+    // Batch 6 merge (done rule platform.md 7, "exports"): the audit row beside the `user_events` one.
+    await audit(tx, {
+      actor: user,
+      action: "export.full_downloaded",
+      target: { type: "export", id: row.id, label: "Full export (every table, zip)" },
+      details: { exportId: row.id, madeAt: row.finishedAt ?? null, tables: row.tableCount, rows: row.rowCount },
+    });
   });
   const made = row.finishedAt ?? row.createdAt;
   return { body: object.body, size: object.size, fileName: exportFileName(made) };

@@ -23,6 +23,7 @@ import type {
   UserRole,
 } from "@/lib/user-types";
 import { requireAdmin, type CurrentUser } from "@/server/auth";
+import { audit } from "./audit";
 import { ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishUsersChanged } from "./events";
 import { displayName } from "./leads";
@@ -198,19 +199,38 @@ function guard(actor: CurrentUser, { subject, approvedAdmins }: Locked, change: 
   if (refusal) throw new InvalidInputError(refusal);
 }
 
+/**
+ * Writes the Users page's `user_events` row and, beside it (unit 6.3, done
+ * rule platform.md 7), the audit log's `user.<action>` row with what
+ * changed, in the same transaction. `user_events` stays: the Users page's
+ * history reads it.
+ */
 async function record(
   tx: Tx,
   actor: CurrentUser,
-  subject: Pick<User, "id" | "email">,
-  action: (typeof userEvents.$inferInsert)["action"],
+  subject: Pick<User, "id" | "email"> & Partial<Pick<User, "name">>,
+  // Batch 6 merge: 6.4's `data_export` is written by src/server/data-export.ts (with its own `export.full_*` audit row), never here.
+  action: Exclude<(typeof userEvents.$inferInsert)["action"], "data_export">,
   details: Record<string, unknown> | null = null,
-  { subjectGone = false }: { subjectGone?: boolean } = {},
+  {
+    subjectGone = false,
+    before = null,
+    after = null,
+  }: { subjectGone?: boolean; before?: Record<string, unknown> | null; after?: Record<string, unknown> | null } = {},
 ) {
   await tx.insert(userEvents).values({
     actorId: actor.id,
     subjectId: subjectGone ? null : subject.id,
     subjectEmail: subject.email,
     action,
+    details,
+  });
+  await audit(tx, {
+    actor,
+    action: `user.${action}` as const,
+    target: { type: "user", id: subject.id, label: subject.name?.trim() ? `${subject.name.trim()} (${subject.email})` : subject.email },
+    before,
+    after,
     details,
   });
 }
@@ -237,7 +257,7 @@ export async function approveUser(userId: string, role: UserRole): Promise<Admin
       .set({ status: "approved", role, approvedBy: actor.id, approvedAt: now, disabledReason: null, updatedAt: now })
       .where(eq(users.id, subject.id))
       .returning();
-    await record(tx, actor, subject, "approved", { role });
+    await record(tx, actor, subject, "approved", { role }, { before: { status: subject.status, role: subject.role }, after: { status: "approved", role } });
     return rowOf(tx, updated, actor.id);
   });
 }
@@ -261,7 +281,7 @@ export async function rejectUser(userId: string, reason?: string | null): Promis
       .set({ status: "disabled", disabledReason: why, updatedAt: new Date() })
       .where(eq(users.id, subject.id))
       .returning();
-    await record(tx, actor, subject, "rejected", why ? { reason: why } : null);
+    await record(tx, actor, subject, "rejected", why ? { reason: why } : null, { before: { status: subject.status }, after: { status: updated.status, disabledReason: why } });
     return rowOf(tx, updated, actor.id);
   });
 }
@@ -283,7 +303,7 @@ export async function changeUserRole(userId: string, role: UserRole): Promise<Ad
       .set({ role, updatedAt: new Date() })
       .where(eq(users.id, subject.id))
       .returning();
-    await record(tx, actor, subject, "role_changed", { from: subject.role, to: role });
+    await record(tx, actor, subject, "role_changed", { from: subject.role, to: role }, { before: { role: subject.role }, after: { role } });
     return rowOf(tx, updated, actor.id);
   });
 }
@@ -299,7 +319,7 @@ export async function setCanAssignReps(userId: string, allowed: boolean): Promis
       .set({ canAssignReps: allowed, updatedAt: new Date() })
       .where(eq(users.id, subject.id))
       .returning();
-    await record(tx, actor, subject, "permission_changed", { canAssignReps: allowed });
+    await record(tx, actor, subject, "permission_changed", { canAssignReps: allowed }, { before: { canAssignReps: subject.canAssignReps }, after: { canAssignReps: allowed } });
     return rowOf(tx, updated, actor.id);
   });
 }
@@ -324,7 +344,7 @@ export async function disableUser(userId: string, reason?: string | null): Promi
       .set({ status: "disabled", disabledReason: why, updatedAt: new Date() })
       .where(eq(users.id, subject.id))
       .returning();
-    await record(tx, actor, subject, "disabled", why ? { reason: why } : null);
+    await record(tx, actor, subject, "disabled", why ? { reason: why } : null, { before: { status: subject.status }, after: { status: "disabled", disabledReason: why } });
     return rowOf(tx, updated, actor.id);
   });
 }
@@ -347,7 +367,7 @@ export async function enableUser(userId: string): Promise<AdminUserRow> {
       })
       .where(eq(users.id, subject.id))
       .returning();
-    await record(tx, actor, subject, "enabled");
+    await record(tx, actor, subject, "enabled", null, { before: { status: subject.status, disabledReason: subject.disabledReason }, after: { status: "approved", disabledReason: null } });
     return rowOf(tx, updated, actor.id);
   });
 }
@@ -384,7 +404,8 @@ export async function removeUser(userId: string): Promise<{ id: string; email: s
         `${nameOf(subject)} has activity in the CRM (leads, timeline entries or admin actions). Disable them instead: that keeps their name on their history and stops them signing in.`,
       );
     }
-    await record(tx, actor, subject, "removed", { role: subject.role, status: subject.status }, { subjectGone: true });
+    // Unit 6.3: a permanent delete keeps the whole row as `before` (no secrets are stored on users).
+    await record(tx, actor, subject, "removed", { role: subject.role, status: subject.status }, { subjectGone: true, before: { ...subject } });
     await tx.delete(users).where(eq(users.id, subject.id));
     return { id: subject.id, email: subject.email };
   });
@@ -434,7 +455,7 @@ export async function addUser(email: string, role: UserRole): Promise<AdminUserR
       .onConflictDoNothing({ target: users.email })
       .returning();
     if (!created) throw new InvalidInputError(`${address} was just added by someone else.`);
-    await record(tx, actor, created, "added", { role });
+    await record(tx, actor, created, "added", { role }, { after: { email: created.email, role, status: created.status } });
     return rowOf(tx, created, actor.id);
   });
   await announce(db, result.id);
@@ -502,7 +523,7 @@ export async function addUserEmail(userId: string, email: string): Promise<AddEm
     }
     if (owner) return { owner };
     await tx.insert(userEmails).values({ userId: subject.id, email: address, addedById: actor.id });
-    await record(tx, actor, subject, "email_added", { email: address });
+    await record(tx, actor, subject, "email_added", { email: address }, { after: { email: address } });
     return { added: await rowOf(tx, subject, actor.id) };
   });
   if ("added" in result) return { kind: "added", user: result.added, email: address };
@@ -526,7 +547,7 @@ export async function removeUserEmail(userId: string, email: string): Promise<Ad
     }
     // Their primary email always stays (refused above), so removing an extra one never leaves them without one.
     await tx.delete(userEmails).where(and(eq(userEmails.userId, subject.id), eq(userEmails.email, address)));
-    await record(tx, actor, subject, "email_removed", { email: address });
+    await record(tx, actor, subject, "email_removed", { email: address }, { before: { email: address } });
     return rowOf(tx, subject, actor.id);
   });
 }
@@ -583,6 +604,16 @@ export async function mergeUserInto(keepId: string, mergeId: string): Promise<Me
       mergedStatus: merge.status,
       addedEmails: result.addedEmails,
       moved: result.moved,
+    });
+    // Unit 6.3: a merge writes a row on both records; the merged account's row was deleted, so it keeps
+    // the whole row as `before`.
+    await audit(tx, {
+      actor,
+      action: "user.merged",
+      target: { type: "user", id: merge.id, label: merge.name?.trim() ? `${merge.name.trim()} (${merge.email})` : merge.email },
+      before: { ...merge },
+      after: null,
+      details: { mergedInto: keep.id, mergedIntoEmail: keep.email, addedEmails: result.addedEmails, moved: result.moved },
     });
     const [updated] = await tx.select().from(users).where(eq(users.id, keep.id)).limit(1);
     return { user: await rowOf(tx, updated, actor.id), mergedEmail: merge.email, addedEmails: result.addedEmails };

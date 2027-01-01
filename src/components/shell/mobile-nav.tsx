@@ -12,7 +12,7 @@ const DESKTOP_QUERY = "(min-width: 64rem)";
  * a modal drawer. Uses a native <dialog>, so focus moves into the drawer,
  * Escape closes it and the page behind it is inert while it is open.
  */
-export function MobileNav({ account }: { account?: React.ReactNode }) {
+export function MobileNav({ account, adminLinks }: { account?: React.ReactNode; adminLinks?: React.ReactNode }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   const close = useCallback(() => dialogRef.current?.close(), []);
@@ -63,7 +63,7 @@ export function MobileNav({ account }: { account?: React.ReactNode }) {
             Close
           </button>
         </div>
-        <SectionNav onNavigate={close} />
+        <SectionNav onNavigate={close} adminLinks={adminLinks} />
         {account ? <div className="mt-auto pt-2">{account}</div> : null}
       </dialog>
     </>

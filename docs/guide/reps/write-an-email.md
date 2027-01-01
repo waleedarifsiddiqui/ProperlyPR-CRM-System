@@ -27,7 +27,8 @@ You write emails inside the CRM. Every email goes out from Hunza Khan, hunza.k@p
 
 ## If something went wrong
 
-- There is no **Email** button? The lead is do not call, do not email, has "Email allowed" set to No, or its outreach is paused. The panel says which.
+- You see **Add email** (or **Confirm this address**) where **Email** should be? The lead has no working email yet. Press it, type or confirm the address they gave you, and press **Save email** (or **Confirm and use it**). Then **Email** appears.
+- There is no **Email** button at all? The lead is do not call, do not email, has "Email allowed" set to No, or its outreach is paused. The panel says which.
 - "hunza.k@properlypr.com is not connected." Nobody can send until Hunza connects it on **Settings**. Tell an admin.
 - "The CRM couldn't draft this email." Your text is untouched. Try again, or write it yourself.
 - "The reply may not have been sent: the connection dropped." Press **Send** again. The CRM won't send it twice.

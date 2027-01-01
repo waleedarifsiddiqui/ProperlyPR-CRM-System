@@ -3,7 +3,8 @@ import { getDb } from "@/db/client";
 import { users } from "@/db/schema";
 import { parseBoardPins, pinsFromStored } from "@/lib/board-layout";
 import type { LeadStatus } from "@/lib/status-values";
-import { requireUser } from "./auth";
+import { requireUser, type CurrentUser } from "./auth";
+import { audit, auditDiff } from "./audit";
 import { InvalidInputError } from "./errors";
 
 /**
@@ -40,15 +41,31 @@ export async function saveMyBoardPins(input: unknown): Promise<LeadStatus[]> {
   const user = await requireUser();
   const parsed = parseBoardPins(input);
   if (!parsed.ok) throw new InvalidInputError(parsed.error);
-  const db = await getDb();
-  await db.update(users).set({ boardPinnedStatuses: parsed.pins, updatedAt: new Date() }).where(eq(users.id, user.id));
+  await writePins(user, parsed.pins);
   return storedPins(user.id);
+}
+
+/** Unit 6.3: the person's own board columns, with an audit row when they changed. */
+async function writePins(user: CurrentUser, pins: LeadStatus[] | null): Promise<void> {
+  const db = await getDb();
+  await db.transaction(async (tx) => {
+    const [before] = await tx.select({ pins: users.boardPinnedStatuses }).from(users).where(eq(users.id, user.id)).for("update").limit(1);
+    await tx.update(users).set({ boardPinnedStatuses: pins, updatedAt: new Date() }).where(eq(users.id, user.id));
+    const changes = auditDiff({ boardPinnedStatuses: before?.pins ?? null }, { boardPinnedStatuses: pins });
+    if (changes) {
+      await audit(tx, {
+        actor: user,
+        action: "settings.board_pins_changed",
+        target: { type: "user", id: user.id, label: user.name?.trim() ? `${user.name.trim()} (${user.email})` : user.email },
+        ...changes,
+      });
+    }
+  });
 }
 
 /** "Reset to default": forget the person's choice, so the board shows the default pins. */
 export async function resetMyBoardPins(): Promise<LeadStatus[]> {
   const user = await requireUser();
-  const db = await getDb();
-  await db.update(users).set({ boardPinnedStatuses: null, updatedAt: new Date() }).where(eq(users.id, user.id));
+  await writePins(user, null);
   return storedPins(user.id);
 }

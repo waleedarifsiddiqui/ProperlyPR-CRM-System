@@ -12,7 +12,8 @@ import {
   type TemplateText,
   type TemplateView,
 } from "@/lib/email-templates";
-import { requireAdmin, requireUser } from "./auth";
+import { requireAdmin, requireUser, type CurrentUser } from "./auth";
+import { audit, auditDiff } from "./audit";
 import { InvalidInputError, NotFoundError } from "./errors";
 import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
@@ -84,13 +85,29 @@ export async function listFollowUpTemplates(): Promise<TemplateView[]> {
   return templateViews(await getDb());
 }
 
-async function upsertTemplate(key: FollowUpTemplateKey, text: TemplateText, userId: string): Promise<TemplateView> {
+async function upsertTemplate(key: FollowUpTemplateKey, text: TemplateText, user: CurrentUser, reset = false): Promise<TemplateView> {
   const db = await getDb();
-  const values = { subject: text.subject, body: text.body, updatedById: userId, updatedAt: new Date() };
-  await db
-    .insert(emailTemplates)
-    .values({ key, ...values })
-    .onConflictDoUpdate({ target: emailTemplates.key, set: values });
+  const values = { subject: text.subject, body: text.body, updatedById: user.id, updatedAt: new Date() };
+  await db.transaction(async (tx) => {
+    const [before] = await tx.select({ subject: emailTemplates.subject, body: emailTemplates.body }).from(emailTemplates).where(eq(emailTemplates.key, key)).for("update").limit(1);
+    await tx
+      .insert(emailTemplates)
+      .values({ key, ...values })
+      .onConflictDoUpdate({ target: emailTemplates.key, set: values });
+    // Unit 6.3: the subject as it was and is; an email body is never stored, only whether it changed.
+    const wasSubject = before?.subject ?? DEFAULT_FOLLOW_UP_TEMPLATES[key].subject;
+    const wasBody = before?.body ?? DEFAULT_FOLLOW_UP_TEMPLATES[key].body;
+    if (wasSubject !== text.subject || wasBody !== text.body) {
+      await audit(tx, {
+        actor: user,
+        action: "settings.template_changed",
+        target: { type: "settings", id: `template:${key}`, label: `Email template: ${FOLLOW_UP_TEMPLATE_INFO[key].name}` },
+        before: wasSubject !== text.subject ? { subject: wasSubject } : null,
+        after: wasSubject !== text.subject ? { subject: text.subject } : null,
+        details: { template: key, textChanged: wasBody !== text.body, ...(reset ? { reset: true } : {}) },
+      });
+    }
+  });
   const view = (await templateViews(db)).find((t) => t.key === key);
   if (!view) throw new NotFoundError("That template doesn't exist.");
   return view;
@@ -102,14 +119,14 @@ export async function saveFollowUpTemplate(key: unknown, input: unknown): Promis
   if (!isFollowUpTemplateKey(key)) throw new NotFoundError("That template doesn't exist.");
   const parsed = parseTemplateInput(input);
   if (!parsed.ok) throw new InvalidInputError(parsed.error);
-  return upsertTemplate(key, parsed.template, user.id);
+  return upsertTemplate(key, parsed.template, user);
 }
 
 /** Puts back the text a template ships with (admins). */
 export async function resetFollowUpTemplate(key: unknown): Promise<TemplateView> {
   const user = await requireAdmin();
   if (!isFollowUpTemplateKey(key)) throw new NotFoundError("That template doesn't exist.");
-  return upsertTemplate(key, DEFAULT_FOLLOW_UP_TEMPLATES[key], user.id);
+  return upsertTemplate(key, DEFAULT_FOLLOW_UP_TEMPLATES[key], user, true);
 }
 
 // --- Your details --------------------------------------------------------------------
@@ -140,6 +157,19 @@ export async function saveMyPhone(input: unknown): Promise<MyDetails> {
   const parsed = parseRepPhone(input);
   if (!parsed.ok) throw new InvalidInputError(parsed.error);
   const db = await getDb();
-  await db.update(users).set({ phone: parsed.phone, updatedAt: new Date() }).where(eq(users.id, user.id));
+  await db.transaction(async (tx) => {
+    const [before] = await tx.select({ phone: users.phone }).from(users).where(eq(users.id, user.id)).for("update").limit(1);
+    await tx.update(users).set({ phone: parsed.phone, updatedAt: new Date() }).where(eq(users.id, user.id));
+    // Unit 6.3: the person's own details.
+    const changes = auditDiff({ phone: before?.phone ?? null }, { phone: parsed.phone });
+    if (changes) {
+      await audit(tx, {
+        actor: user,
+        action: "user.details_changed",
+        target: { type: "user", id: user.id, label: user.name?.trim() ? `${user.name.trim()} (${user.email})` : user.email },
+        ...changes,
+      });
+    }
+  });
   return getMyDetails();
 }

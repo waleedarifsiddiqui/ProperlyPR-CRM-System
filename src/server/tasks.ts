@@ -27,6 +27,7 @@ import {
   type TaskView,
 } from "@/lib/tasks";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { auditDiff } from "./audit";
 import { ConflictError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishNotificationsChanged, publishTaskChanged } from "./events";
 import {
@@ -40,6 +41,7 @@ import { aiDraftReadySql } from "./ai-draft-ready";
 import { canEditLead, canViewLead } from "./lead-access";
 import { displayName } from "./lead-summary";
 import type { Tx } from "./leads";
+import { auditActorFromHistory, auditTaskInTx } from "./audit-lead";
 
 /**
  * Tasks and reminders on a lead (unit 3.1a; done rules `docs/done/tasks.md`,
@@ -305,6 +307,13 @@ async function writeHistory(
 /** The task's note, cleaned, appended to a timeline note. */
 const withNote = (lines: (string | null | false)[]) => lines.filter(Boolean).join("\n");
 
+/** Unit 6.3: the task columns the audit log compares. */
+const TASK_AUDIT_FIELDS = ["type", "title", "note", "dueAt", "ownerId", "status", "completedAt", "completedById", "cancelReason"] as const;
+
+function taskFields(task: Partial<Record<(typeof TASK_AUDIT_FIELDS)[number], unknown>>): Record<string, unknown> {
+  return Object.fromEntries(TASK_AUDIT_FIELDS.filter((f) => f in task).map((f) => [f, task[f]]));
+}
+
 /** Reads and checks a task from a form, or throws InvalidInputError naming the problem. */
 export function parseTaskOrThrow(input: unknown): ParsedTask {
   const parsed = parseTaskInput(input);
@@ -359,6 +368,9 @@ export async function createTaskInTx(
     withNote([describeTaskForTimeline(task), owner.id !== user.id && `For ${owner.name}.`, task.note]),
     afterLeadChange ? sql<Date>`now() + interval '2 milliseconds'` : undefined,
   );
+  await auditTaskInTx(tx, user, "task.created", lead, { id: row.id, title: task.title }, {
+    after: { type: task.type, title: task.title, note: task.note, dueAt: task.dueAt, ownerId: owner.id, owner: owner.name },
+  });
   return { taskId: row.id, change: { leadId: lead.id, leadAssignedRepId: lead.assignedRepId, ownerIds: [owner.id] } };
 }
 
@@ -401,6 +413,17 @@ export async function cancelOutreachTasksInTx(
     // After the row that marked the lead (written at the transaction's now()).
     createdAt: sql<Date>`now() + interval '1 millisecond'`,
   });
+  // Unit 6.3: one row per cancelled task, by the author of the change that marked the lead.
+  const [lead] = await tx.select({ id: leads.id, organizationId: leads.organizationId }).from(leads).where(eq(leads.id, mark.leadId)).limit(1);
+  const actor = await auditActorFromHistory(tx, mark);
+  if (lead) {
+    for (const t of cancelled) {
+      await auditTaskInTx(tx, actor, "task.cancelled", lead, t, {
+        before: { status: "open" },
+        after: { status: "cancelled", cancelReason: CANCEL_REASON_DO_NOT_CALL },
+      });
+    }
+  }
   return { count: cancelled.length, ownerIds: [...new Set(cancelled.map((t) => t.ownerId).filter((id): id is string => id !== null))] };
 }
 
@@ -525,6 +548,12 @@ export async function updateTask(taskId: string, input: unknown): Promise<TaskVi
       "task_edited",
       withNote([after, before !== after && `Was: ${before}`, moved?.line ?? null, owner && `Now for ${owner.name}.`, parsed.note]),
     );
+    const diff = auditDiff(taskFields(task), taskFields({ ...parsed, ownerId: owner ? owner.id : task.ownerId }));
+    await auditTaskInTx(tx, user, "task.edited", lead, { id: task.id, title: parsed.title }, {
+      before: diff?.before ?? null,
+      after: diff ? { ...diff.after, ...(owner ? { owner: owner.name } : {}) } : null,
+      ...(moved?.line ? { details: { followUp: moved.line } } : {}),
+    });
     return { change: { leadId: lead.id, leadAssignedRepId: lead.assignedRepId, ownerIds } satisfies TaskChange, notified };
   });
   if (change) {
@@ -597,6 +626,11 @@ export async function rescheduleTask(taskId: string, input: unknown): Promise<Re
       .where(eq(tasks.id, task.id));
     const notified = announced ? await retireStepDueNotificationsInTx(tx, task.id, now) : [];
     await writeHistory(tx, lead, user, "task_edited", withNote([rescheduledLine(task.title, task.dueAt, dueAt), moved?.line ?? null]));
+    await auditTaskInTx(tx, user, "task.rescheduled", lead, task, {
+      before: { dueAt: task.dueAt },
+      after: { dueAt },
+      ...(moved?.line ? { details: { followUp: moved.line } } : {}),
+    });
     const change = { leadId: lead.id, leadAssignedRepId: lead.assignedRepId, ownerIds: task.ownerId ? [task.ownerId] : [] } satisfies TaskChange;
     return { change, notified, line: moved?.line ?? null };
   });
@@ -669,6 +703,11 @@ export async function completeTaskInTx(
   const now = new Date();
   await tx.update(tasks).set({ status: "done", completedAt: now, completedById: user.id, updatedAt: now }).where(eq(tasks.id, task.id));
   await writeHistory(tx, lead, user, "task_completed", withNote([describeTaskForTimeline(task), extraLine ?? null]), createdAt);
+  await auditTaskInTx(tx, user, "task.completed", lead, task, {
+    before: { status: task.status, completedAt: null },
+    after: { status: "done", completedAt: now },
+    ...(extraLine ? { details: { how: extraLine } } : {}),
+  });
   // Unit 3.7a-1 (done rule follow-up.md 1): the open step of a follow-up track
   // was done, so the engine sets the next step, or ends the track and moves
   // the lead itself (its own row, by the CRM). The task write itself still
@@ -705,6 +744,10 @@ export async function reopenTask(taskId: string): Promise<TaskView> {
       .set({ status: "open", completedAt: null, completedById: null, updatedAt: new Date() })
       .where(eq(tasks.id, task.id));
     await writeHistory(tx, lead, user, "task_edited", `Reopened: ${describeTaskForTimeline(task)}`);
+    await auditTaskInTx(tx, user, "task.reopened", lead, task, {
+      before: { status: task.status, completedAt: task.completedAt },
+      after: { status: "open", completedAt: null },
+    });
     return { leadId: lead.id, leadAssignedRepId: lead.assignedRepId, ownerIds: task.ownerId ? [task.ownerId] : [] } satisfies TaskChange;
   });
   publish(change);
@@ -725,6 +768,8 @@ export async function deleteTask(taskId: string): Promise<{ id: string; leadId: 
     if (!canDeleteTask(user, task)) throw new ForbiddenError(task.defaultStep ? DEFAULT_STEP_DELETE_MESSAGE : FOLLOW_UP_DELETE_MESSAGE);
     await tx.delete(tasks).where(eq(tasks.id, task.id));
     await writeHistory(tx, lead, user, "task_deleted", describeTaskForTimeline(task));
+    // Unit 6.3: a permanent delete keeps the whole row as `before`.
+    await auditTaskInTx(tx, user, "task.deleted", lead, task, { before: { ...task } });
     // Unit 3.7a-1: deleting a track's open step stops the track (a row says so).
     const followUp = await followUpStepDeletedInTx(tx, { lead, task, by: user });
     const change = { leadId: lead.id, leadAssignedRepId: lead.assignedRepId, ownerIds: task.ownerId ? [task.ownerId] : [] } satisfies TaskChange;

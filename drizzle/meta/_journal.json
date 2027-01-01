@@ -425,8 +425,29 @@
     {
       "idx": 60,
       "version": "7",
-      "when": 1798794156491,
+      "when": 1798794368900,
       "tag": "0060_public_api",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1798794643619,
+      "tag": "0061_history_kind_workflow_rule",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1798794651034,
+      "tag": "0062_workflow_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798794827725,
+      "tag": "0063_audit_log",
       "breakpoints": true
     }
   ]

@@ -3,6 +3,7 @@ import { getDb, type Database } from "@/db/client";
 import { notificationSettings } from "@/db/schema";
 import { DEFAULT_DIGEST_MINUTES, parseDigestTime } from "@/lib/notification-digest";
 import { requireAdmin } from "./auth";
+import { audit, auditDiff } from "./audit";
 import { InvalidInputError } from "./errors";
 import type { Tx } from "./leads";
 
@@ -39,9 +40,27 @@ export async function saveDigestTime(input: unknown): Promise<number> {
   if (!parsed.ok) throw new InvalidInputError(parsed.error);
   const db = await getDb();
   const values = { digestMinutes: parsed.minutes, updatedById: user.id, updatedAt: new Date() };
-  await db
-    .insert(notificationSettings)
-    .values({ id: "default", ...values })
-    .onConflictDoUpdate({ target: notificationSettings.id, set: values });
+  await db.transaction(async (tx) => {
+    const [before] = await tx
+      .select({ digestMinutes: notificationSettings.digestMinutes })
+      .from(notificationSettings)
+      .where(eq(notificationSettings.id, "default"))
+      .for("update")
+      .limit(1);
+    await tx
+      .insert(notificationSettings)
+      .values({ id: "default", ...values })
+      .onConflictDoUpdate({ target: notificationSettings.id, set: values });
+    // Unit 6.3: minutes after midnight, US Eastern.
+    const changes = auditDiff({ digestMinutes: before?.digestMinutes ?? DEFAULT_DIGEST_MINUTES }, { digestMinutes: parsed.minutes });
+    if (changes) {
+      await audit(tx, {
+        actor: user,
+        action: "settings.digest_time_changed",
+        target: { type: "settings", id: "digest_time", label: "Overdue digest time" },
+        ...changes,
+      });
+    }
+  });
   return parsed.minutes;
 }
