@@ -43,6 +43,7 @@ import { describeJustCallExport, type JustCallExportResult } from "@/lib/justcal
 import { describeInstantlyAdd, type InstantlyAddResult } from "@/lib/instantly-campaigns";
 import { bulkRequest, type BatchData } from "./bulk-request";
 import { BulkProgress, BulkSummaryPanel } from "./bulk-result";
+import { CallButton } from "./click-to-call";
 import { FilterBar, useQueryNavigation } from "./filter-bar";
 import { CampaignPicker, InstantlyAddPanel } from "./instantly-campaign";
 import { JustCallExportPanel, JustCallMark } from "./justcall-export";
@@ -498,26 +499,37 @@ function LeadRow({
         />
       </td>
       <td className={`${cell} max-md:col-span-2`}>
-        <button
-          type="button"
-          onClick={() => openLead(lead.id)}
-          className="text-left font-semibold break-words underline-offset-2 hover:underline"
-        >
-          {lead.organizationName}
-        </button>
-        <p className="text-sm text-copy">
-          {lead.personName ?? "No contact name"}
-          {lead.doNotCall ? (
-            <span className="ml-2 align-middle">
-              <DoNotCallMark />
-            </span>
-          ) : null}
-          {lead.justcallExportedAt ? (
-            <span className="ml-2 align-middle">
-              <JustCallMark exportedAt={lead.justcallExportedAt} />
-            </span>
-          ) : null}
-        </p>
+        <div className="flex items-start justify-between gap-2 md:max-xl:flex-col md:max-xl:gap-1">
+          <div className="min-w-0">
+            <button
+              type="button"
+              onClick={() => openLead(lead.id)}
+              className="text-left font-semibold break-words underline-offset-2 hover:underline"
+            >
+              {lead.organizationName}
+            </button>
+            <p className="text-sm text-copy">
+              {lead.personName ?? "No contact name"}
+              {lead.doNotCall ? (
+                <span className="ml-2 align-middle">
+                  <DoNotCallMark />
+                </span>
+              ) : null}
+              {lead.justcallExportedAt ? (
+                <span className="ml-2 align-middle">
+                  <JustCallMark exportedAt={lead.justcallExportedAt} />
+                </span>
+              ) : null}
+            </p>
+          </div>
+          {/* Unit 3.26 (sales-small-fixes.md 5, "Call from any row"): below xl, where the Phone column is hidden,
+              the Call icon sits beside the name on a phone's card and under it in the narrower table, so the
+              table gains no column or width; from xl it is in the Phone column with the number. None for a do-not-call or
+              paused lead, or one with no phone. */}
+          <span className="shrink-0 empty:hidden xl:hidden">
+            <CallButton lead={lead} variant="icon" />
+          </span>
+        </div>
         {/* Run 4, R10: the row opens the lead in the slide-over only; no "Full record" link. */}
       </td>
       <td className={`${cell} whitespace-nowrap`} data-cell="status">
@@ -581,8 +593,13 @@ function LeadRow({
           </td>
         </>
       )}
-      <td className={`${cell} whitespace-nowrap tabular-nums max-xl:hidden`}>
-        {lead.doNotCall ? null : formatPhone(lead.phone)}
+      {/* Unit 3.26 (sales-small-fixes.md 5): from xl, the Call icon beside the number already on the row
+          (under it when the table is tight, around 1280 px, so the list never scrolls sideways). */}
+      <td className={`${cell} whitespace-nowrap tabular-nums max-xl:hidden`} data-cell="phone">
+        <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+          {lead.doNotCall ? null : formatPhone(lead.phone)}
+          <CallButton lead={lead} variant="icon" />
+        </span>
       </td>
     </tr>
   );
