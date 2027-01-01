@@ -313,8 +313,15 @@
     {
       "idx": 44,
       "version": "7",
-      "when": 1798766841075,
-      "tag": "0044_duplicate_detection",
+      "when": 1798762064850,
+      "tag": "0044_company_calendar",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1798768574721,
+      "tag": "0045_duplicate_detection",
       "breakpoints": true
     }
   ]

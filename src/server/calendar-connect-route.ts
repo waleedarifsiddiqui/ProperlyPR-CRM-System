@@ -11,11 +11,12 @@ import { GMAIL_CALLBACK_PATH } from "./gmail-connect";
 import { crmPublicUrl } from "./public-url";
 
 /**
- * The two HTTP ends of a person's Google Calendar connect trip (unit 5.6;
- * the logic is in src/server/calendar-connect.ts), like the shared mailbox's
- * (src/server/gmail-connect-route.ts):
+ * The two HTTP ends of the company meetings calendar's connect trip (unit
+ * 5.6, made the one company calendar in unit 3.19a; the logic, including the
+ * admin-only check, is in src/server/calendar-connect.ts), like the shared
+ * mailbox's (src/server/gmail-connect-route.ts):
  *  - `GET /api/calendar/connect?returnTo=/settings` sets the encrypted trip
- *    cookie and sends the browser to Google;
+ *    cookie and sends the browser to Google (a rep gets `not_allowed` back);
  *  - Google's return to `/api/auth/callback/google` with a `calendar.` state
  *    (src/app/api/auth/[...nextauth]/route.ts hands it here) finishes it and
  *    returns to the page, with the result in a two-minute cookie Settings reads.

@@ -21,13 +21,15 @@ import { EASTERN, formatDayIn, formatTimeIn, formatWeekdayIn, zoneInstant } from
 import { CancelledQuestion, CancelMeetingForm, MeetingState, MeetingWhen, OutcomeForm } from "./meeting-parts";
 
 /**
- * The record's Meetings section (unit 5.6; docs/done/meetings.md 2–4):
- * "Book a meeting" opens the booking panel (the rep's free slots from their
- * own Google Calendar, each in US Eastern and the lead's time; extra guests, Hunza
- * one tap away), and every meeting of the lead with its Google Meet link and
- * what can be done with it: Reschedule and Cancel for the person who booked
- * it, the outcome once it has started, and the question when it was
- * cancelled in Google Calendar. The server checks everything again.
+ * The record's Meetings section (unit 5.6; docs/done/meetings.md 2–4; since
+ * unit 3.19a on the company meetings calendar, docs/done/company-calendar.md
+ * 1 and 3): "Book a meeting" opens the booking panel (the company calendar's
+ * free slots, each in US Eastern and the lead's time; extra guests), and every
+ * meeting of the lead with its Google Meet link, who booked it and what can
+ * be done with it: Reschedule and Cancel for the lead's rep or an admin, the
+ * outcome once it has started, and the question when it was cancelled in
+ * Google Calendar. A meeting booked before 3.19a on a rep's own calendar is
+ * marked "No longer synced" (rule 4). The server checks everything again.
  */
 
 type MeetingsLead = {
@@ -37,8 +39,8 @@ type MeetingsLead = {
 };
 
 const CALENDAR_TEXT: Record<Exclude<LeadMeetingsView["calendar"], "connected">, string> = {
-  not_connected: "Connect your Google Calendar on Settings to book meetings from here.",
-  reconnect: "Google no longer lets the CRM use your calendar. Connect it again on Settings to book meetings.",
+  not_connected: "Meetings can't be booked yet: the company meetings calendar isn't connected. An admin connects it on Settings.",
+  reconnect: "Meetings can't be booked right now: Google no longer lets the CRM use the company meetings calendar. An admin connects it again on Settings.",
   not_configured: "Google isn't set up on this server, so meetings can't be booked from the CRM. Ask an admin.",
 };
 
@@ -64,7 +66,7 @@ export function LeadMeetings({ lead, heading }: { lead: MeetingsLead; heading: R
       {!booking && view.calendar !== "connected" ? (
         <p className="mt-1 text-sm text-copy" data-calendar-needed={view.calendar}>
           {CALENDAR_TEXT[view.calendar]}{" "}
-          {view.calendar !== "not_configured" ? (
+          {view.calendar !== "not_configured" && view.viewerIsAdmin ? (
             <Link href="/settings" className="font-semibold text-carbon underline underline-offset-2">
               Go to Settings
             </Link>
@@ -126,17 +128,30 @@ export function MeetingCard({ meeting, showLead = false }: { meeting: MeetingVie
           </a>
         ) : null}
       </p>
-      <p className="mt-1 text-sm wrap-break-word text-copy">
-        On {meeting.organizerName}&apos;s calendar. Guests: {[meeting.leadEmail, ...meeting.guests].join(", ")}.
+      <p className="mt-1 text-sm wrap-break-word text-copy" data-meeting-calendar={meeting.noLongerSynced ? "not-synced" : "company"}>
+        Booked by {meeting.organizerName}.{" "}
+        {meeting.noLongerSynced ? (
+          <>
+            <span className="font-semibold text-stop" data-meeting-not-synced>
+              No longer synced:
+            </span>{" "}
+            it is on {meeting.calendarEmail}&apos;s Google Calendar, which the CRM no longer reads or changes.
+          </>
+        ) : (
+          <>On the company calendar ({meeting.calendarEmail}).</>
+        )}{" "}
+        Guests: {[meeting.leadEmail, ...meeting.guests].join(", ")}.
       </p>
       <CancelledQuestion meeting={meeting} />
       {mode === "idle" && (meeting.canChange || over) ? (
         <div className="mt-2 flex flex-wrap gap-2">
           {meeting.canChange ? (
             <>
-              <button type="button" onClick={() => setMode("reschedule")} className="min-h-10 rounded-chip border border-ruling bg-sheet px-3 text-sm font-semibold hover:border-copy">
-                Reschedule
-              </button>
+              {!meeting.noLongerSynced ? (
+                <button type="button" onClick={() => setMode("reschedule")} className="min-h-10 rounded-chip border border-ruling bg-sheet px-3 text-sm font-semibold hover:border-copy">
+                  Reschedule
+                </button>
+              ) : null}
               <button type="button" onClick={() => setMode("cancel")} className="min-h-10 rounded-chip border border-stop px-3 text-sm font-semibold text-stop hover:bg-stop-wash">
                 Cancel meeting
               </button>
@@ -193,7 +208,7 @@ function BookingPanel({
       startLoading(async () => {
         const result = await bookingSlotsAction(leadId, { durationMinutes: minutes, meetingId: reschedule?.id ?? null }).catch(() => ({
           ok: false as const,
-          error: "Your free times couldn't be read. Check your connection and try again.",
+          error: "The company calendar's free times couldn't be read. Check your connection and try again.",
         }));
         if (!result.ok) {
           setError(result.error);
@@ -218,7 +233,7 @@ function BookingPanel({
   }, [load]);
 
   const addGuests = (text: string) => {
-    const parsed = parseGuests([...guests, ...text.split(/[\s,;]+/)], { leadEmail });
+    const parsed = parseGuests([...guests, ...text.split(/[\s,;]+/)], { leadEmail, organizerEmail: slots?.organizerEmail });
     if (!parsed.ok) {
       setGuestError(parsed.error);
       return;
@@ -239,7 +254,7 @@ function BookingPanel({
     // An address typed but not yet added with Add or Enter is a guest too.
     let invited = guests;
     if (!reschedule && guestText.trim()) {
-      const parsed = parseGuests([...guests, ...guestText.split(/[\s,;]+/)], { leadEmail });
+      const parsed = parseGuests([...guests, ...guestText.split(/[\s,;]+/)], { leadEmail, organizerEmail: slots.organizerEmail });
       if (!parsed.ok) {
         setGuestError(parsed.error);
         return;
@@ -279,7 +294,7 @@ function BookingPanel({
         <div className="min-w-0">
           <h3 className="text-base font-bold">{reschedule ? "Move to another time" : "Book a meeting"}</h3>
           <p className="text-sm text-copy">
-            Free times on your Google Calendar, 9 AM to 5 PM in the lead&apos;s time
+            Free times on the company calendar{slots ? ` (${slots.organizerEmail})` : ""}, 9 AM to 5 PM in the lead&apos;s time
             {slots && !slots.zoneKnown ? " (the lead's zone isn't known, so US Eastern)" : ""}. Each shows US Eastern time (ET)
             {slots?.zoneKnown ? ", with the lead's time under it when it differs" : ""}.
           </p>
@@ -315,7 +330,7 @@ function BookingPanel({
           {error}
         </p>
       ) : null}
-      {loading && !slots ? <p className="mt-3 text-sm text-copy">Reading your calendar…</p> : null}
+      {loading && !slots ? <p className="mt-3 text-sm text-copy">Reading the company calendar…</p> : null}
 
       {slots ? (
         <>
@@ -374,7 +389,7 @@ function BookingPanel({
           ) : (
             <p className="mt-3 text-sm text-copy" data-no-slots>
               {slots.days.every((d) => d.slots.length === 0)
-                ? "Your calendar has no free time in the lead's working hours over the next two weeks."
+                ? "The company calendar has no free time in the lead's working hours over the next two weeks."
                 : "No free time that day. Pick another day."}
             </p>
           )}
@@ -386,7 +401,10 @@ function BookingPanel({
           <label htmlFor={`${id}-guests`} className="text-sm font-semibold">
             Other guests (optional)
           </label>
-          <p className="text-xs text-copy">The lead ({leadEmail ?? "no email"}) is invited. Add Hunza or anyone else, up to {MAX_GUESTS}.</p>
+          <p className="text-xs text-copy">
+            The lead ({leadEmail ?? "no email"}) is invited, by the company calendar{slots ? ` (${slots.organizerEmail})` : ""} as organizer. You
+            aren&apos;t added; the meeting shows on your Today and Meetings. Add anyone else, up to {MAX_GUESTS}.
+          </p>
           {guests.length ? (
             <ul aria-label="Guests" className="mt-1.5 flex flex-wrap gap-1.5">
               {guests.map((g) => (
@@ -426,7 +444,8 @@ function BookingPanel({
             >
               Add
             </button>
-            {!guests.includes(SHARED_SENDER_EMAIL) ? (
+            {/* Hunza is the organizer when the company calendar is his, so he is only offered as a guest otherwise. */}
+            {slots && slots.organizerEmail !== SHARED_SENDER_EMAIL && !guests.includes(SHARED_SENDER_EMAIL) ? (
               <button
                 type="button"
                 onClick={() => addGuests(SHARED_SENDER_EMAIL)}
