@@ -1,6 +1,7 @@
 import { parseDateParam } from "./calls";
 import { isUuid } from "./lead-query";
 import { isLeadStatus, statusLabel } from "./statuses";
+import { formatEasternCsv, formatEasternMoment } from "./time";
 
 /**
  * The audit log (unit 6.3; done rule docs/done/platform.md 7): the actions it
@@ -238,8 +239,29 @@ const BULK_OPERATION_LABELS: Record<string, string> = {
   dialer_create: "new Sales Dialer campaign",
 };
 
+/** A stored instant (`cleanAuditValue` writes dates as ISO UTC strings). Plain dates (YYYY-MM-DD) are not instants. */
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})$/;
+
+export function isAuditInstant(value: unknown): value is string {
+  return typeof value === "string" && ISO_INSTANT.test(value) && !Number.isNaN(new Date(value).getTime());
+}
+
+/**
+ * For the CSV (done rule eastern-times.md 1): the same values with every
+ * stored instant written in US Eastern ("2027-01-05 10:00 ET"), at any depth.
+ */
+export function easternAuditValues(value: unknown): unknown {
+  if (isAuditInstant(value)) return `${formatEasternCsv(new Date(value))} ET`;
+  if (Array.isArray(value)) return value.map(easternAuditValues);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, easternAuditValues(v)]));
+  }
+  return value;
+}
+
 function valueText(field: string, value: unknown): string {
   if (value === null || value === undefined || value === "") return "none";
+  if (isAuditInstant(value)) return formatEasternMoment(value);
   if ((field === "status" || field === "toStatus" || field === "fromStatus") && isLeadStatus(value)) return statusLabel(value);
   if (typeof value === "boolean") return value ? "yes" : "no";
   if (typeof value === "string") return value.length > 60 ? `${value.slice(0, 59)}…` : value;
@@ -295,13 +317,15 @@ export function fieldLabel(field: string): string {
 /** A value as the expanded before/after shows it. */
 export function formatAuditValue(field: string, value: unknown): string {
   if (value === null || value === undefined) return "(empty)";
+  // Done rule eastern-times.md 1: a stored instant is shown in US Eastern ("Jan 5, 2027, 10:00 AM ET").
+  if (isAuditInstant(value)) return formatEasternMoment(value);
   if (typeof value === "string" && (field === "status" || field === "fromStatus" || field === "toStatus") && isLeadStatus(value)) {
     return statusLabel(value);
   }
   if (typeof value === "string") return value === "" ? "(empty)" : value;
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "number") return value.toLocaleString("en-US");
-  return JSON.stringify(value);
+  return JSON.stringify(easternAuditValues(value));
 }
 
 // --- The page's filters -----------------------------------------------------------
@@ -359,12 +383,17 @@ export function encodeAuditCursor(at: string, id: string): string {
   return `${at}_${id}`;
 }
 
-export function decodeAuditCursor(value: string | null | undefined): { at: Date; id: string } | null {
+/**
+ * The cursor's time stays text to the microsecond (`at` is stored to the
+ * microsecond; a JS `Date` keeps only milliseconds, which would skip the
+ * rows written later in the same millisecond as a page's last row). The
+ * server compares it as `timestamptz`.
+ */
+export function decodeAuditCursor(value: string | null | undefined): { at: string; id: string } | null {
   if (!value) return null;
   const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z)_([0-9a-f-]{36})$/i.exec(value);
   if (!match || !isUuid(match[2])) return null;
-  const at = new Date(match[1]);
-  return Number.isNaN(at.getTime()) ? null : { at, id: match[2].toLowerCase() };
+  return Number.isNaN(new Date(match[1]).getTime()) ? null : { at: match[1], id: match[2].toLowerCase() };
 }
 
 export function parseAuditQuery(source: ParamSource): AuditQuery {

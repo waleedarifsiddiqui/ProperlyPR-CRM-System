@@ -41,7 +41,7 @@ export interface AuditEntry {
   details?: Record<string, unknown> | null;
   source?: AuditSource;
   requestId?: string | null;
-  /** Default: the database's `now()` (the transaction's start). */
+  /** Default: the column's `clock_timestamp()` (the moment the row is inserted). */
   at?: Date;
 }
 

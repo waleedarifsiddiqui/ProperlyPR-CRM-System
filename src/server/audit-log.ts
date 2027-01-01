@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, ilike, inArray, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, gte, ilike, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import { getDb, type Database } from "@/db/client";
 import { auditLog, leadComments, leadFiles, leads, meetings, n8nKeys, organizations, tasks, users } from "@/db/schema";
 import {
@@ -8,6 +8,7 @@ import {
   AUDIT_SYSTEM_SOURCES,
   decodeAuditCursor,
   describeAuditRow,
+  easternAuditValues,
   encodeAuditCursor,
   type AuditGroup,
   type AuditPage,
@@ -160,11 +161,16 @@ export async function listAudit(query: AuditQuery): Promise<AuditPage> {
   const where = conditions(query);
   const cursor = decodeAuditCursor(query.cursor);
   if (cursor) {
-    where.push(or(lt(auditLog.at, cursor.at), and(eq(auditLog.at, cursor.at), lt(auditLog.id, cursor.id)))!);
+    // Row comparison at full (microsecond) precision: the cursor's time is text, cast here.
+    where.push(sql`(${auditLog.at}, ${auditLog.id}) < (${cursor.at}::timestamptz, ${cursor.id}::uuid)`);
   }
   const [found, people] = await Promise.all([
     db
-      .select()
+      .select({
+        ...getTableColumns(auditLog),
+        // The exact stored time, for the next page's cursor (a JS Date would drop the microseconds).
+        cursorAt: sql<string>`to_char(${auditLog.at} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+      })
       .from(auditLog)
       .where(where.length ? and(...where) : undefined)
       .orderBy(desc(auditLog.at), desc(auditLog.id))
@@ -176,7 +182,7 @@ export async function listAudit(query: AuditQuery): Promise<AuditPage> {
   const last = rows.at(-1);
   return {
     rows: rows.map((r) => viewOf(r, r.targetId ? (links.get(`${r.targetType}:${r.targetId}`) ?? null) : null)),
-    nextCursor: found.length > AUDIT_PAGE_SIZE && last ? encodeAuditCursor(last.at.toISOString(), last.id) : null,
+    nextCursor: found.length > AUDIT_PAGE_SIZE && last ? encodeAuditCursor(last.cursorAt, last.id) : null,
     paged: Boolean(cursor),
     people,
   };
@@ -210,9 +216,9 @@ export async function exportAuditCsv(query: AuditQuery): Promise<{ csv: string; 
       r.targetType,
       r.targetId,
       r.targetLabel,
-      json(r.before),
-      json(r.after),
-      json(r.details),
+      json(easternAuditValues(r.before)),
+      json(easternAuditValues(r.after)),
+      json(easternAuditValues(r.details)),
       r.source,
       r.requestId,
     ]),
