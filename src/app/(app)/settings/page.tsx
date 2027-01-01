@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { GoalsCard } from "@/components/goals/goals-card";
 import { CompanyCalendarCard } from "@/components/settings/calendar-connection";
 import { CompanyPhoneCard } from "@/components/settings/company-phone";
 import { EmailSignatureCard } from "@/components/settings/email-signature";
@@ -19,6 +20,7 @@ import { getCompanyCalendar } from "@/server/calendar-connect";
 import { getCompanyPhone, getEmailSignature } from "@/server/company-settings";
 import { getMyDetails, listFollowUpTemplates } from "@/server/email-templates";
 import { getFollowUpTimes } from "@/server/follow-up";
+import { getGoalsSettings } from "@/server/goals";
 import { getSharedMailbox } from "@/server/gmail-connect";
 import { listScheduledJobs } from "@/server/job-admin";
 import { canAssignReps } from "@/server/lead-access";
@@ -46,7 +48,7 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature] = await Promise.all([
+  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature, goals] = await Promise.all([
     admin ? getPendingUserCount() : Promise.resolve(null),
     getSharedMailbox(),
     admin ? listScheduledJobs() : Promise.resolve(null),
@@ -57,6 +59,8 @@ async function SettingsIndex() {
     admin ? getCompanyPhone() : Promise.resolve(null),
     admin ? getCompanyCalendar() : Promise.resolve(null),
     admin ? getEmailSignature() : Promise.resolve(null),
+    // Unit 4.5a: goals and quotas (admins).
+    admin ? getGoalsSettings() : Promise.resolve(null),
   ]);
 
   return (
@@ -148,6 +152,9 @@ async function SettingsIndex() {
           <dd>{canAssignReps(user) ? "Yes" : "No, ask an admin"}</dd>
         </dl>
       </section>
+
+      {/* Unit 4.5a: goals per rep and for the team, with history, and the leaderboard's default (admins; full width). */}
+      {goals ? <GoalsCard initial={goals} /> : null}
 
       {/* Unit 2.15: the shared mailbox every email goes from, for admins and hunza.k (Connect and
           Disconnect for hunza.k only); reps see nothing about Gmail here. */}

@@ -66,6 +66,7 @@ export function TodayView({
   viewerId = "",
   meetings = null,
   changes = null,
+  pace = null,
 }: {
   work: TodayWork;
   /** Admins only: people waiting for approval when the page rendered. */
@@ -77,6 +78,8 @@ export function TodayView({
   meetings?: MeetingView[] | null;
   /** Admins' Everyone view only: the team's changes today. */
   changes?: { today: string; changes: ChangeEntry[] } | null;
+  /** Unit 4.5a: the goals block (the rep's pace and streak, or the team goal), rendered on the server. */
+  pace?: React.ReactNode;
 }) {
   const hydrated = useHydrated();
   const clock = useNow();
@@ -160,6 +163,8 @@ export function TodayView({
         </div>
         {work.canSeeEveryone ? <ScopeSwitch everyone={everyone} filtered={Boolean(work.owner)} hydrated={hydrated} /> : null}
       </header>
+
+      {pace}
 
       {pendingApprovals !== null ? <PendingApprovals initial={pendingApprovals} /> : null}
 
