@@ -13,11 +13,14 @@ import {
 import type { ActionResult, LeadSummary } from "@/lib/lead-types";
 import type { LeadWorkField } from "@/lib/lead-work";
 import { REPEATABLE_OUTCOMES } from "@/lib/follow-up";
-import { statusLabel } from "@/lib/statuses";
+import { nextStepSentence } from "@/lib/next-step";
+import { OUTCOME_BUTTONS, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import type { TaskInput } from "@/lib/tasks";
 import { useLocalChanges } from "@/components/workspace/live";
+import { requestLeadFocus } from "@/components/workspace/lead-focus";
 import { useToast } from "@/components/workspace/toasts";
+import { useOpenLead } from "@/components/workspace/workspace-provider";
 
 type LeadRef = Pick<LeadSummary, "id" | "organizationName" | "status">;
 
@@ -31,6 +34,9 @@ type LeadRef = Pick<LeadSummary, "id" | "organizationName" | "status">;
 export function useLeadActions() {
   const toast = useToast();
   const local = useLocalChanges();
+  // Unit 3.26: "Open step" opens the lead's slide-over, also from the dock's outcome prompt (unit 3.25),
+  // which renders above the workspace's context (`useOpenLead`).
+  const openLead = useOpenLead();
 
   const changeStatus = useCallback(
     async function change(
@@ -62,40 +68,58 @@ export function useLeadActions() {
         toast({ message: result.error, tone: "error" });
         return null;
       }
-      const { lead: saved, followUpChanged, duplicate } = result.data;
+      const { lead: saved, followUpChanged, duplicate, next } = result.data;
       local.apply(saved);
       // R08-C: the same click reached the server twice; the first one is the one that counted (and toasted).
       if (duplicate) return saved;
-      if (lead.status === to && !options.isUndo) {
-        // Unit 3.7a-1: an outcome logged again ("No answer" on the Day 3 call); nothing to undo on the status.
-        toast({ message: `Logged ${statusLabel(to)} again on ${lead.organizationName}.` });
+      if (options.isUndo) {
+        const stillDnc = saved.doNotCall && to !== "do_not_call" ? " It stays do-not-call." : "";
+        toast({ message: `Moved ${lead.organizationName} back to ${statusLabel(to)}.${stillDnc}` });
         return saved;
       }
-      const stillDnc = saved.doNotCall && to !== "do_not_call" ? " It stays do-not-call." : "";
-      // Unit 3.7a-1: the follow-up moved it on at once (Not interested goes to Nurture).
-      const movedOn = !options.isUndo && saved.status !== to ? ` The follow-up moved it to ${statusLabel(saved.status)}.` : "";
-      // Unit 3.7a-1: a change that started, moved, replaced or stopped the follow-up has no Undo
-      // (a plain status change back couldn't put the follow-up back); the rep logs the right outcome instead.
-      const noUndo = followUpChanged ? " The follow-up changed, so there is no Undo: log the right outcome to correct it." : "";
+      // Unit 3.26 (done rule sales-small-fixes.md 3): what happened, then what is next ("No answer logged.
+      // Next: Day 3 call, Fri 3 PM ET") with "Open step"; a success reads as one, with no warning wording.
+      // Undo stays where it was offered before: a change that left the follow-up as it was (a plain status
+      // change back couldn't put a started, moved or stopped follow-up back, so those have none).
       const withNote = note && options.task ? " with a note and a task" : note ? " with a note" : options.task ? " with a task" : "";
+      const again = lead.status === to;
+      const what = again
+        ? `${statusLabel(to)} logged again for ${lead.organizationName}${withNote}.`
+        : OUTCOME_BUTTONS.includes(to)
+          ? `${statusLabel(to)} logged for ${lead.organizationName}${withNote}.`
+          : `Moved ${lead.organizationName} to ${statusLabel(to)}${withNote}.`;
+      // Unit 3.7a-1: the follow-up moved it on at once (Not interested goes to Nurture; a finished track to Closed for now).
+      const movedOn = saved.status !== to ? ` The follow-up moved it to ${statusLabel(saved.status)}.` : "";
+      const stillDnc = saved.doNotCall && to !== "do_not_call" ? " It stays do-not-call." : "";
+      const nextLine = next ? ` ${nextStepSentence(next, new Date())}` : "";
+      const undo =
+        again || followUpChanged
+          ? undefined
+          : {
+              label: "Undo",
+              run: () =>
+                startTransition(async () => {
+                  await change(saved, lead.status, { isUndo: true });
+                }),
+            };
+      const openStep = next
+        ? {
+            label: "Open step",
+            run: () => {
+              // The lead's Follow-up panel, in the slide-over (lead-focus.ts).
+              requestLeadFocus(saved.id, "follow-up");
+              openLead(saved.id);
+            },
+          }
+        : undefined;
       toast({
-        message: options.isUndo
-          ? `Moved ${lead.organizationName} back to ${statusLabel(to)}.${stillDnc}`
-          : `Moved ${lead.organizationName} to ${statusLabel(to)}${withNote}.${movedOn}${stillDnc}${noUndo}`,
-        action:
-          options.isUndo || followUpChanged
-            ? undefined
-            : {
-                label: "Undo",
-                run: () =>
-                  startTransition(async () => {
-                    await change(saved, lead.status, { isUndo: true });
-                  }),
-              },
+        message: `${what}${movedOn}${nextLine}${stillDnc}`,
+        action: undo ?? openStep,
+        secondAction: undo ? openStep : undefined,
       });
       return saved;
     },
-    [local, toast],
+    [local, toast, openLead],
   );
 
   const addNote = useCallback(

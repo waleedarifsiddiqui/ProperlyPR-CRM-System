@@ -4,10 +4,11 @@ import { refresh } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import type { ActionResult, LeadSummary } from "@/lib/lead-types";
 import type { OrganizationField } from "@/lib/organization-record";
-import type { CreateOrganizationResult } from "@/lib/record-sections";
+import type { CreateOrganizationBrowserResult } from "@/lib/record-sections";
 import { isExpectedError } from "@/server/errors";
 import {
   createOrganization,
+  createdForBrowser,
   promoteEmailCandidate,
   updateOrganizationDetails,
   type NewOrganizationInput,
@@ -21,11 +22,12 @@ import {
  */
 export async function createOrganizationAction(
   input: NewOrganizationInput,
-): Promise<ActionResult<CreateOrganizationResult>> {
+): Promise<ActionResult<CreateOrganizationBrowserResult>> {
   try {
     const data = await createOrganization(input);
     if (data.state === "created") refresh();
-    return { ok: true, data };
+    // Unit 3.3: a lead the rules gave to a rep this person can't see doesn't come back to them.
+    return { ok: true, data: createdForBrowser(data) };
   } catch (error) {
     unstable_rethrow(error);
     if (isExpectedError(error)) return { ok: false, error: error.message };

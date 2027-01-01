@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
   instantlyCampaignReps,
+  leadRotation,
   receivedEmailReads,
   userEmails,
   users,
@@ -27,7 +28,12 @@ import {
  * nothing is duplicated: `instantly_campaign_reps` (one per campaign and
  * person), `received_email_reads` (one per email and person) and the
  * `notifications` overdue digests (one per admin, rep and day) drop the
- * merged row's copy where the kept row already has one.
+ * merged row's copy where the kept row already has one. Unit 3.3's
+ * `lead_rotation` (one row per person) is settled the same way: the kept row
+ * keeps its own in/out choice (or its default) and takes the later of the
+ * two "last got a lead from the rules" instants; the merged row's
+ * `rule_assignments` move with the generic pass below, so the kept row's
+ * 30-day count includes them.
  * Then the kept row takes what it lacks from the merged one (name, picture,
  * phone, board pins), its latest sign-in becomes the later of the two, the
  * merged row is deleted, and its email becomes one of the kept row's extra
@@ -74,6 +80,17 @@ async function settleOnePerPerson(tx: Tx, keepId: string, mergeId: string): Prom
     where m.user_id = ${mergeId}
       and exists (select 1 from ${receivedEmailReads} k where k.user_id = ${keepId} and k.received_email_id = m.received_email_id)
   `);
+  // Unit 3.3: the lead rotation, keyed by user_id. The kept row's in/out choice stays as it is (no
+  // row, or null, is its default by role); its last instant from the rules becomes the later of the
+  // two, so the person's place in the round-robin is where their latest lead put them.
+  await tx.execute(sql`
+    insert into ${leadRotation} (user_id, last_assigned_at)
+    select ${keepId}::uuid, m.last_assigned_at from ${leadRotation} m
+    where m.user_id = ${mergeId} and m.last_assigned_at is not null
+    on conflict (user_id) do update
+      set last_assigned_at = greatest(${leadRotation}.last_assigned_at, excluded.last_assigned_at), updated_at = now()
+  `);
+  await tx.execute(sql`delete from ${leadRotation} where user_id = ${mergeId}`);
   // Overdue digests: one per (user_id, subject_user_id, for_day). Once the
   // merged id reads as the kept one, keep one row per key: a row without the
   // merged id wins, otherwise the lowest id.
