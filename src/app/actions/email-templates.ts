@@ -4,7 +4,13 @@ import { refresh } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import type { TemplateView } from "@/lib/email-templates";
 import type { ActionResult } from "@/lib/lead-types";
-import { saveCompanyPhone, type CompanyPhoneView } from "@/server/company-settings";
+import {
+  resetEmailSignature,
+  saveCompanyPhone,
+  saveEmailSignature,
+  type CompanyPhoneView,
+  type EmailSignatureView,
+} from "@/server/company-settings";
 import { resetFollowUpTemplate, saveFollowUpTemplate, saveMyPhone, type MyDetails } from "@/server/email-templates";
 import { isExpectedError } from "@/server/errors";
 
@@ -57,6 +63,38 @@ export async function saveCompanyPhoneAction(phone: string): Promise<ActionResul
     if (isExpectedError(error)) return { ok: false, error: error.message };
     console.error("Saving the company phone failed", error instanceof Error ? error.name : "error");
     return { ok: false, error: "The company phone wasn't saved. Check your connection and try again." };
+  }
+}
+
+/**
+ * Unit 3.23 (done rule sender-identity.md 2): Settings → "Email signature",
+ * Hunza Khan's signature under every email. `saveEmailSignature` and
+ * `resetEmailSignature` run `requireAdmin()` themselves, so a rep calling
+ * these is refused.
+ */
+export async function saveEmailSignatureAction(signature: string): Promise<ActionResult<EmailSignatureView>> {
+  try {
+    const data = await saveEmailSignature(signature);
+    refresh();
+    return { ok: true, data };
+  } catch (error) {
+    unstable_rethrow(error);
+    if (isExpectedError(error)) return { ok: false, error: error.message };
+    console.error("Saving the email signature failed", error instanceof Error ? error.name : "error");
+    return { ok: false, error: "The signature wasn't saved. Check your connection and try again." };
+  }
+}
+
+export async function resetEmailSignatureAction(): Promise<ActionResult<EmailSignatureView>> {
+  try {
+    const data = await resetEmailSignature();
+    refresh();
+    return { ok: true, data };
+  } catch (error) {
+    unstable_rethrow(error);
+    if (isExpectedError(error)) return { ok: false, error: error.message };
+    console.error("Resetting the email signature failed", error instanceof Error ? error.name : "error");
+    return { ok: false, error: "The default signature wasn't put back. Check your connection and try again." };
   }
 }
 

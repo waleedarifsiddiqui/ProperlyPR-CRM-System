@@ -5,6 +5,7 @@ import { isUuid } from "@/lib/lead-query";
 import { arrangeTodayWork, FIRST_CALLS_SHOWN, type TodayWork, type TodayWorkItem } from "@/lib/today-work";
 import { addDays, easternDate, easternInstant } from "@/lib/time";
 import { requireUser, type CurrentUser } from "./auth";
+import { notContactStopped, taskNotStopped } from "./contact-stop";
 import { canViewLead } from "./lead-access";
 import { displayName, summaryColumns, toSummary } from "./lead-summary";
 import { owners, taskStepInfo } from "./tasks";
@@ -30,7 +31,9 @@ import { visibleTo } from "./leads";
  *    (R03).
  *
  * Do-not-call leads, leads in Trash and leads in Closed for now (follow-up.md
- * 3) are left out. Scope: `mine` (the default, and the only one for reps) is
+ * 3) are left out. R06: so are leads paused by a do-not-call phone match (a
+ * contact stop on every channel), and emails to send on leads marked do not
+ * email (`notContactStopped`, src/server/contact-stop.ts). Scope: `mine` (the default, and the only one for reps) is
  * the person's own work: tasks they own and leads assigned to them.
  * `everyone` (admins only) is the whole team's, each row naming its owner,
  * optionally narrowed to one person (`ownerId`).
@@ -77,7 +80,8 @@ export async function loadTodayWork(
   const whose = scope === "mine" ? user.id : (owner?.id ?? null);
   const today = easternDate(now);
   const dayEnd = easternInstant(addDays(today, 1));
-  const open = and(visibleTo(user), eq(leads.doNotCall, false), ne(leads.status, "closed_for_now"));
+  // R06: a stopped contact (do not call, or paused by a do-not-call phone match) is in no section.
+  const open = and(visibleTo(user), notContactStopped(), ne(leads.status, "closed_for_now"));
 
   const [taskRows, meetingRows, firstCallRows, firstCallTotal] = await Promise.all([
     db
@@ -107,6 +111,8 @@ export async function loadTodayWork(
           eq(tasks.status, "open"),
           ne(tasks.type, "custom"),
           lt(tasks.dueAt, dayEnd),
+          // R06: an email to send on a lead marked do not email isn't work (its calls still are).
+          taskNotStopped(),
           whose ? eq(tasks.ownerId, whose) : undefined,
         ),
       )

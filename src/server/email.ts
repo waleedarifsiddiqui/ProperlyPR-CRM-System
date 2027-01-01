@@ -6,7 +6,9 @@ import { unfilledMessage, unfilledPlaceholders } from "@/lib/email-templates";
 import { replySubject } from "@/lib/instantly-replies";
 import { isUuid } from "@/lib/lead-query";
 import { isSharedSenderPerson, SHARED_SENDER_EMAIL, SHARED_SENDER_NAME } from "@/lib/shared-sender";
+import { appendSignature } from "@/lib/signature";
 import { requireUser, type CurrentUser } from "./auth";
+import { loadSignature } from "./company-settings";
 import type { FollowUpResult } from "./follow-up";
 import { displayName } from "./lead-summary";
 import { openEmailStepOffer, readEmailStep, stepEmailBody, type EmailStep } from "./step-email";
@@ -33,7 +35,9 @@ import { assertAddressEmailable, assertAddressNotUnsubscribed, assertEmailAllowe
  *
  * One email to one lead, through the Gmail API. Since unit 2.15
  * (docs/done/shared-sender.md) it always goes out from the shared mailbox,
- * `ProperlyPR <hunza.k@properlypr.com>`, with its one permission
+ * since unit 3.23 (docs/done/sender-identity.md) as
+ * `Hunza Khan <hunza.k@properlypr.com>` and ending with his signature
+ * (Settings → Email signature, appended here), with its one permission
  * (src/server/gmail-connect.ts), whoever writes it: the rep is recorded as
  * the sender on the lead's timeline and in `lead_emails.sent_by_id`, never in
  * the message. To is always the lead's working email, read on the server.
@@ -187,6 +191,7 @@ export async function getEmailComposeInfo(leadId: string, replyTo?: unknown, ste
     toEmail,
     fromName: SHARED_SENDER_NAME,
     fromEmail: SHARED_SENDER_EMAIL,
+    signature: await loadSignature(db),
     connected: await hasSharedMailbox(db),
     canConnect: isSharedSenderPerson(user),
     blocked,
@@ -334,6 +339,10 @@ export async function sendLeadEmail(
       if (reply) await assertAddressEmailable(tx, toEmail);
       else await assertAddressNotUnsubscribed(tx, toEmail);
 
+      // Unit 3.23 (done rule sender-identity.md 2): Hunza Khan's signature, as Settings has it now, under
+      // every email, whoever wrote it; the rep can't leave it off (the panel shows it read-only).
+      const sentBody = appendSignature(body, await loadSignature(tx));
+
       let raw: string;
       try {
         raw = toBase64Url(
@@ -341,7 +350,7 @@ export async function sendLeadEmail(
             toName: reply ? reply.toName : row.personName?.trim() || null,
             toEmail,
             subject,
-            body,
+            body: sentBody,
             date: new Date(now()),
             ...(reply
               ? {
@@ -383,8 +392,9 @@ export async function sendLeadEmail(
         fromEmail: SHARED_SENDER_EMAIL,
         toEmail,
         subject,
-        // Unit 3.7b-2: the text as sent, so a later AI draft for the lead doesn't repeat it (done rule follow-up.md 9a).
-        bodyText: body,
+        // Unit 3.7b-2: the text as sent (since 3.23 with the signature), so a later AI draft for the lead
+        // doesn't repeat it (done rule follow-up.md 9a).
+        bodyText: sentBody,
         gmailMessageId: sent.id,
         gmailThreadId: sent.threadId,
         sentAt,

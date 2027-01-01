@@ -27,9 +27,9 @@ import type { Tx } from "./leads";
  *   first, so a rep calling the actions directly is refused).
  * - `getMyDetails`, `saveMyPhone`: Settings → "Your details", every signed-in
  *   person, their own row only. Since unit 5.2 (done rule follow-up.md 9b) no
- *   email uses it: emails are signed "ProperlyPR" with the company phone
- *   (src/server/company-settings.ts). The phone is kept for the person's own
- *   record.
+ *   email uses it: since unit 3.23 every email ends with Hunza Khan's
+ *   signature and the company phone (src/server/company-settings.ts). The
+ *   phone is kept for the person's own record.
  */
 
 type Reader = Database | Tx;

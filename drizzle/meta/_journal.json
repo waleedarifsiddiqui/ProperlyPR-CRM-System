@@ -306,8 +306,15 @@
     {
       "idx": 43,
       "version": "7",
-      "when": 1798759979612,
-      "tag": "0043_user_emails",
+      "when": 1798761242065,
+      "tag": "0043_sender_signature",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1798762064810,
+      "tag": "0044_user_emails",
       "breakpoints": true
     }
   ]

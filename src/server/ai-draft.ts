@@ -63,8 +63,8 @@ import { areTestRoutesEnabled } from "./test-routes";
  *
  * **What leaves the CRM** (only to Anthropic, only for the draft): the
  * transcript, the call's date, the organization's name, the contact's first
- * name, and the company phone the email is signed with (`draftUserMessage`;
- * unit 5.2, done rule follow-up.md 9b: signed "ProperlyPR", never the rep). A lead that
+ * name, and the signature the CRM adds under it (`draftUserMessage`; unit
+ * 3.23: Hunza Khan, ProperlyPR, the company phone; never the rep). A lead that
  * may not be emailed (do not call, outreach paused, do not email, Email
  * allowed No, an unsubscribed address, no working email, Trash) sends
  * nothing: it is skipped until that changes. Failures are logged without the
@@ -562,7 +562,7 @@ export async function runAiDrafts(deps: Deps): Promise<AiDraftRunResult> {
       continue;
     }
 
-    // Unit 5.2 (done rule follow-up.md 9b): signed "ProperlyPR" with the company phone, never the rep.
+    // Units 5.2 and 3.23: the signature the CRM adds (Hunza Khan, the company phone), never the rep's.
     const companyPhone = await loadCompanyPhone(db);
     const request = draftRequest({
       organizationName: allowed.lead.organizationName,

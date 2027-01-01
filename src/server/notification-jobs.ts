@@ -1,10 +1,11 @@
-import { and, asc, count, eq, isNotNull, isNull, lt, lte, ne, notInArray, or } from "drizzle-orm";
+import { and, asc, count, eq, isNotNull, isNull, lt, lte, ne, not, notInArray, or } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { leadOverdueNotices, leadTracks, leads, notificationSettings, organizations, tasks, users } from "@/db/schema";
 import { easternMinuteOfDay, formatTimeOfDay, trackStep, type TrackKind, type TrackVariant } from "@/lib/follow-up";
 import type { JobTrigger } from "@/lib/jobs";
 import { CLOSED_STATUSES } from "@/lib/statuses";
 import { easternDate } from "@/lib/time";
+import { notContactStopped, taskNotStopped } from "./contact-stop";
 import { publishNotificationsChanged } from "./events";
 import type { Tx } from "./leads";
 import {
@@ -86,7 +87,8 @@ export async function runLeadOverdueJob({ db, now }: NotificationJobContext): Pr
         and(
           lt(leads.dueDate, today),
           notInArray(leads.status, CLOSED),
-          eq(leads.doNotCall, false),
+          // R06: a stopped contact (do not call, or paused) is never a follow-up to chase.
+          notContactStopped(),
           isNull(leads.deletedAt),
           isNull(organizations.deletedAt),
           isNull(leadOverdueNotices.leadId),
@@ -143,7 +145,9 @@ export async function runStepDueJob({ db, now }: NotificationJobContext): Promis
           isNull(leads.deletedAt),
           isNull(organizations.deletedAt),
           ne(leads.status, "closed_for_now"),
-          eq(leads.doNotCall, false),
+          // R06: no step on a stopped contact is announced (do not call, paused, or an email step on a lead
+          // marked do not email); `suppressedSteps` below records how many were held back.
+          taskNotStopped(),
         ),
       )
       .orderBy(asc(tasks.dueAt), asc(tasks.id))
@@ -160,13 +164,41 @@ export async function runStepDueJob({ db, now }: NotificationJobContext): Promis
     for (const id of result.notified) told.add(id);
     if (rows.length < BATCH) break;
   }
+  // R06 (check R06-B, "a recorded suppression decision"): the due steps held back because their contact is
+  // stopped, in the run's result (Settings → Scheduled jobs keeps the last one). They stay unannounced, so a
+  // later run counts them again until the stop is lifted or the step is closed.
+  const suppressed = await suppressedSteps(db, now);
+  const held = suppressed ? ` ${plural(suppressed, "due step")} on stopped contacts held back.` : "";
   return {
     summary: announced
-      ? `${plural(announced, "follow-up step")} came due: told ${plural(told.size, "person", "people")}.`
-      : "No follow-up step came due.",
+      ? `${plural(announced, "follow-up step")} came due: told ${plural(told.size, "person", "people")}.${held}`
+      : `No follow-up step came due.${held}`,
     steps: announced,
     people: told.size,
+    suppressed,
   };
+}
+
+/** R06: due, unannounced follow-up steps the step job leaves alone because their contact is stopped. */
+async function suppressedSteps(db: Database, now: Date): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(tasks)
+    .innerJoin(leads, eq(tasks.leadId, leads.id))
+    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+    .where(
+      and(
+        eq(tasks.status, "open"),
+        isNotNull(tasks.trackId),
+        isNull(tasks.dueNotifiedAt),
+        lte(tasks.dueAt, now),
+        isNull(leads.deletedAt),
+        isNull(organizations.deletedAt),
+        ne(leads.status, "closed_for_now"),
+        not(taskNotStopped()),
+      ),
+    );
+  return row?.n ?? 0;
 }
 
 // --- Rule 9(b): the admin digest --------------------------------------------------------
@@ -193,6 +225,8 @@ export async function loadOverdueStepCounts(reader: Database | Tx, now: Date): P
         isNull(leads.deletedAt),
         isNull(organizations.deletedAt),
         ne(leads.status, "closed_for_now"),
+        // R06: a step on a stopped contact isn't overdue work.
+        taskNotStopped(),
       ),
     )
     .groupBy(tasks.ownerId);

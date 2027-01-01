@@ -1,6 +1,5 @@
 import { isUuid } from "./lead-query";
-import { pktDate } from "./tasks";
-import { daysBetween, formatDayIn, KARACHI, zoneParts } from "./time";
+import { daysBetween, EASTERN, easternDate, easternParts, formatDayIn } from "./time";
 
 /**
  * The Nurture page (unit 3.7d; done rules docs/done/nurture.md 1–4): the
@@ -94,15 +93,21 @@ export function newestContact(times: ContactTimes): { kind: ContactKind; at: str
   return best ? { kind: best.kind, at: best.at } : null;
 }
 
-/** "Dec 3, 2026": the Pakistan day of an instant. */
-export function formatPktDay(instant: Date | string): string {
+/** "Dec 3, 2026": the US Eastern day of an instant. */
+export function formatEasternDayWithYear(instant: Date | string): string {
   const at = new Date(instant);
-  return `${formatDayIn(at, KARACHI)}, ${zoneParts(at, KARACHI).year}`;
+  return `${formatDayIn(at, EASTERN)}, ${easternParts(at).year}`;
 }
 
-/** "today", "yesterday", "28 days ago": Pakistan days between the instant and now. */
+/**
+ * @deprecated Unit 3.15: the day is Eastern now; use `formatEasternDayWithYear`. Kept
+ * only so the tests now out of date still compile.
+ */
+export const formatPktDay = formatEasternDayWithYear;
+
+/** "today", "yesterday", "28 days ago": US Eastern days between the instant and now. */
 export function daysAgoText(instant: Date | string, now: Date | string): string {
-  const days = daysBetween(pktDate(instant), pktDate(now));
+  const days = daysBetween(easternDate(new Date(instant)), easternDate(new Date(now)));
   if (days <= 0) return "today";
   if (days === 1) return "yesterday";
   return `${days} days ago`;
@@ -120,7 +125,7 @@ export interface NurtureLead {
   organizationId: string;
   organizationName: string;
   personName: string | null;
-  /** For the lead's own time under the check-in's PKT time (`useLeadZone`). */
+  /** For the lead's own time under the check-in's Eastern time (`useLeadZone`). */
   phone: string | null;
   mailingAddress: string | null;
   doNotCall: boolean;
