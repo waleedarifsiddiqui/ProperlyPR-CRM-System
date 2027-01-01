@@ -21,8 +21,9 @@ import { createOrganization } from "./organizations";
  * call: the organization's and the person's name are the name JustCall had
  * for the other party (`contact_name`), or the number when it had none; the
  * phone is the call's number; status New; assigned to the rep who made or
- * took the call (an approved CRM user), or nobody when JustCall's agent isn't
- * one. It is "Add organization from this call" without the form:
+ * took the call (an approved CRM user); when JustCall's agent isn't one, the
+ * assignment rules give it to the next rep in the rotation (unit 3.3), or
+ * nobody when the rotation is empty. It is "Add organization from this call" without the form:
  * `createOrganization` with `fromCallId`, so the new lead gets Add
  * organization's Review checks and notifications, the call is attached to it
  * exactly as "Attach to lead" does (its disposition applies) and the item is
@@ -108,7 +109,8 @@ export async function createLeadFromCall(itemId: string): Promise<LeadFromCallRe
     itemId: id,
     organizationId: created.organizationId,
     organizationName: created.name,
-    lead: created.lead,
+    // Unit 3.3: not when the assignment rules gave it to a rep this person can't see.
+    lead: created.visible === false ? null : created.lead,
     alsoAttached: sweep.attached,
   };
 }
