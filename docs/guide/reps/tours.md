@@ -21,7 +21,7 @@ The first time you open a screen, a short tour starts by itself. Each step point
 - Once you have finished, skipped or closed a screen's tour, or left the screen while it was showing, that screen doesn't show it again.
 - What you have seen is kept with your account, not in the browser. Sign in on your phone or another computer and the same screens are already done.
 - **Tours** on Settings says how many of the tours you have seen, for example **5 of 19**.
-- Admins see a few extra steps, marked **Admins**, about the parts only admins have.
+- Admins see a few extra steps, and fuller text on some steps (the bell on Today also explains their daily digest), marked **Admins**, about the parts only admins have.
 
 ## If something went wrong
 
