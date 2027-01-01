@@ -27,12 +27,7 @@ export interface GoalMetricInfo {
   period: GoalPeriod;
   /** The highest target Settings accepts. */
   max: number;
-  /**
-   * Null when the CRM can count it. Otherwise why not, shown instead of a
-   * number (the metric then counts nothing): there is no Won status yet, and
-   * revenue needs deal values (unit 4.1), which aren't on staging.
-   */
-  unavailable: string | null;
+  /** Counted in whole US dollars (revenue). */
   money: boolean;
 }
 
@@ -44,7 +39,6 @@ export const GOAL_METRIC_INFO: Record<GoalMetric, GoalMetricInfo> = {
     many: "calls",
     period: "day",
     max: 1000,
-    unavailable: null,
     money: false,
   },
   meetings_per_week: {
@@ -54,7 +48,6 @@ export const GOAL_METRIC_INFO: Record<GoalMetric, GoalMetricInfo> = {
     many: "meetings",
     period: "week",
     max: 500,
-    unavailable: null,
     money: false,
   },
   deals_won_per_month: {
@@ -64,7 +57,6 @@ export const GOAL_METRIC_INFO: Record<GoalMetric, GoalMetricInfo> = {
     many: "deals",
     period: "month",
     max: 1000,
-    unavailable: "Needs a Won status (not in the CRM yet)",
     money: false,
   },
   revenue_per_month: {
@@ -74,7 +66,6 @@ export const GOAL_METRIC_INFO: Record<GoalMetric, GoalMetricInfo> = {
     many: "dollars",
     period: "month",
     max: 100_000_000,
-    unavailable: "Needs deal values (4.1)",
     money: true,
   },
 };
@@ -368,18 +359,14 @@ export function rankBoard<T extends { count: number; name: string }>(rows: reado
 export interface MyGoalLine {
   metric: GoalMetric;
   label: string;
-  /** Why the CRM can't count it yet, instead of a pace. */
-  unavailable: string | null;
   target: number;
-  /** Null when unavailable. */
-  pace: Pace | null;
+  pace: Pace;
   href: string | null;
 }
 
 export interface TeamGoalLine {
   metric: GoalMetric;
   label: string;
-  unavailable: string | null;
   /** "today", "this week", "this month". */
   when: string;
   /** The team row's goal in force today; null: no team goal set. */
@@ -409,7 +396,6 @@ export interface LeaderboardBase {
   /** The admins' default (Settings). */
   defaultMetric: GoalMetric;
   range: DateRange;
-  unavailable: string | null;
   /** Active reps on the board. */
   size: number;
   /** The team average (total ÷ active reps), one decimal. */
