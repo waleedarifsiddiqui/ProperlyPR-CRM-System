@@ -41,6 +41,7 @@ import { publishLeadsImported, publishNotificationsChanged, type ReassignedLead 
 import { canEditLead, type Viewer } from "./lead-access";
 import { applyLeadChangeInTx, displayName, notifiedBy, type Actor, type AppliedLeadChange, type N8nActor, type Tx } from "./leads";
 import { insertReviewItemsInTx, labelActor, notifyLeadsAssignedInTx, personActor, type LeadAssignment } from "./notifications";
+import { assignNewLeadsByRulesInTx } from "./lead-rotation";
 import { publishTaskChange, type TaskChange } from "./tasks";
 import { kickOutreachRemovals, queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import { pauseLeadsSharingPhone } from "./outreach";
@@ -842,7 +843,8 @@ async function loadExistingById(db: Reader, organizationId: string): Promise<Exi
  * is written with the work). Behind the import's lock, like a file.
  *
  * - Without `organizationId` (`organization` messages): the CSV row's rules.
- *   A new organization is New and unassigned; one with the same EIN, or the
+ *   A new organization is New with no rep from N8N (unit 3.3: the assignment
+ *   rules then give it the next rep in the rotation); one with the same EIN, or the
  *   same name and domain, is filled in (empty fields only). Every check that
  *   makes Review items applies: no or unreadable phone, a phone shared with
  *   other organizations or with a do-not-call lead (which pauses outreach).
@@ -946,9 +948,14 @@ async function writePlan(
 
   // Unit 3.2a (rule 1(a)): new leads the file gives a rep, notified once the leads exist.
   const newAssignments: LeadAssignment[] = [];
+  // Unit 3.3 (done rule lead-assignment.md 1): new leads that arrive with no rep and whose "Assigned
+  // rep" is empty (N8N's rows never have one), for the assignment rules. A name that matched nobody
+  // stays unassigned with its "rep not matched" Review item: someone meant a person.
+  const newUnassigned: string[] = [];
   const addLead = (t: Target, organizationId: string, repId: string | null, { assigned = false }: { assigned?: boolean } = {}) => {
     const leadId = crypto.randomUUID();
     if (assigned && repId) newAssignments.push({ leadId, repId, previousRepId: null });
+    if (!repId && t.rep.kind === "none") newUnassigned.push(leadId);
     newLeads.push({
       id: leadId,
       organizationId,
@@ -1035,7 +1042,8 @@ async function writePlan(
     // Lead before organization, the order every writer locks them in
     // (applyLeadChangeInTx, the organization edit), so none can deadlock.
     if (e.lead) await tx.select({ id: leads.id }).from(leads).where(eq(leads.id, e.lead.id)).for("update");
-    const [org] = await tx.select().from(organizations).where(eq(organizations.id, e.id)).for("update").limit(1);
+    // FOR NO KEY UPDATE (unit 3.4a): see editOrganizationInTx; an N8N fill runs duplicate detection under it.
+    const [org] = await tx.select().from(organizations).where(eq(organizations.id, e.id)).for("no key update").limit(1);
     const repId = repToAssign(t, org, e.lead);
     const orgSet = orgFill(t, org);
     if (Object.keys(orgSet).length) {
@@ -1195,6 +1203,13 @@ async function writePlan(
     // Unit 3.2a: the paused leads' reps were told of their Review items.
     for (const p of paused) notified.push(...(p.notified ?? []));
   }
+  // Unit 3.3 (done rule lead-assignment.md 1): every new lead that arrived with no rep (an empty
+  // "Assigned rep", an N8N push) gets one from the rules, last, once its Review items (a paused lead
+  // stays unassigned) exist. A rep the file names is kept: those leads aren't in the list. The
+  // `leads.imported` refresh shows them with their rep; the reps given one are notified.
+  const byRules = await assignNewLeadsByRulesInTx(tx, newUnassigned, actor, { after: now });
+  notified.push(...byRules.notified);
+
   // Kept on the batch so another server instance can rebuild the live event
   // from the batch id alone (NOTIFY payloads are capped at 8000 bytes; unit 1.10).
   if (reassigned.length) {
@@ -1216,6 +1231,7 @@ async function writePlan(
     batchId,
     fileName,
     counts: { ...plan.counts, reviewItems: toInsert.length },
+    assignedByRules: byRules.assigned.length,
     reasons,
     reassigned,
     written,

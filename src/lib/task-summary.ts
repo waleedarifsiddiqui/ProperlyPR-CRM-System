@@ -1,4 +1,6 @@
 import type { LeadSummary } from "./lead-types";
+import type { OutreachBlock } from "./outreach";
+import type { LeadStatus } from "./status-values";
 import type { LeadNotifications } from "./notifications";
 import { isTaskDueToday, isTaskOverdue, type TaskView } from "./tasks";
 import { addDays, easternDate, easternInstant, nextEasternMidnight } from "./time";
@@ -46,10 +48,24 @@ export interface NotificationItem {
   followUp?: boolean;
   /**
    * Unit 3.7a-2 (done rule follow-up.md 7): an email step on a lead the
-   * viewer may email now; the row offers "Email from template", which opens
+   * viewer may email now; the row offers "Write email" (unit 3.26), which opens
    * the compose panel for this step. Null otherwise.
    */
-  emailStep?: { toName: string | null; toEmail: string } | null;
+  emailStep?: { toName: string | null; toEmail: string; aiDraftReady?: boolean } | null;
+  /**
+   * Unit 3.26 (done rules sales-small-fixes.md 1 and 4): what the row needs to
+   * act like Today's. `callStep`: a follow-up step that is only a call (it
+   * offers "No answer" and "They answered" instead of Complete). `canEdit`:
+   * the viewer may log an outcome on the lead (it is theirs or unassigned, or
+   * they are an admin, and it isn't in Trash). `leadStatus`, `phone` and
+   * `outreachBlock` are sent only when `canEdit`; Call is hidden without a
+   * phone or with a block (do not call, or paused by a Review item).
+   */
+  callStep?: boolean;
+  canEdit?: boolean;
+  leadStatus?: LeadStatus | null;
+  phone?: string | null;
+  outreachBlock?: OutreachBlock | null;
 }
 
 /** The bell's numbers, as the server counted them. */
@@ -169,7 +185,8 @@ export type TodayTaskLead = Pick<
   | "outreachBlock"
   | "mailingAddress"
   | "assignedRepId"
-> & {
+> &
+  Partial<Pick<LeadSummary, "status" | "version">> & {
   /** The lead or its organization is in Trash: shown, marked, no call or email (rule 4). */
   inTrash: boolean;
   /** The viewer may open it (sees it, not in Trash). A task's owner keeps it on a lead since given to another rep. */

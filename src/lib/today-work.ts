@@ -50,8 +50,11 @@ export interface TodayWorkItem {
   blocker: ObligationBlocker | null;
   /** A step of a follow-up track (the row is marked "Follow-up"). */
   followUp: boolean;
-  /** A follow-up step that sends an email from a template: the row's Email opens it ("Email from template"). */
-  emailStep: { taskId: string; title: string } | null;
+  /**
+   * A follow-up step that sends an email: the row's "Write email" opens it (its AI draft, or its template).
+   * Unit 3.26: `aiDraftReady` puts the "AI draft ready" chip beside it.
+   */
+  emailStep: { taskId: string; title: string; aiDraftReady?: boolean } | null;
   /** Whose work it is: the task's owner, or the lead's rep. */
   ownerId: string | null;
   ownerName: string | null;

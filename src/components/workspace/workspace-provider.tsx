@@ -41,6 +41,31 @@ export function useWorkspace(): WorkspaceContextValue {
   return value;
 }
 
+/**
+ * Unit 3.26: opens a lead in the slide-over from anywhere. The JustCall dock and the compose panel sit
+ * above the workspace's context (their providers wrap it, so a call or a draft survives moving between
+ * pages), and the dock's call outcome prompt (unit 3.25) renders the outcome buttons there. Inside the workspace it is
+ * `openLead`; outside it, the same address change (`?lead=`, replacing the entry when a lead is already
+ * open, as `openLead` does), which the slide-over host reads.
+ */
+export function useOpenLead(): (leadId: string) => void {
+  const workspace = useContext(WorkspaceContext);
+  return useCallback(
+    (leadId: string) => {
+      if (workspace) {
+        workspace.openLead(leadId);
+        return;
+      }
+      const url = new URL(window.location.href);
+      const replacing = url.searchParams.has("lead");
+      url.searchParams.set("lead", leadId);
+      if (replacing) window.history.replaceState(null, "", url);
+      else window.history.pushState(null, "", url);
+    },
+    [workspace],
+  );
+}
+
 export const GO_TO: Record<string, string> = {
   t: "/today",
   o: "/organizations",

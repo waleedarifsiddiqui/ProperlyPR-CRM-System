@@ -4,6 +4,7 @@ import { leads, organizations, reviewItems, users } from "@/db/schema";
 import {
   REVIEW_REASON_LABELS,
   type DncMarkView,
+  type DuplicatePairView,
   type ReviewGroup,
   type ReviewItemView,
   type ReviewMatchView,
@@ -14,6 +15,7 @@ import { DNC_PROPAGATION_SOURCE } from "@/lib/outreach";
 import { addDays, easternDate, formatEasternMoment } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { CALL_REVIEW_REASONS, isCallAgentItem, isCallReviewReason, loadCallViews } from "./call-review";
+import { loadDuplicatePairViews, pairOutsideTrashSql } from "./duplicates";
 import { dismissEmailInTx, EMAIL_UNMATCHED, loadEmailReviewViews } from "./email-replies";
 import { ForbiddenError, NotFoundError } from "./errors";
 import { DNC_CALL_REASON } from "./justcall";
@@ -64,6 +66,8 @@ function visibleTo(user: CurrentUser): SQL {
   const notDeleted = and(
     or(isNull(reviewItems.leadId), isNull(leads.deletedAt)),
     or(isNull(organizations.id), isNull(organizations.deletedAt)),
+    // Unit 3.4a: a possible-duplicate pair leaves Review while either organization is in Trash.
+    pairOutsideTrashSql(),
   )!;
   // Unit 2.12: a failed removal stays on Review when its lead is in Trash: it
   // may still be in JustCall or a campaign. Admins only.
@@ -93,8 +97,10 @@ function visibleTo(user: CurrentUser): SQL {
 function canResolve(
   user: CurrentUser,
   assignedRepId: string | null,
-  item: { leadId: string | null; reason: string; details: Record<string, unknown> | null },
+  item: { leadId: string | null; reason: string; details: Record<string, unknown> | null; pairLowId?: string | null },
 ): boolean {
+  // Unit 3.4a: a possible-duplicate pair is closed with "Not a duplicate" (src/server/duplicates.ts), or by merge (3.4b).
+  if (item.pairLowId) return false;
   if (user.role === "admin") return true;
   // Unit 2.11: resolving a call with a do-not-call lead is an admin's action.
   if (item.reason === DNC_CALL_REASON || item.reason === REMOVAL_FAILED_REASON) return false;
@@ -117,9 +123,13 @@ function detailsFor(user: CurrentUser, reason: string, details: Record<string, u
     return { ...rest, candidateLeadIds: [], candidateCount: Number(details.candidateCount ?? ids.length) };
   }
   if (reason === "possible_duplicate") {
-    // The matches go out as `ReviewItemView.matches`, redacted per person.
-    const { matches: _hidden, ...rest } = details;
+    // The matches go out as `ReviewItemView.matches` (2.3c) and the pair as
+    // `ReviewItemView.duplicate` (3.4a), redacted per person; the other
+    // organization's id, and who last saved it, are not for a rep.
+    const { matches: _hidden, otherOrganizationId: _other, signalsAddedByName: _by, ...rest } = details;
     void _hidden;
+    void _other;
+    void _by;
     return rest;
   }
   if (reason !== "duplicate_phone" && reason !== "dnc_phone") return details;
@@ -154,6 +164,8 @@ type ItemRow = {
   leadDoNotCall: boolean | null;
   details: Record<string, unknown> | null;
   createdAt: Date;
+  pairLowId: string | null;
+  pairHighId: string | null;
 };
 
 /**
@@ -361,18 +373,19 @@ export async function listReviewItems(filter: { reason?: ReviewReason | null } =
           .limit(PER_REASON);
         // Calls with no single lead show the call itself (unit 2.2).
         // Emails that matched no lead show the email (unit 5.4; admins only).
-        const [callViews, matchViews, markViews, emailViews] = await Promise.all([
+        const [callViews, matchViews, markViews, emailViews, pairViews] = await Promise.all([
           loadCallViews(db, user, rows),
           loadMatchViews(db, user, rows),
           loadDncMarkViews(db, user, rows),
           user.role === "admin" ? loadEmailReviewViews(db, rows) : Promise.resolve(new Map()),
+          loadDuplicatePairViews(db, user, rows),
         ]);
         return {
           reason: t.reason,
           label: REVIEW_REASON_LABELS[t.reason],
           total: t.n,
           items: rows.map((r) => {
-            const view = toView(user, r, matchViews.get(r.id), markViews.get(r.id));
+            const view = toView(user, r, matchViews.get(r.id), markViews.get(r.id), pairViews.get(r.id));
             if (r.reason === EMAIL_UNMATCHED) return { ...view, email: emailViews.get(r.id) ?? null };
             return isCallReviewReason(r.reason) ? { ...view, call: callViews.get(r.id) ?? null } : view;
           }),
@@ -395,9 +408,17 @@ const itemColumns = {
   leadDoNotCall: leads.doNotCall,
   details: reviewItems.details,
   createdAt: reviewItems.createdAt,
+  pairLowId: reviewItems.pairLowId,
+  pairHighId: reviewItems.pairHighId,
 };
 
-function toView(user: CurrentUser, r: ItemRow, matches?: ReviewMatchView[], dncMark?: DncMarkView): ReviewItemView {
+function toView(
+  user: CurrentUser,
+  r: ItemRow,
+  matches?: ReviewMatchView[],
+  dncMark?: DncMarkView,
+  duplicate?: DuplicatePairView,
+): ReviewItemView {
   const view: ReviewItemView = {
     id: r.id,
     reason: r.reason,
@@ -411,6 +432,7 @@ function toView(user: CurrentUser, r: ItemRow, matches?: ReviewMatchView[], dncM
   };
   if (matches) view.matches = matches;
   if (dncMark) view.dncMark = dncMark;
+  if (duplicate) view.duplicate = duplicate;
   if (r.reason === "dnc_phone" && r.leadId) {
     // "Mark do not call" from the item: the record's own rule (unit 1.6).
     view.canMarkDoNotCall = !r.leadDoNotCall && canEditLeadWork(user, r.assignedRepId);
@@ -422,6 +444,8 @@ function toView(user: CurrentUser, r: ItemRow, matches?: ReviewMatchView[], dncM
  * The unresolved items on one organization (or its leads) that this person
  * may see, newest first, for the organization record (unit 1.5). Same rules
  * as Review. Callers have already checked the session (`requireUser()`).
+ * Unit 3.4a: a possible-duplicate pair item is listed on both organizations
+ * of the pair, to whoever may see it on Review.
  */
 export async function reviewItemsForOrganization(
   db: Database,
@@ -434,11 +458,20 @@ export async function reviewItemsForOrganization(
     .leftJoin(leads, eq(reviewItems.leadId, leads.id))
     .leftJoin(organizations, eq(organizations.id, itemOrganizationId))
     .leftJoin(users, eq(leads.assignedRepId, users.id))
-    .where(and(visibleTo(user), eq(organizations.id, organizationId)))
+    .where(
+      and(
+        visibleTo(user),
+        or(eq(organizations.id, organizationId), eq(reviewItems.pairLowId, organizationId), eq(reviewItems.pairHighId, organizationId)),
+      ),
+    )
     .orderBy(desc(reviewItems.createdAt), desc(reviewItems.id))
     .limit(50);
-  const [matchViews, markViews] = await Promise.all([loadMatchViews(db, user, rows), loadDncMarkViews(db, user, rows)]);
-  return rows.map((r) => toView(user, r, matchViews.get(r.id), markViews.get(r.id)));
+  const [matchViews, markViews, pairViews] = await Promise.all([
+    loadMatchViews(db, user, rows),
+    loadDncMarkViews(db, user, rows),
+    loadDuplicatePairViews(db, user, rows),
+  ]);
+  return rows.map((r) => toView(user, r, matchViews.get(r.id), markViews.get(r.id), pairViews.get(r.id)));
 }
 
 /**
@@ -488,6 +521,7 @@ export async function resolveReviewItem(itemId: string): Promise<{ id: string }>
         leadId: reviewItems.leadId,
         reason: reviewItems.reason,
         details: reviewItems.details,
+        pairLowId: reviewItems.pairLowId,
         assignedRepId: leads.assignedRepId,
         leadDeletedAt: leads.deletedAt,
         organizationDeletedAt: organizations.deletedAt,
@@ -504,7 +538,9 @@ export async function resolveReviewItem(itemId: string): Promise<{ id: string }>
     if (!item || item.resolvedAt || inTrash) throw new NotFoundError(gone);
     if (!canResolve(user, item.assignedRepId, item)) {
       throw new ForbiddenError(
-        item.reason === DNC_CALL_REASON || item.reason === REMOVAL_FAILED_REASON
+        item.pairLowId
+          ? "Use \"Not a duplicate\" on this item: it remembers the pair so it isn't raised again."
+          : item.reason === DNC_CALL_REASON || item.reason === REMOVAL_FAILED_REASON
           ? "Only an admin can resolve this item."
           : item.leadId
             ? "Only an admin or the rep this lead is assigned to can resolve it."

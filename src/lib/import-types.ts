@@ -169,6 +169,12 @@ export interface ImportResult {
   fileName: string;
   counts: ImportCounts;
   reasons: ImportReasonCount[];
+  /**
+   * Unit 3.3 (done rule lead-assignment.md 1): new organizations that had no
+   * rep in the file (or an empty "Assigned rep") and were given one by the
+   * lead assignment rules (round-robin).
+   */
+  assignedByRules?: number;
 }
 
 /** One import, for the batch filter on Organizations. */
@@ -222,6 +228,48 @@ export interface ReviewItemView {
   dncMark?: DncMarkView;
   /** Unit 5.4, `email_unmatched`: the email, and the leads whose address it came from (admins only). */
   email?: EmailReviewView | null;
+  /**
+   * Unit 3.4a, a `possible_duplicate` item about one pair of organizations
+   * (duplicate detection, src/server/duplicates.ts): the signals and both
+   * organizations side by side, built per person on the server.
+   */
+  duplicate?: DuplicatePairView;
+}
+
+/** Unit 3.4a: one pair of possibly duplicate organizations on Review. */
+export interface DuplicatePairView {
+  /** Every signal that matched for the pair (`DuplicateSignal` in src/lib/duplicates.ts), strongest first. */
+  signals: ("email" | "domain" | "name_state" | "name_city" | "ein")[];
+  /**
+   * Signals the pair had when someone last marked it "Not a duplicate"; the
+   * item was raised again because of the others. Empty for a first item.
+   */
+  dismissedSignals: ("email" | "domain" | "name_state" | "name_city" | "ein")[];
+  /** The organization whose save raised it first, then the other one. */
+  organizations: [DuplicateSideView, DuplicateSideView];
+  /**
+   * "Not a duplicate": admins, and the rep the item's lead is assigned to
+   * when they may also see the other organization.
+   */
+  canDismiss: boolean;
+}
+
+/** One side of a possible-duplicate pair. For a rep, another rep's organization is `visible: false` with every other field null. */
+export interface DuplicateSideView {
+  visible: boolean;
+  organizationId: string | null;
+  /** Its first lead outside Trash, for "Open" in the slide-over. */
+  leadId: string | null;
+  name: string | null;
+  /** "Newark, NJ", "NJ", or null when the mailing address gives no state. */
+  place: string | null;
+  /** The website domain as compared ("properlypr.com"), or null. */
+  domain: string | null;
+  workingEmail: string | null;
+  assignedRepName: string | null;
+  status: LeadStatus | null;
+  leadCount: number | null;
+  doNotCall: boolean | null;
 }
 
 /** An email on Review (unit 5.4): who sent it, what it says, and the leads with that address. */
@@ -358,7 +406,7 @@ export const REVIEW_REASON_HINTS: Record<ReviewReason, string> = {
   removal_failed:
     "The lead became do not call, paused, trashed, do not email or Email allowed No, and the CRM couldn't take it out of JustCall or its Instantly campaign after three tries. Remove it there by hand, or press Retry on the record or on Settings → Leaving outreach; a removal that works resolves the item. Only admins see these.",
   possible_duplicate:
-    "Added by hand with the same EIN, or the same name and domain, as an organization already in the CRM. Check whether they are the same; the CRM never merges them by itself.",
+    "Two organizations share an email address, a website domain, an EIN, or a name in the same state. Check whether they are the same; the CRM never merges or deletes them by itself. \"Not a duplicate\" closes the item and the pair isn't raised again unless a new match appears.",
   rep_not_matched: "The file named a rep that isn't exactly one approved user. Assign a rep, then mark it resolved.",
   duplicate_phone: "The same number belongs to more than one organization. Check who answers before calling.",
   missing_phone: "There is no 10-digit US number for these. Find one before calling.",

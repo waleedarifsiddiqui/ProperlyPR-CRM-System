@@ -6,6 +6,7 @@ import { CompanyPhoneCard } from "@/components/settings/company-phone";
 import { EmailSignatureCard } from "@/components/settings/email-signature";
 import { FollowUpTemplatesCard } from "@/components/settings/follow-up-templates";
 import { FollowUpTimesCard } from "@/components/settings/follow-up-times";
+import { LeadRotationCard } from "@/components/settings/lead-rotation";
 import { SharedMailboxCard } from "@/components/settings/gmail-connection";
 import { NotificationDigestCard } from "@/components/settings/notification-digest";
 import { PendingCount } from "@/components/settings/pending-count";
@@ -19,9 +20,11 @@ import { getCompanyCalendar } from "@/server/calendar-connect";
 import { getCompanyPhone, getEmailSignature } from "@/server/company-settings";
 import { getMyDetails, listFollowUpTemplates } from "@/server/email-templates";
 import { getFollowUpTimes } from "@/server/follow-up";
+import { describeFileStorage } from "@/server/file-storage";
 import { getSharedMailbox } from "@/server/gmail-connect";
 import { listScheduledJobs } from "@/server/job-admin";
 import { canAssignReps } from "@/server/lead-access";
+import { getLeadRotation } from "@/server/lead-rotation";
 import { getDigestMinutes } from "@/server/notification-settings";
 import { getPendingUserCount } from "@/server/user-admin";
 
@@ -46,7 +49,7 @@ export default function SettingsPage() {
 async function SettingsIndex() {
   const user = await requireUser();
   const admin = user.role === "admin";
-  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature] = await Promise.all([
+  const [pending, mailbox, jobs, followUpTimes, templates, details, digestMinutes, companyPhone, calendar, signature, rotation] = await Promise.all([
     admin ? getPendingUserCount() : Promise.resolve(null),
     getSharedMailbox(),
     admin ? listScheduledJobs() : Promise.resolve(null),
@@ -57,6 +60,7 @@ async function SettingsIndex() {
     admin ? getCompanyPhone() : Promise.resolve(null),
     admin ? getCompanyCalendar() : Promise.resolve(null),
     admin ? getEmailSignature() : Promise.resolve(null),
+    admin ? getLeadRotation() : Promise.resolve(null),
   ]);
 
   return (
@@ -149,6 +153,9 @@ async function SettingsIndex() {
         </dl>
       </section>
 
+      {/* Unit 3.6 (done rule files.md 7): where files on leads are kept. */}
+      <FilesStorageCard />
+
       {/* Unit 2.15: the shared mailbox every email goes from, for admins and hunza.k (Connect and
           Disconnect for hunza.k only); reps see nothing about Gmail here. */}
       {admin || mailbox.canConnect ? <SharedMailboxCard initial={mailbox} /> : null}
@@ -171,6 +178,9 @@ async function SettingsIndex() {
       {/* Unit 3.23: Hunza Khan's signature under every email, beside the company phone it shows (admins). */}
       {signature && companyPhone ? <EmailSignatureCard initial={signature} companyPhone={companyPhone.phone} /> : null}
 
+      {/* Unit 3.3: the lead rotation the assignment rules give new leads out by (admins). */}
+      {rotation ? <LeadRotationCard initial={rotation} /> : null}
+
       {/* Unit 3.7a-2: the person's own phone (everyone, own row); since unit 5.2 no email uses it. */}
       <YourDetailsCard initial={details} />
 
@@ -192,5 +202,19 @@ async function SettingsIndex() {
         </span>
       </Link>
     </div>
+  );
+}
+
+/** Unit 3.6 (done rule files.md 7): the Railway bucket, or this machine's disk without the S3 variables. */
+function FilesStorageCard() {
+  const storage = describeFileStorage();
+  return (
+    <section aria-labelledby="files-card" className="rounded-panel bg-sheet px-5 py-4" data-files-storage={storage.kind}>
+      <h2 id="files-card" className="text-lg font-bold">
+        Files
+      </h2>
+      <p className="mt-1 text-[0.9375rem] leading-relaxed">{storage.text}</p>
+      {storage.warning ? <p className="mt-1 text-[0.9375rem] leading-relaxed text-stop">{storage.warning}</p> : null}
+    </section>
   );
 }

@@ -10,10 +10,12 @@ import {
 } from "@/app/actions/tasks";
 import type { LeadSummary, TimelineEntry } from "@/lib/lead-types";
 import type { LeadZone } from "@/lib/lead-zone";
+import { stepNoteText } from "@/lib/step-note";
 import {
   cancelledTaskLine,
   DO_NOT_CALL_TASK_MESSAGE,
   formatEastern,
+  isCallStep,
   isOutreachTaskType,
   isTaskOverdue,
   newTaskValues,
@@ -39,6 +41,7 @@ import { EmailButton } from "@/components/email/email-button";
 import { EasternDueTime, useLeadZone } from "@/components/time/two-zone";
 import { useNow } from "@/components/time/use-now";
 import { useToast } from "@/components/workspace/toasts";
+import { CallStepChoices } from "./call-step-choices";
 import { CallButton } from "./click-to-call";
 import { FollowUpChip } from "./follow-up-chip";
 import { RescheduleTask } from "./reschedule-task";
@@ -83,7 +86,8 @@ export type TaskLead = Pick<
   | "outreachBlock"
   | "mailingAddress"
 > &
-  Partial<Pick<LeadSummary, "obligation">> & {
+  // Unit 3.26: a call step's "They answered" opens the outcome buttons under it (the record has these).
+  Partial<Pick<LeadSummary, "obligation" | "status" | "version" | "publishedEmailCandidate">> & {
   canEdit?: boolean;
   canAddTask?: boolean;
   tasks?: TaskView[];
@@ -187,10 +191,11 @@ export function useTaskActions(onChanged?: () => void) {
     onChanged?.();
     return true;
   }
+  type TaskRef = Pick<TaskView, "id" | "title">;
   return {
-    complete: (task: TaskView) => run(() => completeTaskAction(task.id), `Completed: ${task.title}.`),
-    reopen: (task: TaskView) => run(() => reopenTaskAction(task.id), `Reopened: ${task.title}.`),
-    remove: (task: TaskView) => run(() => deleteTaskAction(task.id), `Deleted the task ${task.title}.`),
+    complete: (task: TaskRef) => run(() => completeTaskAction(task.id), `Completed: ${task.title}.`),
+    reopen: (task: TaskRef) => run(() => reopenTaskAction(task.id), `Reopened: ${task.title}.`),
+    remove: (task: TaskRef) => run(() => deleteTaskAction(task.id), `Deleted the task ${task.title}.`),
   };
 }
 
@@ -248,13 +253,16 @@ function OpenTask({
         {task.type === "custom" ? null : ` · ${TASK_TYPE_LABELS[task.type]}`}
       </p>
       {task.note ? (
-        <p className="mt-1 rounded-chip bg-pad px-3 py-2 text-[0.9375rem] leading-relaxed break-words whitespace-pre-line">
-          {task.note}
+        <p className="mt-1 rounded-chip bg-pad px-3 py-2 text-[0.9375rem] leading-relaxed break-words whitespace-pre-line" data-task-note>
+          {/* Unit 3.26 (sales-small-fixes.md 6): a step's note stops saying "template" once its AI draft is ready. */}
+          {task.followUp ? stepNoteText(task.note, { aiDraftReady: task.aiDraftReady }) : task.note}
         </p>
       ) : null}
       {task.canManage ? (
         <>
-          <TaskOutreach lead={lead} blocked={blocked} onCalled={onChanged} task={task} />
+          {/* Unit 3.5 (comments.md rule 4): no Call or Email for someone who may not change the lead (a rep who
+              sees it only through a mention and owns a task on it); the server refuses both anyway. */}
+          {lead.canEdit !== false ? <TaskOutreach lead={lead} blocked={blocked} onCalled={onChanged} task={task} /> : null}
           {mode === "delete" ? (
             <div role="group" aria-label="Delete this task?" className="mt-2 rounded-panel border border-stop bg-sheet p-3">
               <p className="text-sm">Delete this task? The timeline keeps a line saying it was deleted.</p>
@@ -281,20 +289,32 @@ function OpenTask({
             </div>
           ) : (
             <div className="mt-2 flex flex-wrap items-center gap-2" data-task-actions>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  setBusy(true);
-                  startTransition(async () => {
-                    await actions.complete(task);
-                    setBusy(false);
-                  });
-                }}
-                className={TASK_SECONDARY_BUTTON}
-              >
-                {busy ? "Completing" : "Complete"}
-              </button>
+              {/* Unit 3.26 (sales-small-fixes.md 1): a call step asks whether they answered; other tasks keep Complete. */}
+              {/* Unit 3.5: not for someone who may not change the lead (a rep who sees it only through a mention and
+                  owns a step on it): "No answer" would change its status, which the server refuses; they keep Complete. */}
+              {isCallStep(task) && lead.status && lead.canEdit !== false ? (
+                <CallStepChoices
+                  lead={{ ...lead, status: lead.status }}
+                  answered="inline"
+                  onLogged={onChanged}
+                  disabled={busy}
+                />
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    startTransition(async () => {
+                      await actions.complete(task);
+                      setBusy(false);
+                    });
+                  }}
+                  className={TASK_SECONDARY_BUTTON}
+                >
+                  {busy ? "Completing" : "Complete"}
+                </button>
+              )}
               <button type="button" disabled={busy} onClick={() => setMode("edit")} className={TASK_SECONDARY_BUTTON}>
                 Edit
               </button>
@@ -304,8 +324,9 @@ function OpenTask({
                   Delete
                 </button>
               ) : null}
-              {/* Unit 3.21 (reschedule-step.md 1): a day and a time in Eastern, one tap to save. */}
-              <RescheduleTask task={task} zone={zone} disabled={busy} onChanged={onChanged} />
+              {/* Unit 3.21 (reschedule-step.md 1): a day and a time in Eastern, one tap to save. Unit 3.5: not for
+                  someone who may not change the lead (the server refuses it). */}
+              {lead.canEdit !== false ? <RescheduleTask task={task} zone={zone} disabled={busy} onChanged={onChanged} /> : null}
             </div>
           )}
         </>
@@ -349,8 +370,8 @@ export function TaskOutreach({
   > & { canEdit?: boolean };
   blocked: string | null;
   onCalled?: () => void;
-  /** Unit 3.7a-2: the task; a follow-up step that sends an email gets "Email from template" (done rule follow-up.md 7). */
-  task?: Pick<TaskView, "id" | "title" | "step">;
+  /** Unit 3.7a-2: the task; a follow-up step that sends an email gets "Write email" (done rule follow-up.md 7; unit 3.26's label). */
+  task?: Pick<TaskView, "id" | "title" | "step" | "aiDraftReady">;
 }) {
   if (blocked) {
     return (
@@ -362,12 +383,12 @@ export function TaskOutreach({
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden" data-task-outreach>
       <CallButton lead={lead} onCalled={onCalled} />
-      <EmailButton lead={lead} step={stepEmail(task)} />
+      <EmailButton lead={lead} step={stepEmail(task)} aiDraftReady={task?.aiDraftReady} />
     </div>
   );
 }
 
-/** Unit 3.7a-2: the step an "Email from template" button opens, for a follow-up step that sends an email; else null. */
+/** Unit 3.7a-2: the step a "Write email" button opens, for a follow-up step that sends an email; else null. */
 export function stepEmail(task: Pick<TaskView, "id" | "title" | "step"> | undefined): { taskId: string; title: string } | null {
   return task?.step?.templateKey ? { taskId: task.id, title: task.title } : null;
 }
@@ -392,7 +413,8 @@ function ClosedTask({ task, zone, onChanged }: { task: TaskView; zone: LeadZone 
       </p>
       {task.canManage ? (
         <div className="mt-2 flex flex-wrap gap-2 empty:hidden">
-          {done && !task.followUp ? (
+          {/* Unit 3.27: a done default next step can't be reopened either (the next outcome sets a new one). */}
+          {done && !task.followUp && !task.defaultStep ? (
             <button
               type="button"
               disabled={busy}

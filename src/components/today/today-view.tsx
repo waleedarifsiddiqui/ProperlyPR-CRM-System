@@ -400,7 +400,9 @@ function TodayRow({
           ) : (
             <>
               <CallButton lead={lead} />
-              {row.kind === "email" || row.emailStep ? <EmailButton lead={lead} step={row.emailStep} /> : null}
+              {row.kind === "email" || row.emailStep ? (
+                <EmailButton lead={lead} step={row.emailStep} aiDraftReady={row.emailStep?.aiDraftReady} />
+              ) : null}
             </>
           )}
         </div>
@@ -488,6 +490,8 @@ function ChangedToday({ today, initial }: { today: string; initial: ChangeEntry[
         if (easternDate(new Date(event.change.at)) !== today) return;
         // Instantly's email events stay on the lead's timeline (as the server leaves them out).
         if (event.change.kind === "instantly_event") return;
+        // Unit 3.5: a comment isn't a change to the lead (comments.md rule 6).
+        if (event.change.kind === "comment") return;
         setStreamed((list) => (list.some((c) => c.id === event.change.id) ? list : [event.change, ...list].slice(0, 40)));
       },
       [today],
@@ -565,6 +569,9 @@ function ChangeLine({ change, fresh }: { change: ChangeEntry; fresh: boolean }) 
   else if (change.kind === "track_ended") what = <>ended the follow-up on</>;
   // Unit 5.6: a meeting moved, cancelled or its outcome logged.
   else if (change.kind === "meeting") what = <>updated a meeting with</>;
+  // Unit 3.6: files on the lead.
+  else if (change.kind === "file_added") what = <>added a file to</>;
+  else if (change.kind === "file_removed") what = <>removed a file from</>;
   else if (change.kind === "status_change" && change.fromStatus === change.toStatus) what = <>logged an outcome again on</>;
   else if (change.fromStatus === null) what = <>added</>;
   else what = <>moved</>;

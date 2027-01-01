@@ -56,16 +56,19 @@ import {
 import { REPEATABLE_OUTCOMES } from "@/lib/follow-up";
 import { CLOSED_STATUSES, INTERESTED_STATUSES, isChoosableStatus, isLeadStatus, PIPELINE_ORDER, statusLabel } from "@/lib/statuses";
 import { parseOrganizationEdit } from "@/lib/organization-record";
+import type { NextStepView } from "@/lib/next-step";
 import type { LeadStatus } from "@/lib/status-values";
 import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/time";
 import { requireUser, type CurrentUser } from "@/server/auth";
+import { checkLeadForDuplicates } from "./duplicates";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange, publishNotificationsChanged } from "./events";
-import { labelActor, notifyLeadsAssignedInTx, personActor, type NotificationActor } from "./notifications";
+import { labelActor, notifyLeadsAssignedByRulesInTx, notifyLeadsAssignedInTx, personActor, type NotificationActor } from "./notifications";
 import { displayName, leadSummaryColumns, loadLeadCampaigns, loadLeadDialerCampaigns, loadSummary, summaryQuery, toSummary } from "./lead-summary";
 import { canAssignReps, canClaimLead, canEditLead, canEditLeadWork, canUnassignLead, isCallClaimant } from "./lead-access";
 import { hasOpenDncPhoneItem, pauseLeadsSharingPhone, unsubscribedAddresses, type PausedLead } from "./outreach";
 import { CRM_ACTOR_LABEL, type RemovalReason } from "@/lib/outreach-removals";
+import { RULES_ACTOR_LABEL } from "@/lib/lead-rotation";
 import { kickOutreachRemovals, loadOutreachRemovals, queueOutreachRemovalsInTx } from "./outreach-removal-queue";
 import type { ParsedTask, TaskInput } from "@/lib/tasks";
 import {
@@ -78,8 +81,10 @@ import {
 } from "./tasks";
 import { followUpAfterChangeInTx, publishFollowUp, type FollowUpResult, type OutcomeLog } from "./follow-up";
 import { loadLeadFollowUp } from "./follow-up-view";
+import { loadNextStep } from "./next-step";
 import { loadLeadMeetings } from "./meeting-views";
 import { loadContactStop, notContactStopped } from "./contact-stop";
+import { loadLeadComments, loadMentionChoices, mentionAccess } from "./comment-reads";
 
 /**
  * Leads: listing, the board, Today, the lead record and its changes.
@@ -370,28 +375,36 @@ export async function getLead(leadId: string): Promise<LeadDetail> {
  */
 export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: string): Promise<LeadDetail> {
   if (!isUuid(leadId)) throw new NotFoundError();
-  const [row] = await db
-    .select({
-      // Run 2: with the lead's obligation and state (the Work panel, Tasks and the header read it).
-      ...leadSummaryColumns(),
-      ein: organizations.ein,
-      domain: organizations.domain,
-      focusArea: organizations.focusArea,
-      mission: organizations.mission,
-      reportedRevenueUsd: organizations.reportedRevenueUsd,
-      taxPeriod: organizations.taxPeriod,
-      researchNotes: organizations.researchNotes,
-      researchSource: organizations.researchSource,
-      permissionEvidence: leads.permissionEvidence,
-      importedStatus: leads.importedStatus,
-    })
-    .from(leads)
-    .innerJoin(organizations, eq(leads.organizationId, organizations.id))
-    .leftJoin(users, eq(leads.assignedRepId, users.id))
-    .leftJoin(obligationTask, obligationTaskJoin)
-    .leftJoin(obligationOwners, obligationOwnerJoin)
-    .where(and(eq(leads.id, leadId), visibleTo(user)))
-    .limit(1);
+  const readRow = (visibility: SQL) =>
+    db
+      .select({
+        // Run 2: with the lead's obligation and state (the Work panel, Tasks and the header read it).
+        ...leadSummaryColumns(),
+        ein: organizations.ein,
+        domain: organizations.domain,
+        focusArea: organizations.focusArea,
+        mission: organizations.mission,
+        reportedRevenueUsd: organizations.reportedRevenueUsd,
+        taxPeriod: organizations.taxPeriod,
+        researchNotes: organizations.researchNotes,
+        researchSource: organizations.researchSource,
+        permissionEvidence: leads.permissionEvidence,
+        importedStatus: leads.importedStatus,
+      })
+      .from(leads)
+      .innerJoin(organizations, eq(leads.organizationId, organizations.id))
+      .leftJoin(users, eq(leads.assignedRepId, users.id))
+      .leftJoin(obligationTask, obligationTaskJoin)
+      .leftJoin(obligationOwners, obligationOwnerJoin)
+      .where(and(eq(leads.id, leadId), visibility))
+      .limit(1);
+  let [row] = await readRow(visibleTo(user));
+  // Unit 3.5 (comments.md rule 4): the lead record (slide-over and organization
+  // page) is widened past `visibleTo` here: a rep a live comment mentions may
+  // read it, read-only (every `can…` below is false for them, and every writer
+  // still refuses them). Lists never come through here.
+  const viaMention = row ? null : await mentionAccess(db, user, leadId);
+  if (viaMention) [row] = await readRow(and(isNull(leads.deletedAt), isNull(organizations.deletedAt))!);
   if (!row) throw new NotFoundError();
 
   const history = await db
@@ -450,7 +463,7 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     canEdit: canEditLead(user, row.assignedRepId),
     canEditWork: canEditLeadWork(user, row.assignedRepId),
     canClaim: canClaimLead(user, row.assignedRepId),
-    canAssign: canAssignReps(user),
+    canAssign: !viaMention && canAssignReps(user),
     canUnassign: canUnassignLead(user),
     canClearDoNotEmail: user.role === "admin",
     instantlyCampaigns,
@@ -464,6 +477,10 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     meetings: meetingsView,
     contactStop,
     canClearDoNotCall: user.role === "admin",
+    // Unit 3.5: comments on the timeline, the "@" picker, and why a mentioned rep can see it.
+    comments: await loadLeadComments(db, user, leadId),
+    mentionChoices: await loadMentionChoices(db),
+    mentionAccess: viaMention ? { authorName: viaMention.authorName } : null,
   };
 }
 
@@ -586,6 +603,13 @@ export interface StatusChangeResult {
   lead: LeadSummary;
   followUpChanged: boolean;
   duplicate?: boolean;
+  /**
+   * Unit 3.26 (done rule sales-small-fixes.md 3): the lead's next follow-up
+   * step after the change, read once it is saved (`loadNextStep`), for the
+   * toast's "Next: Day 3 call, Fri 3 PM ET"; null when none is running.
+   * Only `changeLeadStatusReporting` (the person's own outcome) sets it.
+   */
+  next?: NextStepView | null;
 }
 
 /** A transaction handle (what `db.transaction` passes to its callback). */
@@ -684,8 +708,27 @@ export interface CalendarActor {
   system: "calendar";
 }
 
+/**
+ * Unit 3.3 (done rules docs/done/lead-assignment.md 1-4): the lead assignment
+ * rules (src/server/lead-rotation.ts, `assignByRules`), giving a lead that
+ * has no rep to the next rep in the rotation. Its timeline row has no
+ * `changedById`, `source: "rules"` and `actorLabel` "The assignment rules";
+ * the new rep's bell notification names "the assignment rules" too. It may
+ * only give an unassigned lead that isn't do not call a rep (the lead and
+ * its organization), with one `assignment` row: never the status, do not
+ * call, or any other field, and never a lead that already has a rep.
+ * `triggeredById`: the person whose action made the lead (the importer, the
+ * person adding it, the admin pressing "Assign unassigned leads"), or null
+ * for an integration; the rules never notify that person of a lead they
+ * were given (as a person taking a lead tells nobody).
+ */
+export interface RulesActor {
+  system: "rules";
+  triggeredById: string | null;
+}
+
 /** An integration acting without a session. */
-export type SystemActor = JustCallActor | N8nActor | InstantlyActor | CrmActor | MailboxActor | CalendarActor;
+export type SystemActor = JustCallActor | N8nActor | InstantlyActor | CrmActor | MailboxActor | CalendarActor | RulesActor;
 
 export const CALENDAR_ACTOR: CalendarActor = Object.freeze({ system: "calendar" });
 export const CALENDAR_ACTOR_LABEL = "Google Calendar";
@@ -720,6 +763,7 @@ export function systemActorLabel(actor: SystemActor): string {
   if (actor.system === "crm") return CRM_ACTOR_LABEL;
   if (actor.system === "mailbox") return actor.label;
   if (actor.system === "calendar") return CALENDAR_ACTOR_LABEL;
+  if (actor.system === "rules") return RULES_ACTOR_LABEL;
   return actor.system === "n8n" ? actor.label : actor.system === "instantly" ? "Instantly" : "JustCall";
 }
 
@@ -894,7 +938,21 @@ export async function applyLeadChangeInTx(
   }
   const changesRep = organizationRep !== undefined || "assignedRepId" in set;
   const callClaim = options[CALL_CLAIM];
-  if (changesRep && callClaim) {
+  const byRules = system && user.system === "rules";
+  if (byRules) {
+    // Unit 3.3 (done rule lead-assignment.md 4): the rules give an unassigned
+    // lead that isn't do not call a rep, lead and organization alike, and
+    // change nothing else. (Paused and Trash are checked by `assignByRules`
+    // under this same lock; a lead in Trash is refused above.)
+    const onlyTheRule =
+      lead.assignedRepId === null &&
+      !lead.doNotCall &&
+      Object.keys(set).length === 1 &&
+      typeof set.assignedRepId === "string" &&
+      organizationRep === set.assignedRepId &&
+      history?.kind === "assignment";
+    if (!onlyTheRule) throw new ForbiddenError("The assignment rules can only give an unassigned lead a rep.");
+  } else if (changesRep && callClaim) {
     // Unit 2.11: a call claims an unassigned lead for the rep who made it, and
     // nothing more: no other column, no lead that has a rep or is do not call.
     const onlyTheClaim =
@@ -1001,13 +1059,13 @@ export async function applyLeadChangeInTx(
   // does a call claiming it for the rep who made or took it: their own call
   // gave it to them ("Assigned to … by their call"), whoever's action applied
   // it (JustCall's webhook, or a person attaching the call from Review).
+  const assignment = { leadId, repId: "assignedRepId" in set ? (set.assignedRepId ?? null) : lead.assignedRepId, previousRepId: lead.assignedRepId };
   const notified = callClaim
     ? []
-    : await notifyLeadsAssignedInTx(
-        tx,
-        [{ leadId, repId: "assignedRepId" in set ? (set.assignedRepId ?? null) : lead.assignedRepId, previousRepId: lead.assignedRepId }],
-        system ? null : user.id,
-      );
+    : byRules
+      ? // Unit 3.3 (done rule lead-assignment.md 3): the new rep is told, by "the assignment rules".
+        await notifyLeadsAssignedByRulesInTx(tx, [assignment], user.triggeredById)
+      : await notifyLeadsAssignedInTx(tx, [assignment], system ? null : user.id);
   const told = notified.length ? { notified } : {};
   // Unit 3.7a-1 (done rules follow-up.md 1 and 3): the follow-up engine, under
   // this lock and in this transaction, before do not call cancels the lead's
@@ -1017,6 +1075,8 @@ export async function applyLeadChangeInTx(
     before: lead,
     outcome: options.outcome,
     actorUserId: system ? null : user.id,
+    // Unit 3.27: only an outcome logged as a status change completes or sets a default next step.
+    statusLogged: row.logsOutcome,
   });
   const followed = followUp ? { followUp } : {};
   const markedNow = !lead.doNotCall && doNotCall;
@@ -1069,7 +1129,8 @@ export async function applyLeadChangeInTx(
         row.source === "instantly" ||
         row.source === "crm" ||
         row.source === "mailbox" ||
-        row.source === "calendar"
+        row.source === "calendar" ||
+        row.source === "rules"
           ? "manual"
           : row.source,
       cause: markedNow ? "mark" : "phone_change",
@@ -1354,6 +1415,7 @@ async function changeStatusAs(
   // R08: the address given with the outcome becomes the working email when the lead has none.
   const givenEmail = email && carriesEmail(toStatus) ? email : undefined;
   let emailSet: string | null = null;
+  let duplicateNotified: string[] = [];
   const withEmail = (lead: typeof leads.$inferSelect): Partial<typeof leads.$inferInsert> => {
     if (!givenEmail) return {};
     const current = lead.workingEmail?.trim();
@@ -1381,6 +1443,8 @@ async function changeStatusAs(
         source: "manual",
         note: `set the working email to ${emailSet} (given with ${statusLabel(toStatus)})`,
       });
+      // Unit 3.4a (duplicates.md 1): a working email saved by hand is compared with the other organizations.
+      duplicateNotified = (await checkLeadForDuplicates(tx, leadId, user)).notified;
     }
     if (inTx) await inTx(tx);
   };
@@ -1429,6 +1493,7 @@ async function changeStatusAs(
       ...(requestKey ? { requestKey } : {}),
     },
   );
+  publishNotificationsChanged(duplicateNotified);
   return {
     lead: result.lead,
     followUpChanged: Boolean(result.followUpChanged),
@@ -1577,13 +1642,21 @@ export async function changeLeadStatusReporting(
   const requestKey = options?.requestKey ?? undefined;
   if (requestKey !== undefined && !isUuid(requestKey)) throw new InvalidInputError("That click couldn't be read. Try again.");
   const email = parseOutcomeEmail(toStatus, options?.email);
-  return changeStatusAs(db, user, leadId, toStatus, cleaned, {
+  const result = await changeStatusAs(db, user, leadId, toStatus, cleaned, {
     how: options?.undo === true ? "undo" : "log",
     alsoTask,
     agreedTime: parseCallbackTime(toStatus, agreedTime),
     ...(requestKey ? { requestKey } : {}),
     ...(email ? { email } : {}),
   });
+  // Unit 3.26: what is next, for the toast (a read after the commit; an Undo or a repeated click says nothing).
+  if (options?.undo === true || result.duplicate) return result;
+  // The outcome is already saved: a failed read only drops the "Next: …" line, never reports the save as failed.
+  const next = await loadNextStep(db, leadId).catch((error: unknown) => {
+    console.error("loadNextStep failed after a saved outcome", error);
+    return null;
+  });
+  return { ...result, next };
 }
 
 /**

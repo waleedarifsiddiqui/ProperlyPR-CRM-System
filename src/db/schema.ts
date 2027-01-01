@@ -231,6 +231,9 @@ export const historySource = pgEnum("history_source", [
   // Unit 5.6 (migration `0038`): a change to a meeting made in the rep's Google Calendar and read back by the
   // meetings job (moved, cancelled); `actorLabel` is "Google Calendar".
   "calendar",
+  // Unit 3.3 (migration `0046`): the lead assignment rules gave an unassigned lead a rep (round-robin);
+  // `actorLabel` is "The assignment rules" and the row has no `changedById`.
+  "rules",
 ]);
 /**
  * What a timeline entry records: a status change, a note, a change of rep, an
@@ -301,6 +304,10 @@ export const historyKind = pgEnum("history_kind", [
   // outcome logged (held, no-show, rescheduled), or a cancellation answered. The note's first line says what.
   // Booking and rescheduling from the CRM are status changes to Meeting booked (with the meeting time).
   "meeting",
+  // Unit 3.6 (migration `0050`; done rules files.md 4 and 5): a person added a file to the lead or removed one.
+  // The note is the file's display name ("proposal.pdf"); `lead_files` has the rest.
+  "file_added",
+  "file_removed",
 ]);
 /**
  * Why a record is on Review. Unit 2.3c (migration `0010`) adds
@@ -308,6 +315,8 @@ export const historyKind = pgEnum("history_kind", [
  * the same name and domain, as one already in the CRM) and `dnc_phone` (a
  * lead whose phone is also the number of a do-not-call lead: while that item
  * is open, outreach to the lead is refused, src/server/outreach.ts).
+ * Unit 3.4a reuses `possible_duplicate` for duplicate detection's items, one per
+ * pair of organizations (`review_items.pair_low_id`/`pair_high_id`).
  */
 export const reviewReason = pgEnum("review_reason", [
   "rep_not_matched",
@@ -436,6 +445,33 @@ export const importBatches = pgTable("import_batches", {
   ...timestamps,
 });
 
+// --- Duplicate detection keys (unit 3.4a) ------------------------------------------
+
+const ASCII_UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const ASCII_LOWER = "abcdefghijklmnopqrstuvwxyz";
+
+/**
+ * Unit 3.4a: the SQL twin of `organizationNameKey` (src/lib/duplicates.ts),
+ * which the `organizations_name_key_idx` expression index is built on. It must
+ * give exactly the JavaScript key's text (or null) for every name: dots and
+ * apostrophes dropped, runs of anything but ASCII letters and digits made one
+ * space, ASCII lower-cased, trimmed, trailing company suffixes removed.
+ * Only immutable functions, so it can be indexed.
+ */
+export function organizationNameKeySql(column: AnyPgColumn) {
+  return sql`nullif(regexp_replace(btrim(translate(regexp_replace(regexp_replace(${column}, '[''’.]', '', 'g'), '[^A-Za-z0-9]+', ' ', 'g'), '${sql.raw(ASCII_UPPER)}', '${sql.raw(ASCII_LOWER)}')), '( (llc|inc|corp|corporation|co|company|ltd|limited))+$', ''), '')`;
+}
+
+/**
+ * Unit 3.4a: the SQL twin of `websiteDomainKey` (src/lib/duplicates.ts), for
+ * the `organizations_domain_key_idx` and `organizations_website_key_idx`
+ * expression indexes: spaces trimmed, ASCII lower-cased, then the scheme,
+ * path/query/fragment, port and a leading "www." dropped.
+ */
+export function websiteDomainKeySql(column: AnyPgColumn) {
+  return sql`nullif(regexp_replace(regexp_replace(regexp_replace(regexp_replace(translate(btrim(${column}), '${sql.raw(ASCII_UPPER)}', '${sql.raw(ASCII_LOWER)}'), '^[a-z][a-z0-9+.-]*://', ''), '[/?#].*$', ''), ':[0-9]*$', ''), '^www[.]', ''), '')`;
+}
+
 export const organizations = pgTable(
   "organizations",
   {
@@ -469,6 +505,11 @@ export const organizations = pgTable(
     // CSV import (unit 1.4): the batch filter and the duplicate checks.
     index("organizations_import_batch_idx").on(table.importBatchId),
     index("organizations_ein_idx").on(table.ein),
+    // Unit 3.4a (migration `0049`): duplicate detection looks a saved organization's keys up
+    // among the organizations outside Trash (src/server/duplicates.ts).
+    index("organizations_name_key_idx").on(organizationNameKeySql(table.name)).where(sql`${table.deletedAt} IS NULL`),
+    index("organizations_domain_key_idx").on(websiteDomainKeySql(table.domain)).where(sql`${table.deletedAt} IS NULL`),
+    index("organizations_website_key_idx").on(websiteDomainKeySql(table.website)).where(sql`${table.deletedAt} IS NULL`),
   ],
 );
 
@@ -623,11 +664,64 @@ export const reviewItems = pgTable(
     details: jsonb("details").$type<Record<string, unknown>>(),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     resolvedById: uuid("resolved_by_id").references(() => users.id, { onDelete: "set null" }),
+    /**
+     * Unit 3.4a (migration `0049`): a `possible_duplicate` item raised by duplicate
+     * detection (src/server/duplicates.ts) is about one unordered pair of
+     * organizations, stored as (smaller id, larger id). The item itself sits on the
+     * organization whose save raised it (`organizationId`, `leadId`: its first lead),
+     * which decides who sees it. Null on every other item, and on 2.3c's older
+     * `possible_duplicate` items (which list several matches in `details`).
+     */
+    pairLowId: uuid("pair_low_id").references((): AnyPgColumn => organizations.id, { onDelete: "cascade" }),
+    pairHighId: uuid("pair_high_id").references((): AnyPgColumn => organizations.id, { onDelete: "cascade" }),
     ...timestamps,
   },
   (table) => [
     index("review_items_unresolved_idx").on(table.resolvedAt),
     index("review_items_lead_idx").on(table.leadId),
+    // Unit 3.4a (rule 3): at most one open item per pair, whatever the number of signals.
+    uniqueIndex("review_items_open_pair")
+      .on(table.pairLowId, table.pairHighId)
+      .where(sql`${table.resolvedAt} IS NULL AND ${table.pairLowId} IS NOT NULL`),
+    index("review_items_pair_high_idx").on(table.pairHighId),
+    check(
+      "review_items_pair_ordered",
+      sql`(${table.pairLowId} IS NULL AND ${table.pairHighId} IS NULL) OR (${table.reason} = 'possible_duplicate' AND ${table.pairLowId} < ${table.pairHighId})`,
+    ),
+  ],
+);
+
+/**
+ * Unit 3.4a (done rule duplicates.md 3, migration `0049`): pairs of organizations
+ * a person resolved as "Not a duplicate", with the signals present then
+ * (`DuplicateSignal`, src/lib/duplicates.ts). Duplicate detection raises the pair
+ * again only for a signal not in `signals`; a second "Not a duplicate" adds its
+ * signals here. One row per unordered pair, (smaller id, larger id).
+ */
+export const duplicateDismissals = pgTable(
+  "duplicate_dismissals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    lowOrganizationId: uuid("low_organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    highOrganizationId: uuid("high_organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    signals: text("signals").array().notNull(),
+    /** Who last marked the pair "Not a duplicate", and from which item. */
+    dismissedById: uuid("dismissed_by_id").references(() => users.id, { onDelete: "set null" }),
+    reviewItemId: uuid("review_item_id").references(() => reviewItems.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("duplicate_dismissals_pair").on(table.lowOrganizationId, table.highOrganizationId),
+    index("duplicate_dismissals_high_idx").on(table.highOrganizationId),
+    check("duplicate_dismissals_pair_ordered", sql`${table.lowOrganizationId} < ${table.highOrganizationId}`),
+    check(
+      "duplicate_dismissals_signals_known",
+      sql`cardinality(${table.signals}) > 0 AND ${table.signals} <@ ARRAY['email', 'domain', 'name_state', 'name_city', 'ein']::text[]`,
+    ),
   ],
 );
 
@@ -1493,6 +1587,16 @@ export const tasks = pgTable(
     trackId: uuid("track_id").references((): AnyPgColumn => leadTracks.id, { onDelete: "set null" }),
     trackStep: integer("track_step"),
     /**
+     * Unit 3.27 (migration 0048; done rules next-step-always.md 1 and 2): a
+     * default next step the CRM set after an outcome that starts no track:
+     * `interested` ("Interested: next step") or `not_connected` ("Try again:
+     * reach the decision maker"). Null for every other task. Like a step it is
+     * made by the CRM (`createdById` and `assignedById` null) for the lead's
+     * rep, and the next logged outcome (or booking a meeting) completes it
+     * (src/server/default-steps.ts). Not a track step: `trackId` stays null.
+     */
+    defaultStep: text("default_step"),
+    /**
      * Unit 3.2b (migration 0035; done rule notifications.md 9(a)): when the
      * step-due job told the step's owner it was due ("Follow-up due: …").
      * Set once and never cleared, so a step is announced at most once, even
@@ -1509,10 +1613,14 @@ export const tasks = pgTable(
     index("tasks_lead_idx").on(table.leadId),
     index("tasks_track_idx").on(table.trackId),
     // Unit 3.2b: the step-due job's question ("open steps due by now, not announced yet") is one small index range.
+    // Unit 3.27: default next steps are announced like steps, so they are in the range too.
     index("tasks_step_due_idx")
       .on(table.dueAt)
-      .where(sql`${table.status} = 'open' AND ${table.trackId} IS NOT NULL AND ${table.dueNotifiedAt} IS NULL`),
+      .where(
+        sql`${table.status} = 'open' AND (${table.trackId} IS NOT NULL OR ${table.defaultStep} IS NOT NULL) AND ${table.dueNotifiedAt} IS NULL`,
+      ),
     check("tasks_type_known", sql`${table.type} IN ('call_back', 'send_info', 'follow_up', 'custom')`),
+    check("tasks_default_step_known", sql`${table.defaultStep} IS NULL OR ${table.defaultStep} IN ('interested', 'not_connected')`),
     check("tasks_status_known", sql`${table.status} IN ('open', 'done', 'cancelled')`),
     check("tasks_title_present", sql`length(btrim(${table.title})) > 0`),
   ],
@@ -1758,7 +1866,16 @@ export const aiEmailDrafts = pgTable(
  * past-due notice) and adds `step_due` (rule 9(a)) and `overdue_digest`
  * (rule 9(b)).
  */
-export const NOTIFICATION_KINDS = ["lead_assigned", "review_item", "lead_overdue", "email_reply", "step_due", "overdue_digest"] as const;
+export const NOTIFICATION_KINDS = [
+  "lead_assigned",
+  "review_item",
+  "lead_overdue",
+  "email_reply",
+  "step_due",
+  "overdue_digest",
+  // Unit 3.5 (docs/done/comments.md rule 3): "<author> mentioned you on <organization>"; `commentId` is the comment.
+  "mention",
+] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 /**
@@ -1825,9 +1942,13 @@ export const notifications = pgTable(
     subjectUserId: uuid("subject_user_id").references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
     forDay: date("for_day", { mode: "string" }),
     details: jsonb("details").$type<NotificationDetails>(),
+    /** Unit 3.5 (migration 0047): the comment a `mention` is about (set null if the row is ever erased). */
+    commentId: uuid("comment_id").references((): AnyPgColumn => leadComments.id, { onDelete: "set null" }),
     ...timestamps,
   },
   (table) => [
+    // Unit 3.5 (comments.md rule 3): one `mention` per person per comment, whatever edits add them again.
+    uniqueIndex("notifications_mention_once").on(table.userId, table.commentId).where(sql`${table.kind} = 'mention'`),
     index("notifications_user_unread_idx").on(table.userId, table.readAt, table.createdAt),
     index("notifications_read_at_idx").on(table.readAt),
     uniqueIndex("notifications_lead_overdue_once").on(table.leadId).where(sql`${table.kind} = 'lead_overdue'`),
@@ -1839,7 +1960,7 @@ export const notifications = pgTable(
     // Unit 3.2b adds `step_due` and `overdue_digest`.
     check(
       "notifications_kind_known",
-      sql`${table.kind} IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply', 'step_due', 'overdue_digest')`,
+      sql`${table.kind} IN ('lead_assigned', 'review_item', 'lead_overdue', 'email_reply', 'step_due', 'overdue_digest', 'mention')`,
     ),
     check(
       "notifications_digest_fields",
@@ -1930,6 +2051,50 @@ export const companySettings = pgTable(
     check("company_settings_phone_digits", sql`${table.phone} IS NULL OR ${table.phone} ~ '^[0-9]{10}$'`),
     check("company_settings_signature_length", sql`${table.signature} IS NULL OR char_length(${table.signature}) BETWEEN 1 AND 500`),
   ],
+);
+
+/**
+ * Unit 3.3 (migration 0046; done rules docs/done/lead-assignment.md 1-4): the
+ * lead rotation, one row per person the assignment rules have a setting or a
+ * history for (src/server/lead-rotation.ts). No row: the default.
+ *
+ * - `inRotation`: an admin's choice on Settings → "Lead rotation"; true in,
+ *   false out ("on leave"). Null (or no row): the default, reps in and admins
+ *   out. Only approved people ever receive a lead, whatever this says.
+ * - `lastAssignedAt`: the instant the rules last gave them a lead; null if
+ *   never. The rules give the next lead to whoever received one longest ago.
+ * - `changedById` / `changedAt`: the last change to `inRotation`.
+ */
+export const leadRotation = pgTable("lead_rotation", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+  inRotation: boolean("in_rotation"),
+  lastAssignedAt: timestamp("last_assigned_at", { withTimezone: true }),
+  changedById: uuid("changed_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+  changedAt: timestamp("changed_at", { withTimezone: true }),
+  ...timestamps,
+});
+
+/**
+ * Unit 3.3 (migration 0046): one row per lead the assignment rules gave
+ * someone (`userId`), when (`createdAt`). The rotation card's "leads in the
+ * last 30 days" and the rules' tie-break count these. Deleting the person or
+ * the lead deletes its rows.
+ */
+export const ruleAssignments = pgTable(
+  "rule_assignments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references((): AnyPgColumn => users.id, { onDelete: "cascade" }),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    ...timestamps,
+  },
+  (table) => [index("rule_assignments_user_created_idx").on(table.userId, table.createdAt)],
 );
 
 /**
@@ -2094,6 +2259,99 @@ export const meetings = pgTable(
   ],
 );
 
+// --- Comments with @mentions (unit 3.5; docs/architecture.md, "Comments and mentions (unit 3.5)") ---
+
+/**
+ * Unit 3.5 (migration 0047; done rules `docs/done/comments.md`): comments on
+ * a lead, shown on its timeline. A comment never changes the lead (rule 6):
+ * nothing here touches `leads`, and writing one doesn't bump its `version`.
+ *
+ * - `body`: plain text as written, line breaks kept (`\n`), each mention a
+ *   `<@user-uuid>` token (src/lib/comments.ts). CHECK 1..2000 characters
+ *   (`COMMENT_MAX_LENGTH`).
+ * - `mentions`: the ids in the body's tokens, once each (at most 20, CHECK).
+ *   While the comment isn't removed, each of them may open the lead
+ *   read-only (rule 4; `mentionAccess` in src/server/comments.ts).
+ * - `authorId`: who wrote it (set null if that user is removed; shown as
+ *   "Former user"). Only the author edits it (`editedAt`).
+ * - `deletedAt` / `deletedById`: removed by its author or an admin (soft
+ *   delete; the timeline shows "comment removed", and its mentions no longer
+ *   give access).
+ */
+export const leadComments = pgTable(
+  "lead_comments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    authorId: uuid("author_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    body: text("body").notNull(),
+    mentions: uuid("mentions").array().notNull().default(sql`'{}'::uuid[]`),
+    editedAt: timestamp("edited_at", { withTimezone: true }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    deletedById: uuid("deleted_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (table) => [
+    index("lead_comments_lead_idx").on(table.leadId, table.createdAt),
+    // Rule 4's question ("does a live comment on this lead mention this person?") reads the mentions array.
+    index("lead_comments_mentions_idx").using("gin", table.mentions).where(sql`${table.deletedAt} IS NULL`),
+    check("lead_comments_body_length", sql`char_length(${table.body}) BETWEEN 1 AND 2000`),
+    check("lead_comments_mentions_max", sql`cardinality(${table.mentions}) <= 20`),
+  ],
+);
+
+export type LeadComment = typeof leadComments.$inferSelect;
+
+/**
+ * Unit 3.6 (migration 0050; done rules `docs/done/files.md`): a file on a
+ * lead. The bytes are in the storage driver (src/server/file-storage.ts: the
+ * private S3 bucket, or `.data/files/` without the S3 variables) under
+ * `storageKey` (`leads/<leadId>/<fileId>`, never any user text); this row is
+ * the metadata (rule 1).
+ *
+ * - `originalName`: the name as the browser sent it (rule 6: stored as
+ *   given); `displayName`: sanitised for display (src/lib/files.ts).
+ * - `contentType`: the type sniffed from the bytes (src/server/file-sniff.ts),
+ *   never the browser's claim.
+ * - `organizationId`: the lead's organization, so a later organization view
+ *   can list files without a join through leads.
+ * - Removal is soft (rule 4): `deletedAt`/`deletedById`; the purge job
+ *   (`files.purge`) deletes the object 30 days later and sets `purgedAt`.
+ *   `purgeLeadFiles` does the same at once for a lead purged from Trash.
+ */
+export const leadFiles = pgTable(
+  "lead_files",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references((): AnyPgColumn => leads.id, { onDelete: "cascade" }),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references((): AnyPgColumn => organizations.id, { onDelete: "cascade" }),
+    uploadedById: uuid("uploaded_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    originalName: text("original_name").notNull(),
+    displayName: text("display_name").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    contentType: text("content_type").notNull(),
+    storageKey: text("storage_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    deletedById: uuid("deleted_by_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    purgedAt: timestamp("purged_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("lead_files_lead_idx").on(table.leadId, table.createdAt),
+    uniqueIndex("lead_files_storage_key").on(table.storageKey),
+    index("lead_files_purge_idx").on(table.deletedAt).where(sql`${table.deletedAt} IS NOT NULL AND ${table.purgedAt} IS NULL`),
+    check("lead_files_size_range", sql`${table.sizeBytes} > 0 AND ${table.sizeBytes} <= 26214400`),
+    check("lead_files_purged_after_delete", sql`${table.purgedAt} IS NULL OR ${table.deletedAt} IS NOT NULL`),
+  ],
+);
+
+export type LeadFile = typeof leadFiles.$inferSelect;
 export type CompanyCalendar = typeof companyCalendar.$inferSelect;
 export type Meeting = typeof meetings.$inferSelect;
 export type ReceivedEmailRead = typeof receivedEmailReads.$inferSelect;
