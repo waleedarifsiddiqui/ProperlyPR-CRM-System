@@ -73,6 +73,7 @@ import { addDays, easternDate, easternInstant, formatEasternCsv } from "@/lib/ti
 import { clearStaleAgreedTime } from "@/lib/meetings";
 import { requireUser, type CurrentUser } from "@/server/auth";
 import { loadTimelineSheets } from "./call-scripts";
+import { loadTimelineCoaching } from "./call-scoring";
 import { checkLeadForDuplicates } from "./duplicates";
 import { AddressUnsubscribedError, ForbiddenError, InvalidInputError, NotFoundError } from "./errors";
 import { publishLeadChange, publishNotificationsChanged } from "./events";
@@ -485,6 +486,13 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     leadId,
     history.filter((h) => h.kind === "justcall_call").map((h) => ({ id: h.id, changedById: h.changedById, at: h.createdAt })),
   );
+  // Unit 4.6: a scored call's coaching in short under its "Call started" row (the call's rep and admins only).
+  const timelineCoaching = await loadTimelineCoaching(
+    db,
+    user,
+    leadId,
+    history.filter((h) => h.kind === "justcall_call").map((h) => ({ id: h.id, changedById: h.changedById, at: h.createdAt })),
+  );
   // Unit 5.4: the emails behind `email_received` rows (their text is shown folded under the row).
   const emails = await loadTimelineEmails(
     db,
@@ -518,7 +526,9 @@ export async function loadLeadDetail(db: Database, user: CurrentUser, leadId: st
     importedStatus: row.importedStatus,
     timeline: history.map((h) => {
       const entry = toTimeline(h);
-      if (h.kind === "justcall_call" && scriptSheets.has(h.id)) return { ...entry, scriptSheets: scriptSheets.get(h.id) };
+      if (h.kind === "justcall_call" && (scriptSheets.has(h.id) || timelineCoaching.has(h.id))) {
+        return { ...entry, scriptSheets: scriptSheets.get(h.id), coaching: timelineCoaching.get(h.id) };
+      }
       return h.kind === "email_received" ? { ...entry, email: emails.get(h.id) ?? null } : entry;
     }),
     canEdit: canEditLead(user, row.assignedRepId),

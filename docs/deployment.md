@@ -698,6 +698,29 @@ Railway redeploys the service. Settings → **Files** should now say "Files are 
 
 **What the lines mean.** "This download link has expired or isn't valid…": the link is older than 10 minutes or was made for someone else; choose Download again. "This file's content is missing from storage. Tell an admin.": the row exists but the bucket has no object (wrong bucket variables, or files uploaded while the CRM was on local disk before step 2; those are gone after a redeploy).
 
+### AI call scoring and coaching (unit 4.6)
+
+When JustCall's transcript of a call arrives, the CRM asks the Claude API for a short summary, the objections heard and which of the call script's qualifying questions were asked, works out how much of the call the rep spoke, and shows it on that call to the call's rep and admins (a **Coaching** block on the lead's Calls panel), with per-rep averages in a **Coaching** group on Sales Analytics. It never changes the lead.
+
+**1. Variable.** None new: it uses the same `ANTHROPIC_API_KEY` as the AI email drafts (unit 3.7b, step 1). Without it the job's summary on Settings → **Scheduled jobs** says "Off: call scoring isn't set up on this server (ANTHROPIC_API_KEY isn't set)." and calls with a transcript say coaching notes aren't set up. Same model as the AI drafts.
+
+**2. Migration.** `drizzle/0061_call_scores.sql` (numbered on the unit branch; renumbered at the merge if another migration took 0061): one new empty table, `call_scores` (foreign key to `calls` `ON DELETE CASCADE`, to `leads` and `users` `ON DELETE SET NULL`; a unique index on `call_id`). No enum change, nothing else touched: safe in the pre-deploy step.
+
+**3. In the background.** A new scheduled job, "Score calls for coaching from their transcripts" (`call_score.make`), about every 30 seconds on the in-app timer, at most three calls sent to Claude a run. It only picks up calls whose transcript arrived in the last 7 days, so the first run after the release does not send older calls (open question 882). What goes to Anthropic: that call's transcript, with written phone numbers, email addresses and the lead's contact and organization names taken out, and the call script's questions and objection names. Nothing else about the lead.
+
+**4. Check it on staging** (needs the real key and a real call with JustCall's AI report):
+
+1. As an admin, Settings → **Scheduled jobs**: "Score calls for coaching from their transcripts" is listed.
+2. As an admin, make sure Settings → **Call scripts** has a default first-call script with a few qualifying questions and objections.
+3. As a rep, call a test lead you own through JustCall, tick two questions in the **Script** beside the dialer, and talk for a minute (ask one of the other questions out loud; have the other side raise the price).
+4. When JustCall's transcript shows on the lead's Calls panel, within a minute the call shows **Coaching · N of M questions asked · You spoke …% of the time**. Open it: a short summary, "Price" under **Objections heard**, the questions with ticks and "You ticked it" beside the two you ticked, and "Scored … ET".
+5. The lead's status, tasks, tags and timeline are as they were before the notes appeared.
+6. As another rep, the call shows no Coaching block (if you can see the call at all). As an admin it reads "The rep spoke …".
+7. **Sales Analytics** → the **Coaching** group (slide the table): Calls scored 1 for the rep, Questions asked, Talk share and Objections per call; the rep sees only their row and the team average. **Download CSV** has the four columns.
+8. On your phone: the open Coaching block and the analytics table fit with no sideways page scrolling.
+
+**What the lines mean.** "Not scored: the transcript is too short to score.": under 20 words; nothing was sent. "The last try to make coaching notes failed (…). The CRM tries again in a few minutes.": Anthropic was busy, slow or refused; up to three tries. "Coaching notes couldn't be made for this call: …": three tries failed; it isn't tried again (re-scoring isn't built).
+
 ## Known limits
 
 - Click-to-call (unit 2.6) opens JustCall; it can't tell whether the rep then dialled. "Call started by …" on the timeline means the CRM allowed the call and opened JustCall; the call itself appears on the Calls panel when JustCall's webhook reports it. The phone deep link (`justcall://app/call?number=`) comes from JustCall's team on a public forum, not JustCall's developer docs, and wasn't tried on a real phone.

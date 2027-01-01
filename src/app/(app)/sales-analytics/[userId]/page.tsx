@@ -12,7 +12,7 @@ import { NotFoundError } from "@/server/errors";
 
 export const metadata: Metadata = {
   title: "Sales Analytics",
-  description: "One person's calls, conversions, follow-up discipline and emails for a period, with the team average and the last eight weeks.",
+  description: "One person's calls, conversions, follow-up discipline, emails and call coaching for a period, with the team average and the last eight weeks.",
 };
 
 /**
@@ -67,8 +67,8 @@ async function DetailContent({ params, searchParams }: Pick<PageProps<"/sales-an
         title={own ? "Your numbers" : data.person.name}
         description={
           own
-            ? "Your calls, conversions, follow-up discipline and emails for the period, next to the team average, with the last eight weeks."
-            : `${data.person.name}'s calls, conversions, follow-up discipline and emails for the period, next to the team average, with the last eight weeks.`
+            ? "Your calls, conversions, follow-up discipline, emails and call coaching for the period, next to the team average, with the last eight weeks."
+            : `${data.person.name}'s calls, conversions, follow-up discipline, emails and call coaching for the period, next to the team average, with the last eight weeks.`
         }
       />
       <PeriodPicker period={period} basePath={`/sales-analytics/${data.person.id}`} />

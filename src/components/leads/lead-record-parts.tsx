@@ -2,6 +2,7 @@
 
 import { MERGED_INTO_PREFIX } from "@/lib/merge";
 import { askedLine } from "@/lib/call-scripts";
+import { timelineCoachingLine } from "@/lib/call-scoring";
 import { ScriptQuestionList } from "@/components/calls/script-question-list";
 import { startTransition, useId, useRef, useState } from "react";
 import { parseEmailSentNote } from "@/lib/email";
@@ -386,6 +387,12 @@ function TimelineItem({ entry, action }: { entry: TimelineEntry; action?: React.
             </details>
           ))
         : null}
+      {/* Unit 4.6: the started call's coaching in short (the call's rep and admins only); full notes on the call under Calls. */}
+      {entry.kind === "justcall_call" && entry.coaching ? (
+        <p className="mt-1 rounded-chip bg-pad px-3 py-1.5 text-sm break-words" data-timeline-coaching>
+          {timelineCoachingLine(entry.coaching)}. <span className="text-copy">The full notes are on the call under Calls.</span>
+        </p>
+      ) : null}
       <p className="mt-1 text-xs text-copy">
         <time dateTime={entry.at}>
           {formatShortDate(easternDate(at))}, {formatEasternTime(at)} ET

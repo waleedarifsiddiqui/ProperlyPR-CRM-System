@@ -428,6 +428,13 @@
       "when": 1798794107716,
       "tag": "0060_call_scripts",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1798794759886,
+      "tag": "0061_call_scores",
+      "breakpoints": true
     }
   ]
 }

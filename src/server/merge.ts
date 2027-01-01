@@ -3,6 +3,7 @@ import { getDb, type Database } from "@/db/client";
 import {
   aiEmailDrafts,
   calls,
+  callScores,
   duplicateDismissals,
   callScriptSheets,
   inboundCallPicks,
@@ -399,6 +400,8 @@ async function mergeInTx(tx: Tx, user: CurrentUser, itemId: string, survivorId: 
     }
     await tx.update(meetings).set({ leadId: to, updatedAt: at }).where(inArray(meetings.leadId, otherLeadIds));
     await tx.update(aiEmailDrafts).set({ leadId: to, updatedAt: at }).where(inArray(aiEmailDrafts.leadId, otherLeadIds));
+    // Unit 4.6: a call's coaching score follows its call (the lead it was scored on, kept for the record).
+    await tx.update(callScores).set({ leadId: to, updatedAt: at }).where(inArray(callScores.leadId, otherLeadIds));
 
     // Follow-up tracks: one running per lead. The survivor's own running track is kept; otherwise the
     // other's first running one carries on. Any other running track is stopped and its open step cancelled.

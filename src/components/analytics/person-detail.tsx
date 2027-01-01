@@ -23,7 +23,8 @@ export function PersonDetail({ data }: { data: PersonAnalytics }) {
   const own = data.viewerRole !== "admin";
   const callsHref = `/calls?${new URLSearchParams({ rep: person.id, from: period.from, to: period.to }).toString()}`;
   const linkFor = (key: MetricKey): string | null => {
-    if (key === "callsMade" || key === "connected" || key === "talkTime") return callsHref;
+    // Unit 4.6: the scored calls are among these (each call's coaching notes are on its lead's Calls panel).
+    if (key === "callsMade" || key === "connected" || key === "talkTime" || key === "callsScored") return callsHref;
     return null;
   };
   const statusLink = (status: "interested" | "meeting_booked") =>

@@ -5,6 +5,7 @@ import { CALL_PROMPT_OUTCOMES, callOutcomeLabel } from "@/lib/call-outcome";
 import { callDirectionLabel, formatCallDuration } from "@/lib/call-review";
 import { askedLine } from "@/lib/call-scripts";
 import { formatCallOffset, speakerLabel, type LeadCall, type LeadCalls } from "@/lib/calls";
+import { CallCoachingBlock } from "./call-coaching";
 import { ScriptQuestionList } from "./script-question-list";
 import { statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
@@ -37,6 +38,9 @@ import { useCallChanges, useLeadChanges } from "@/components/workspace/live";
  * the dock's prompt and the lead's status box (`OutcomeButtons`, the same
  * status action). Only that call: an outcome logged now counts for it
  * (`assignCallOutcomes`). A call skipped in the dock is one of these.
+ *
+ * Unit 4.6 (docs/done/call-scoring.md rule 2): under the script's ticks, the
+ * call's "Coaching" block (`CallCoachingBlock`) for the call's rep and admins.
  */
 export function LeadCallsPanel({
   data,
@@ -178,6 +182,8 @@ function CallEntry({ call, outcomeLead, onLogged }: { call: LeadCall; outcomeLea
         </div>
       ) : null}
       <ScriptSheet call={call} />
+      {/* Unit 4.6: Claude's coaching notes on this call (the call's rep and admins only; null for anyone else). */}
+      <CallCoachingBlock coaching={call.coaching} />
       <AiNotes call={call} />
       <Transcript call={call} />
     </li>
