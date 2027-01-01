@@ -47,7 +47,7 @@ const list = [
   {
     slug: "overview",
     label: "Overview",
-    description: "A summary of the pipeline: how many organizations sit at each status and how that is changing.",
+    description: "Today's activity, the pipeline by status, follow-up health and the team goal, each number linking to its list. Reps see their own numbers against the team average.",
     phase: 3,
   },
   {
@@ -155,7 +155,8 @@ export function getSection(slug: SectionSlug): Section {
  * Sections built so far (phase 1, plus Calls from unit 2.3, the Sales inbox
  * with its Emails due tab from unit 5.1, Meetings from unit 5.6, the
  * Sales Dialer page from unit 2.18, Nurture from unit 3.7d, Forecast from
- * unit 4.4 and the Leaderboard from unit 4.5a); the rest are placeholders.
+ * unit 4.4, the Leaderboard from unit 4.5a and the Overview from unit 4.2);
+ * the rest are placeholders.
  */
 export function isBuilt(section: Section): boolean {
   return (
@@ -168,7 +169,8 @@ export function isBuilt(section: Section): boolean {
     section.slug === "nurture" ||
     section.slug === "forecast" ||
     section.slug === "sales-analytics" ||
-    section.slug === "leaderboard"
+    section.slug === "leaderboard" ||
+    section.slug === "overview"
   );
 }
 
