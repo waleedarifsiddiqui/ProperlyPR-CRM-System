@@ -13,7 +13,10 @@ import { isContactRole, roleFromText, type ContactRole, type ContactView } from 
  * - The SQL conditions readers use to match a lead on any of its contacts'
  *   phones or emails (`leadHasPhone`, `leadHasEmail`, ...). They are written
  *   against the outer `leads` row, so they fit any query that selects from
- *   `leads` without an alias. The lead's own `phone` / `workingEmail` /
+ *   `leads` without an alias, in its WHERE or in the field list of a select
+ *   with a join. Never put one directly in the field list of a select from
+ *   `leads` alone: Drizzle then renders `leads.id` as a bare "id", which the
+ *   sub-query reads as `lc.id` (unit 3.10b). The lead's own `phone` / `workingEmail` /
  *   `publishedEmailCandidate` are kept in the test, so a lead matches
  *   exactly as it did before 3.10 and also on any other contact.
  * - `createPrimaryContactsInTx`: every path that inserts leads (hand add, CSV
@@ -180,12 +183,19 @@ export async function createPrimaryContactsInTx(reader: Reader, leadIds: string[
       contactRole: leads.contactRole,
       phone: leads.phone,
       workingEmail: leads.workingEmail,
-      hasContact: sql<boolean>`exists (select 1 from ${leadContacts} lc where lc.lead_id = ${leads.id})`.mapWith(Boolean),
     })
     .from(leads)
     .where(inArray(leads.id, leadIds));
+  // Unit 3.10b: which of these leads already have a contact, read from lead_contacts on its own. (A correlated
+  // `exists (... lc.lead_id = ${leads.id})` in this select's field list rendered the column as a bare "id",
+  // which the sub-query read as lc.id, so every lead looked contact-less and Restore added a second primary.)
+  const withContact = new Set(
+    (await reader.select({ leadId: leadContacts.leadId }).from(leadContacts).where(inArray(leadContacts.leadId, leadIds))).map(
+      (r) => r.leadId,
+    ),
+  );
   const values = rows
-    .filter((r) => !r.hasContact && (!blank(r.personName) || r.phone || !blank(r.workingEmail)))
+    .filter((r) => !withContact.has(r.id) && (!blank(r.personName) || r.phone || !blank(r.workingEmail)))
     .map((r) => ({
       leadId: r.id,
       name: blank(r.personName) ? null : r.personName,
