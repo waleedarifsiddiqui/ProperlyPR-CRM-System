@@ -455,8 +455,9 @@ function canDismiss(user: CurrentUser, assignedRepId: string | null, bothVisible
  * only for a signal that wasn't present. Neither organization nor its leads
  * are touched (rule 5): no field, no timeline row, no version.
  *
- * Refused: not a pair item, already resolved or gone, or an organization in
- * Trash (`NotFoundError`, the answer for an item no longer on Review); a
+ * Refused: not a pair item, already resolved or gone, or an organization or
+ * the item's lead in Trash (`NotFoundError`, the answer for an item no
+ * longer on Review); a
  * person who isn't an admin or the item's rep with both organizations in
  * view (`ForbiddenError`).
  *
@@ -487,6 +488,7 @@ export async function dismissDuplicate(itemId: string): Promise<{ id: string }> 
         pairHighId: reviewItems.pairHighId,
         leadId: reviewItems.leadId,
         assignedRepId: leads.assignedRepId,
+        leadDeletedAt: leads.deletedAt,
       })
       .from(reviewItems)
       .leftJoin(leads, eq(reviewItems.leadId, leads.id))
@@ -502,7 +504,8 @@ export async function dismissDuplicate(itemId: string): Promise<{ id: string }> 
       .from(organizations)
       .where(and(inArray(organizations.id, [item.pairLowId, item.pairHighId]), sql`${organizations.deletedAt} is not null`))
       .limit(1);
-    if (inTrash.length) throw new NotFoundError(gone);
+    // So does an item whose own lead is in Trash (Review's `visibleTo`).
+    if (inTrash.length || item.leadDeletedAt) throw new NotFoundError(gone);
     // A rep who can't see the item (Review's rule: it is on a lead of theirs or nobody's) doesn't learn it exists.
     if (user.role !== "admin" && (!item.leadId || !canViewLead(user, item.assignedRepId))) throw new NotFoundError(gone);
     const view = (await loadDuplicatePairViews(tx, user, [item])).get(item.id);
