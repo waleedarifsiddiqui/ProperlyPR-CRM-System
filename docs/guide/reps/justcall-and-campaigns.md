@@ -29,4 +29,5 @@ Three ways to put leads in front of the other tools: save them as JustCall conta
 - "Add a phone number to send it to JustCall." Add it with **Edit details**.
 - "Add a working email to add it to a campaign." Instantly needs an email address.
 - "Email allowed is No" or "Do not email": the CRM won't add it to an email campaign.
+- "Its address belongs to a lead the CRM may not contact": another lead with the same email address is do not call or paused (or its Email allowed is No), so the CRM won't add this one to a campaign either. A direct email to that address is refused the same way.
 - A campaign isn't in your list? An admin assigns campaigns to reps. Ask one.

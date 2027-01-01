@@ -111,6 +111,9 @@ export interface CampaignAssignments {
  * - `email_not_allowed`: its "Email allowed" is No.
  * - `address_unsubscribed`: another lead with the same address (in Trash too)
  *   is do not email, or the address unsubscribed when no lead had it.
+ * - `address_stopped` (unit 8.6): another lead with the same address may not
+ *   be contacted: do not call or paused (in Trash too), or its "Email
+ *   allowed" is No. The same address check a new email from the CRM makes.
  * - `no_email`: no working email (the published email is never used).
  * - `not_visible`: another rep's lead, or no longer in the CRM (Trash).
  * - `instantly_blocklist`: Instantly's own block list has the address.
@@ -124,6 +127,7 @@ export type InstantlySkipReason =
   | "do_not_email"
   | "email_not_allowed"
   | "address_unsubscribed"
+  | "address_stopped"
   | "no_email"
   | "not_visible"
   | "instantly_blocklist"
@@ -137,6 +141,7 @@ export const INSTANTLY_SKIP_LABELS: Record<InstantlySkipReason, string> = {
   do_not_email: "Do not email: it unsubscribed",
   email_not_allowed: "Email allowed is No",
   address_unsubscribed: "This address unsubscribed",
+  address_stopped: "Its address belongs to a lead the CRM may not contact",
   no_email: "No working email",
   not_visible: "Not yours to add, or no longer in the CRM",
   instantly_blocklist: "On Instantly's block list",

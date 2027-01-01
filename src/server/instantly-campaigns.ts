@@ -42,6 +42,7 @@ import { canViewLead } from "./lead-access";
 import { applyLeadChangeInTx, publishAppliedChange, type Tx } from "./leads";
 import { displayName } from "./lead-summary";
 import {
+  assertAddressEmailable,
   assertAddressNotUnsubscribed,
   assertEmailAllowed,
   EMAIL_NOT_ALLOWED_MESSAGE,
@@ -68,7 +69,10 @@ import {
  *   before Instantly is asked anything, runs `assertEmailAllowed` (do not
  *   call, outreach paused, Trash, do not email, Email allowed = No) and
  *   `assertAddressNotUnsubscribed` (the address unsubscribed on another lead,
- *   Trash included). Then `POST /leads/add` with that one lead; the result is
+ *   Trash included), then (unit 8.6) `assertAddressEmailable` as a new email
+ *   runs it: another lead with the address that is do not call or paused
+ *   (Trash included), or whose Email allowed is No, refuses it
+ *   (`address_stopped`). Then `POST /leads/add` with that one lead; the result is
  *   recorded in `lead_campaigns`, with an `instantly_campaign_add` timeline
  *   row by the person (status, rep and do-not-call untouched), and
  *   `lead.changed` is published after the commit.
@@ -456,7 +460,12 @@ export async function addLeadsToInstantlyCampaign(
     else if (row.emailAllowed === "no") skip(id, row.organizationName, "email_not_allowed");
     else if (!email) skip(id, row.organizationName, "no_email");
     else if (unsubscribed.has(email)) skip(id, row.organizationName, "address_unsubscribed");
-    else toSend.push({ id, name: row.organizationName });
+    // Unit 8.6: the same answer the lock gives below, so the result lists it without Instantly being asked anything.
+    else {
+      const refused = await addressRefusal(db, email);
+      if (refused) skip(id, row.organizationName, refused);
+      else toSend.push({ id, name: row.organizationName });
+    }
   }
 
   let campaign: InstantlyCampaign | null = null;
@@ -562,6 +571,9 @@ async function addOne(
     if (!email || !row.workingEmail) throw new NoEmailError();
     // ...and an address that unsubscribed on another lead (Trash included).
     await assertAddressNotUnsubscribed(tx, email);
+    // ...and (unit 8.6) an address another lead may not be contacted at (`addressRefusal`).
+    const refused = await addressRefusal(tx, email);
+    if (refused) throw new InstantlySkipError(refused);
 
     const sent = await client.addLeadToCampaign({
       campaignId: campaign.id,
@@ -622,6 +634,25 @@ async function addOne(
   } catch (error) {
     console.error("Add to Instantly campaign: saved, but the change wasn't published", error instanceof Error ? error.message : error);
     return { lead: null, outcome };
+  }
+}
+
+/**
+ * Unit 8.6 (rep-workflow-fixes.md 6B): `address_stopped` when another lead with this address may not be
+ * contacted (do not call or paused, Trash included; Email allowed No), by the address check a new email from
+ * the CRM makes (`assertAddressEmailable`, as `sendLeadEmail` runs it), so a reimported organization with a
+ * stopped contact's address is never enrolled; `address_unsubscribed` for an unsubscribe found on the way;
+ * else null. Called once the lead itself has passed its own checks, so a refusal is always about another
+ * lead. In a transaction, those leads' rows stay locked FOR SHARE until it ends, so none can be marked meanwhile.
+ */
+async function addressRefusal(reader: Database | Tx, email: string): Promise<"address_stopped" | "address_unsubscribed" | null> {
+  try {
+    await assertAddressEmailable(reader, email, { ignoreTrash: true });
+    return null;
+  } catch (error) {
+    if (error instanceof AddressUnsubscribedError) return "address_unsubscribed";
+    if (error instanceof DoNotCallError || error instanceof OutreachPausedError || error instanceof DoNotEmailError) return "address_stopped";
+    throw error;
   }
 }
 
