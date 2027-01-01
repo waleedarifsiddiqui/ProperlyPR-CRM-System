@@ -27,5 +27,6 @@ screens: /forecast, /organizations
 
 - A lead is missing from every month? Leads without a deal value are not in the forecast at all; the note at the bottom counts them and links to them. Leads with a close date before this month or after the third month are counted there too.
 - A closed lead still shows its value on the record but counts 0 here? That is on purpose: Not interested, Closed for now, Do not call, marked do not call and Trash count 0 and keep the value.
-- **Won so far** shows **—**? It does for months still to come, and while the CRM has no Won status to move a lead to.
+- **Won so far** shows **—**? It does for months still to come: nothing can be won in them yet.
+- A won deal is missing from **Won so far**? It counts leads moved to **Won** this month that are still Won and have a deal value. Add the amount won on the lead.
 - A person is missing from **By person**? Admins, and accounts that are pending or disabled, are listed only when they own a lead counted in one of the three months.

@@ -25,4 +25,5 @@ screens: /forecast
 
 - A lead is missing? Leads without a deal value are not in the forecast; the note at the bottom counts yours and links to them. So are leads with a close date outside the three months.
 - A lead you closed still has its value? Closed leads keep the value on the record but count 0 here.
-- **Won so far** shows **—**? It does for months still to come, and while the CRM has no Won status.
+- **Won so far** shows **—**? It does for months still to come: nothing can be won in them yet.
+- A deal you won is missing from **Won so far**? It counts leads moved to **Won** this month that are still Won and have a deal value. Add the amount won on the lead.

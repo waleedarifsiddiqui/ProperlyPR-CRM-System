@@ -160,6 +160,7 @@ const NEXT_STEPS: Record<LeadStatus, string[]> = {
   missed_meeting: ["Call to rebook the meeting"],
   nurture: ["Check in next month"],
   closed_for_now: ["None for now"],
+  won: ["None: the deal is won"],
 };
 
 /**
@@ -231,6 +232,21 @@ const TRASHED = [
     by: "waleed@properlypr.com",
   },
 ] as const;
+
+/**
+ * Unit 4.1b: one Won lead with a deal value, so the board's Won column and the
+ * Deal block ("Won · $12,500") can be seen. Added after everything else and
+ * without the random generator, so every other seeded lead stays as it was.
+ */
+const WON = {
+  name: "Hoboken Youth Orchestra",
+  industry: "Nonprofit",
+  town: "HOBOKEN, NJ 07030",
+  phone: "2015550188",
+  path: ["new", "no_answer", "interested", "meeting_booked"] as LeadStatus[],
+  rep: "sehar@properlypr.com",
+  dealValueCents: 1_250_000,
+} as const;
 
 const SAMPLE_CSV = path.join(/*turbopackIgnore: true*/ process.cwd(), "docs", "samples", "organizations.csv");
 
@@ -456,6 +472,42 @@ export async function seedDatabase(db: Database, options: SeedOptions = {}): Pro
       trashed: { byId, at },
     });
   });
+
+  // --- A won deal (unit 4.1b) ----------------------------------------------------------
+  {
+    const orgId = seedId(`org:${WON.name}`);
+    const repId = team.find((u) => u.email === WON.rep)!.id;
+    planned.push({
+      org: {
+        id: orgId,
+        name: WON.name,
+        industry: WON.industry,
+        mailingAddress: `415 WASHINGTON ST, ${WON.town}`,
+        focusArea: "Music education",
+        researchNotes: "Signed after the discovery meeting.",
+        assignedRepId: repId,
+      },
+      lead: {
+        id: seedId(`lead:${WON.name}`),
+        organizationId: orgId,
+        personName: "Priya Okafor",
+        contactRole: "Executive Director",
+        phone: WON.phone,
+        workingEmail: "priya@hobokenyouthorchestra.org",
+        emailAllowed: "yes",
+        permissionEvidence: "Asked for the proposal by email after the meeting.",
+        workTab: "Warm leads",
+        status: "won",
+        nextStep: NEXT_STEPS.won[0],
+        assignedRepId: repId,
+        dealValueCents: WON.dealValueCents,
+        expectedCloseDate: today,
+      },
+      path: [...WON.path],
+      importedDaysAgo: 21,
+      changedToday: false,
+    });
+  }
 
   // --- Insert ------------------------------------------------------------------------
   await db.insert(organizations).values(planned.map((p) => p.org)).onConflictDoNothing();

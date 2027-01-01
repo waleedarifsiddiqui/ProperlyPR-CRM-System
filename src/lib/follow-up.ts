@@ -109,6 +109,8 @@ export function outcomeClass(status: LeadStatus): OutcomeClass {
     case "interested":
     case "do_not_call":
     case "closed_for_now":
+    // Unit 4.1b: Won stops the track like Interested; no track starts.
+    case "won":
       return "stop";
     default:
       return "neutral";
@@ -124,6 +126,7 @@ export function outcomeClass(status: LeadStatus): OutcomeClass {
  * own instead. Unit 3.7e (rule 1a): every person's status change is a logged
  * outcome, note or not (Undo aside), so from a person they start their track;
  * set without an outcome (Instantly's "Meeting booked", Undo) they only stop it.
+ * Unit 4.1b: Won stops it, with "won" as the end reason, and starts nothing.
  */
 export const TRACK_STOP_STATUSES: ReadonlySet<LeadStatus> = new Set([
   "interested",
@@ -131,6 +134,7 @@ export const TRACK_STOP_STATUSES: ReadonlySet<LeadStatus> = new Set([
   "do_not_call",
   "closed_for_now",
   "missed_meeting",
+  "won",
 ]);
 
 /** The statuses whose outcome, logged again (unit 3.7e: with or without a note), means something for the track ("No answer (again)"). */
@@ -203,7 +207,7 @@ interface StepBase {
   template?: FollowUpTemplateKey;
 }
 
-const SEND_HINT = "Use Email from template: it opens the email filled in from this step's template, to edit and send. Sending it from there completes this step; nothing is sent automatically.";
+const SEND_HINT = "Use Write email: it opens the email filled in from this step's template, to edit and send. Sending it from there completes this step; nothing is sent automatically.";
 
 const TRACK_STEPS: Record<Exclude<TrackKind, "nurture">, readonly StepBase[]> = {
   no_answer: [
@@ -245,7 +249,7 @@ const TRACK_STEPS: Record<Exclude<TrackKind, "nurture">, readonly StepBase[]> = 
       action: "email",
       timing: { at: "soon", minutes: 15 },
       name: "Send the email within 15 min",
-      note: "They asked for an email. Use Email from template: it opens the email filled in from this step's template, to edit and send. Sending it from there completes this step; nothing is sent automatically.",
+      note: "They asked for an email. Use Write email: it opens the email filled in from this step's template (or its AI draft, once one is ready), to edit and send. Sending it from there completes this step; nothing is sent automatically.",
     },
     {
       action: "call",
@@ -257,7 +261,7 @@ const TRACK_STEPS: Record<Exclude<TrackKind, "nurture">, readonly StepBase[]> = 
       action: "email",
       timing: { at: "now" },
       name: "Email again, right after the missed call",
-      note: "The Day 3 call didn't connect. Email them again now. Use Email from template: sending it from there completes this step; nothing is sent automatically.",
+      note: "The Day 3 call didn't connect. Email them again now. Use Write email: sending it from there completes this step; nothing is sent automatically.",
     },
     {
       action: "call",
@@ -287,7 +291,7 @@ const TRACK_STEPS: Record<Exclude<TrackKind, "nurture">, readonly StepBase[]> = 
       action: "call_email",
       timing: { at: "meeting", when: "morning" },
       name: "Call, then email the link, the morning of",
-      note: "The meeting is today. Call to remind them, then email the meeting link (Email from template fills in the email; paste the link from your calendar invite). Sending it from there completes this step, or complete it by hand. Nothing is sent automatically.",
+      note: "The meeting is today. Call to remind them, then email the meeting link (Write email fills in the email; paste the link from your calendar invite). Sending it from there completes this step, or complete it by hand. Nothing is sent automatically.",
       template: "follow_up.meeting.link",
     },
   ],
@@ -359,7 +363,7 @@ function nurtureStep(variant: TrackVariant, index: number): StepBase {
     action: "call_email",
     timing: { at: "day", day: nurtureDay(variant, index), slot: "default" },
     name,
-    note: "They talked to us but aren't ready. Call and email to check in (Email from template fills in the email). Log the call's outcome, send the email from this step, or complete it by hand; the next check-in follows. It goes on until they say yes or ask us to stop.",
+    note: "They talked to us but aren't ready. Call and email to check in (Write email fills in the email from the template or its AI draft). Log the call's outcome, send the email from this step, or complete it by hand; the next check-in follows. It goes on until they say yes or ask us to stop.",
   };
 }
 

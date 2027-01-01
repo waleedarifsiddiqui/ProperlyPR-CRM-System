@@ -8,8 +8,11 @@ import { LEAD_STATUSES, type LeadStatus } from "./status-values";
  * - attempt:  still trying to reach someone (warm ochre family)
  * - engaged:  a conversation is going somewhere (green/teal family)
  * - closed:   no further calls (grey; Do not call is hatched)
+ * - won:      the deal is won (unit 4.1b; its own clear green). No further
+ *             sales calls either, like the closed group, but not grey: it is
+ *             the one good ending, and forecasts count it (src/lib/deal.ts).
  */
-export type StatusGroup = "attempt" | "engaged" | "closed";
+export type StatusGroup = "attempt" | "engaged" | "closed" | "won";
 
 export interface StatusMeta {
   id: LeadStatus;
@@ -70,6 +73,8 @@ export const STATUS_META: Record<LeadStatus, StatusMeta> = {
   missed_meeting: { id: "missed_meeting", label: "Missed meeting", group: "engaged", colorVar: "--status-missed-meeting" },
   nurture: { id: "nurture", label: "Nurture", group: "engaged", colorVar: "--status-nurture" },
   closed_for_now: { id: "closed_for_now", label: "Closed for now", group: "closed", colorVar: "--status-closed-for-now" },
+  // Unit 4.1b (done rules reporting.md 2 and 3): the deal is won; the deal value is the amount won.
+  won: { id: "won", label: "Won", group: "won", colorVar: "--status-won" },
 };
 
 /**
@@ -112,6 +117,8 @@ export const PIPELINE_ORDER: readonly LeadStatus[] = [
   "callback_requested",
   "meeting_booked",
   "missed_meeting",
+  // Unit 4.1b: the good ending, after the meeting and before the statuses that park a lead.
+  "won",
   "nurture",
   "not_interested",
   "closed_for_now",
@@ -128,8 +135,21 @@ export const MORE_STATUSES: readonly LeadStatus[] = PIPELINE_ORDER.filter((s) =>
  * Statuses that need no more follow-up calls. Closed for now (unit 3.7a-1,
  * done rule follow-up.md 3) is one: the lead is hidden from Today and its
  * tasks from Today and the bell until a new call or outcome reopens it.
+ * Unit 4.1b: Won is one too (the deal is done). This set is not "counts 0 in
+ * forecasts": Won counts at 100% there (`NOT_COUNTED_STATUSES` in
+ * src/lib/deal.ts leaves it out).
  */
-export const CLOSED_STATUSES: ReadonlySet<LeadStatus> = new Set(["not_interested", "do_not_call", "closed_for_now"]);
+export const CLOSED_STATUSES: ReadonlySet<LeadStatus> = new Set(["not_interested", "do_not_call", "closed_for_now", "won"]);
+
+/**
+ * Statuses whose leads are out of the work queues: Today (every section), the
+ * bell, the due filters on the lists, Emails due and the step notices, even
+ * when a task is still open on the lead. Closed for now (unit 3.7a-1, done
+ * rule follow-up.md 3) until a new call or outcome reopens it; Won (unit
+ * 4.1b) because a won deal needs no next step. The state filters and search
+ * still find them.
+ */
+export const RESTING_STATUSES: readonly LeadStatus[] = ["closed_for_now", "won"];
 
 /**
  * The Interested leads section shows these: every warm outcome, the whole
@@ -137,7 +157,8 @@ export const CLOSED_STATUSES: ReadonlySet<LeadStatus> = new Set(["not_interested
  * Interested and Meeting booked before). In pipeline order. Unit 3.7a-1:
  * Nurture is coloured with the engaged family (they talked to us) but is
  * not on this list: it is "not ready yet", worked by its own 30/60/90-day
- * steps.
+ * steps. Unit 4.1b: Won is not on it either: a won deal isn't "interested"
+ * any more.
  */
 export const INTERESTED_STATUSES: readonly LeadStatus[] = [
   "interested",

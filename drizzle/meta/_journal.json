@@ -330,6 +330,13 @@
       "when": 1798773669635,
       "tag": "0046_deal_value",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798775838595,
+      "tag": "0047_won_status",
+      "breakpoints": true
     }
   ]
 }

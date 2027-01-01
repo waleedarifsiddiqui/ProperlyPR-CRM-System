@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/db/client";
 import { leadTracks, leads, organizations, tasks, users } from "@/db/schema";
@@ -12,6 +12,7 @@ import {
   type TodayTask,
   type TodayTasks,
 } from "@/lib/task-summary";
+import { RESTING_STATUSES } from "@/lib/statuses";
 import { easternDate, nextEasternMidnight } from "@/lib/time";
 import { requireUser } from "@/server/auth";
 import { InvalidInputError } from "./errors";
@@ -21,6 +22,7 @@ import { canEditLead, canViewLead, type Viewer } from "./lead-access";
 import { displayName, summaryColumns } from "./lead-summary";
 import type { Tx } from "./leads";
 import { loadLeadNotifications } from "./notifications";
+import { aiDraftReadySql } from "./ai-draft-ready";
 import { completers, creators, owners, taskColumns, taskStepInfo, toView } from "./tasks";
 
 /**
@@ -69,9 +71,10 @@ function isNewSql(viewerId: string) {
 
 /**
  * Unit 3.7a-1 (done rule follow-up.md 3): a lead in Closed for now is hidden from Today and the bell, so its
- * tasks are left out of both until a new call or outcome reopens it.
+ * tasks are left out of both until a new call or outcome reopens it. Unit 4.1b: a Won lead too (a won deal
+ * needs no next step); see `RESTING_STATUSES`.
  */
-const notClosedForNow = ne(leads.status, "closed_for_now");
+const notResting = notInArray(leads.status, [...RESTING_STATUSES]);
 
 const iso = (value: Date | string) => new Date(value).toISOString();
 
@@ -111,6 +114,10 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
       doNotEmail: leads.doNotEmail,
       doNotCall: leads.doNotCall,
       dncPhoneReviewOpen: summaryColumns.dncPhoneReviewOpen,
+      // Unit 3.26: the row's Call, "No answer" and the AI draft chip (done rules sales-small-fixes.md 1, 4 and 6).
+      leadStatus: leads.status,
+      phone: leads.phone,
+      aiDraftReady: aiDraftReadySql(),
       overdue: sql<number>`count(*) filter (where not ${isNew} and ${tasks.dueAt} < ${nowSql}) over ()`.mapWith(Number),
       dueToday: sql<number>`count(*) filter (where not ${isNew} and ${tasks.dueAt} >= ${nowSql}) over ()`.mapWith(Number),
       assigned: sql<number>`count(*) filter (where ${isNew}) over ()`.mapWith(Number),
@@ -125,7 +132,7 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
       and(
         eq(tasks.ownerId, viewer.id),
         eq(tasks.status, "open"),
-        notClosedForNow,
+        notResting,
         // R06: the bell counts no call or email work on a stopped contact (its custom tasks stay).
         taskNotStopped(),
         or(lt(tasks.dueAt, endOfToday), sql`${isNew}`),
@@ -141,7 +148,7 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
   const items: NotificationItem[] = rows.map((r) => {
     const canOpen = !r.leadDeletedAt && !r.orgDeletedAt && canViewLead(viewer, r.leadRepId);
     const step = taskStepInfo({ trackId: r.trackId, trackStep: r.trackStep }, r.trackKind, r.trackVariant);
-    // "Email from template" on the bell's row: an email step on a lead this person may email now
+    // "Write email" (unit 3.26; was "Email from template") on the bell's row: an email step on a lead this person may email now
     // (the Email button's own rule, so the row never offers what the record wouldn't; the server checks again).
     const emailable =
       canOpen &&
@@ -151,6 +158,8 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
       !r.dncPhoneReviewOpen &&
       !r.doNotEmail &&
       r.emailAllowed !== "no";
+    // Unit 3.26: the person may log an outcome on (and call) the lead from the row, as from Today's.
+    const canEdit = canOpen && canEditLead(viewer, r.leadRepId);
     return {
       kind: "task",
       id: r.id,
@@ -165,8 +174,13 @@ export async function loadNotificationSummary(reader: Reader, viewer: Viewer, no
       followUp: r.trackId !== null,
       emailStep:
         step?.templateKey && emailable
-          ? { toName: r.personName?.trim() || null, toEmail: r.workingEmail!.trim() }
+          ? { toName: r.personName?.trim() || null, toEmail: r.workingEmail!.trim(), aiDraftReady: Boolean(r.aiDraftReady) }
           : null,
+      callStep: step?.action === "call",
+      canEdit,
+      leadStatus: canEdit ? r.leadStatus : null,
+      phone: canEdit ? r.phone : null,
+      outreachBlock: canEdit ? outreachBlock({ doNotCall: Boolean(r.doNotCall), dncPhoneReviewOpen: Boolean(r.dncPhoneReviewOpen) }) : null,
     };
   });
   return {
@@ -257,6 +271,9 @@ export async function getTodayTasks({
         dncPhoneReviewOpen: summaryColumns.dncPhoneReviewOpen,
         mailingAddress: summaryColumns.mailingAddress,
         assignedRepId: summaryColumns.assignedRepId,
+        // Unit 3.26: "They answered" opens the outcome buttons on the row (done rule sales-small-fixes.md 1).
+        status: summaryColumns.status,
+        version: summaryColumns.version,
         deletedAt: leads.deletedAt,
         orgDeletedAt: organizations.deletedAt,
       },
@@ -272,7 +289,7 @@ export async function getTodayTasks({
     .where(
       and(
         eq(tasks.status, "open"),
-        notClosedForNow,
+        notResting,
         // R06: no call or email work on a stopped contact (its custom tasks stay).
         taskNotStopped(),
         scope === "mine" ? eq(tasks.ownerId, user.id) : ownerFilter ? eq(tasks.ownerId, ownerFilter.id) : undefined,
@@ -302,6 +319,8 @@ export async function getTodayTasks({
         outreachBlock: outreachBlock({ doNotCall: Boolean(l.doNotCall), dncPhoneReviewOpen: Boolean(l.dncPhoneReviewOpen) }),
         mailingAddress: sees ? (l.mailingAddress ?? null) : null,
         assignedRepId: sees ? (l.assignedRepId ?? null) : null,
+        status: sees ? l.status : undefined,
+        version: sees ? (l.version ?? 1) : undefined,
         inTrash,
         canOpen: !inTrash && sees,
       },

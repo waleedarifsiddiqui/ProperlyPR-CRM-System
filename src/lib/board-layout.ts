@@ -20,7 +20,8 @@ import { LEAD_STATUSES, type LeadStatus } from "./status-values";
 /**
  * Left to right on the board, in the order docs/done/board-layout.md rule 2
  * lists them (the approved mockup's order): the pinned defaults first, then the
- * parked ones as the rail lists them. Do not call is left out.
+ * parked ones as the rail lists them. Do not call is left out. Unit 4.1b: Won
+ * comes after Meeting booked and before the parked statuses.
  */
 export const BOARD_STATUSES: readonly LeadStatus[] = [
   "new",
@@ -30,6 +31,7 @@ export const BOARD_STATUSES: readonly LeadStatus[] = [
   "email_requested",
   "interested",
   "meeting_booked",
+  "won",
   "not_connected",
   // Unit 3.18 / R08: Requested more info is retired (migration 0040), so it has no column.
   "missed_meeting",
@@ -38,7 +40,13 @@ export const BOARD_STATUSES: readonly LeadStatus[] = [
   "not_interested",
 ];
 
-/** Rule 2's default pins. Everything else on the board starts parked. */
+/**
+ * Rule 2's default pins. Everything else on the board starts parked. Unit
+ * 4.1b: Won is pinned by default too (shown, not parked), the last pin; a
+ * narrow window folds it into the rail first, as rule 1 folds any rightmost
+ * pin. A person who saved their own pins keeps them: Won is in their rail
+ * until they pin it.
+ */
 export const DEFAULT_PINNED: readonly LeadStatus[] = [
   "new",
   "no_answer",
@@ -47,6 +55,7 @@ export const DEFAULT_PINNED: readonly LeadStatus[] = [
   "email_requested",
   "interested",
   "meeting_booked",
+  "won",
 ];
 
 /** Narrowest a column may be (rule 1). */
@@ -118,7 +127,7 @@ export function setPinned(pins: readonly LeadStatus[], status: LeadStatus, pinne
   return inBoardOrder(next);
 }
 
-/** The width every status needs as a column with no rail: all 12 at 160 px and the gaps between them. */
+/** The width every status needs as a column with no rail: all 13 at 160 px and the gaps between them. */
 export const BOARD_FULL_WIDTH = BOARD_STATUSES.length * BOARD_COLUMN_MIN + (BOARD_STATUSES.length - 1) * BOARD_GAP;
 
 /**
@@ -165,7 +174,7 @@ export interface BoardFit {
  * folds while it is open, so the open column never squeezes a column under
  * 160 px. The pins themselves are never changed.
  *
- * - All 13 pinned and room for them all with no rail: no rail, nothing open.
+ * - Every board status pinned and room for them all with no rail: no rail, nothing open.
  * - `open` may be a parked status or a folded pin. A pin that fits as an
  *   ordinary column (the window got wider) is shown in its place and is no
  *   longer open. Anything else (not on the board) is ignored.
