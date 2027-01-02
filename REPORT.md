@@ -2,7 +2,7 @@ DONE
 
 # 8.7: verify the remaining return-to-results path (rep-workflow-fixes.md section 7, 7A–7C)
 
-Branch `unit/8.7`, first commit `4b503a8f`, merged with `origin/staging` at `6c39247b` in `abbdd2cd`. No migration.
+Branch `unit/8.7`, unit commit `4b503a8f`, merged with `origin/staging` at `6c39247b` in `abbdd2cd`; report commits after that. PR #48. No migration.
 This file is the running report the Phase 8 brief asks for; it is deleted before the merge.
 
 ## 1. Cause, change, files, rep behaviour
@@ -51,7 +51,18 @@ Browser totals, final: **22 passed, 2 skipped** (the `fixme`, both projects), st
 
 **Gate (merged branch `abbdd2cd`):** `npm run lint` exit 0; `npm run typecheck` exit 0; `npm run build` exit 0; `npm test`: **193 failed / 1,916** (staging `6c39247b`: 193 / 1,902; the failing set is identical; the 14 new tests pass). On the first base `7ff980a`: 195 / 1,859 before, the same 195 after. `tests/unit/outreach.test.ts` flips between 6 and 7 failures on base and branch alike (flaky, random names).
 
-**e2e suite (phone + desktop after seed, six batches):** see "Full suite" below (updated when the runs finish).
+**e2e suite (phone + desktop after seed, six batches, fresh dev server each; scratch config outside the repo because the setup projects fail on staging):**
+
+| Run | Passed | Failed | Skipped | Tests |
+| --- | ---: | ---: | ---: | ---: |
+| Staging `6c39247b` (the merge base) | 130 | 213 | 17 | 360 |
+| This branch merged, `abbdd2cd` | 149 | 216 | 19 | 384 |
+| of which this unit's spec | 21 | 1 | 2 | 24 |
+| of which everything else | 128 | 215 | 17 | 360 |
+
+Difference outside this unit's spec: failing only on the branch, all phone: `import.spec.ts:164`, `lead-record.spec.ts:188`, `outreach.spec.ts:153`; failing only on staging: `call-assignment.spec.ts:164` (phone). Reruns (`--repeat-each 2`, phone): `import.spec.ts:164` passed 2/2 on the branch; `lead-record.spec.ts:188` failed 2/2 on staging (1/2 on the branch); `outreach.spec.ts:153` failed 1/2 on staging (2/2 on the branch). So all four are flaky on both sides, not caused by this unit. Earlier, before the merge: the specs that use bulk selection (board-layout, follow-up-status-log, instantly-campaigns, instantly-replies, justcall-export, notifications, organization, records, sales-dialer, users, workspace) gave the same failures with and without the kept selection except `justcall-export.spec.ts:88` [phone], which is blocked by the first-run tour card and fails 2/2 on the base too. The remaining failures are the stale tests and tour cards the Phase 8 brief describes.
+
+This unit's one failure in the full run: "7B Back closes and Forward reopens…" [phone], the scroll after Back was 278 px off. It passed in every other run (isolated runs of the spec, the merged-branch spec run, and 2 × 2 repeats under load with scroll instrumentation that showed no movement at all after Back). Not reproduced; most likely the dev server's occasional full reload (see "Not verified").
 
 ## 3. Counts and fictional rows
 
@@ -99,5 +110,5 @@ The 38 → 37 → 36 walkthrough and the manager's unscheduled-cohort route belo
 - Setup: about 3 minutes (`npm ci` 1 minute, Node 22.24 with an `engines` warning; Chromium 1243 symlinked as 1260). No `.env`, no secrets.
 - The Agent tool isn't available here; reviews ran through `claude -p --agent review-gate` with a wider tool list than the brief's (added `npm test`, `npx playwright test`, `git -C/show/log`) so the reviewer could run the checks itself.
 - The e2e setup projects (`mailbox`, `company`) fail on staging, so the suite ran with a scratch config outside the repo (phone and desktop depend only on `seed`; results written outside the repo, which stopped `test-results/` writes from triggering dev-server reloads).
-- One full suite run takes about 75 minutes in six batches.
+- One full suite run takes about 75 minutes in six batches; the background job limit (2 hours) can't hold two runs back to back.
 - Force-push to `unit/8.7` is refused by a repository rule.
