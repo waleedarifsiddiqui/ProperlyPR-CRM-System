@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { DialerDockProvider, useDialerDock, type DockStore } from "@/components/dialer/dialer-dock";
 import { EmailComposerProvider, useEmailComposer, type ComposerStore } from "@/components/email/email-composer";
@@ -11,6 +11,7 @@ import { leadAfterRemoval, sequencePlace } from "@/lib/lead-sequence";
 import { CommandPalette } from "./command-palette";
 import { LeadSequenceProvider, useLeadSequence } from "./lead-sequence";
 import { LiveProvider } from "./live";
+import { returnFocusToList } from "./return-focus";
 import { ShortcutsSheet } from "./shortcuts-sheet";
 import { ToastProvider } from "./toasts";
 
@@ -247,6 +248,23 @@ function SlideOverHost({ onClose, onOpen }: { onClose: () => void; onOpen: (lead
     if (!leadId || !inList) return;
     document.querySelector(`[data-lead-row="${CSS.escape(leadId)}"]`)?.scrollIntoView({ block: "nearest" });
   }, [leadId, inList]);
+
+  // Unit 8.7 (rep-workflow-fixes.md 7A–7C): once the panel closes (Close, Escape, Back, or nothing left in the
+  // list), the focus goes back to the list at the lead it showed last, or the next row still there
+  // (src/components/workspace/return-focus.ts). Only on the page the panel was open over.
+  const pathname = usePathname();
+  const shown = useRef<{ leadId: string; ids: readonly string[] | null; pathname: string } | null>(null);
+  useEffect(() => {
+    if (leadId) {
+      // A lead that just left the list keeps the list as it was with it, to find the row after it.
+      const left = shown.current?.leadId === leadId && ids && !ids.includes(leadId);
+      shown.current = { leadId, ids: left ? shown.current!.ids : ids, pathname };
+      return;
+    }
+    const last = shown.current;
+    shown.current = null;
+    if (last && last.pathname === pathname) returnFocusToList(last.leadId, last.ids);
+  }, [leadId, ids, pathname]);
 
   return (
     <>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { selectLeadsAction } from "@/app/actions/leads";
 import { useRegisterLeadSequence } from "@/components/workspace/lead-sequence";
@@ -21,13 +21,13 @@ import {
   withNotReached,
   type BulkBatchRequest,
   type BulkSummary,
-  type QuerySelection,
 } from "@/lib/bulk-selection";
 import { downloadLabel, EXPORT_LIMIT, leadQueryToParams, matchesQuery, type LeadQuery, type SortKey } from "@/lib/lead-query";
 import type { ImportBatchOption } from "@/lib/import-types";
 import type { ActionResult, LeadPage, LeadSummary, TeamMember } from "@/lib/lead-types";
 import { formatPhone } from "@/lib/phone";
 import type { TrashChange } from "@/lib/record-sections";
+import { withoutLeftLeads } from "@/lib/selection-membership";
 import { PIPELINE_ORDER, STATUS_META, statusLabel } from "@/lib/statuses";
 import type { LeadStatus } from "@/lib/status-values";
 import { easternDate, formatLongDate } from "@/lib/time";
@@ -58,6 +58,7 @@ import { TagChipList } from "@/components/tags/tag-chip";
 import type { TagChip } from "@/lib/tags";
 import { DoNotCallMark, StatusTag } from "./status";
 import { useBulkRun, type BulkRunEnd } from "./use-bulk-run";
+import { useKeptSelection } from "./kept-selection";
 
 /**
  * The lead list as a table: sortable columns, filter chips, search, saved
@@ -151,9 +152,6 @@ export function SmartTable({
   const rows = useLiveLeads(page.rows, include, { addNew: false });
   // Run 4, R10: the rows as shown (filter, search, sort), for the slide-over's Previous and Next.
   useRegisterLeadSequence(rows.map((r) => r.id));
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  // Unit 3.17: "Select all N matching" or the top N, resolved on the server from the list's own query.
-  const [querySelection, setQuerySelection] = useState<QuerySelection | null>(null);
   const [resolving, setResolving] = useState(false);
   // What the last bulk run of a big selection did, for status, assign, Trash and CSV (unit 3.17).
   const [summary, setSummary] = useState<BulkSummary | null>(null);
@@ -170,6 +168,26 @@ export function SmartTable({
   if (warmStatuses) exportSearch.set("list", "interested");
   // Unit 3.17: the same string resolves "Select all N matching", so the selection is this list too.
   const exportParams = exportSearch.toString();
+  // The ticked rows, and unit 3.17's "Select all N matching" or top N (resolved on the server from the list's own
+  // query). Unit 8.7 (rep-workflow-fixes.md 7B): kept for this tab, per person and list, so a reload or a return to
+  // the list brings them back (src/components/leads/kept-selection.ts).
+  const { selected, setSelected, querySelection, setQuerySelection } = useKeptSelection(`ppcrm:selection:${userId}:${basePath}`, exportParams);
+  // Unit 8.7 (7C): a lead that leaves the list on screen (the server's page still has it, the live rows don't: an
+  // outcome took it out of the filter, it went to another rep) leaves the selection too, whether ticked or selected
+  // across pages (src/lib/selection-membership.ts).
+  const leftLeads = useMemo(() => {
+    const shown = new Set(rows.map((r) => r.id));
+    return page.rows.filter((r) => !shown.has(r.id)).map((r) => [r.id, r.organizationName] as const);
+  }, [rows, page.rows]);
+  useEffect(() => {
+    if (leftLeads.length === 0) return;
+    const left = new Map(leftLeads);
+    if (querySelection) {
+      const pruned = withoutLeftLeads(querySelection, left);
+      if (pruned !== querySelection) setQuerySelection(pruned);
+    }
+    if ([...selected].some((id) => left.has(id))) setSelected(new Set([...selected].filter((id) => !left.has(id))));
+  }, [leftLeads, querySelection, selected, setQuerySelection, setSelected]);
   // The selection across pages belongs to the filters and sort it was made from (not the page).
   const activeQuery = querySelection && querySelection.key === exportParams ? querySelection : null;
   const inQuery = useMemo(() => new Set(activeQuery?.leadIds ?? []), [activeQuery]);
@@ -524,6 +542,8 @@ function LeadRow({
             <button
               type="button"
               onClick={() => openLead(lead.id)}
+              // Unit 8.7: closing the slide-over puts the focus back here (src/components/workspace/return-focus.ts).
+              data-lead-open
               className="text-left font-semibold wrap-anywhere underline-offset-2 hover:underline"
             >
               {lead.organizationName}
@@ -646,7 +666,8 @@ function NoneDash() {
 
 function EmptyState({ onClear }: { onClear: () => void }) {
   return (
-    <div className="rounded-panel border border-dashed border-ruling bg-sheet px-5 py-10 text-center">
+    // Unit 8.7: takes the focus when the slide-over closes on a list that has just emptied (return-focus.ts).
+    <div data-lead-list-empty tabIndex={-1} className="rounded-panel border border-dashed border-ruling bg-sheet px-5 py-10 text-center">
       <p className="text-base font-semibold">No leads match these filters</p>
       <p className="mt-1 text-sm text-copy">Clear the filters, or search for an organization, a person or a phone number.</p>
       <button type="button" onClick={onClear} className="mt-4 min-h-11 rounded-chip bg-carbon px-4 text-sm font-semibold text-sheet">
